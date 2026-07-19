@@ -1,11 +1,12 @@
 """Offline logic tests: pure functions only (no network, no sheets).
 Run: python3 tests_logic.py"""
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 sys.path.insert(0, ".")
 from src.core import normalize_url, extract_activity_id, iso_week_key
 from src.mechanical_checks import check_comment, check_run_lengths
-from src.scoring import apply_weekly_cap, apply_competitor_suppression, _verify_scores
+from src.scoring import apply_weekly_cap, apply_competitor_suppression, _verify_scores, compute_times
+from src.generation import staleness_filter
 from src.core import CS_NOT_QUEUED
 
 fails = []
@@ -64,6 +65,43 @@ obj = {"F1_Score":20,"F2_Score":20,"F3_Score":10,"F4_Score":14,"F5_Score":10,"To
 _verify_scores(obj); check("P41 sum ok untouched", obj["Total_Score"] == 74 and "corrected" in obj["F1_Reason"])
 obj2 = {"F1_Score":4,"F2_Score":20,"F3_Score":10,"F4_Score":20,"F5_Score":10,"Total_Score":64,"ACTION":"Engage","ICP_Unverified":"Yes","F1_Reason":""}
 _verify_scores(obj2); check("P30 downgrade", obj2["ACTION"] == "Usually Engage" and "downgraded" in obj2["F1_Reason"])
+
+# Patch 50: compute_times() -- Engage_Before anchors on POST_DATE + 21 days,
+# null POST_DATE (missing or malformed) must produce a null Engage_Before,
+# never a SCRAPE_TIME-based fallback date.
+scrape_dt = datetime(2026, 7, 3, 12, 0, tzinfo=timezone.utc)
+h, eb = compute_times({"POST_DATE": "2026-07-01"}, scrape_dt)
+check("compute_times valid date -> age_hours", h == 60, str(h))
+check("compute_times valid date -> engage_before", eb == "2026-07-22", str(eb))
+
+h, eb = compute_times({"POST_DATE": ""}, scrape_dt)
+check("compute_times missing date -> null age_hours", h is None, str(h))
+check("compute_times missing date -> null engage_before", eb is None, str(eb))
+
+h, eb = compute_times({}, scrape_dt)
+check("compute_times absent POST_DATE key -> null age_hours", h is None, str(h))
+check("compute_times absent POST_DATE key -> null engage_before", eb is None, str(eb))
+
+h, eb = compute_times({"POST_DATE": "not-a-date"}, scrape_dt)
+check("compute_times malformed date -> null age_hours", h is None, str(h))
+check("compute_times malformed date -> null engage_before", eb is None, str(eb))
+
+# Boundary: scrape exactly 504 hours (21 days) after POST_DATE
+boundary_scrape = datetime(2026, 7, 22, 0, 0, tzinfo=timezone.utc)
+h, eb = compute_times({"POST_DATE": "2026-07-01"}, boundary_scrape)
+check("compute_times 504h boundary age_hours", h == 504, str(h))
+check("compute_times 504h boundary engage_before", eb == "2026-07-22", str(eb))
+
+# FM-1 staleness_filter: null Engage_Before (from a missing-POST_DATE row)
+# must be treated as not-yet-eligible, never as always-eligible.
+def scored_row(engage_before, url):
+    return {"Post_Text": "x", "Author_Name": "A", "Author_Headline": "", "Post_Date": "2026-07-01",
+            "Post_URL": url, "Total_Score": "50", "ACTION": "Engage", "Engage_Before": engage_before}
+srows = [scored_row("2026-07-25", "u1"), scored_row("2026-08-01", "u4"),
+         scored_row("2020-01-01", "u2"), scored_row("", "u3")]
+inside, expired = staleness_filter(srows)  # 2/4 expired: at the 50% guard, not over it
+check("staleness_filter keeps future engage_before", {r["Post_URL"] for r in inside} == {"u1", "u4"}, str(inside))
+check("staleness_filter counts past+null as expired", expired == 2, str(expired))
 
 # Mechanical checks against the 5 REAL approved/rejected queue comments
 real_comments = [

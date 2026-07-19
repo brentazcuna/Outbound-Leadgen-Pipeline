@@ -50,21 +50,26 @@ def read_eligible() -> list[dict]:
 
 
 def staleness_filter(rows: list[dict]) -> tuple[list[dict], int]:
-    """FM-1: skip rows past Engage_Before at generation time. If >50% of the
-    candidate batch is expired in a same-day cycle, that is a broken-upstream
+    """FM-1: skip rows past Engage_Before at generation time, and rows with
+    a null/blank Engage_Before (POST_DATE was missing at scoring time —
+    Patch 50 leaves Engage_Before null rather than faking a date). A null
+    Engage_Before means eligibility can't be confirmed, so it is treated as
+    not-yet-eligible, never as always-eligible. If >50% of the candidate
+    batch is expired/unknown in a same-day cycle, that is a broken-upstream
     signal, not a normal condition."""
     today = date.today()
     inside, expired = [], 0
     for r in rows:
         eb = parse_date(r["Engage_Before"])
-        if eb is not None and eb < today:
+        if eb is None or eb < today:
             expired += 1
         else:
             inside.append(r)
     if rows and expired / len(rows) > 0.5:
         raise RuntimeError(
             f"FM-1 batch-staleness halt: {expired} of {len(rows)} candidates "
-            "past Engage_Before in a same-day cycle. Upstream timing is broken."
+            "past Engage_Before or missing POST_DATE in a same-day cycle. "
+            "Upstream timing is broken."
         )
     return inside, expired
 

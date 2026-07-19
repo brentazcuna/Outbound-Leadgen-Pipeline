@@ -29,7 +29,7 @@ from .core import (
     parse_date, rows_to_dicts,
 )
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_v7_patched49.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_v7_patched50.md"
 POST_TEXT_SHEET_CAP = 5000
 F4_REASON_CAP = 2000
 BRACKET_SUMMARY_RE = re.compile(r"\[Post about", re.IGNORECASE)
@@ -116,11 +116,17 @@ def _verify_scores(obj: dict) -> None:
         obj["F1_Reason"] = (obj.get("F1_Reason") or "") + " ICP_Unverified — downgraded from Engage"
 
 
-def compute_times(record: dict, scrape_time: datetime) -> tuple[int | None, str]:
+def compute_times(record: dict, scrape_time: datetime) -> tuple[int | None, str | None]:
+    """Set 2026-07-19 per Derek: 3-week universal window for scraping and
+    response eligibility, may tighten to 2 weeks later as this becomes a
+    recurring automation. Engage_Before anchors on POST_DATE (Patch 50),
+    not SCRAPE_TIME, to stay aligned with the 504-hour age auto-skip.
+    Null POST_DATE -> null Engage_Before (never a SCRAPE_TIME-based
+    fallback date) per the rubric and field_map docs."""
     post_date = parse_date(record.get("POST_DATE", ""))
-    engage_before = (scrape_time.date() + timedelta(days=2)).isoformat()
     if post_date is None:
-        return None, engage_before
+        return None, None
+    engage_before = (post_date + timedelta(days=21)).isoformat()
     post_dt = datetime.combine(post_date, datetime.min.time(), tzinfo=timezone.utc)
     hours = round((scrape_time - post_dt).total_seconds() / 3600)
     return hours, engage_before
@@ -185,7 +191,10 @@ def assemble_row(record: dict, scored: dict, scrape_time: datetime) -> dict:
         "Post_Text": full_text[:POST_TEXT_SHEET_CAP],
         "Total_Score": scored.get("Total_Score", 0),
         "ACTION": scored.get("ACTION", "Skip"),
-        "Engage_Before": scored.get("Engage_Before") or engage_before,
+        # Write-boundary only: Sheets cells need "", not Python None.
+        # engage_before is None when POST_DATE was missing (Patch 50) —
+        # do not fake a date here, leave the cell blank.
+        "Engage_Before": scored.get("Engage_Before") or engage_before or "",
         "ICP_Unverified": scored.get("ICP_Unverified", "No"),
         "F1_Score": scored.get("F1_Score", 0),
         "F2_Score": scored.get("F2_Score", 0),
