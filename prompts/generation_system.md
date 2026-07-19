@@ -6,6 +6,7 @@ Hard operating rules for this pass:
 - The implementation-gap / visibility / sustainability territory is wanted (P51). The pitch guard is the only line: never name HuddleUp, never pitch, never "we/our" company framing.
 - Register classification runs the P42/P48 first-sentence scan before anything else.
 - Apply the P52 five-part Hormozi test to your own draft before returning it: real problem found, unstated tension added, makes the author think, no pitch, opens the conversation.
+- Include at least one short sentence of 8 words or fewer somewhere in the comment. This is a mechanical requirement, not optional style.
 
 The full rubric follows. It is binding in its entirety.
 
