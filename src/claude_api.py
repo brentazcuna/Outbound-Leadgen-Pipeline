@@ -17,13 +17,29 @@ def _client() -> anthropic.Anthropic:
     return anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
 
 
-def complete(system: str, user: str, max_tokens: int = 8000, model: str | None = None) -> str:
-    resp = _client().messages.create(
+def _system_blocks(system: str) -> list[dict]:
+    """Explicit cache breakpoint on the system content, not automatic
+    top-level cache_control. All three callers (scoring, generation,
+    verifier) send a fixed system prompt (the rubric) with a varying user
+    message -- automatic caching would place the breakpoint on the user
+    message and never hit."""
+    return [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+
+
+def _send(system: str, user: str, max_tokens: int, model: str | None = None):
+    """Raw API call, exposed separately from complete() so callers that
+    need the response object (e.g. usage.cache_read_input_tokens) can reach
+    it without changing complete()'s return type."""
+    return _client().messages.create(
         model=model or DEFAULT_MODEL,
         max_tokens=max_tokens,
-        system=system,
+        system=_system_blocks(system),
         messages=[{"role": "user", "content": user}],
     )
+
+
+def complete(system: str, user: str, max_tokens: int = 8000, model: str | None = None) -> str:
+    resp = _send(system, user, max_tokens, model)
     return "".join(b.text for b in resp.content if b.type == "text")
 
 
