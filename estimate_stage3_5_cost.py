@@ -28,6 +28,14 @@ hardcoded as of this writing. Anthropic's pricing can change -- verify
 against https://platform.claude.com/docs/en/about-claude/pricing before
 using this for an actual go/no-go spend decision if time has passed.
 
+KNOWN BLOCKER (as of 2026-07-20): a backlog of 43 pre-Patch-50 legacy rows
+in Scored Posts trips staleness_filter()'s FM-1 halt (>50% expired in what
+it treats as a same-day cycle). This script catches that halt so it can
+still produce a cost estimate for the currently-fresh rows -- but
+generation.run() (what run_stage3_5.py --live actually calls) has NO such
+catch and WILL halt identically until the backlog is resolved. A clean
+run here does not mean --live is currently safe to trigger.
+
 Requires:
   GOOGLE_SERVICE_ACCOUNT_JSON  (read Scored Posts -- read-only)
   ANTHROPIC_API_KEY            (count_tokens only -- confirmed free)
@@ -63,16 +71,47 @@ def count_tokens(system_blocks: list[dict], user: str) -> int:
     return resp.input_tokens
 
 
-def build_generation_prompts() -> tuple[str, list[tuple[dict, str]]]:
+def build_generation_prompts() -> tuple[str, list[tuple[dict, str]], int, int]:
     """Mirrors generation._generate_one()'s prompt construction exactly,
-    without ever calling complete_json(). Returns (system, [(row, user), ...])
-    for the rows that would actually reach generation (post staleness_filter
-    and gist_flag, same as generation.run())."""
+    without ever calling complete_json(). Returns (system, [(row, user), ...],
+    n_candidates, n_expired) for the rows that would actually reach
+    generation (post staleness_filter and gist_flag, same as generation.run()).
+
+    staleness_filter() raises RuntimeError (FM-1) when >50% of candidates
+    are expired/unknown in what it treats as a same-day cycle. This script
+    isn't a same-day cycle -- it's a standing-eligibility cost preview --
+    so that halt is caught and reported here rather than crashing, same
+    fix applied to run_stage3_5.py's Phase 1 after a real workflow run hit
+    it (2026-07-20). NOTE: catching it here does NOT mean --live is safe
+    to run -- generation.run() calls staleness_filter() unconditionally
+    with no catch, so --live will hit the identical halt until the
+    underlying backlog is resolved. This just lets estimate mode still
+    produce a real cost number for the rows that WOULD process once that's
+    fixed.
+    """
     system = generation.GEN_SYSTEM_PATH.read_text(encoding="utf-8").replace(
         "{{RUBRIC}}", generation.RUBRIC_PATH.read_text(encoding="utf-8")
     )
     candidates = generation.read_eligible()
-    fresh, expired = generation.staleness_filter(candidates)
+    try:
+        fresh, expired = generation.staleness_filter(candidates)
+    except RuntimeError as exc:
+        print(f"NOTE: staleness_filter() FM-1 halt caught: {exc}")
+        print(
+            "Reporting the split manually and continuing with the fresh rows "
+            "so a cost estimate can still be produced. This does NOT mean "
+            "--live is safe right now -- generation.run() has no such catch "
+            "and will hit this identical halt until the backlog is resolved.\n"
+        )
+        from datetime import date
+        today = date.today()
+        fresh, expired = [], 0
+        for r in candidates:
+            eb = generation.parse_date(r["Engage_Before"])
+            if eb is None or eb < today:
+                expired += 1
+            else:
+                fresh.append(r)
     workable = [r for r in fresh if not generation.gist_flag(r)]
     pairs = []
     for row in workable:
