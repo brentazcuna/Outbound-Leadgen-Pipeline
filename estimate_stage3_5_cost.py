@@ -157,7 +157,7 @@ def estimate_generation(system: str, pairs: list[tuple[dict, str]]) -> dict:
     sample_comment = " ".join(["word"] * int(avg_words))  # placeholder text, real length
     # count_tokens only counts input, so measure the sample as a user message
     # against an empty system block to get its token count in isolation.
-    sample_tokens = count_tokens([{"type": "text", "text": " "}], sample_comment)
+    sample_tokens = count_tokens([{"type": "text", "text": "x"}], sample_comment)
     per_comment_output = sample_tokens + 15  # + JSON scaffold/mirrored_terms overhead
     output_cost = n * per_comment_output * OUTPUT_PER_M / 1e6
 
