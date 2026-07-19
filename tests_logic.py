@@ -1,7 +1,7 @@
 """Offline logic tests: pure functions only (no network, no sheets).
 Run: python3 tests_logic.py"""
 import sys
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 sys.path.insert(0, ".")
 from src.core import normalize_url, extract_activity_id, iso_week_key
 from src.mechanical_checks import check_comment, check_run_lengths
@@ -97,7 +97,9 @@ check("compute_times 504h boundary engage_before", eb == "2026-07-22", str(eb))
 def scored_row(engage_before, url):
     return {"Post_Text": "x", "Author_Name": "A", "Author_Headline": "", "Post_Date": "2026-07-01",
             "Post_URL": url, "Total_Score": "50", "ACTION": "Engage", "Engage_Before": engage_before}
-srows = [scored_row("2026-07-25", "u1"), scored_row("2026-08-01", "u4"),
+future1 = (date.today() + timedelta(days=5)).isoformat()
+future2 = (date.today() + timedelta(days=12)).isoformat()
+srows = [scored_row(future1, "u1"), scored_row(future2, "u4"),
          scored_row("2020-01-01", "u2"), scored_row("", "u3")]
 inside, expired = staleness_filter(srows)  # 2/4 expired: at the 50% guard, not over it
 check("staleness_filter keeps future engage_before", {r["Post_URL"] for r in inside} == {"u1", "u4"}, str(inside))

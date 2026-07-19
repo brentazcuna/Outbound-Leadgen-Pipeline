@@ -25,7 +25,7 @@ src/main.py               entrypoints: `daily`, `post`
 prompts/                  generation + verifier system prompts
 rubrics/                  scoring rubric v7_patched50, comment rubric v1.6.2, field_map
 .github/workflows/        daily_cycle (06:00 ET), poster-wake (every 30 min in window)
-tests_logic.py            offline tests: 33 checks against real sheet data, all passing
+tests_logic.py            offline tests: 45 checks against real sheet data, all passing
 ```
 
 ## Setup (one time)
