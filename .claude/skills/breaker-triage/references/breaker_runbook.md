@@ -1,0 +1,290 @@
+# Breaker Runbook
+
+Per-signal procedures. Every section: what it means, what to check, the
+resolution, the trap, and what a repeat trip means. Latch = the
+`breaker_tripped` cell on Config; clearing it is always the LAST step.
+
+## Contents
+- [B1 — Verifier kill rate](#b1)
+- [B2 — Consecutive Unipile post failures](#b2)
+- [B3 — Post unverified (counter did not increment)](#b3)
+- [Stale `posting` sentinel](#sentinel)
+- [B4 — Regeneration exhaustion](#b4)
+- [B5 — Unipile account health](#b5)
+- [B6 — Dedup sanity (0 existing URLs)](#b6)
+- [B7 — Volume anomaly](#b7)
+- [FM-1 — Batch staleness halt](#fm1)
+- [Unresolved queue syncs (alert, no latch)](#unresolved)
+- [Single Failed post (alert, no latch)](#failedpost)
+- [Daily cycle FAILED (crash paths)](#crash)
+
+---
+
+<a name="b1"></a>
+## B1 — Verifier kill rate above threshold
+
+**Means:** In one batch, the verifier rejected more than
+`verifier_kill_rate_breaker` (default 40%) of comments. Either the batch was
+genuinely bad or the verifier drifted strict. The daily cycle finished its
+bookkeeping: Rejects synced to `Comment_Status = Rejected` (terminal),
+Approves synced to `Approved`. The latch only blocks posting.
+
+**Check:** Run_Log Notes carries the per-comment reject detail
+(`Queue_ID N (Author): failing_rule`). Read each rejected comment on the
+queue tab next to its named rule. Judge: would Derek reject it too?
+
+**Resolve, two branches:**
+- *Verifier right (batch was bad):* leave the Rejects terminal. Look one
+  level up: many same-rule rejects usually mean a generation drift; if a
+  rule/prompt change is warranted, that's a rubric-patcher handoff. Clear
+  the latch; the Approved subset posts on the next wakes.
+- *Verifier wrong (over-strict):* the verifier prompt needs recalibration —
+  rubric-patcher owns that (verifier calibration section: prompt edit,
+  version bump, re-run the calibration set). Wrongly rejected rows only
+  re-enter via the deliberate manual reset (`Comment_Status` →
+  `Not_Queued`) AFTER the new verifier version exists; resetting before
+  recalibration replays the same reject.
+
+**Trap:** Resetting Rejects and clearing the latch with the verifier
+unchanged. Next cycle regenerates, re-rejects, re-trips: the exact loop the
+terminal status exists to prevent.
+
+**Repeat trip:** Two B1s on different batches = calibration problem, not
+content problem. Stop clearing; recalibrate.
+
+---
+
+<a name="b2"></a>
+## B2 — Two consecutive Unipile post failures
+
+**Means:** The two most recent attempted rows both ended `Failed: ...`.
+Almost always environmental: Unipile auth, DSN, LinkedIn session, or
+account restriction — not comment content.
+
+**Check:** The two rows' `Failed:` reason strings (they carry the HTTP
+status/body excerpt). Then the Unipile dashboard: account status,
+credentials, whether LinkedIn forced a re-login. Then, seriously: any
+LinkedIn warning email or restriction banner on Brent's account.
+
+**Resolve:** Fix the environmental cause (reconnect the account in Unipile,
+correct DSN/key secrets). Leave the rows as `Failed` — they are
+tried-and-failed history; the comments can be re-queued another day only by
+a deliberate decision. Clear the latch.
+
+**Trap:** If there's ANY sign of LinkedIn-side restriction, do not resume.
+Set `pipeline_enabled = FALSE` and take it to Derek — resuming into a
+restricted account converts a warning into a ban.
+
+**Repeat trip:** Same-day repeat after an auth fix means the fix didn't
+hold; check whether the secret was updated in GitHub Actions (the runtime
+reads secrets, not your local env).
+
+---
+
+<a name="b3"></a>
+## B3 — 201 returned but comment_counter did not increment
+
+**Means:** Unipile said `CommentSent`, the re-fetch said the post's comment
+count didn't move. Row is `Failed: unverified (counter did not increment)`.
+Truth unknown: the counter re-fetch can race a slow LinkedIn update, or the
+comment genuinely didn't land.
+
+**Check:** Open the Post_URL in a browser, logged in, and look for the
+comment (text = the row's `Generated_Comment`, author = Brent).
+
+**Resolve:**
+- *Comment IS live:* the post succeeded; the verification raced. Set the
+  row `Posted_Status = Posted`, `Posted_At` = actual time, and complete the
+  posted-state chain: `Actioned = TRUE` on the matched Scored Posts row and
+  ONE Engagement Log append — via exactly one writer path (see the trigger
+  interaction in SKILL.md). Clear the latch.
+- *Comment is NOT there:* leave `Failed`. Clear the latch; the poster moves
+  on to the next approved row.
+
+**Trap:** Completing the posted-state chain twice (UI flip fires the
+trigger AND a manual append) → duplicate Engagement Log lead.
+
+**Repeat trip:** Counter verification failing regularly with comments
+actually landing = the race is systematic; a code change (delay before
+re-fetch) is warranted — log it as a handoff, don't hand-resolve forever.
+
+---
+
+<a name="sentinel"></a>
+## Stale `posting` sentinel
+
+**Means:** A wake crashed between the sentinel write and the outcome write.
+The Unipile call may or may not have fired. The latch was set by the NEXT
+wake that found the sentinel; nothing else posts until resolved.
+
+**Check:** The Post_URL on LinkedIn, logged in. That is the only source of
+truth. Also skim the poster wake's Actions log for where it died (before or
+after the POST line), as supporting evidence only.
+
+**Resolve:** Same two branches as B3: comment live → resolve as Posted and
+complete the chain via one writer path; comment absent → set
+`Posted_Status = Failed: crashed mid-post`. Then clear the latch.
+
+**Trap:** Blanking the sentinel to "let it retry." If the comment landed,
+the retry posts it twice on Brent's account. There is no safe blind retry;
+the LinkedIn check is mandatory.
+
+**Repeat trip:** Sentinels should be rare (a crash in a ~10-second window).
+Two in a week = look at the Actions logs for a systematic failure (timeout,
+quota) at that step.
+
+---
+
+<a name="b4"></a>
+## B4 — Regeneration exhaustion (>50% of batch dropped)
+
+**Means:** After the bounded regen cycles, more than half the batch still
+failed *mechanical* checks, so nothing was queued. The affected rows stayed
+`Not_Queued` (they retry tomorrow). This is almost never about the posts —
+it's a conflict between what generation produces and what
+`mechanical_checks.py` demands.
+
+**Check:** Run_Log Notes lists each drop as `Author: failing checks`. Look
+for one rule dominating (e.g., every drop naming the same banned word or
+the sentence cap).
+
+**Resolve:** A dominant rule = a generation-prompt vs code-check mismatch →
+rubric-patcher handoff (the fix is a rule/prompt change, possibly a mirror-
+exception the generator failed to declare). Mixed rules with no pattern =
+possibly a bad model day; clearing the latch and letting tomorrow's cycle
+retry once is acceptable — once.
+
+**Trap:** Loosening a mechanical check in code to make the error go away.
+That's a rubric change wearing a triage costume; it goes through
+rubric-patcher with a patch number or not at all.
+
+**Repeat trip:** Second consecutive B4 = stop retrying, the conflict is
+real; patch before the next cycle.
+
+---
+
+<a name="b5"></a>
+## B5 — Unipile account not OK at preflight
+
+**Means:** The whole daily cycle refused to start (nothing scraped or
+scored) because the posting account isn't healthy. Halting before scoring
+is deliberate: no point queueing comments that can't post.
+
+**Check / Resolve:** Unipile dashboard → reconnect/re-auth the LinkedIn
+account; confirm `unipile_account_id` in Config still matches. Clear the
+latch; the cycle runs tomorrow (or trigger `daily-cycle` manually via
+workflow_dispatch if same-day catch-up matters).
+
+**Trap:** Same as B2 — if the account is unhealthy because LinkedIn
+restricted it, that's a `pipeline_enabled = FALSE` + Derek conversation,
+not a reconnect.
+
+---
+
+<a name="b6"></a>
+## B6 — Dedup sanity: 0 existing Post_URLs read
+
+**Means:** The cross-run dedup read returned nothing from a sheet that has
+~200 rows. If scoring had proceeded, every previously scored post would
+re-score as new — mass duplicates. The cycle halted before scoring.
+
+**Check:** Can the service account still read the sheet at all (was
+sharing revoked, key rotated)? Is the tab still named exactly
+`Scored Posts`? Is column C still `Post_URL` (did a manual column edit
+shift the schema)?
+
+**Resolve:** Restore access / naming / schema. Verify the header row
+against the 24-column layout before clearing the latch — if columns
+shifted, every positional read is wrong, not just this one.
+
+**Trap:** "Fixing" it by letting the run proceed. Duplicate rows poison the
+weekly cap, the queue, and every downstream count.
+
+---
+
+<a name="b7"></a>
+## B7 — Volume anomaly (scrape above ceiling)
+
+**Means:** The scrape returned more records than the ceiling (400).
+Scoring and queueing continued (state stays truthful) but posting is
+latched: a flood usually means a query or actor behavior changed, and the
+queue may be full of off-profile posts.
+
+**Check:** Run_Log counts by lane; the Scored Posts rows from the run
+(skim ACTION and Auto_Skip_Reason distribution). Did the actor change its
+`postedLimit` semantics? Did a query start matching something viral?
+
+**Resolve:** If the batch scored normally (skip rates in the usual band),
+it was a legitimate busy day: clear the latch. If a query flooded garbage,
+the queued comments from it need review before posting — reject them by
+hand-setting `Reviewer_Decision` overrides only via a deliberate decision,
+or hold the latch and take the query fix to scrape_config via
+rubric-patcher.
+
+---
+
+<a name="fm1"></a>
+## FM-1 — Batch staleness halt
+
+**Means:** Over half the comment-generation candidates were past
+`Engage_Before` *in a same-day cycle*. Structurally impossible unless
+upstream timing broke: the scrape didn't run, ran late, or Engage_Before
+computation regressed. The cycle FAILED at Stage 3; alert sent.
+
+**Check:** Did Stage 1/2 run today (Run_Log, Actions log)? What are the
+`Engage_Before` values on the candidates vs today's date?
+
+**Resolve:** Fix the schedule/timing cause; re-trigger the daily workflow.
+Do not comment on expired posts to "save" them — expired is expired, the
+rule predates automation and stands.
+
+---
+
+<a name="unresolved"></a>
+## Unresolved queue syncs (alert only, no latch)
+
+**Means:** A decided queue row's normalized Post_URL matched no Scored
+Posts row. The row stays `Not_Synced` and retries every cycle; the alert
+repeats until fixed.
+
+**Check:** The two URL strings side by side after normalization (strip
+after `?`, lowercase, strip trailing slash). Usual causes: a hand-edited
+URL on either tab, or a deleted Scored Posts row.
+
+**Resolve:** Correct the divergent URL (note which tab was wrong in the
+TRIAGE line). Next cycle's sync picks it up automatically — no manual
+status write needed, and preferring the automatic path keeps Sync_Status
+semantics intact.
+
+---
+
+<a name="failedpost"></a>
+## Single Failed post (alert only, no latch)
+
+One `Failed:` row alone doesn't latch (B2 needs two consecutive). Read the
+reason; if environmental, expect B2 soon and fix the cause now. If
+row-specific (post deleted by author, activity id unextractable), leave it
+Failed — that comment's moment is gone — and confirm the next wake posted
+normally.
+
+---
+
+<a name="crash"></a>
+## Daily cycle FAILED (crash paths)
+
+A `Cycle_Status = FAILED` Run_Log row with an exception in Notes. The two
+named abort guards:
+
+- **Gist guard** ("Post_Text batch looks like the scoring string"): the
+  write was about to commit 400-char scoring strings as Post_Text — the
+  exact historical bug. Nothing was written. The fix is in code mapping,
+  never in relaxing the guard.
+- **Header mismatch** ("never write blindly by position"): a tab's columns
+  changed. Restore the schema or update `core.py`'s column lists + version
+  everything through rubric-patcher's sync step; then re-run.
+
+Anything else: read the traceback in the Actions log, resolve, re-trigger
+via workflow_dispatch. Stage handoffs are sheet state, so a re-run after a
+mid-cycle crash is safe by design — completed writes are idempotent to
+re-runs (dedup skips scored posts, sync skips Synced rows, the poster
+skips non-blank Posted_Status).
