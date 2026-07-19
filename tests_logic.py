@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 sys.path.insert(0, ".")
 from src.core import normalize_url, extract_activity_id, iso_week_key
 from src.mechanical_checks import check_comment, check_run_lengths
-from src.scoring import apply_weekly_cap, apply_competitor_suppression, _verify_scores, compute_times
+from src.scoring import apply_weekly_cap, apply_competitor_suppression, _verify_scores, compute_times, dedup
 from src.generation import staleness_filter
 from src.core import CS_NOT_QUEUED
 
@@ -104,6 +104,23 @@ srows = [scored_row(future1, "u1"), scored_row(future2, "u4"),
 inside, expired = staleness_filter(srows)  # 2/4 expired: at the 50% guard, not over it
 check("staleness_filter keeps future engage_before", {r["Post_URL"] for r in inside} == {"u1", "u4"}, str(inside))
 check("staleness_filter counts past+null as expired", expired == 2, str(expired))
+
+# dedup(): activity-id matching closes a URL-shape gap normalize_url() alone can't catch
+# (defense-in-depth, no confirmed live incident).
+dup_a = {"POST_URL": "https://www.linkedin.com/posts/jane-doe_test-activity-7500000000000000001-abcd"}
+dup_b = {"POST_URL": "https://www.linkedin.com/feed/update/urn:li:activity:7500000000000000001/"}
+uniq, xq, xrun = dedup([dup_a, dup_b], set(), set())
+check("dedup catches same activity id, different URL shape", len(uniq) == 1 and xq == 1, f"len={len(uniq)} xq={xq}")
+
+diff_a = {"POST_URL": "https://www.linkedin.com/posts/jane-doe_test-activity-7500000000000000001-abcd"}
+diff_b = {"POST_URL": "https://www.linkedin.com/posts/john-roe_test-activity-7500000000000000002-wxyz"}
+uniq2, xq2, _ = dedup([diff_a, diff_b], set(), set())
+check("dedup keeps genuinely different activity ids", len(uniq2) == 2 and xq2 == 0, f"len={len(uniq2)} xq={xq2}")
+
+none_a = {"POST_URL": "https://www.linkedin.com/company/some-company/posts/"}
+none_b = {"POST_URL": "https://www.linkedin.com/company/other-company/posts/"}
+uniq3, xq3, _ = dedup([none_a, none_b], set(), set())
+check("dedup does not falsely match two unparseable (no-activity-id) URLs", len(uniq3) == 2 and xq3 == 0, f"len={len(uniq3)} xq={xq3}")
 
 # Mechanical checks against the 5 REAL approved/rejected queue comments
 real_comments = [

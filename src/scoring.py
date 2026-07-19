@@ -25,8 +25,8 @@ from .claude_api import complete_json
 from .config import Config
 from .core import (
     CS_NOT_QUEUED, CS_SUPPRESSED_AUTHOR, CS_SUPPRESSED_COMPETITOR,
-    SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB, iso_week_key, normalize_url,
-    parse_date, rows_to_dicts,
+    SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB, extract_activity_id, iso_week_key,
+    normalize_url, parse_date, rows_to_dicts,
 )
 
 RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_v7_patched50.md"
@@ -46,29 +46,55 @@ def build_system_prompt() -> str:
     return text
 
 
-def dedup(records: list[dict], existing_urls: set[str]) -> tuple[list[dict], int, int]:
-    """Layer 1 (cross-query) then Layer 2 (cross-sheet), by normalized URL."""
-    seen: set[str] = set()
+def dedup(
+    records: list[dict], existing_urls: set[str], existing_activity_ids: set[str] = frozenset()
+) -> tuple[list[dict], int, int]:
+    """Layer 1 (cross-query) then Layer 2 (cross-sheet), by normalized URL OR
+    activity id. Defense-in-depth, no confirmed live incident: normalize_url()
+    only does string-level cleanup (strip query, lowercase, strip trailing
+    slash) and never canonicalizes different URL shapes that can reference
+    the same post (e.g. /posts/...-activity-NNNN.../ vs
+    /feed/update/urn:li:activity:NNNN/). extract_activity_id() resolves both
+    shapes to the same id, so matching on it too closes that gap. A record
+    with an unparseable URL (activity id None) is never matched by id --
+    only real, non-null ids are compared, so unparseable URLs never
+    collapse into each other."""
+    seen_urls: set[str] = set()
+    seen_activity_ids: set[str] = set()
     unique: list[dict] = []
     xquery = 0
     for r in records:
-        key = normalize_url(r["POST_URL"])
-        if key in seen:
+        url_key = normalize_url(r["POST_URL"])
+        activity_key = extract_activity_id(r["POST_URL"])
+        is_dupe = url_key in seen_urls or (activity_key is not None and activity_key in seen_activity_ids)
+        if is_dupe:
             xquery += 1
             continue
-        seen.add(key)
+        seen_urls.add(url_key)
+        if activity_key is not None:
+            seen_activity_ids.add(activity_key)
         unique.append(r)
-    fresh = [r for r in unique if normalize_url(r["POST_URL"]) not in existing_urls]
+    fresh = []
+    for r in unique:
+        url_key = normalize_url(r["POST_URL"])
+        activity_key = extract_activity_id(r["POST_URL"])
+        if url_key in existing_urls:
+            continue
+        if activity_key is not None and activity_key in existing_activity_ids:
+            continue
+        fresh.append(r)
     return fresh, xquery, len(unique) - len(fresh)
 
 
-def read_existing_urls() -> set[str]:
+def read_existing_urls() -> tuple[set[str], set[str]]:
     values = sheets.get_values(f"'{SCORED_POSTS_TAB}'!C2:C")
     urls = {normalize_url(row[0]) for row in values if row and row[0]}
     if not urls:
         # B6: a sheet with ~200 rows returning zero URLs means the dedup read broke.
         raise RuntimeError("B6 dedup sanity: 0 existing Post_URLs read from Scored Posts")
-    return urls
+    activity_ids = {extract_activity_id(row[0]) for row in values if row and row[0]}
+    activity_ids.discard(None)
+    return urls, activity_ids
 
 
 def _post_block(i: int, r: dict, scrape_time_iso: str) -> str:
@@ -256,8 +282,8 @@ def write_rows(rows: list[dict]) -> int:
 
 def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
     """Full Stage 2. Returns run-summary counts plus the written rows."""
-    existing = read_existing_urls()
-    fresh, xquery_dupes, xrun_dupes = dedup(records, existing)
+    existing_urls, existing_activity_ids = read_existing_urls()
+    fresh, xquery_dupes, xrun_dupes = dedup(records, existing_urls, existing_activity_ids)
     null_rows = [null_content_row(r, scrape_time) for r in fresh if not r["POST_TEXT_FULL"]]
     scorable = [r for r in fresh if r["POST_TEXT_FULL"]]
 
