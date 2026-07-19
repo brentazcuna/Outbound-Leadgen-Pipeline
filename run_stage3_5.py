@@ -19,10 +19,14 @@ of what this script does.
 
 SAFETY DESIGN -- two-phase, dry run is the default:
 
-  Phase 1 (default, no flags): lists the rows generation.read_eligible()
-    would act on -- Author, Post_URL, ACTION, Total_Score, Engage_Before.
-    Makes ZERO API calls (no sheets writes, no Anthropic calls). Lets you
-    eyeball the batch before anything is spent.
+  Phase 1 (default, no flags): runs the SAME funnel generation.run() uses --
+    read_eligible() -> staleness_filter() -> gist_flag exclusion -- and
+    lists exactly the rows that would reach generation. Makes ZERO API
+    calls (no sheets writes, no Anthropic calls). Lets you eyeball the
+    real batch before anything is spent. (An earlier version of this
+    script only called read_eligible() and skipped staleness_filter(),
+    which overstated the eligible count -- fixed after being caught via
+    a real workflow run.)
 
   Phase 2 (--live flag only): runs generation.run(cfg) -> verifier.run(cfg)
     -> queue_sync.run() for real. This spends money (rough estimate at
@@ -47,9 +51,9 @@ from src import config as config_mod
 from src import generation, queue_sync, verifier
 
 
-def print_eligible(rows: list[dict]) -> None:
+def print_eligible(rows: list[dict], label: str) -> None:
     if not rows:
-        print("No eligible rows found. Nothing to do.")
+        print(f"No {label} rows.")
         return
     print(f"{'Author':32} {'ACTION':16} {'Score':6} {'Engage_Before':14} Post_URL")
     for r in rows:
@@ -57,18 +61,35 @@ def print_eligible(rows: list[dict]) -> None:
             f"{r['Author_Name'][:32]:32} {r['ACTION']:16} "
             f"{str(r['Total_Score']):6} {str(r['Engage_Before']):14} {r['Post_URL']}"
         )
-    print(f"\n{len(rows)} row(s) currently eligible for generation.")
+    print(f"\n{len(rows)} {label} row(s).")
 
 
 def main() -> int:
     live = "--live" in sys.argv
 
     # --- Phase 1: dry run, always runs, zero cost ---
-    print("=== Phase 1: eligible rows (read-only, no API calls) ===\n")
+    # Mirrors generation.run()'s real funnel exactly (read_eligible ->
+    # staleness_filter -> gist_flag exclusion) -- NOT just read_eligible()
+    # alone. An earlier version of this script only called read_eligible(),
+    # which overstated the row count (showed 64 when only ~21 would survive
+    # staleness_filter) -- caught via a real workflow run on 2026-07-19.
+    print("=== Phase 1: what a --live run would actually process (read-only, no API calls) ===\n")
     candidates = generation.read_eligible()
-    print_eligible(candidates)
+    print(f"Stage: ACTION/Comment_Status eligible -> {len(candidates)} row(s)\n")
 
-    if not candidates:
+    fresh, expired = generation.staleness_filter(candidates)
+    print(f"Stage: staleness_filter (Engage_Before not yet passed) -> "
+          f"{len(fresh)} row(s) survive, {expired} expired/unknown dropped\n")
+
+    workable = [r for r in fresh if not generation.gist_flag(r)]
+    gists = [r for r in fresh if generation.gist_flag(r)]
+    if gists:
+        print(f"Stage: gist_flag exclusion -> {len(gists)} row(s) dropped "
+              f"(pre-v1.3 gist rows, never commented on)\n")
+
+    print_eligible(workable, "would actually reach generation")
+
+    if not workable:
         return 0
 
     if not live:
