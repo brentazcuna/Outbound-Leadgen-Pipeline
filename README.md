@@ -23,7 +23,7 @@ src/poster.py             Stage 6: Unipile posting, pacing, B2/B3, Engagement Lo
 src/run_log.py            Stage 7: Run_Log + alert email
 src/main.py               entrypoints: `daily`, `post`
 prompts/                  generation + verifier system prompts
-rubrics/                  scoring rubric v7_patched49, comment rubric v1.6.2, field_map
+rubrics/                  scoring rubric v7_patched50, comment rubric v1.6.2, field_map
 .github/workflows/        daily_cycle (06:00 ET), poster-wake (every 30 min in window)
 tests_logic.py            offline tests: 33 checks against real sheet data, all passing
 ```

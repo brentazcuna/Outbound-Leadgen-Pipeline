@@ -1,5 +1,5 @@
 # HuddleUp Pipeline Field Map
-**Last synced:** 2026-07-13
+**Last synced:** 2026-07-19
 
 ## PATCH LOG
 
@@ -7,6 +7,7 @@
 |---|---|---|
 | v1.0 | 2026-06-29 | Initial version |
 | v1.1 | 2026-07-13 | Post_Text write contract made explicit after root-causing the gist-in-sheet bug: the sheet must receive raw Apify `content`, never the scoring pass's 400-char string or any summary. Added null-content guard. Confirmed empirically (live actor run 2026-07-13) that `content` returns full untruncated post text. |
+| v1.2 | 2026-07-19 | ENGAGE_BEFORE changed from SCRAPE_DATE + 2 calendar days to POST_DATE + 21 calendar days — universal 3-week window for scraping and comment eligibility, per Derek. Set 2026-07-19 per Derek: may tighten to 2 weeks later as this becomes a recurring automation. |
 
 ---
 
@@ -92,5 +93,8 @@ Use the Apify run result's finishedAt field (ISO timestamp).
 Not the current time. Not the startedAt field.
 
 ## ENGAGE_BEFORE
-SCRAPE_DATE + 2 calendar days (date only, no time).
-Example: scrape on 2026-07-03 → Engage_Before = 2026-07-05.
+POST_DATE + 21 calendar days (date only, no time). [v1.2]
+Set 2026-07-19 per Derek: 3-week universal window for scraping and response
+eligibility, may tighten to 2 weeks later as this becomes a recurring
+automation.
+Example: post dated 2026-07-03 → Engage_Before = 2026-07-24.

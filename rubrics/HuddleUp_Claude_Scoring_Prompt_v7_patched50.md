@@ -1,6 +1,6 @@
 # HuddleUp LinkedIn Post Scoring — System Prompt + Rubric
-**Rubric version:** v7 Patched (Patches 1–49)
-**Last updated:** 2026-07-16
+**Rubric version:** v7 Patched (Patches 1–50)
+**Last updated:** 2026-07-19
 
 ---
 
@@ -198,7 +198,7 @@ Return a JSON array. One object per post. All fields required. Before outputting
 
 **Field notes:**
 - Auto-skipped posts: all F1–F5 scores = 0, factor reason fields = `null`, `Total_Score` = 0, `ACTION` = `Skip`.
-- `Engage_Before`: `SCRAPE_TIME + 48 hours`, formatted `YYYY-MM-DD`. Set to `null` if `SCRAPE_TIME` is missing. [Patch 31]
+- `Engage_Before`: `POST_DATE + 21 calendar days`, formatted `YYYY-MM-DD`. Set to `null` if `POST_DATE` is missing. [Patch 50 — widened from `SCRAPE_TIME + 48 hours` (Patch 31). Set 2026-07-19 per Derek: 3-week universal window for scraping and response eligibility, may tighten to 2 weeks later as this becomes a recurring automation.]
 - `ICP_Unverified`: `Yes` for (a) consultant with null `AUTHOR_FOLLOWERS`, (b) ambiguous company name on a district-level title, or (c) `AUTHOR_CURRENT_COMPANY` is blank, null, or "Self-employed" with no named org and no US district signal in post text. Otherwise `No`. [Patch 21]
 - `Auto_Skip_Reason`: name the rule (e.g. `"Non-US author, no US district scope"` or `"Private school keyword match: Academy"`). `null` if no skip.
 - `Post_Age_Hours`: set to `null` if `POST_DATE` or `SCRAPE_TIME` is missing. [Patch 17] [Patch 31]
@@ -716,6 +716,24 @@ Return a JSON array. One object per post. All fields required. Before outputting
 **No rescore needed** — this codifies naming coverage for existing tiers rather than changing any prior score. No live-sheet rows are known to be affected; the Tier 3 lane that surfaced this gap hasn't been built yet.
 
 **Location:** F1 score table, 14-point, 7-point, and 4-point tiers; new "Regional education service agency note" below the F1 notes section (after the Charter school note); District-level instructional coach note (Patch 39) updated for consistency; Part 1 field-fallback rule (Patch 21, blank/self-employed company text check) updated for consistency.
+
+---
+
+### Patch 50 — Output: Engage_Before window widened from 48 hours to 21 calendar days
+
+**Gap identified:** Derek confirmed a universal 3-week window for both scraping and comment eligibility, replacing the prior 2-day `Engage_Before` deadline (Patch 31: `SCRAPE_TIME + 48 hours`). The 48-hour window was tight enough that posts routinely aged out of comment eligibility (`generation.py`'s FM-1 staleness filter) well before the pipeline could reach them, especially on any day the daily cycle ran late or a regen cycle was needed. This is a scoring-gap-adjacent field-semantics gap, not a factor-scoring gap: no F1–F5 score or ACTION is affected, only how long a post stays eligible for a comment once scored.
+
+**Resolution:** `Engage_Before` is now `POST_DATE + 21 calendar days` instead of `SCRAPE_TIME + 48 hours`. The anchor also changes from `SCRAPE_TIME` to `POST_DATE` — this keeps `Engage_Before` aligned with the existing "Post older than 3 weeks" auto-skip threshold (504 hours from `POST_DATE`, Patch 45), so a post that clears the age auto-skip is never handed an `Engage_Before` deadline that has already passed. Set to `null` if `POST_DATE` is missing (previously nulled on missing `SCRAPE_TIME`), consistent with the new `POST_DATE` anchor. No factor scores or ACTION thresholds changed.
+
+**Set 2026-07-19 per Derek:** 3-week universal window for scraping and response eligibility, may tighten to 2 weeks later as this becomes a recurring automation.
+
+**Rejected alternatives:** Keeping `SCRAPE_TIME` as the anchor and just widening to 21 hours-based days — rejected because it would let `Engage_Before` outlive the 504-hour age auto-skip on posts scraped well after `POST_DATE` (a scrape-lag edge case), reintroducing a gap of the same shape Patch 31 was written to close.
+
+**Verified blast radius:** No rescore needed — no `Total_Score` or `ACTION` changes anywhere. Forward-only: only newly scored rows get the wider window; existing `Scored Posts` rows keep whatever `Engage_Before` they were already written with. Widens comment eligibility (more previously-expiring rows now stay inside the FM-1 staleness filter); does not narrow it.
+
+**Location:** Output Schema — `Engage_Before` field note; Part 1 field fallback (`SCRAPE_TIME` missing row, cross-referenced for consistency — fallback behavior on missing `SCRAPE_TIME` unchanged, only the primary calculation's anchor changed).
+
+**Deployed:** Code and rubric doc updated together in this commit (`src/scoring.py` `compute_times()`, `src/apify_client.py` `BASE_INPUT["postedLimit"]`) — NOT yet live-verified. Confirm on the next scheduled scrape/scoring run that written `Engage_Before` values reflect `POST_DATE + 21 days`.
 
 ---
 

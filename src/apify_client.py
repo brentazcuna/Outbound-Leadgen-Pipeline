@@ -39,7 +39,14 @@ TIER2_QUERIES = [
 
 BASE_INPUT = {
     "authorsIndustryId": ["69"],
-    "postedLimit": "week",
+    # Set 2026-07-19 per Derek: 3-week universal window for scraping and
+    # response eligibility, may tighten to 2 weeks later as this becomes a
+    # recurring automation. The actor's postedLimit only accepts fixed
+    # buckets (any/1h/24h/week/month/3months/6months/year) — no 21-day
+    # option exists. "month" intentionally overshoots the 21-day target;
+    # safer to overshoot scrape volume than undershoot and miss eligible
+    # posts.
+    "postedLimit": "month",
     "sortBy": "date",
     "maxPosts": 20,
     "profileScraperMode": "main",

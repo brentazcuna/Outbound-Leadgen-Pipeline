@@ -57,7 +57,7 @@ PS_POSTED = "Posted"
 PS_FAILED_PREFIX = "Failed: "
 
 RUBRIC_VERSION = "v1.6.2"
-SCORING_RUBRIC_VERSION = "v7_patched49"
+SCORING_RUBRIC_VERSION = "v7_patched50"
 
 COMPETITOR_ALIASES = {
     # canonical name in Config -> extra match strings seen in the wild
