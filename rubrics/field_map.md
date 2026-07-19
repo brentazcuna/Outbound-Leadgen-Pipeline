@@ -1,0 +1,96 @@
+# HuddleUp Pipeline Field Map
+**Last synced:** 2026-07-13
+
+## PATCH LOG
+
+| Patch | Date | Description |
+|---|---|---|
+| v1.0 | 2026-06-29 | Initial version |
+| v1.1 | 2026-07-13 | Post_Text write contract made explicit after root-causing the gist-in-sheet bug: the sheet must receive raw Apify `content`, never the scoring pass's 400-char string or any summary. Added null-content guard. Confirmed empirically (live actor run 2026-07-13) that `content` returns full untruncated post text. |
+
+---
+
+Bridges Apify output → Rubric input fields
+
+## Apify field → Rubric field
+author.name                        → AUTHOR_NAME
+author.headline                    → AUTHOR_HEADLINE
+author.followerCount               → AUTHOR_FOLLOWERS
+author.linkedinUrl                 → AUTHOR_LINKEDIN_URL
+author.type                        → ORG_ACCOUNT (company=True, profile=False)
+author.location.parsed.countryCode → AUTHOR_LOCATION
+author.experience.companyName      → AUTHOR_CURRENT_COMPANY
+content                            → POST_TEXT   ⚠️ see "POST_TEXT write contract" below — sheet gets RAW content, not the scoring string
+postedAt.date                      → POST_DATE
+engagement.likes                   → POST_LIKES_COUNT
+engagement.comments                → POST_COMMENTS_COUNT
+linkedinUrl                        → POST_URL
+query.search                       → QUERY
+type                               → (internal, not passed to rubric)
+
+## POST_TEXT write contract [v1.1 — READ THIS]
+
+`content` feeds TWO different consumers, and they must stay separate:
+
+1. **Scoring pass** gets a 400-character truncation of `content` (the
+   `[...]` cut described in the project-instructions PARSING step). This
+   exists only to protect scoring-context budget. It NEVER leaves the
+   scoring step.
+2. **Sheet write** gets the RAW, UNTRUNCATED `content` string for that
+   record (capped only at the 5,000-char sheet ceiling). Pull it from the
+   original Apify record, matched by Post_URL / row order — NOT from
+   whatever compressed or summarized version the scoring pass was working
+   with.
+
+**Root cause this prevents:** the Scored Posts sheet was found holding
+editorialized gists (e.g. `"Here's a number... [Post about the 4th-grade
+reading cliff, addressed to administrators]"`) instead of full posts. That
+string is neither the full text nor a clean 400-char cut — it's the
+scoring pass's compressed working representation, written to the sheet by
+mistake. Comment generation then ran on gists, producing comments aimed at
+a summary rather than the real post. The two variables above got collapsed
+into one at write time. Keep them separate: **scoring reads the short
+string; the sheet stores raw `content`.**
+
+Verification (do this every run, cheap): after the write, spot-check that
+at least one Post_Text cell contains more than 400 characters and does NOT
+contain a hand-written bracketed summary like `[Post about ...]`. If every
+cell is ≤400 chars or contains bracket-summaries, the write pulled the
+wrong variable — abort and re-map to raw `content`.
+
+## Null / empty content guard [v1.1]
+
+`content` can be `null` (confirmed live: image-only posts, some reposts,
+and link-only shares return null content even when the post exists). When
+`content` is null or empty:
+- Do NOT write the literal string "null" or a blank into Post_Text.
+- Set Post_Text to "" AND set Auto_Skip_Triggered = Yes with
+  Auto_Skip_Reason = "Null post content — no text to score or comment on".
+- A post with no text body cannot be scored on substance (F3) or commented
+  on, so it should not occupy an Engage/Usually-Engage slot. Skip it for
+  audit-trail purposes rather than scoring it on empty text.
+
+## Known gaps from this scraper
+
+AUTHOR_CURRENT_COMPANY: author.experience.companyName is frequently
+null or missing from the toon output. When null, treat as blank and
+apply the rubric's ICP_Unverified fallback — infer role from
+AUTHOR_HEADLINE only. Do not block scoring.
+
+CONTENT FIELD NAME: the harvestapi output field is `content` (confirmed
+via live run 2026-07-13). Do not confuse with `article.description` or
+`header.text`, which are separate fields for newsletter/repost headers and
+are NOT the post body. Map only `content` → POST_TEXT.
+
+## Patch 18 override (batch size)
+Patch 18 in the rubric sets a 10–15 post batch limit for API calls.
+This does NOT apply in this pipeline — scoring happens in-context,
+not via API. No batch limit on scoring.
+
+## SCRAPE_TIME source
+Use the Apify run result's finishedAt field (ISO timestamp).
+Not the current time. Not the startedAt field.
+
+## ENGAGE_BEFORE
+SCRAPE_DATE + 2 calendar days (date only, no time).
+Example: scrape on 2026-07-03 → Engage_Before = 2026-07-05.

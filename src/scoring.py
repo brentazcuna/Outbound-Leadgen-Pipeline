@@ -1,0 +1,282 @@
+"""Stage 2: score scraped posts and write Scored Posts rows.
+
+Code-enforced invariants (never left to the model):
+- Patch 18 batch limit (12/call) applies: this is API scoring, exactly the
+  case the patch was written for. The field_map override covered in-context
+  scoring only.
+- Post_Age_Hours / Engage_Before / Scraped_At computed here from the run's
+  finishedAt and injected into the prompt.
+- Patch 41 Total_Score arithmetic re-verified here; discrepancies corrected
+  and logged.
+- Patch 30 ICP_Unverified Engage downgrade re-verified here as insurance.
+- AUTHOR WEEKLY CAP and competitor suppression applied here, before writing.
+- POST_TEXT_FULL is the only Post_Text source. If a write batch is about to
+  send mostly <=400-char or bracket-summary text, it aborts (gist guard).
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from . import sheets
+from .claude_api import complete_json
+from .config import Config
+from .core import (
+    CS_NOT_QUEUED, CS_SUPPRESSED_AUTHOR, CS_SUPPRESSED_COMPETITOR,
+    SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB, iso_week_key, normalize_url,
+    parse_date, rows_to_dicts,
+)
+
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_v7_patched49.md"
+POST_TEXT_SHEET_CAP = 5000
+F4_REASON_CAP = 2000
+BRACKET_SUMMARY_RE = re.compile(r"\[Post about", re.IGNORECASE)
+
+
+def build_system_prompt() -> str:
+    """Rubric file with the Calibration Reference stripped (Patch 29:
+    anchors are validation-only, never in the live scoring prompt)."""
+    text = RUBRIC_PATH.read_text(encoding="utf-8")
+    start = text.find("### Calibration Reference")
+    if start >= 0:
+        end = text.find("---", start)
+        text = text[:start] + (text[end:] if end >= 0 else "")
+    return text
+
+
+def dedup(records: list[dict], existing_urls: set[str]) -> tuple[list[dict], int, int]:
+    """Layer 1 (cross-query) then Layer 2 (cross-sheet), by normalized URL."""
+    seen: set[str] = set()
+    unique: list[dict] = []
+    xquery = 0
+    for r in records:
+        key = normalize_url(r["POST_URL"])
+        if key in seen:
+            xquery += 1
+            continue
+        seen.add(key)
+        unique.append(r)
+    fresh = [r for r in unique if normalize_url(r["POST_URL"]) not in existing_urls]
+    return fresh, xquery, len(unique) - len(fresh)
+
+
+def read_existing_urls() -> set[str]:
+    values = sheets.get_values(f"'{SCORED_POSTS_TAB}'!C2:C")
+    urls = {normalize_url(row[0]) for row in values if row and row[0]}
+    if not urls:
+        # B6: a sheet with ~200 rows returning zero URLs means the dedup read broke.
+        raise RuntimeError("B6 dedup sanity: 0 existing Post_URLs read from Scored Posts")
+    return urls
+
+
+def _post_block(i: int, r: dict, scrape_time_iso: str) -> str:
+    fields = {
+        "POST_NUMBER": i,
+        "SCRAPE_TIME": scrape_time_iso,
+        "AUTHOR_NAME": r["AUTHOR_NAME"],
+        "AUTHOR_HEADLINE": r["AUTHOR_HEADLINE"],
+        "AUTHOR_CURRENT_COMPANY": r["AUTHOR_CURRENT_COMPANY"],
+        "AUTHOR_FOLLOWERS": r["AUTHOR_FOLLOWERS"],
+        "AUTHOR_LINKEDIN_URL": r["AUTHOR_LINKEDIN_URL"],
+        "ORG_ACCOUNT": "Yes" if r["ORG_ACCOUNT"] else "No",
+        "POST_TEXT": r["POST_TEXT_SCORING"],  # 400-char string, scoring ONLY
+        "POST_DATE": r["POST_DATE"],
+        "POST_COMMENTS_COUNT": r["POST_COMMENTS_COUNT"],
+        "POST_LIKES_COUNT": r["POST_LIKES_COUNT"],
+    }
+    return "\n".join(f"{k}: {json.dumps(v) if isinstance(v, str) else v}" for k, v in fields.items())
+
+
+def score_batch(batch: list[dict], scrape_time: datetime, system_prompt: str) -> list[dict]:
+    scrape_iso = scrape_time.strftime("%Y-%m-%d %H:%M UTC")
+    user = "Score the following posts. Return ONLY the JSON array.\n\n" + "\n\n---\n\n".join(
+        _post_block(i + 1, r, scrape_iso) for i, r in enumerate(batch)
+    )
+    result = complete_json(system_prompt, user, max_tokens=12000)
+    if not isinstance(result, list) or len(result) != len(batch):
+        raise RuntimeError(
+            f"Scoring returned {len(result) if isinstance(result, list) else type(result)} "
+            f"objects for a batch of {len(batch)}"
+        )
+    for obj in result:
+        _verify_scores(obj)
+    return result
+
+
+def _verify_scores(obj: dict) -> None:
+    """Patch 41 (arithmetic) and Patch 30 (ICP downgrade) enforced in code."""
+    factors = sum(int(obj.get(f"F{i}_Score", 0) or 0) for i in range(1, 6))
+    if int(obj.get("Total_Score", 0) or 0) != factors:
+        obj["Total_Score"] = factors
+        obj["F1_Reason"] = (obj.get("F1_Reason") or "") + " [Total corrected by orchestrator per Patch 41]"
+    if obj.get("ICP_Unverified") == "Yes" and obj.get("ACTION") == "Engage":
+        obj["ACTION"] = "Usually Engage"
+        obj["F1_Reason"] = (obj.get("F1_Reason") or "") + " ICP_Unverified — downgraded from Engage"
+
+
+def compute_times(record: dict, scrape_time: datetime) -> tuple[int | None, str]:
+    post_date = parse_date(record.get("POST_DATE", ""))
+    engage_before = (scrape_time.date() + timedelta(days=2)).isoformat()
+    if post_date is None:
+        return None, engage_before
+    post_dt = datetime.combine(post_date, datetime.min.time(), tzinfo=timezone.utc)
+    hours = round((scrape_time - post_dt).total_seconds() / 3600)
+    return hours, engage_before
+
+
+def apply_weekly_cap(rows: list[dict]) -> int:
+    """AUTHOR WEEKLY CAP: among newly scored Engage/Usually Engage rows,
+    one eligible row per author per Mon-Sun week of Post_Date. Highest
+    Total_Score kept; ties keep the earlier Post_Date. Scores untouched:
+    this is comment-eligibility suppression, not rescoring."""
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for row in rows:
+        if row["ACTION"] not in ("Engage", "Usually Engage"):
+            continue
+        d = parse_date(row["Post_Date"])
+        if d is None:
+            continue
+        groups.setdefault((row["Author_Name"], iso_week_key(d)), []).append(row)
+    suppressed = 0
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        members.sort(key=lambda r: (-int(r["Total_Score"]), parse_date(r["Post_Date"])))
+        keeper = members[0]
+        for loser in members[1:]:
+            loser["Comment_Status"] = CS_SUPPRESSED_AUTHOR
+            loser["Suppression_Reason"] = (
+                f"Same-author, same calendar week as {keeper['Post_URL']}, lower score."
+            )
+            suppressed += 1
+    return suppressed
+
+
+def apply_competitor_suppression(rows: list[dict], competitor_terms: list[str]) -> int:
+    """Suppressed_Competitor at scoring time: competitor posts never reach
+    comment generation, because there is no human left to flag them to."""
+    count = 0
+    for row in rows:
+        hay = f"{row['Author_Name']} {row['Author_Headline']}".lower()
+        if any(term in hay for term in competitor_terms):
+            if row["Comment_Status"] == CS_NOT_QUEUED:
+                row["Comment_Status"] = CS_SUPPRESSED_COMPETITOR
+                row["Suppression_Reason"] = "Competitor-authored, excluded from automation"
+                count += 1
+    return count
+
+
+def assemble_row(record: dict, scored: dict, scrape_time: datetime) -> dict:
+    """Merge Apify record + model output into a Scored Posts row dict.
+    Field provenance: URL/headline/LI URL/location/Post_Text come from the
+    Apify record, never from the model's JSON."""
+    age_hours, engage_before = compute_times(record, scrape_time)
+    full_text = record["POST_TEXT_FULL"] or ""
+    return {
+        "Scrape_Date": scrape_time.date().isoformat(),
+        "Post_Date": record["POST_DATE"],
+        "Post_URL": record["POST_URL"],
+        "Author_Name": record["AUTHOR_NAME"] or scored.get("Author_Name", "Unknown"),
+        "Author_Headline": record["AUTHOR_HEADLINE"],
+        "Author_LI_URL": record["AUTHOR_LINKEDIN_URL"],
+        "Author_Location": record["AUTHOR_LOCATION"],
+        "Post_Text": full_text[:POST_TEXT_SHEET_CAP],
+        "Total_Score": scored.get("Total_Score", 0),
+        "ACTION": scored.get("ACTION", "Skip"),
+        "Engage_Before": scored.get("Engage_Before") or engage_before,
+        "ICP_Unverified": scored.get("ICP_Unverified", "No"),
+        "F1_Score": scored.get("F1_Score", 0),
+        "F2_Score": scored.get("F2_Score", 0),
+        "F3_Score": scored.get("F3_Score", 0),
+        "F4_Score": scored.get("F4_Score", 0),
+        "F5_Score": scored.get("F5_Score", 0),
+        "F4_Reason": (scored.get("F4_Reason") or "")[:F4_REASON_CAP],
+        "Comment_Suggestion": "",   # always blank: comments live in the queue
+        "Auto_Skip_Triggered": scored.get("Auto_Skip_Triggered", "No"),
+        "Auto_Skip_Reason": scored.get("Auto_Skip_Reason") or "",
+        "Actioned": "FALSE",
+        "Comment_Status": CS_NOT_QUEUED,
+        "Suppression_Reason": "",
+    }
+
+
+def null_content_row(record: dict, scrape_time: datetime) -> dict:
+    """field_map v1.1 null-content guard: audit-trail Skip, empty Post_Text."""
+    row = assemble_row(record, {
+        "Total_Score": 0, "ACTION": "Skip", "Auto_Skip_Triggered": "Yes",
+        "Auto_Skip_Reason": "Null post content — no text to score or comment on",
+        "ICP_Unverified": "No",
+    }, scrape_time)
+    row["Post_Text"] = ""
+    return row
+
+
+def gist_guard(rows: list[dict]) -> None:
+    """Abort if the batch about to be written looks like scoring strings."""
+    texts = [r["Post_Text"] for r in rows if r["Post_Text"]]
+    if not texts:
+        return
+    short = sum(1 for t in texts if len(t) <= 400)
+    bracketed = sum(1 for t in texts if BRACKET_SUMMARY_RE.search(t))
+    if bracketed or (len(texts) >= 5 and short == len(texts)):
+        raise RuntimeError(
+            "Gist guard: Post_Text batch looks like the 400-char scoring string "
+            f"({short}/{len(texts)} short, {bracketed} bracket-summaries). "
+            "Re-map to POST_TEXT_FULL before writing."
+        )
+
+
+def write_rows(rows: list[dict]) -> int:
+    sheets.verify_header(SCORED_POSTS_TAB, SCORED_POSTS_COLUMNS)
+    gist_guard(rows)
+    before = sheets.row_count(SCORED_POSTS_TAB)
+    data = [[row[c] for c in SCORED_POSTS_COLUMNS] for row in rows]
+    written = sheets.append_rows(SCORED_POSTS_TAB, data, expected_width=len(SCORED_POSTS_COLUMNS))
+    after = sheets.row_count(SCORED_POSTS_TAB)
+    if after != before + written:
+        raise RuntimeError(f"Row-count verify failed: expected {before + written}, found {after}")
+    # Post-write Post_Text spot check (>=3 non-skip rows where available).
+    sample = sheets.get_values(f"'{SCORED_POSTS_TAB}'!H{max(2, after - written + 1)}:H{after}")
+    flat = [r[0] for r in sample if r and r[0]]
+    if flat and all(len(t) <= 400 for t in flat[:10]) and len(flat) >= 3:
+        raise RuntimeError("Post-write Post_Text check FAILED: sampled cells all <=400 chars")
+    return written
+
+
+def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
+    """Full Stage 2. Returns run-summary counts plus the written rows."""
+    existing = read_existing_urls()
+    fresh, xquery_dupes, xrun_dupes = dedup(records, existing)
+    null_rows = [null_content_row(r, scrape_time) for r in fresh if not r["POST_TEXT_FULL"]]
+    scorable = [r for r in fresh if r["POST_TEXT_FULL"]]
+
+    system_prompt = build_system_prompt()
+    rows: list[dict] = []
+    size = cfg.scoring_batch_size
+    for start in range(0, len(scorable), size):
+        batch = scorable[start : start + size]
+        scored = score_batch(batch, scrape_time, system_prompt)
+        rows.extend(assemble_row(rec, s, scrape_time) for rec, s in zip(batch, scored))
+
+    author_suppressed = apply_weekly_cap(rows)
+    competitor_suppressed = apply_competitor_suppression(rows, cfg.competitor_terms)
+    all_rows = rows + null_rows
+    written = write_rows(all_rows) if all_rows else 0
+
+    actions = {"Engage": 0, "Usually Engage": 0, "Monitor": 0, "Skip": 0}
+    for r in rows:
+        actions[r["ACTION"]] = actions.get(r["ACTION"], 0) + 1
+    return {
+        "scraped": len(records),
+        "xquery_dupes": xquery_dupes,
+        "xrun_dupes": xrun_dupes,
+        "null_content": len(null_rows),
+        "scored": len(rows),
+        "actions": actions,
+        "author_suppressed": author_suppressed,
+        "competitor_suppressed": competitor_suppressed,
+        "written": written,
+        "rows": all_rows,
+    }

@@ -1,0 +1,56 @@
+"""Anthropic API wrapper. Three callers only: scoring, generation, verifier.
+High reasoning effort on all three (this pipeline has produced subtle errors
+under lighter reasoning: a wrong scoring patch, a batch that passed every
+individual check while failing as a set)."""
+from __future__ import annotations
+
+import json
+import os
+import re
+
+import anthropic
+
+DEFAULT_MODEL = os.environ.get("CLAUDE_MODEL", "claude-opus-4-8")
+
+
+def _client() -> anthropic.Anthropic:
+    return anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+
+
+def complete(system: str, user: str, max_tokens: int = 8000, model: str | None = None) -> str:
+    resp = _client().messages.create(
+        model=model or DEFAULT_MODEL,
+        max_tokens=max_tokens,
+        system=system,
+        messages=[{"role": "user", "content": user}],
+    )
+    return "".join(b.text for b in resp.content if b.type == "text")
+
+
+_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
+
+
+def complete_json(system: str, user: str, max_tokens: int = 8000) -> list | dict:
+    """Completion that must be JSON. Strips code fences, extracts the first
+    top-level JSON array/object if the model wrapped it in prose."""
+    text = complete(system, user, max_tokens=max_tokens).strip()
+    text = _FENCE_RE.sub("", text).strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        start = min(
+            (i for i in (text.find("["), text.find("{")) if i >= 0), default=-1
+        )
+        if start < 0:
+            raise
+        depth = 0
+        opener = text[start]
+        closer = "]" if opener == "[" else "}"
+        for i in range(start, len(text)):
+            if text[i] == opener:
+                depth += 1
+            elif text[i] == closer:
+                depth -= 1
+                if depth == 0:
+                    return json.loads(text[start : i + 1])
+        raise
