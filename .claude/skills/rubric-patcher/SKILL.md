@@ -156,16 +156,40 @@ changing the reviewer. After any edit to `prompts/verifier_system.md`:
 
 1. Bump `verifier_version` in the repo default and the Config tab (audit rows
    must trace to the verifier version that decided them).
-2. Re-run the new verifier against the calibration set: the queue rows that
-   carry real human decisions. Expected outcomes match the human record with
-   one deliberate inversion — Christie Schutz Vincelli's Reject was a TEST
-   rejection on a comment the reviewer called fine, so the correct verifier
-   verdict there is Approve. A verifier that rejects it is over-strict, not
-   accurate.
+2. Re-run the new verifier against the calibration set: `calibrate_verifier.py`
+   (repo root), a standalone script — separate from `write_decisions()`, never
+   writes to the sheet — that calls the real `src.verifier.verify_batch()`
+   against 5 queue rows with known human decisions (Queue_IDs 1-5). Expected
+   outcomes match the human record with one deliberate inversion — Christie
+   Schutz Vincelli's Reject was a TEST rejection on a comment the reviewer
+   called fine, so the correct verifier verdict there is Approve. A verifier
+   that rejects it is over-strict, not accurate.
+   - **How to run it:** requires `ANTHROPIC_API_KEY` (one live, billed call —
+     single batched request, ~2,000-2,700 input tokens, single-digit cents).
+     Two supported paths: (a) a session-scoped local env var
+     (`$env:ANTHROPIC_API_KEY = "..."` / `export ANTHROPIC_API_KEY=...`,
+     never `setx` — no persistent local credential), or (b) the
+     `workflow_dispatch`-only GitHub Actions workflow at
+     `.github/workflows/calibrate-verifier.yml`, which reads the key from
+     GitHub's secrets vault and never exposes it locally. Prefer (b) when
+     avoiding a new local credential-exposure surface matters more than
+     iteration speed. Trigger once (`gh workflow run calibrate-verifier.yml`)
+     and confirm run-count via `gh run list` before assuming success —
+     don't re-trigger on a failure without investigating first, since a
+     failed run may still have incurred cost.
+   - **Baseline result (2026-07-19, run `29698423550`):** 5/5 PASS, Christie
+     inversion honored (Reject in the sheet → Approve from the verifier, as
+     expected). This is the confirmed-good baseline every future recalibration
+     is compared against.
 3. Any changed verdict vs. the previous verifier version is blast radius:
    report it per Step 3 before the new version decides a live batch.
 4. The calibration set grows: when Derek ever overrides an automated verdict
    by hand, that row joins the set with his verdict as ground truth.
+5. If the result comes back clean (matches the baseline / no unexpected
+   verdicts), that's sufficient — do not add ensemble checks, extra
+   calibration examples, or defensive rubric expansion speculatively. Added
+   complexity to a verifier that's already calibrated correctly just adds bug
+   surface. Only harden the specific gap a real disagreement reveals.
 
 ## Worked examples
 
