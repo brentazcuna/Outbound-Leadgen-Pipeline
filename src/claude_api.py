@@ -46,10 +46,10 @@ def complete(system: str, user: str, max_tokens: int = 8000, model: str | None =
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 
 
-def complete_json(system: str, user: str, max_tokens: int = 8000) -> list | dict:
+def complete_json(system: str, user: str, max_tokens: int = 8000, model: str | None = None) -> list | dict:
     """Completion that must be JSON. Strips code fences, extracts the first
     top-level JSON array/object if the model wrapped it in prose."""
-    text = complete(system, user, max_tokens=max_tokens).strip()
+    text = complete(system, user, max_tokens=max_tokens, model=model).strip()
     text = _FENCE_RE.sub("", text).strip()
     try:
         return json.loads(text)
