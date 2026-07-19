@@ -26,30 +26,39 @@ def _system_blocks(system: str) -> list[dict]:
     return [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
 
 
-def _send(system: str, user: str, max_tokens: int, model: str | None = None):
+def _send(system: str, user: str, max_tokens: int, model: str | None = None, effort: str | None = None):
     """Raw API call, exposed separately from complete() so callers that
     need the response object (e.g. usage.cache_read_input_tokens) can reach
-    it without changing complete()'s return type."""
-    return _client().messages.create(
+    it without changing complete()'s return type. effort=None omits
+    output_config entirely, leaving the API's own default (currently
+    "high") in place -- existing callers never pass it."""
+    kwargs = dict(
         model=model or DEFAULT_MODEL,
         max_tokens=max_tokens,
         system=_system_blocks(system),
         messages=[{"role": "user", "content": user}],
     )
+    if effort is not None:
+        kwargs["output_config"] = {"effort": effort}
+    return _client().messages.create(**kwargs)
 
 
-def complete(system: str, user: str, max_tokens: int = 8000, model: str | None = None) -> str:
-    resp = _send(system, user, max_tokens, model)
+def complete(
+    system: str, user: str, max_tokens: int = 8000, model: str | None = None, effort: str | None = None
+) -> str:
+    resp = _send(system, user, max_tokens, model, effort)
     return "".join(b.text for b in resp.content if b.type == "text")
 
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 
 
-def complete_json(system: str, user: str, max_tokens: int = 8000, model: str | None = None) -> list | dict:
+def complete_json(
+    system: str, user: str, max_tokens: int = 8000, model: str | None = None, effort: str | None = None
+) -> list | dict:
     """Completion that must be JSON. Strips code fences, extracts the first
     top-level JSON array/object if the model wrapped it in prose."""
-    text = complete(system, user, max_tokens=max_tokens, model=model).strip()
+    text = complete(system, user, max_tokens=max_tokens, model=model, effort=effort).strip()
     text = _FENCE_RE.sub("", text).strip()
     try:
         return json.loads(text)

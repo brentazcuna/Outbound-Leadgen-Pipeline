@@ -21,25 +21,47 @@ Runs each draft through the real src.mechanical_checks.check_comment() so
 mechanical failures are visible separately from tone/register judgment,
 which this script does not attempt to automate.
 
-LIVE CALLS: requires ANTHROPIC_API_KEY, makes 2 API requests per post
-(10 requests total for 5 posts) -- one per model. Benefits from the
-explicit system-prompt caching in src/claude_api.py: the comment rubric is
-identical across all 10 calls and gets cached after the first request per
-model (cache_control is keyed by exact content, so Opus and Sonnet calls
-each populate/hit their own cache).
+LIVE CALLS: requires ANTHROPIC_API_KEY, makes 3 API requests per post
+(15 requests total for 5 posts): one Opus call (default effort,
+max_tokens=2000, unchanged from the first run), and two Sonnet 5 calls
+(default effort and effort="low", both at max_tokens=4000). Benefits from
+the explicit system-prompt caching in src/claude_api.py: the comment
+rubric is identical across all 15 calls and gets cached after the first
+request per model (cache_control is keyed by exact content, so Opus and
+Sonnet calls each populate/hit their own cache).
+
+Background: the first run of this script (2026-07-19, run 29700193193)
+failed on every Sonnet 5 call with complete_json() raising
+JSONDecodeError on an empty string. Root cause per Anthropic's docs
+(platform.claude.com/docs/en/build-with-claude/effort): Sonnet 5 defaults
+to "high" effort with adaptive thinking always on, and thinking tokens
+count toward the same output_tokens budget as the response text. At
+max_tokens=2000, thinking apparently consumed the whole budget before any
+text block was emitted. This run raises Sonnet 5's max_tokens to 4000 and
+adds an effort="low" comparison run to see the actual thinking_tokens /
+output_tokens split at both settings.
 
 Run: python3 test_generation_comparison.py
 """
 from __future__ import annotations
 
+import json
 import sys
 
 sys.path.insert(0, ".")
-from src.claude_api import complete_json
+from src.claude_api import _FENCE_RE, _send
 from src.generation import GEN_SYSTEM_PATH, P46_WHITELIST, RUBRIC_PATH
 from src.mechanical_checks import check_comment
 
-MODELS = ["claude-opus-4-8", "claude-sonnet-5"]
+# (label, model, max_tokens, effort, show_usage)
+# Opus: single call, same settings as the first (successful) run.
+# Sonnet 5: two calls -- default effort and effort="low" -- both with the
+# raised max_tokens=4000 headroom for adaptive thinking.
+RUNS = [
+    ("claude-opus-4-8 (default effort)", "claude-opus-4-8", 2000, None),
+    ("claude-sonnet-5 (default effort)", "claude-sonnet-5", 4000, None),
+    ("claude-sonnet-5 (effort=low)", "claude-sonnet-5", 4000, "low"),
+]
 
 # Real rows pulled from the live Scored Posts tab, 2026-07-20 -- same 5
 # posts (by activity ID) as calibrate_verifier.py's calibration set.
@@ -117,30 +139,79 @@ def build_user(row: dict) -> str:
     )
 
 
-def generate_one(system: str, row: dict, model: str) -> tuple[str, list[str]]:
+def _extract_json(text: str):
+    """Same extraction algorithm as claude_api.complete_json(), reimplemented
+    here (not imported) because this script needs the raw response object
+    for usage.* -- complete_json()'s signature/return type stays unchanged
+    for its real callers, so it can't hand back both the parsed JSON and
+    the response in one call."""
+    text = text.strip()
+    text = _FENCE_RE.sub("", text).strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        start = min((i for i in (text.find("["), text.find("{")) if i >= 0), default=-1)
+        if start < 0:
+            raise
+        depth = 0
+        opener = text[start]
+        closer = "]" if opener == "[" else "}"
+        for i in range(start, len(text)):
+            if text[i] == opener:
+                depth += 1
+            elif text[i] == closer:
+                depth -= 1
+                if depth == 0:
+                    return json.loads(text[start : i + 1])
+        raise
+
+
+def print_usage(usage) -> None:
+    thinking = None
+    details = getattr(usage, "output_tokens_details", None)
+    if details is not None:
+        thinking = getattr(details, "thinking_tokens", None)
+    print(f"    input_tokens                = {usage.input_tokens}")
+    print(f"    output_tokens (total, billed) = {usage.output_tokens}")
+    print(f"    output_tokens_details.thinking_tokens = {thinking}")
+    print(f"    cache_creation_input_tokens = {getattr(usage, 'cache_creation_input_tokens', None)}")
+    print(f"    cache_read_input_tokens     = {getattr(usage, 'cache_read_input_tokens', None)}")
+
+
+def generate_one(system: str, row: dict, model: str, max_tokens: int, effort: str | None):
     user = build_user(row)
-    result = complete_json(system, user, max_tokens=2000, model=model)
+    resp = _send(system, user, max_tokens, model=model, effort=effort)
+    text = "".join(b.text for b in resp.content if b.type == "text")
+    try:
+        result = _extract_json(text)
+    except json.JSONDecodeError:
+        return "", [], resp.usage, text  # empty text surfaced verbatim, not swallowed
     comment = (result or {}).get("comment", "").strip() if isinstance(result, dict) else ""
     mirrored = result.get("mirrored_terms", []) if isinstance(result, dict) else []
     mirrored = [m for m in mirrored if isinstance(m, str)]
-    return comment, mirrored
+    return comment, mirrored, resp.usage, text
 
 
 def main() -> int:
     system = build_system()
     print(f"System prompt (generation_system.md + comment rubric): {len(system.split())} words\n")
-    print(f"{len(TEST_POSTS)} posts x {len(MODELS)} models = {len(TEST_POSTS) * len(MODELS)} generation calls\n")
+    print(f"{len(TEST_POSTS)} posts x {len(RUNS)} calls = {len(TEST_POSTS) * len(RUNS)} generation calls\n")
     print("=" * 100)
 
     for row in TEST_POSTS:
         print(f"\nPOST: {row['Author_Name']}  |  Score {row['Total_Score']}  |  ACTION {row['ACTION']}")
         print(f"  {row['Post_URL']}")
         print("-" * 100)
-        for model in MODELS:
-            comment, mirrored = generate_one(system, row, model)
+        for label, model, max_tokens, effort in RUNS:
+            comment, mirrored, usage, raw_text = generate_one(system, row, model, max_tokens, effort)
+            print(f"\n[{label}]  max_tokens={max_tokens}")
+            print_usage(usage)
+            if not comment:
+                print(f"  EMPTY/UNPARSEABLE RESPONSE -- raw text: {raw_text!r}")
+                continue
             check = check_comment(comment, set(mirrored))
             status = "PASS" if check.ok else "FAIL"
-            print(f"\n[{model}] mechanical check: {status}")
+            print(f"  mechanical check: {status}")
             if not check.ok:
                 print(f"  failures: {'; '.join(check.failures)}")
             if mirrored:
