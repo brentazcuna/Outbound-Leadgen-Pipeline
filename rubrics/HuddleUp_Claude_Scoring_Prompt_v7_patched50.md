@@ -737,6 +737,8 @@ Return a JSON array. One object per post. All fields required. Before outputting
 
 ---
 
-### Open item — not resolved by this patch: Post_URL duplicate in same batch
+### Resolved — Post_URL duplicate (Dr. Lynne Kulich), not a live bug
 
-Two rows in the 16-post test batch (Dr. Lynne Kulich, both scored 64) shared an identical `Post_URL` with different post excerpts attached. Derek flagged this directly. This is a Layer 1 (cross-query) dedup failure in the pipeline, not a scoring rubric issue — the rubric has no mechanism to catch duplicate URLs, that's handled upstream by the project instructions' dedup step. Before treating this as resolved, confirm whether it occurred in an actual scrape/dedup run or was an artifact of how the test batch was assembled for review. If it happened in a live run, the URL-normalization step (strip after `?`, lowercase, strip trailing slash) or the dedup comparison itself needs debugging separately from this rubric.
+This incident occurred during pre-repo rubric development, in ad hoc Claude chat testing, before dedup(), the current Scored Posts tab, or any version control existed for this pipeline. It does not reproduce in the live sheet today (confirmed by direct inspection: all 12 current Kulich rows have unique Post_URLs and unique activity IDs, cross-checked programmatically) because it predates the current system entirely. No live dedup bug ever existed to fix.
+
+Independently, the investigation surfaced a real theoretical gap in dedup()'s logic — normalize_url() never canonicalized different LinkedIn URL shapes referencing the same post (e.g. /posts/...-activity-NNNN.../ vs /feed/update/urn:li:activity:NNNN/). That gap was closed as defense-in-depth regardless of this incident's origin (commit d7ba5b3): dedup() and read_existing_urls() now also match on extract_activity_id(), guarded against null-id false matches. 48/48 tests pass.
