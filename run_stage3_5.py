@@ -1,0 +1,133 @@
+"""One-off: run Stage 3 (generation) -> Stage 4 (verifier) -> Stage 5 (sync)
+against whatever rows are already sitting eligible in Scored Posts, without
+touching Stage 1 (scrape) or Stage 2 (scoring). First-ever live completion
+of these stages for this pipeline, as of 2026-07-20.
+
+Confirmed before writing this script (read-only investigation, no live
+calls): main.py's only entrypoints are `daily` (always starts with
+apify_client.run_scrape()) and `post` -- there is no existing Stage-3-only
+path. generation.py / verifier.py / queue_sync.py have zero apify
+dependency; they only touch the sheet (via src.sheets) and the Claude API.
+generation.run(cfg) re-derives eligibility itself via read_eligible(), so
+this script does not need to pass row IDs in -- whatever is eligible at
+run time is what gets processed.
+
+Standalone: not wired into any workflow. Not a replacement for main.py's
+daily() -- daily_post_cap/weekend_post_cap stay at whatever Config already
+has them (0, last checked), so Stage 6 (posting) is untouched regardless
+of what this script does.
+
+SAFETY DESIGN -- two-phase, dry run is the default:
+
+  Phase 1 (default, no flags): lists the rows generation.read_eligible()
+    would act on -- Author, Post_URL, ACTION, Total_Score, Engage_Before.
+    Makes ZERO API calls (no sheets writes, no Anthropic calls). Lets you
+    eyeball the batch before anything is spent.
+
+  Phase 2 (--live flag only): runs generation.run(cfg) -> verifier.run(cfg)
+    -> queue_sync.run() for real. This spends money (rough estimate at
+    time of writing: ~$0.35-0.80 for ~21 rows, given caching is live) and
+    writes to the production sheet (Comment_Review_Queue rows, Scored
+    Posts' Comment_Status column).
+
+Run:
+  python3 run_stage3_5.py            -> Phase 1 only (dry run, safe, free)
+  python3 run_stage3_5.py --live     -> Phase 1, then Phase 2 (live, costs
+                                         money, writes to the sheet)
+
+Requires GOOGLE_SERVICE_ACCOUNT_JSON always (Phase 1 already needs sheet
+read access). Requires ANTHROPIC_API_KEY only for --live.
+"""
+from __future__ import annotations
+
+import sys
+
+sys.path.insert(0, ".")
+from src import config as config_mod
+from src import generation, queue_sync, verifier
+
+
+def print_eligible(rows: list[dict]) -> None:
+    if not rows:
+        print("No eligible rows found. Nothing to do.")
+        return
+    print(f"{'Author':32} {'ACTION':16} {'Score':6} {'Engage_Before':14} Post_URL")
+    for r in rows:
+        print(
+            f"{r['Author_Name'][:32]:32} {r['ACTION']:16} "
+            f"{str(r['Total_Score']):6} {str(r['Engage_Before']):14} {r['Post_URL']}"
+        )
+    print(f"\n{len(rows)} row(s) currently eligible for generation.")
+
+
+def main() -> int:
+    live = "--live" in sys.argv
+
+    # --- Phase 1: dry run, always runs, zero cost ---
+    print("=== Phase 1: eligible rows (read-only, no API calls) ===\n")
+    candidates = generation.read_eligible()
+    print_eligible(candidates)
+
+    if not candidates:
+        return 0
+
+    if not live:
+        print(
+            "\nDry run only -- no generation, verifier, or sync calls made. "
+            "Re-run with --live to actually process the rows above "
+            "(this spends money and writes to the sheet)."
+        )
+        return 0
+
+    # --- Phase 2: live, only with explicit --live flag ---
+    print("\n=== Phase 2: LIVE -- generation -> verifier -> sync ===")
+    print("(--live passed; proceeding with real API calls and sheet writes)\n")
+
+    cfg = config_mod.load()
+
+    print("--- Stage 3: generation ---")
+    gen_summary = generation.run(cfg)
+    print(
+        f"candidates={gen_summary['candidates']} "
+        f"expired_skipped={gen_summary['expired_skipped']} "
+        f"gist_flagged={gen_summary['gist_flagged']} "
+        f"generated={gen_summary['generated']} queued={gen_summary['queued']}"
+    )
+    if gen_summary["dropped"]:
+        print(f"dropped after regen: {gen_summary['dropped']}")
+    if gen_summary["mirror_exceptions"]:
+        print(f"P35 mirror exceptions: {gen_summary['mirror_exceptions']}")
+
+    if gen_summary["generated"] == 0:
+        print("\nNothing generated -- stopping before verifier/sync.")
+        return 0
+
+    print("\n--- Stage 4: verifier ---")
+    ver_summary = verifier.run(cfg)
+    print(
+        f"pending={ver_summary.get('pending', 'n/a')} "
+        f"approved={ver_summary['approved']} rejected={ver_summary['rejected']} "
+        f"kill_rate={ver_summary['kill_rate']:.2f}"
+    )
+    if ver_summary.get("b1_tripped"):
+        print("B1 BREAKER TRIPPED -- kill rate exceeded threshold. Posting stays blocked.")
+    if ver_summary.get("reject_detail"):
+        print("reject detail:", "; ".join(ver_summary["reject_detail"]))
+
+    print("\n--- Stage 5: sync ---")
+    sync_summary = queue_sync.run()
+    print(
+        f"scored_updated={sync_summary['scored_updated']} "
+        f"unresolved={sync_summary['unresolved']} "
+        f"consistency_flags={sync_summary['consistency_flags']}"
+    )
+
+    print(
+        "\nDone. Note: daily_post_cap/weekend_post_cap were not touched by "
+        "this script -- Stage 6 (posting) stays inert regardless of caps."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,61 @@
+name: Run Stage 3-5 (manual, one-off)
+# Three-way mode, each step scoped to only the secrets it actually needs --
+# credential blast-radius stays as tight as what the code path requires,
+# not just "convenient to bundle together." Mirrors the read-only-vs-paid
+# split already used for the Apify MCP tools elsewhere in this pipeline.
+#
+#   list      -> generation.read_eligible() only. Lists eligible rows.
+#                Needs GOOGLE_SERVICE_ACCOUNT_JSON only. Never touches
+#                ANTHROPIC_API_KEY, not even to authenticate a free call.
+#   estimate  -> estimate_stage3_5_cost.py. Real token counts against the
+#                real rows via Anthropic's free count_tokens endpoint.
+#                Needs both secrets. Zero dollars spent either way.
+#   live      -> generation.run() -> verifier.run() -> queue_sync.run().
+#                Needs both secrets. This is the one that spends money
+#                and writes to the sheet.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: >-
+          list = eligible rows only, no Anthropic key touched. estimate =
+          real cost estimate, free, needs both secrets. live = actually
+          run generation -> verifier -> sync -- spends money, writes to
+          the sheet.
+        required: true
+        type: choice
+        options:
+          - list
+          - estimate
+          - live
+        default: list
+jobs:
+  run-stage3-5:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+
+      - name: List eligible rows (Sheets read only, no Anthropic key)
+        if: ${{ inputs.mode == 'list' }}
+        run: python run_stage3_5.py
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+
+      - name: Estimate real cost (free -- count_tokens only, no completion)
+        if: ${{ inputs.mode == 'estimate' }}
+        run: python estimate_stage3_5_cost.py
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+      - name: LIVE run (generation -> verifier -> sync -- spends money)
+        if: ${{ inputs.mode == 'live' }}
+        run: python run_stage3_5.py --live
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
