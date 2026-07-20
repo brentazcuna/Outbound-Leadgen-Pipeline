@@ -8,6 +8,7 @@
 | v1.0 | 2026-06-29 | Initial version |
 | v1.1 | 2026-07-13 | Post_Text write contract made explicit after root-causing the gist-in-sheet bug: the sheet must receive raw Apify `content`, never the scoring pass's 400-char string or any summary. Added null-content guard. Confirmed empirically (live actor run 2026-07-13) that `content` returns full untruncated post text. |
 | v1.2 | 2026-07-19 | ENGAGE_BEFORE changed from SCRAPE_DATE + 2 calendar days to POST_DATE + 21 calendar days — universal 3-week window for scraping and comment eligibility, per Derek. Set 2026-07-19 per Derek: may tighten to 2 weeks later as this becomes a recurring automation. |
+| — | 2026-07-20 | **Manual data backfill (not a rubric/code patch):** Engage_Before backfilled to POST_DATE+21 days on 2026-07-20 to align existing rows with Patch 50 (ratified 2026-07-19). Does not confirm the live scrape cycle is applying Patch 50 correctly — verify separately. Scope: all 64 ACTION-eligible (Engage/Usually Engage, Actioned≠TRUE, Comment_Status blank/Not_Queued) rows in Scored Posts as of 2026-07-20, both the 21 "fresh" rows and the 43-row pre-Patch-50 backlog. All 64 values changed. Result: 46 of 64 now fall inside the 21-day window from 2026-07-20, 18 remain outside (their POST_DATE was already >21 days old, so even the new formula doesn't bring them back into eligibility). |
 
 ---
 
