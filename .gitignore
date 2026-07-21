@@ -9,3 +9,4 @@ venv/
 credentials.json
 service_account.json
 .DS_Store
+CLAUDE.md
