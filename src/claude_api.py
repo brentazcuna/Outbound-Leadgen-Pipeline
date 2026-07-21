@@ -14,7 +14,11 @@ DEFAULT_MODEL = os.environ.get("CLAUDE_MODEL", "claude-opus-4-8")
 
 
 def _client() -> anthropic.Anthropic:
-    return anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+    # max_retries pinned explicitly (== the current SDK default) so the billed
+    # retry budget is auditable and can't drift with an SDK default change. A
+    # failed request bills nothing, so this caps attempts, not cost; there is no
+    # unbounded billed loop anywhere (regen is capped by regen_max_cycles).
+    return anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"], max_retries=2)
 
 
 def _system_blocks(system: str) -> list[dict]:

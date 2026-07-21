@@ -14,7 +14,7 @@ from __future__ import annotations
 import sys
 from datetime import timezone, datetime
 
-from . import apify_client, config as config_mod, generation, poster, queue_sync, run_log, scoring, verifier
+from . import apify_client, config as config_mod, generation, poster, queue_sync, run_log, scoring, sheets, verifier
 
 
 def preflight(cfg) -> None:
@@ -27,6 +27,7 @@ def preflight(cfg) -> None:
 
 def daily() -> None:
     cfg = config_mod.load()
+    sheets.reset_retry_stats()  # count Sheets backoff pressure for THIS cycle only
     preflight(cfg)
     notes, breakers = [], []
     counts: dict = {}
@@ -102,6 +103,22 @@ def daily() -> None:
         cfg2 = config_mod.load()
         if cfg2.breaker_tripped and cfg2.breaker_tripped not in breakers:
             breakers.append(cfg2.breaker_tripped)
+        # Sheets retry pressure (free path; no credit bearing). Silent on a clean
+        # run. A near-miss -- a single write nearly exhausting its retry budget --
+        # alerts (non-latching): it means batching (#3) is now load-bearing, and
+        # unlike a total-count threshold it needs no baseline to be meaningful.
+        rstats = sheets.snapshot_retry_stats()
+        if rstats["retries"]:
+            notes.append(
+                f"sheets retries: {rstats['retries']} "
+                f"({rstats['backoff_s']:.0f}s backoff; {rstats['by_status']})"
+            )
+        if rstats["max_single_call"] >= sheets.MAX_RETRIES - 1:
+            run_log.alert(
+                "Sheets near-miss: a single write nearly exhausted its retry budget",
+                f"max {rstats['max_single_call']}/{sheets.MAX_RETRIES} retries on one "
+                f"call; batching (#3) is now load-bearing. by_status={rstats['by_status']}",
+            )
         run_log.append(
             run_date=datetime.now().date().isoformat(),
             cycle_status=status,

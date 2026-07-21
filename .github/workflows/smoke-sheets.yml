@@ -1,0 +1,25 @@
+name: Smoke test (live Sheets client)
+# Validates src/sheets.py against the real spreadsheet: auth, the request-object
+# refactor, live schema match, the write path, and retry observability.
+#
+# GOOGLE_SERVICE_ACCOUNT_JSON is the ONLY secret placed in the env. ANTHROPIC_API_KEY
+# is deliberately absent, so a billed call is impossible by construction -- this
+# smoke can never spend credits. Reads are free; the single write targets an
+# isolated _smoke scratch tab (auto-skipped until that tab exists) and never
+# touches real pipeline state.
+on:
+  workflow_dispatch: {}
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Smoke (Sheets read + schema + scratch write; no Anthropic key in env)
+        run: python smoke_sheets.py
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}

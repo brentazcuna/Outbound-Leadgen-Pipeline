@@ -1,19 +1,55 @@
 """Google Sheets client. Service-account auth, existing pipeline discipline:
 34-row write batches, header verification before positional writes, read-back
-after writes. All ranges are against normalized tabs (queue header = row 1)."""
+after writes. All ranges are against normalized tabs (queue header = row 1).
+
+Every API call routes through _execute(), which applies bounded exponential
+backoff. Retry policy is split by failure class because they differ in safety:
+  - 429 rate-limit: request was REJECTED, never executed -> always safe to
+    retry, including appends. This is the class that crashed run 29740476930
+    (Sheets 'Write requests per minute per user' quota = 60).
+  - 5xx / transport error (dropped connection, DNS, TLS reset): the write MAY
+    have committed before the error surfaced -> retried ONLY for idempotent
+    ops (get / update a fixed range); never for a non-idempotent append, which
+    a blind retry would duplicate.
+  - 4xx: deterministic, re-raised immediately.
+"""
 from __future__ import annotations
 
 import json
 import os
+import random
+import ssl
+import time
 from functools import lru_cache
 
+import httplib2
+from google.auth.exceptions import TransportError as _GoogleTransportError
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 
 from .core import SPREADSHEET_ID
 
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 WRITE_BATCH_ROWS = 34  # existing pipeline limit, kept
+
+RETRY_5XX = frozenset({500, 502, 503, 504})
+MAX_RETRIES = 6            # ~1+2+4+8+16+30 ≈ 61s worst case ≈ one write-quota window
+BASE_DELAY_S = 1.0
+MAX_DELAY_S = 30.0
+MAX_RETRY_AFTER_S = 60.0   # one quota window; bounds an absurd server Retry-After
+
+# Statusless transport failures. httplib2.HttpLib2Error is NOT an OSError, so it
+# must be listed explicitly; socket.timeout is a TimeoutError alias in Py3.10+;
+# ssl.SSLError is an OSError but not a ConnectionError; google-auth has its own
+# TransportError hierarchy (raised during token refresh).
+_TRANSPORT_ERRORS = (
+    httplib2.HttpLib2Error,
+    TimeoutError,
+    ConnectionError,
+    ssl.SSLError,
+    _GoogleTransportError,
+)
 
 
 @lru_cache(maxsize=1)
@@ -24,28 +60,115 @@ def _service():
     return build("sheets", "v4", credentials=creds, cache_discovery=False)
 
 
+def _status(exc: HttpError) -> int | None:
+    try:
+        return int(exc.resp.status)
+    except (AttributeError, ValueError, TypeError):
+        return None
+
+
+def _retry_after_s(exc: HttpError) -> float | None:
+    """Honor a server-provided Retry-After (seconds), if present. httplib2
+    lowercases header keys, so the lowercase lookup is the correct one."""
+    try:
+        val = exc.resp.get("retry-after")
+        return float(val) if val is not None else None
+    except (AttributeError, ValueError, TypeError):
+        return None
+
+
+# Retry observability. Module-level because _execute is a leaf primitive and the
+# alternative (threading a stats object through every caller) is far more
+# invasive. The process is single-threaded per invocation, so no lock is needed;
+# it IS long-lived, so main.py calls reset_retry_stats() at the start of each
+# cycle. All accounting here is on the FREE Sheets path -- no bearing on credits.
+_retry_stats = {"retries": 0, "backoff_s": 0.0, "by_status": {}, "max_single_call": 0}
+
+
+def reset_retry_stats() -> None:
+    _retry_stats.update(retries=0, backoff_s=0.0, by_status={}, max_single_call=0)
+
+
+def snapshot_retry_stats() -> dict:
+    return dict(_retry_stats, by_status=dict(_retry_stats["by_status"]))
+
+
+def _note_retry(key: str, wait: float) -> None:
+    _retry_stats["retries"] += 1
+    _retry_stats["backoff_s"] += wait
+    _retry_stats["by_status"][key] = _retry_stats["by_status"].get(key, 0) + 1
+
+
+def _execute(request, *, idempotent: bool):
+    """Execute a Sheets request with bounded exponential backoff. See the
+    module docstring for the per-class retry policy. After MAX_RETRIES the
+    last error is re-raised, so a persistent failure still fails the run
+    (fail-closed into main.py's FAILED-run handling)."""
+    delay = BASE_DELAY_S
+    retries_here = 0  # retries this single call needed; feeds the near-miss signal
+    for attempt in range(MAX_RETRIES + 1):
+        try:
+            result = request.execute()
+            if retries_here:
+                _retry_stats["max_single_call"] = max(
+                    _retry_stats["max_single_call"], retries_here
+                )
+            return result
+        except HttpError as exc:
+            status = _status(exc)
+            retryable = status == 429 or (status in RETRY_5XX and idempotent)
+            if not retryable or attempt == MAX_RETRIES:
+                raise
+            wait = _retry_after_s(exc)
+            if wait is None:
+                wait = min(delay, MAX_DELAY_S) * (0.5 + random.random() * 0.5)
+                delay *= 2
+            else:
+                wait = min(wait, MAX_RETRY_AFTER_S)  # honor server value, but bounded
+            retries_here += 1
+            _note_retry(str(status), wait)
+            print(f"Sheets API {status} (attempt {attempt + 1}/{MAX_RETRIES}); "
+                  f"backing off {wait:.1f}s.")
+            time.sleep(wait)
+        except _TRANSPORT_ERRORS as exc:
+            # No HTTP status at all. Ambiguous like a 5xx: the request may have
+            # reached the server before the socket died, so retry ONLY
+            # idempotent ops; never blind-retry a possibly-committed append.
+            # No Retry-After on a transport failure, so always exponential.
+            if not idempotent or attempt == MAX_RETRIES:
+                raise
+            wait = min(delay, MAX_DELAY_S) * (0.5 + random.random() * 0.5)
+            delay *= 2
+            retries_here += 1
+            _note_retry(type(exc).__name__, wait)
+            print(f"Sheets transport error {type(exc).__name__} "
+                  f"(attempt {attempt + 1}/{MAX_RETRIES}); backing off {wait:.1f}s.")
+            time.sleep(wait)
+
+
 def get_values(range_a1: str) -> list[list]:
-    resp = (
-        _service().spreadsheets().values()
-        .get(spreadsheetId=SPREADSHEET_ID, range=range_a1)
-        .execute()
+    req = _service().spreadsheets().values().get(
+        spreadsheetId=SPREADSHEET_ID, range=range_a1,
     )
-    return resp.get("values", [])
+    return _execute(req, idempotent=True).get("values", [])
 
 
 def update_values(range_a1: str, values: list[list], raw: bool = True) -> None:
-    _service().spreadsheets().values().update(
+    req = _service().spreadsheets().values().update(
         spreadsheetId=SPREADSHEET_ID,
         range=range_a1,
         valueInputOption="RAW" if raw else "USER_ENTERED",
         body={"values": values},
-    ).execute()
+    )
+    _execute(req, idempotent=True)
 
 
 def append_rows(tab: str, rows: list[list], expected_width: int) -> int:
     """Append in batches of 34, INSERT_ROWS + USER_ENTERED (existing contract).
     Every row is validated to exactly expected_width before any call: column
-    count errors cause silent row-level data shifts, so this is a hard check."""
+    count errors cause silent row-level data shifts, so this is a hard check.
+    Appends are non-idempotent: _execute retries them on 429 only (rejected,
+    never executed), not on 5xx/transport ambiguity."""
     for i, row in enumerate(rows):
         if len(row) != expected_width:
             raise ValueError(
@@ -55,13 +178,14 @@ def append_rows(tab: str, rows: list[list], expected_width: int) -> int:
     written = 0
     for start in range(0, len(rows), WRITE_BATCH_ROWS):
         batch = rows[start : start + WRITE_BATCH_ROWS]
-        _service().spreadsheets().values().append(
+        req = _service().spreadsheets().values().append(
             spreadsheetId=SPREADSHEET_ID,
             range=f"'{tab}'!A:A",
             valueInputOption="USER_ENTERED",
             insertDataOption="INSERT_ROWS",
             body={"values": batch},
-        ).execute()
+        )
+        _execute(req, idempotent=False)
         written += len(batch)
     return written
 

@@ -1,12 +1,18 @@
 """Offline logic tests: pure functions only (no network, no sheets).
 Run: python3 tests_logic.py"""
+import socket
+import ssl
 import sys
 from datetime import date, datetime, timedelta, timezone
 sys.path.insert(0, ".")
+import httplib2
+from google.auth.exceptions import TransportError
+from googleapiclient.errors import HttpError
 from src.core import normalize_url, extract_activity_id, iso_week_key
 from src.mechanical_checks import check_comment, check_run_lengths
 from src.scoring import apply_weekly_cap, apply_competitor_suppression, _verify_scores, compute_times, dedup
 from src.generation import staleness_filter
+from src import sheets
 from src.core import CS_NOT_QUEUED
 
 fails = []
@@ -144,6 +150,135 @@ check("hyphen bound ok", check_comment("The drop-off in K-3 phonics data after w
 lens = check_run_lengths(["w "*60, "w "*63, "w "*66, "w "*70, "w "*65])
 check("length clustering caught", not lens.ok)
 check("varied lengths pass", check_run_lengths(["w "*30, "w "*60, "w "*90, "w "*120]).ok)
+
+# sheets._execute backoff wrapper: the retry policy that hardens the pipeline's
+# only write path against the Sheets 60-writes/min/user quota (the class that
+# crashed run 29740476930) and against statusless transport failures. Policy is
+# split by safety: 429 = rejected-never-executed, always retryable incl.
+# appends; 5xx/transport = ambiguous, retried for idempotent ops only, never a
+# possibly-committed append; 4xx = deterministic, immediate raise.
+sheets.time.sleep = lambda s: None  # no real waits in tests
+
+def _httperr(code, retry_after=None):
+    hdr = {"status": code}
+    if retry_after is not None:
+        hdr["retry-after"] = str(retry_after)
+    return HttpError(httplib2.Response(hdr), b'{"error":{}}')
+
+class _FakeReq:
+    """Yields queued outcomes on successive .execute() calls; a BaseException
+    in the queue is raised, anything else is returned."""
+    def __init__(self, seq):
+        self.seq = list(seq); self.calls = 0
+    def execute(self):
+        self.calls += 1
+        item = self.seq.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+# 429: rejected, never executed -> retry everything incl. appends
+r = _FakeReq([_httperr(429), _httperr(429), _httperr(429), {"ok": 1}])
+check("execute 429x3 then success (idempotent)", sheets._execute(r, idempotent=True) == {"ok": 1} and r.calls == 4, str(r.calls))
+r = _FakeReq([_httperr(429), {"ok": 1}])
+check("execute 429 retried on append (safe: rejected)", sheets._execute(r, idempotent=False) == {"ok": 1} and r.calls == 2, str(r.calls))
+
+# 5xx: ambiguous -> idempotent retried, append NOT
+r = _FakeReq([_httperr(503), {"ok": 1}])
+check("execute 5xx retried for idempotent op", sheets._execute(r, idempotent=True) == {"ok": 1} and r.calls == 2, str(r.calls))
+r = _FakeReq([_httperr(500), {"ok": 1}])
+try:
+    sheets._execute(r, idempotent=False); check("execute 5xx on append re-raises immediately", False)
+except HttpError:
+    check("execute 5xx on append re-raises immediately (no dup risk)", r.calls == 1, str(r.calls))
+
+# 4xx: deterministic -> immediate raise regardless of idempotent
+r = _FakeReq([_httperr(400), {"ok": 1}])
+try:
+    sheets._execute(r, idempotent=True); check("execute 4xx re-raises immediately", False)
+except HttpError:
+    check("execute 4xx re-raises immediately (no retry)", r.calls == 1, str(r.calls))
+
+# Retry-After honored when the server sends it
+r = _FakeReq([_httperr(429, retry_after=7), {"ok": 1}]); _waited = []
+_orig_sleep = sheets.time.sleep; sheets.time.sleep = lambda s: _waited.append(s)
+sheets._execute(r, idempotent=True); sheets.time.sleep = _orig_sleep
+check("execute honors Retry-After header", _waited == [7.0], str(_waited))
+
+# Exhaustion -> re-raise after MAX_RETRIES+1 attempts (fail-closed)
+r = _FakeReq([_httperr(429)] * (sheets.MAX_RETRIES + 5))
+try:
+    sheets._execute(r, idempotent=True); check("execute exhausts then raises", False)
+except HttpError:
+    check("execute exhausts then raises (fail-closed)", r.calls == sheets.MAX_RETRIES + 1, str(r.calls))
+
+# Statusless transport errors: ambiguous like 5xx -> idempotent retried, append NOT
+r = _FakeReq([ConnectionResetError("reset"), socket.timeout("t/o"), {"ok": 1}])
+check("execute transport error retried (idempotent)", sheets._execute(r, idempotent=True) == {"ok": 1} and r.calls == 3, str(r.calls))
+r = _FakeReq([ConnectionResetError("reset"), {"ok": 1}])
+try:
+    sheets._execute(r, idempotent=False); check("execute transport error on append re-raises", False)
+except ConnectionError:
+    check("execute transport error on append re-raises (no dup risk)", r.calls == 1, str(r.calls))
+r = _FakeReq([httplib2.ServerNotFoundError("dns"), {"ok": 1}])
+check("execute httplib2 error caught (non-OSError)", sheets._execute(r, idempotent=True) == {"ok": 1} and r.calls == 2, str(r.calls))
+r = _FakeReq([TransportError("auth transport"), {"ok": 1}])
+check("execute google-auth TransportError caught", sheets._execute(r, idempotent=True) == {"ok": 1} and r.calls == 2, str(r.calls))
+r = _FakeReq([ssl.SSLError("tls reset"), {"ok": 1}])
+check("execute ssl.SSLError caught (idempotent)", sheets._execute(r, idempotent=True) == {"ok": 1} and r.calls == 2, str(r.calls))
+
+# REGRESSION against the real incident: the exact HttpError 429 that crashed
+# run 29740476930 on the 'Scored Posts'!W96 write-back (an idempotent update in
+# queue_sync). Reconstructed from that run's Actions log -- real status + real
+# quota-exceeded body -- to prove the code now retries the actual production
+# error shape instead of crashing on it. _status must read 429 off the real
+# response object, and the idempotent write must recover.
+_incident_body = (
+    b'{"error": {"code": 429, "message": "Quota exceeded for quota metric '
+    b"'Write requests' and limit 'Write requests per minute per user' of service "
+    b"'sheets.googleapis.com' for consumer 'project_number:890351993178'.\", "
+    b'"status": "RESOURCE_EXHAUSTED", "details": [{"@type": '
+    b'"type.googleapis.com/google.rpc.ErrorInfo", "reason": "RATE_LIMIT_EXCEEDED", '
+    b'"domain": "googleapis.com"}]}}'
+)
+_incident_err = HttpError(httplib2.Response({"status": 429}), _incident_body)
+check("real incident 429: _status reads 429 off the actual error object",
+      sheets._status(_incident_err) == 429, str(sheets._status(_incident_err)))
+r = _FakeReq([_incident_err, _incident_err, {"ok": 1}])
+check("real incident 429 (W96 idempotent write-back) now retries -> recovers",
+      sheets._execute(r, idempotent=True) == {"ok": 1} and r.calls == 3, str(r.calls))
+
+# Retry-After clamp: an absurd server value is bounded to one quota window,
+# never honored verbatim (would otherwise hang the run past its job timeout).
+r = _FakeReq([_httperr(429, retry_after=120), {"ok": 1}]); _waited = []
+_orig_sleep = sheets.time.sleep; sheets.time.sleep = lambda s: _waited.append(s)
+sheets._execute(r, idempotent=True); sheets.time.sleep = _orig_sleep
+check("execute clamps absurd Retry-After to MAX_RETRY_AFTER_S", _waited == [sheets.MAX_RETRY_AFTER_S], str(_waited))
+
+# Retry observability: reset -> two 429 -> success accounts retries/backoff/status.
+sheets.reset_retry_stats()
+sheets._execute(_FakeReq([_httperr(429), _httperr(429), {"ok": 1}]), idempotent=True)
+st = sheets.snapshot_retry_stats()
+check("stats count retries", st["retries"] == 2, str(st["retries"]))
+check("stats by_status keys on HTTP status", st["by_status"] == {"429": 2}, str(st["by_status"]))
+check("stats accumulate backoff_s", st["backoff_s"] > 0, str(st["backoff_s"]))
+sheets.reset_retry_stats()
+sheets._execute(_FakeReq([ConnectionResetError("x"), {"ok": 1}]), idempotent=True)
+check("stats key transport errors by exception name",
+      sheets.snapshot_retry_stats()["by_status"] == {"ConnectionResetError": 1},
+      str(sheets.snapshot_retry_stats()["by_status"]))
+
+# Near-miss detector: max_single_call tracks the worst single call, so a call
+# that came within one retry of exhausting is visible even if total volume is low.
+sheets.reset_retry_stats()
+sheets._execute(_FakeReq([_httperr(429)] * (sheets.MAX_RETRIES - 1) + [{"ok": 1}]), idempotent=True)
+check("near-miss max_single_call tracks worst call",
+      sheets.snapshot_retry_stats()["max_single_call"] == sheets.MAX_RETRIES - 1,
+      str(sheets.snapshot_retry_stats()["max_single_call"]))
+
+# snapshot is a defensive copy: mutating it must not corrupt live stats.
+sheets.reset_retry_stats(); _snap = sheets.snapshot_retry_stats(); _snap["by_status"]["999"] = 1
+check("snapshot_retry_stats returns a defensive copy", sheets.snapshot_retry_stats()["by_status"] == {})
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
