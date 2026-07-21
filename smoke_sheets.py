@@ -9,6 +9,8 @@ Proves, against live Google:
      for),
   3. the WRITE verb + the idempotent _execute path work (round-trip on an
      isolated scratch tab -- the incident surface; a 429 crashed a WRITE),
+  3b. BATCHED writes commit N ranges in one request and echo them back per
+     range -- the shape queue_sync's crash-safety gate depends on,
   4. the retry-observability plumbing runs in the deployed env.
 
 NEVER calls Anthropic: the workflow step does not place ANTHROPIC_API_KEY in the
@@ -31,6 +33,7 @@ from googleapiclient.errors import HttpError
 from src import sheets
 from src.core import (
     CONFIG_TAB, QUEUE_COLUMNS, QUEUE_TAB, SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB,
+    extract_activity_id, normalize_url,
 )
 
 SMOKE_TAB = "_smoke"  # dedicated scratch tab; holds no pipeline data. Create once.
@@ -99,7 +102,65 @@ def main() -> int:
         skip("live write round-trip: update -> read-back equal",
              f"scratch tab '{SMOKE_TAB}' does not exist -- create it to enable the write-path check")
 
-    # 4. Observability plumbing runs in the deployed env.
+    # 4. BATCHED write + per-range echo, on the scratch tab. This proves live the
+    #    exact mechanism the batching work rests on: N ranges committed in ONE
+    #    request, and the echo shape responses[].updatedData.values that
+    #    queue_sync's crash-safety gate reads to decide which rows earned
+    #    Sync_Status=Synced. That shape was verified against the discovery doc
+    #    offline; this is the live proof. Scratch cells only, no pipeline state.
+    if _tab_exists(SMOKE_TAB):
+        try:
+            batch = [
+                {"range": f"'{SMOKE_TAB}'!B{i}", "values": [[f"{stamp}-{i}"]]}
+                for i in (1, 2, 3)
+            ]
+            resp = sheets.batch_update_values(batch, echo=True)
+            check("live batch write: one request commits all N ranges",
+                  resp.get("totalUpdatedCells") == 3, str(resp.get("totalUpdatedCells")))
+            echoed = [
+                ((r.get("updatedData") or {}).get("values") or [[None]])[0][0]
+                for r in (resp.get("responses") or [])
+            ]
+            check("live batch echo: responses[].updatedData.values matches what was written "
+                  "(the shape the crash-safety gate gates on)",
+                  echoed == [f"{stamp}-{i}" for i in (1, 2, 3)], str(echoed))
+            got = sheets.batch_get_values([b["range"] for b in batch])
+            check("live batch read: values return aligned by range",
+                  [v[0][0] if v and v[0] else None for v in got] == [f"{stamp}-{i}" for i in (1, 2, 3)],
+                  str(got))
+        except Exception as exc:  # noqa: BLE001
+            check("live batch write/echo/read round-trip", False, f"{type(exc).__name__}: {exc}")
+    else:
+        skip("live batch write/echo/read round-trip",
+             f"scratch tab '{SMOKE_TAB}' does not exist")
+
+    # 5. Cross-tab URL integrity: every queue row must resolve to a Scored Posts
+    #    row by normalized URL OR activity id. A row resolving by NEITHER is the
+    #    URL-divergence pathology that strands a sync as unresolved -- catching it
+    #    here on demand is cheaper than discovering it mid-cycle from an alert.
+    try:
+        scored = sheets.get_values(f"'{SCORED_POSTS_TAB}'!C2:C")
+        keys = set()
+        for r in scored:
+            if r and r[0]:
+                keys.add(normalize_url(r[0]))
+                aid = extract_activity_id(r[0])
+                if aid is not None:
+                    keys.add(f"aid:{aid}")
+        qurls = sheets.get_values(f"'{QUEUE_TAB}'!B2:B")
+        orphans = []
+        for i, r in enumerate(qurls):
+            if not (r and r[0]):
+                continue
+            aid = extract_activity_id(r[0])
+            if normalize_url(r[0]) not in keys and not (aid is not None and f"aid:{aid}" in keys):
+                orphans.append(f"queue row {i + 2}: {r[0]}")
+        check("cross-tab integrity: every queue row resolves to a Scored Posts row",
+              not orphans, f"{len(orphans)} unresolvable -> {orphans[:3]}")
+    except Exception as exc:  # noqa: BLE001
+        check("cross-tab integrity check ran", False, f"{type(exc).__name__}: {exc}")
+
+    # 6. Observability plumbing runs in the deployed env.
     st = sheets.snapshot_retry_stats()
     check("observability: snapshot has the expected keys",
           set(st) == {"retries", "backoff_s", "by_status", "max_single_call"}, str(st))

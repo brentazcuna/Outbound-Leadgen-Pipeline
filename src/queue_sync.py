@@ -14,7 +14,8 @@ from __future__ import annotations
 from . import sheets
 from .core import (
     CS_APPROVED, CS_QUEUED, CS_REJECTED, QUEUE_COLUMNS, QUEUE_TAB,
-    SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB, normalize_url, rows_to_dicts,
+    SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB, extract_activity_id, normalize_url,
+    rows_to_dicts,
 )
 
 
@@ -25,13 +26,110 @@ def _read_queue() -> list[dict]:
 
 
 def _scored_index() -> dict[str, int]:
-    """normalized Post_URL -> sheet row number on Scored Posts."""
+    """Resolver keys -> Scored Posts sheet row. Keyed on BOTH the normalized
+    Post_URL and the extracted activity id -- the same defense-in-depth
+    scoring.dedup() already uses. normalize_url() is string-level only and does
+    not canonicalize different URL shapes for the same post
+    (/posts/...-activity-N-xxx vs /feed/update/urn:li:activity:N/), so a
+    reshaped or hand-edited URL on either tab would otherwise fail to match and
+    strand the row as an unresolved sync. Activity ids resolve both shapes.
+    An unextractable id is None and is never indexed, so unparseable URLs can
+    never false-match. The 'aid:' prefix keeps the two keyspaces disjoint."""
     values = sheets.get_values(f"'{SCORED_POSTS_TAB}'!C2:C")
-    return {
-        normalize_url(row[0]): i + 2
-        for i, row in enumerate(values)
-        if row and row[0]
-    }
+    index: dict[str, int] = {}
+    for i, row in enumerate(values):
+        if not (row and row[0]):
+            continue
+        target = i + 2
+        index.setdefault(normalize_url(row[0]), target)
+        aid = extract_activity_id(row[0])
+        if aid is not None:
+            index.setdefault(f"aid:{aid}", target)
+    return index
+
+
+def _resolve(index: dict[str, int], post_url: str) -> int | None:
+    """Match by normalized URL first, then by activity id (shape-independent)."""
+    hit = index.get(normalize_url(post_url))
+    if hit is not None:
+        return hit
+    aid = extract_activity_id(post_url)
+    return index.get(f"aid:{aid}") if aid is not None else None
+
+
+def _plan_sync(decided: list[dict], index: dict[str, int]) -> dict:
+    """PURE: resolve each decided queue row to its Scored Posts row and build
+    the Scored Posts update batch. No I/O. Returns the batch plus metadata
+    aligned by index with it, so the confirm step can map results back to the
+    originating queue rows."""
+    updates, planned, unresolved, missing_reviewed_at = [], [], [], []
+    for row in decided:
+        if not row["Reviewed_At"].strip():
+            # Data-quality flag, not a block: a real decision still syncs.
+            missing_reviewed_at.append(str(row["Queue_ID"]))
+        target = _resolve(index, row["Post_URL"])
+        if target is None:
+            unresolved.append(f"Queue_ID {row['Queue_ID']} / {row['Post_URL']}")
+            continue  # stays Not_Synced, retried next run
+        decision = row["Reviewer_Decision"].strip()
+        new_status = CS_APPROVED if decision == "Approve" else CS_REJECTED
+        updates.append({"range": f"'{SCORED_POSTS_TAB}'!W{target}", "values": [[new_status]]})
+        planned.append({
+            "queue_id": row["Queue_ID"],
+            "queue_sheet_row": row["_sheet_row"],
+            "target": target,
+            "decision": decision,
+            "new_status": new_status,
+        })
+    return {"updates": updates, "planned": planned, "unresolved": unresolved,
+            "missing_reviewed_at": missing_reviewed_at}
+
+
+def _consistency_flags(planned: list[dict], current: list[list]) -> list[str]:
+    """PURE: flag any Scored Posts row whose prior status was not 'Queued'.
+    Diagnostic only, never fatal -- same semantics as the per-row version,
+    just read in one batch. `current` is aligned by index with `planned`."""
+    flags = []
+    for p, vals in zip(planned, current):
+        cur = vals[0][0] if vals and vals[0] else ""
+        if str(cur).strip() != CS_QUEUED:
+            flags.append(
+                f"Queue_ID {p['queue_id']}: Scored Posts row {p['target']} had "
+                f"Comment_Status='{cur}', expected '{CS_QUEUED}'"
+            )
+    return flags
+
+
+def _confirmed_marks(planned: list[dict], response: dict) -> tuple[list[dict], list[dict], list[str]]:
+    """PURE -- THE CRASH-SAFETY GATE.
+
+    Given the echoed batchUpdate response, decide which queue rows earned
+    Sync_Status=Synced. Judged PER RANGE (each range's own echoed value), never
+    from an aggregate count: a count cannot say *which* rows landed. A row is
+    marked only if its own range echoed back exactly the status we wrote.
+    Anything else -- wrong value, missing echo, short response -- stays
+    Not_Synced and is retried next cycle, which is safe because the Scored Posts
+    write is an idempotent overwrite.
+
+    This preserves the invariant: Synced is set only after that row's Scored
+    Posts write is confirmed durable."""
+    responses = response.get("responses") or []
+    queue_updates, confirmed, unconfirmed = [], [], []
+    for i, p in enumerate(planned):
+        echoed = None
+        if i < len(responses):
+            vals = (responses[i].get("updatedData") or {}).get("values") or []
+            echoed = vals[0][0] if vals and vals[0] else None
+        if echoed is not None and str(echoed) == p["new_status"]:
+            queue_updates.append(
+                {"range": f"'{QUEUE_TAB}'!W{p['queue_sheet_row']}", "values": [["Synced"]]}
+            )
+            confirmed.append(p)
+        else:
+            unconfirmed.append(
+                f"Queue_ID {p['queue_id']}: Scored Posts write did not confirm"
+            )
+    return queue_updates, confirmed, unconfirmed
 
 
 def run() -> dict:
@@ -57,36 +155,32 @@ def run() -> dict:
         return summary
 
     index = _scored_index()
-    for row in decided:
-        if not row["Reviewed_At"].strip():
-            # Data-quality flag, not a block: a real decision still syncs.
-            summary["missing_reviewed_at"].append(str(row["Queue_ID"]))
-        target = index.get(normalize_url(row["Post_URL"]))
-        if target is None:
-            summary["unresolved"].append(f"Queue_ID {row['Queue_ID']} / {row['Post_URL']}")
-            continue  # stays Not_Synced, retried next run
+    plan = _plan_sync(decided, index)
+    summary["unresolved"].extend(plan["unresolved"])
+    summary["missing_reviewed_at"].extend(plan["missing_reviewed_at"])
+    planned = plan["planned"]
+    if not planned:
+        return summary
 
-        # Expected prior state is Queued; anything else is flagged, not fatal.
-        current = sheets.get_values(f"'{SCORED_POSTS_TAB}'!W{target}")
-        current_status = current[0][0] if current and current[0] else ""
-        if current_status.strip() != CS_QUEUED:
-            summary["consistency_flags"].append(
-                f"Queue_ID {row['Queue_ID']}: Scored Posts row {target} had "
-                f"Comment_Status='{current_status}', expected 'Queued'"
-            )
+    # 1 read: prior statuses for the Queued consistency diagnostic (was N reads).
+    current = sheets.batch_get_values([u["range"] for u in plan["updates"]])
+    summary["consistency_flags"].extend(_consistency_flags(planned, current))
 
-        decision = row["Reviewer_Decision"].strip()
-        new_status = CS_APPROVED if decision == "Approve" else CS_REJECTED
-        sheets.update_values(f"'{SCORED_POSTS_TAB}'!W{target}", [[new_status]])
-        confirm = sheets.get_values(f"'{SCORED_POSTS_TAB}'!W{target}")
-        if not confirm or confirm[0][0] != new_status:
-            summary["unresolved"].append(
-                f"Queue_ID {row['Queue_ID']}: Scored Posts write did not confirm"
-            )
-            continue
-        summary["scored_updated"] += 1
-        summary["approved" if decision == "Approve" else "rejected"] += 1
+    # 1 write: every Scored Posts status, echoed back so each range is confirmed
+    # in the same call -- no separate read-back, and no race between write and
+    # confirm (was N writes + N confirm reads).
+    response = sheets.batch_update_values(plan["updates"], echo=True)
 
-        sheets.update_values(f"'{QUEUE_TAB}'!W{row['_sheet_row']}", [["Synced"]])
-        summary["queue_marked"] += 1
+    # PURE gate: only rows whose own range echoed correctly earn Synced.
+    queue_updates, confirmed, unconfirmed = _confirmed_marks(planned, response)
+    summary["unresolved"].extend(unconfirmed)
+    summary["scored_updated"] = len(confirmed)
+    for p in confirmed:
+        summary["approved" if p["decision"] == "Approve" else "rejected"] += 1
+
+    # 1 write: mark ONLY confirmed rows Synced, strictly after their Scored Posts
+    # write confirmed. The ordering invariant is preserved at batch granularity:
+    # anything unconfirmed stays Not_Synced and is safely re-processed next run.
+    sheets.batch_update_values(queue_updates)
+    summary["queue_marked"] = len(queue_updates)
     return summary

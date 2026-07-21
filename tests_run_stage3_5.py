@@ -32,11 +32,14 @@ class _Cfg:
         self.verifier_version = "verifier_v1"
 
 
-def _setup(*, argv, eligible, fm1, breaker, gen_called):
+def _setup(*, argv, eligible, fm1, breaker, gen_called, inflight=frozenset()):
     """Wire the mocks for one scenario. gen_called is a 1-element list flipped
-    True if generation.run() actually runs (the live path was entered)."""
+    True if generation.run() actually runs (the live path was entered).
+    `inflight` seeds the regen guard's key set (Phase 1 must mirror run()'s
+    funnel, guard included, or the preview overstates the batch)."""
     sys.argv = argv
     R.generation.read_eligible = lambda: eligible
+    R.generation.read_inflight_keys = lambda: set(inflight)
     if fm1:
         def _raise(rows):
             raise RuntimeError("FM-1 batch-staleness halt: simulated")
@@ -89,6 +92,18 @@ gen = [False]
 _setup(argv=["run_stage3_5.py", "--live"], eligible=[_row("u1")], fm1=False, breaker="", gen_called=gen)
 check("S5 --live clean -> exit 0", R.main() == 0)
 check("S5 --live clean -> generation WAS called (live path entered)", gen[0] is True)
+
+# S6 -- Phase 1 mirrors run()'s regen guard: a row whose post already has an
+# undecided queue row must be filtered OUT of the preview too, or the dry run
+# overstates what --live would process (the same class of bug the staleness
+# mirroring note in the script's docstring records).
+from src.core import normalize_url as _nurl
+gen = [False]
+_guarded = _row("https://www.linkedin.com/posts/x_y-activity-7483587371322671104-K-2V")
+_setup(argv=["run_stage3_5.py"], eligible=[_guarded], fm1=False, breaker="", gen_called=gen,
+       inflight={_nurl(_guarded["Post_URL"])})
+check("S6 dry: regen guard applied in Phase 1 -> nothing left to process (exit 0)", R.main() == 0)
+check("S6 dry: guard did not trigger live work", gen[0] is False)
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

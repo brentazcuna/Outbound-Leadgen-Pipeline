@@ -92,27 +92,23 @@ def build_generation_prompts() -> tuple[str, list[tuple[dict, str]], int, int]:
     system = generation.GEN_SYSTEM_PATH.read_text(encoding="utf-8").replace(
         "{{RUBRIC}}", generation.RUBRIC_PATH.read_text(encoding="utf-8")
     )
-    candidates = generation.read_eligible()
-    try:
-        fresh, expired = generation.staleness_filter(candidates)
-    except RuntimeError as exc:
-        print(f"NOTE: staleness_filter() FM-1 halt caught: {exc}")
+    # ONE shared funnel with generation.run() and the run_stage3_5 preview, so
+    # the estimate cannot overstate the batch. Before this was shared, the
+    # estimator applied staleness+gist but NOT the regen guard, and quietly
+    # priced rows that generation would skip.
+    workable, funnel = generation.eligible_funnel(catch_fm1=True)
+    candidates, expired = funnel["candidates"], funnel["expired_skipped"]
+    if funnel["fm1_halted"]:
+        print(f"NOTE: staleness_filter() FM-1 halt caught: {funnel['fm1_detail']}")
         print(
             "Reporting the split manually and continuing with the fresh rows "
             "so a cost estimate can still be produced. This does NOT mean "
             "--live is safe right now -- generation.run() has no such catch "
             "and will hit this identical halt until the backlog is resolved.\n"
         )
-        from datetime import date
-        today = date.today()
-        fresh, expired = [], 0
-        for r in candidates:
-            eb = generation.parse_date(r["Engage_Before"])
-            if eb is None or eb < today:
-                expired += 1
-            else:
-                fresh.append(r)
-    workable = [r for r in fresh if not generation.gist_flag(r)]
+    if funnel["inflight_skipped"]:
+        print(f"NOTE: regen guard excluded {len(funnel['inflight_skipped'])} row(s) "
+              "with a comment already in flight -- they are not priced.\n")
     pairs = []
     for row in workable:
         user = (
@@ -123,7 +119,7 @@ def build_generation_prompts() -> tuple[str, list[tuple[dict, str]], int, int]:
             + "\n".join(f"{k}: {v}" for k, v in generation._payload(row).items())
         )
         pairs.append((row, user))
-    return system, pairs, len(candidates), expired
+    return system, pairs, candidates, expired
 
 
 def estimate_generation(system: str, pairs: list[tuple[dict, str]]) -> dict:

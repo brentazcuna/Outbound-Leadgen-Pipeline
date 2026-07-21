@@ -203,3 +203,44 @@ def verify_header(tab: str, expected: list[str]) -> None:
 
 def row_count(tab: str) -> int:
     return len(get_values(f"'{tab}'!A:A"))
+
+
+def batch_update_values(data: list[dict], *, echo: bool = False, raw: bool = True) -> dict:
+    """One values.batchUpdate for N ranges -- a SINGLE write request against the
+    60/min quota, replacing N update_values calls. data = [{"range": A1,
+    "values": [[...]]}, ...].
+
+    Overwrites (like update_values), never appends, so it is idempotent:
+    _execute retries it on 429/5xx/transport safely -- a retry re-writes the same
+    values. (This is why the append path uses idempotent=False and this does NOT.)
+
+    echo=True sets includeValuesInResponse so the response echoes the written
+    values per range (responseValueRenderOption=UNFORMATTED_VALUE for a clean
+    equality check) -- write + per-range confirm in one call, no separate read.
+    Returns the raw BatchUpdateValuesResponse (has totalUpdatedCells and, when
+    echo, responses[].updatedData.values). Empty data is a no-op, no request."""
+    if not data:
+        return {"totalUpdatedCells": 0, "responses": []}
+    req = _service().spreadsheets().values().batchUpdate(
+        spreadsheetId=SPREADSHEET_ID,
+        body={
+            "valueInputOption": "RAW" if raw else "USER_ENTERED",
+            "data": data,
+            "includeValuesInResponse": echo,
+            "responseValueRenderOption": "UNFORMATTED_VALUE",
+        },
+    )
+    return _execute(req, idempotent=True)
+
+
+def batch_get_values(ranges: list[str]) -> list[list]:
+    """One values.batchGet for N ranges (a single read request). Returns a list
+    aligned by index with `ranges` -- each element the range's rows, [] if the
+    range is empty. Empty ranges input is a no-op, no request."""
+    if not ranges:
+        return []
+    req = _service().spreadsheets().values().batchGet(
+        spreadsheetId=SPREADSHEET_ID, ranges=ranges,
+    )
+    resp = _execute(req, idempotent=True)
+    return [vr.get("values", []) for vr in resp.get("valueRanges", [])]

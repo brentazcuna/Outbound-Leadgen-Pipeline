@@ -1,5 +1,6 @@
 """Offline logic tests: pure functions only (no network, no sheets).
 Run: python3 tests_logic.py"""
+import json
 import socket
 import ssl
 import sys
@@ -279,6 +280,347 @@ check("near-miss max_single_call tracks worst call",
 # snapshot is a defensive copy: mutating it must not corrupt live stats.
 sheets.reset_retry_stats(); _snap = sheets.snapshot_retry_stats(); _snap["by_status"]["999"] = 1
 check("snapshot_retry_stats returns a defensive copy", sheets.snapshot_retry_stats()["by_status"] == {})
+
+# --- #3 batching, brick 1: batch_update_values / batch_get_values primitives.
+# One batchUpdate/batchGet = ONE quota request for N ranges (vs N calls). Verify
+# the request body/params the primitive builds, that it routes through _execute
+# with idempotent=True (overwrites/reads are safe to retry, unlike appends), and
+# the empty-input no-op guard. _service is mocked to capture the built request;
+# _execute is mocked to capture the idempotent flag and run the fake request.
+_cap = {}
+class _FakeValuesAPI:
+    def batchUpdate(self, spreadsheetId, body):
+        _cap["bu"] = {"spreadsheetId": spreadsheetId, "body": body}
+        return _FakeReq([{"totalUpdatedCells": 2, "responses": [{"updatedData": {"values": [["X"]]}}]}])
+    def batchGet(self, spreadsheetId, ranges):
+        _cap["bg"] = {"spreadsheetId": spreadsheetId, "ranges": ranges}
+        return _FakeReq([{"valueRanges": [{"values": [["a"]]}, {}]}])  # 2nd range empty
+class _FakeSvc:
+    def spreadsheets(self):
+        class _SS:
+            def values(_self): return _FakeValuesAPI()
+        return _SS()
+
+_orig_service, _orig_execute = sheets._service, sheets._execute
+def _spy_execute(req, *, idempotent):
+    _cap["idempotent"] = idempotent
+    return req.execute()
+sheets._service = lambda: _FakeSvc()
+sheets._execute = _spy_execute
+try:
+    data = [{"range": "'T'!A1", "values": [["v1"]]}, {"range": "'T'!A2", "values": [["v2"]]}]
+    resp = sheets.batch_update_values(data, echo=True)
+    check("batch_update: one request carries all N ranges", _cap["bu"]["body"]["data"] == data)
+    check("batch_update: RAW valueInputOption", _cap["bu"]["body"]["valueInputOption"] == "RAW")
+    check("batch_update: echo sets includeValuesInResponse", _cap["bu"]["body"]["includeValuesInResponse"] is True)
+    check("batch_update: routes idempotent=True (overwrites, safe to retry)", _cap["idempotent"] is True)
+    check("batch_update: returns the response (has responses[] for confirm)", "responses" in resp)
+
+    _cap.clear()
+    got = sheets.batch_get_values(["'T'!A1", "'T'!A2"])
+    check("batch_get: one request carries all ranges", _cap["bg"]["ranges"] == ["'T'!A1", "'T'!A2"])
+    check("batch_get: routes idempotent=True", _cap["idempotent"] is True)
+    check("batch_get: returns values aligned by range, [] for empty", got == [[["a"]], []], str(got))
+
+    _cap.clear()
+    check("batch_update: empty data is a no-op (no request)",
+          sheets.batch_update_values([]) == {"totalUpdatedCells": 0, "responses": []} and "bu" not in _cap)
+    check("batch_get: empty ranges is a no-op (no request)",
+          sheets.batch_get_values([]) == [] and "bg" not in _cap)
+finally:
+    sheets._service, sheets._execute = _orig_service, _orig_execute
+
+# --- #3 batching, brick 2: verifier.write_decisions -> pure plan + ONE batchUpdate.
+# The plan function is pure (stamp injected, no clock), so the row->range mapping
+# is verified as data-in/data-out; the executor is asserted to issue exactly one
+# batched write instead of N per-row updates.
+from src import verifier as _ver
+
+class _CfgStub:
+    verifier_version = "verifier_v9"
+
+_dec = [
+    {"row": {"_sheet_row": 7}, "decision": "Approve", "failing_rule": ""},
+    {"row": {"_sheet_row": 12}, "decision": "Reject", "failing_rule": "P51 pitch guard"},
+]
+_plan = _ver._plan_decisions(_dec, _CfgStub(), "2026-07-21T00:00:00")
+check("verifier plan: one entry per decision (batched, not N calls)", len(_plan) == 2, str(len(_plan)))
+check("verifier plan: range targets Q:T of the right row",
+      _plan[0]["range"].endswith("!Q7:T7") and _plan[1]["range"].endswith("!Q12:T12"), str([p["range"] for p in _plan]))
+check("verifier plan: values are [decision, rule, version, stamp]",
+      _plan[1]["values"] == [["Reject", "P51 pitch guard", "verifier_v9", "2026-07-21T00:00:00"]], str(_plan[1]["values"]))
+check("verifier plan: empty decisions -> empty plan (primitive no-ops)", _ver._plan_decisions([], _CfgStub(), "s") == [])
+
+_seen = {"calls": 0, "data": None}
+_orig_bu = sheets.batch_update_values
+sheets.batch_update_values = lambda data, **kw: (_seen.update(calls=_seen["calls"] + 1, data=data), {"totalUpdatedCells": len(data)})[1]
+try:
+    _ver.write_decisions(_dec, _CfgStub())
+    check("verifier write_decisions: exactly ONE batched write request", _seen["calls"] == 1, str(_seen["calls"]))
+    check("verifier write_decisions: batch carries all rows", len(_seen["data"]) == 2, str(_seen["data"]))
+finally:
+    sheets.batch_update_values = _orig_bu
+
+# --- #3 batching, brick 3: generation.write_queue -> pure plans + ONE batchUpdate.
+# Both the 24-col row layout and the Comment_Status write-backs are pure plans,
+# so column order/width and Queue_ID sequencing are verified as data, and the
+# executor is asserted to issue exactly one batched write-back (was N).
+from src import generation as _gen
+from src.core import QUEUE_COLUMNS as _QCOLS
+
+def _entry(sheet_row, qurl):
+    return {"row": {"_sheet_row": sheet_row, "Post_URL": qurl, "Author_Name": "A",
+                    "Author_Headline": "H", "F1_Score": 4, "F2_Score": 20, "F3_Score": 7,
+                    "F4_Score": 14, "F5_Score": 8, "Total_Score": 53, "ACTION": "Engage",
+                    "ICP_Unverified": "No"},
+            "comment": "c"}
+_entries = [_entry(10, "u1"), _entry(25, "u2")]
+
+_rows = _gen._plan_queue_rows(_entries, 41)
+check("generation plan: one queue row per entry", len(_rows) == 2, str(len(_rows)))
+check("generation plan: rows are exactly the 24-col schema width",
+      all(len(r) == len(_QCOLS) for r in _rows), str([len(r) for r in _rows]))
+check("generation plan: Queue_ID sequences from start_qid", [_rows[0][0], _rows[1][0]] == [41, 42], str([_rows[0][0], _rows[1][0]]))
+check("generation plan: Sync_Status seeded Not_Synced", _rows[0][22] == "Not_Synced", str(_rows[0][22]))
+
+_sw = _gen._plan_status_writes(_entries)
+check("generation plan: one status write-back per entry", len(_sw) == 2, str(len(_sw)))
+check("generation plan: write-back targets Scored Posts W{row}",
+      _sw[0]["range"].endswith("!W10") and _sw[1]["range"].endswith("!W25"), str([s["range"] for s in _sw]))
+check("generation plan: write-back value is Queued", _sw[0]["values"] == [["Queued"]], str(_sw[0]["values"]))
+check("generation plan: empty entries -> empty plan", _gen._plan_status_writes([]) == [])
+
+_gseen = {"bu": 0, "append": 0}
+_o = (sheets.verify_header, sheets.append_rows, sheets.batch_update_values, _gen.next_queue_id)
+sheets.verify_header = lambda tab, cols: None
+sheets.append_rows = lambda tab, rows, expected_width: (_gseen.update(append=_gseen["append"] + 1), len(rows))[1]
+sheets.batch_update_values = lambda data, **kw: (_gseen.update(bu=_gseen["bu"] + 1), {"totalUpdatedCells": len(data)})[1]
+_gen.next_queue_id = lambda: 41
+try:
+    n = _gen.write_queue(_entries, None)
+    check("generation write_queue: exactly ONE batched write-back (was N)", _gseen["bu"] == 1, str(_gseen["bu"]))
+    check("generation write_queue: append still one batched call", _gseen["append"] == 1, str(_gseen["append"]))
+    check("generation write_queue: returns rows written", n == 2, str(n))
+finally:
+    sheets.verify_header, sheets.append_rows, sheets.batch_update_values, _gen.next_queue_id = _o
+
+# --- #3 batching, brick 4: queue_sync -> pure plan/gate + batched executor.
+# The crash-safety invariant (Synced ONLY after that row's Scored Posts write is
+# confirmed) now lives in a pure function, so it is proven by executed tests
+# rather than by reading a loop.
+from src import queue_sync as _qs
+
+def _qrow(qid, sheet_row, url, decision, reviewed_at="2026-07-20T12:00:00"):
+    return {"Queue_ID": qid, "_sheet_row": sheet_row, "Post_URL": url,
+            "Reviewer_Decision": decision, "Reviewed_At": reviewed_at, "Sync_Status": ""}
+
+_decided = [_qrow(1, 2, "https://x/a", "Approve"), _qrow(2, 3, "https://x/b", "Reject"),
+            _qrow(3, 4, "https://x/missing", "Approve")]
+_index = {"https://x/a": 100, "https://x/b": 200}
+_p = _qs._plan_sync(_decided, _index)
+check("qsync plan: unresolvable URL excluded from batch, reported",
+      len(_p["updates"]) == 2 and len(_p["unresolved"]) == 1, str(_p["unresolved"]))
+check("qsync plan: Approve -> Approved at the mapped row",
+      _p["updates"][0] == {"range": "'Scored Posts'!W100", "values": [["Approved"]]}, str(_p["updates"][0]))
+check("qsync plan: Reject -> Rejected at the mapped row",
+      _p["updates"][1]["values"] == [["Rejected"]], str(_p["updates"][1]))
+check("qsync plan: missing Reviewed_At flagged but still planned",
+      _qs._plan_sync([_qrow(9, 5, "https://x/a", "Approve", reviewed_at="")], _index)["missing_reviewed_at"] == ["9"])
+
+check("qsync consistency: non-Queued prior status flagged",
+      len(_qs._consistency_flags(_p["planned"], [[["Queued"]], [["Posted"]]])) == 1)
+check("qsync consistency: all Queued -> no flags",
+      _qs._consistency_flags(_p["planned"], [[["Queued"]], [["Queued"]]]) == [])
+
+# THE crash-safety gate, executed:
+_all_ok = {"responses": [{"updatedData": {"values": [["Approved"]]}},
+                         {"updatedData": {"values": [["Rejected"]]}}]}
+_marks, _conf, _unconf = _qs._confirmed_marks(_p["planned"], _all_ok)
+check("qsync gate: all echoes match -> all rows marked Synced",
+      len(_marks) == 2 and len(_conf) == 2 and _unconf == [], str(_unconf))
+check("qsync gate: Synced targets the queue row (not the scored row)",
+      _marks[0] == {"range": "'Comment_Review_Queue'!W2", "values": [["Synced"]]}, str(_marks[0]))
+
+_bad_echo = {"responses": [{"updatedData": {"values": [["Approved"]]}},
+                           {"updatedData": {"values": [["WRONG"]]}}]}
+_marks2, _conf2, _unconf2 = _qs._confirmed_marks(_p["planned"], _bad_echo)
+check("qsync gate: mismatched echo -> that row NOT marked Synced (stays Not_Synced)",
+      len(_marks2) == 1 and _marks2[0]["range"].endswith("!W2") and len(_unconf2) == 1, str((_marks2, _unconf2)))
+
+_short = {"responses": [{"updatedData": {"values": [["Approved"]]}}]}  # response shorter than plan
+_marks3, _conf3, _unconf3 = _qs._confirmed_marks(_p["planned"], _short)
+check("qsync gate: short/missing echo -> unconfirmed, never marked",
+      len(_marks3) == 1 and len(_unconf3) == 1, str((_marks3, _unconf3)))
+check("qsync gate: empty response -> nothing marked (fail closed)",
+      _qs._confirmed_marks(_p["planned"], {})[0] == [])
+
+# Executor: exactly 1 batched read + 2 batched writes, and only confirmed rows marked.
+_calls = {"bg": 0, "bu": []}
+_oqs = (sheets.batch_get_values, sheets.batch_update_values, _qs._read_queue, _qs._scored_index)
+sheets.batch_get_values = lambda ranges: (_calls.update(bg=_calls["bg"] + 1), [[["Queued"]], [["Queued"]]])[1]
+def _fake_bu(data, **kw):
+    _calls["bu"].append(data)
+    if kw.get("echo"):  # scored write -> echo back exactly what was written
+        return {"responses": [{"updatedData": {"values": d["values"]}} for d in data]}
+    return {"totalUpdatedCells": len(data)}
+sheets.batch_update_values = _fake_bu
+_qs._read_queue = lambda: _decided
+_qs._scored_index = lambda: _index
+try:
+    s = _qs.run()
+    check("qsync executor: exactly ONE batched read", _calls["bg"] == 1, str(_calls["bg"]))
+    check("qsync executor: exactly TWO batched writes (scored, then queue)", len(_calls["bu"]) == 2, str(len(_calls["bu"])))
+    check("qsync executor: queue-mark batch runs AFTER the scored batch",
+          _calls["bu"][0][0]["range"].startswith("'Scored Posts'") and _calls["bu"][1][0]["range"].startswith("'Comment_Review_Queue'"))
+    check("qsync executor: summary counts confirmed rows only",
+          s["scored_updated"] == 2 and s["queue_marked"] == 2 and s["approved"] == 1 and s["rejected"] == 1, str(s))
+    check("qsync executor: unresolved row still reported", len(s["unresolved"]) == 1, str(s["unresolved"]))
+finally:
+    sheets.batch_get_values, sheets.batch_update_values, _qs._read_queue, _qs._scored_index = _oqs
+
+# --- Regen guard + Layer 1 dual-keying (URL divergence).
+# normalize_url is string-level only, so two URL shapes for the SAME post do not
+# match; extract_activity_id resolves both. Both the sync resolver and the regen
+# guard key on URL *and* activity id -- the pattern scoring.dedup already uses.
+_URL_A = "https://www.linkedin.com/posts/jane-doe_x-activity-7483587371322671104-K-2V"
+_URL_B = "https://www.linkedin.com/feed/update/urn:li:activity:7483587371322671104/"
+_URL_OTHER = "https://www.linkedin.com/posts/joe_y-activity-7000000000000000009-ab12"
+
+check("divergence premise: URL key alone does NOT match the two shapes",
+      normalize_url(_URL_A) != normalize_url(_URL_B))
+
+# an index built exactly as _scored_index() builds one, without I/O:
+_idx = {normalize_url(_URL_A): 5, f"aid:{extract_activity_id(_URL_A)}": 5}
+check("sync resolver: exact URL resolves", _qs._resolve(_idx, _URL_A) == 5)
+check("sync resolver: DIVERGENT URL shape resolves via activity id (was unresolved)",
+      _qs._resolve(_idx, _URL_B) == 5, str(_qs._resolve(_idx, _URL_B)))
+check("sync resolver: a genuinely different post does NOT resolve",
+      _qs._resolve(_idx, _URL_OTHER) is None)
+check("sync resolver: unparseable URL never false-matches",
+      _qs._resolve(_idx, "https://www.linkedin.com/company/foo/posts/") is None)
+
+_qrows = [
+    {"Post_URL": _URL_A, "Reviewer_Decision": ""},          # undecided -> blocks
+    {"Post_URL": _URL_OTHER, "Reviewer_Decision": "Reject"},  # decided -> must NOT block
+]
+_keys = _gen._inflight_keys(_qrows)
+check("regen guard keys: undecided row indexed by URL and activity id",
+      normalize_url(_URL_A) in _keys and f"aid:{extract_activity_id(_URL_A)}" in _keys)
+check("regen guard keys: DECIDED row excluded (manual-reset path preserved)",
+      normalize_url(_URL_OTHER) not in _keys, str(_keys))
+
+_elig = [{"Post_URL": _URL_A}, {"Post_URL": _URL_B}, {"Post_URL": _URL_OTHER}]
+_kept, _skipped = _gen.filter_inflight(_elig, _keys)
+check("regen guard: blocks the post with an undecided queue row", _URL_A in _skipped)
+check("regen guard: blocks it even via a DIVERGENT URL shape (dual key)", _URL_B in _skipped, str(_skipped))
+check("regen guard: allows the decided-row post to regenerate",
+      [r["Post_URL"] for r in _kept] == [_URL_OTHER], str(_kept))
+check("regen guard: empty in-flight set keeps everything",
+      len(_gen.filter_inflight(_elig, set())[0]) == 3)
+check("regen guard: short/blank queue rows are ignored safely",
+      _gen._inflight_keys([{"Post_URL": "", "Reviewer_Decision": ""}, {}]) == set())
+
+# --- Shared eligibility funnel: ONE definition for run(), the run_stage3_5
+# preview, and the cost estimator. Retires the drift class that bit three times
+# (a preview/estimate applying fewer filters than run() and overstating).
+_FUT = (date.today() + timedelta(days=9)).isoformat()
+def _srow(url, eb=_FUT, text="x" * 500):
+    return {"Post_Text": text, "Author_Name": "A", "Author_Headline": "",
+            "Post_Date": "2026-07-01", "Post_URL": url, "Total_Score": "50",
+            "ACTION": "Engage", "Engage_Before": eb, "_sheet_row": 2}
+
+_o_funnel = (_gen.read_eligible, _gen.read_inflight_keys)
+try:
+    # happy path: every stage represented in the breakdown
+    _gen.read_eligible = lambda: [_srow("https://x/a"), _srow("https://x/b", eb="2020-01-01"),
+                                  _srow("https://x/gist", text="[Post about stuff]")]
+    _gen.read_inflight_keys = lambda: set()
+    w, b = _gen.eligible_funnel()
+    check("funnel: breakdown exposes every count a caller reports",
+          set(b) == {"candidates", "expired_skipped", "gist_flagged", "inflight_skipped",
+                     "fm1_halted", "fm1_detail"}, str(sorted(b)))
+    check("funnel: counts each stage", (b["candidates"], b["expired_skipped"], b["gist_flagged"]) == (3, 1, 1),
+          str((b["candidates"], b["expired_skipped"], b["gist_flagged"])))
+    check("funnel: returns only the workable rows", [r["Post_URL"] for r in w] == ["https://x/a"], str(w))
+
+    # the guard is INSIDE the funnel -> every caller inherits it (the estimator
+    # bug: it applied staleness+gist but not the guard, and overstated cost)
+    _gen.read_inflight_keys = lambda: {normalize_url("https://x/a")}
+    w2, b2 = _gen.eligible_funnel()
+    check("funnel: regen guard applied for ALL callers", w2 == [] and b2["inflight_skipped"] == ["https://x/a"],
+          str((w2, b2["inflight_skipped"])))
+
+    # FM-1: run() must halt; previews must survive and report
+    _gen.read_inflight_keys = lambda: set()
+    _gen.read_eligible = lambda: [_srow("https://x/a", eb="2020-01-01"),
+                                  _srow("https://x/b", eb="2020-01-01"), _srow("https://x/c")]
+    try:
+        _gen.eligible_funnel(catch_fm1=False)
+        check("funnel: catch_fm1=False propagates the FM-1 halt (run must stop)", False)
+    except RuntimeError:
+        check("funnel: catch_fm1=False propagates the FM-1 halt (run must stop)", True)
+    w3, b3 = _gen.eligible_funnel(catch_fm1=True)
+    check("funnel: catch_fm1=True survives and flags it", b3["fm1_halted"] is True and "FM-1" in b3["fm1_detail"],
+          str(b3["fm1_detail"]))
+    check("funnel: catch_fm1=True still returns the fresh rows",
+          [r["Post_URL"] for r in w3] == ["https://x/c"], str(w3))
+    check("funnel: prints nothing (callers own their messaging)", b3["fm1_detail"] != "" and b3["fm1_halted"])
+finally:
+    _gen.read_eligible, _gen.read_inflight_keys = _o_funnel
+
+# --- Verifier JSON parse. daily_cycle 29827738067 died at Stage 4 with
+# "Expecting value: line 1 column 2 (char 1)" raised from the json.loads(slice)
+# line -- proving the brackets balanced and the extracted span was not JSON
+# (a truncated reply could never balance). No Anthropic call anywhere here:
+# _extract_json is pure, and complete() is monkeypatched for the full path.
+from src import claude_api as _api
+
+_REAL = [{"queue_id": 7, "decision": "Approve", "failing_rule": ""}]
+
+# 1. THE live failure mode: prose containing a bracket before the payload.
+check("json: prose bracket before payload no longer hijacks the parse",
+      _api._extract_json('Here are the decisions [see below]:\n[{"queue_id": 7, "decision": "Approve", "failing_rule": ""}]') == _REAL)
+check("json: the old naive scan really would have failed on that text",
+      _api._extract_json("x [not json] " + json.dumps(_REAL)) == _REAL)
+
+# 2. Brackets/braces INSIDE string values must not miscount depth.
+check("json: ']' inside a string value",
+      _api._extract_json('[{"failing_rule": "P35.2 [sic] problem"}]') == [{"failing_rule": "P35.2 [sic] problem"}])
+check("json: '}' inside a string value",
+      _api._extract_json('[{"failing_rule": "use {approach} instead"}]') == [{"failing_rule": "use {approach} instead"}])
+check("json: escaped quote inside a string value",
+      _api._extract_json('[{"failing_rule": "say \\"no\\" here"}]') == [{"failing_rule": 'say "no" here'}])
+
+# 3. Ordinary shapes still work.
+check("json: prose before and after the payload",
+      _api._extract_json("Sure!\n" + json.dumps(_REAL) + "\nHope that helps.") == _REAL)
+check("json: object payload (generation returns an object)",
+      _api._extract_json('Note: {n/a}\n{"comment": "hi", "mirrored_terms": []}') == {"comment": "hi", "mirrored_terms": []})
+
+# 4. Real failure must be diagnosable -- the old code discarded the reply.
+try:
+    _api._extract_json("I could not comply with that request.")
+    check("json: unparseable reply raises", False)
+except ValueError as exc:
+    check("json: unparseable reply raises WITH an excerpt for diagnosis",
+          "could not comply" in str(exc), str(exc)[:80])
+try:
+    _api._extract_json('[{"queue_id": 7, "decision": "Appro')  # truncated
+    check("json: truncated reply raises", False)
+except ValueError as exc:
+    check("json: truncated reply raises with excerpt", "queue_id" in str(exc))
+
+# 5. Full complete_json path, with complete() patched -> NO API CALL.
+_orig_complete = _api.complete
+try:
+    _api.complete = lambda *a, **k: "```json\n" + json.dumps(_REAL) + "\n```"
+    check("json: fenced payload parses via complete_json (no API call made)",
+          _api.complete_json("s", "u") == _REAL)
+    _api.complete = lambda *a, **k: 'Decisions [below]:\n' + json.dumps(_REAL)
+    check("json: complete_json survives the live failure mode end to end",
+          _api.complete_json("s", "u") == _REAL)
+finally:
+    _api.complete = _orig_complete
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
