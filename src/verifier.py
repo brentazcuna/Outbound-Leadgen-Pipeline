@@ -67,15 +67,27 @@ def verify_batch(pending: list[dict], cfg: Config) -> list[dict]:
     return decisions
 
 
+def _plan_decisions(decisions: list[dict], cfg: Config, stamp: str) -> list[dict]:
+    """PURE: build the batchUpdate payload for the Q-T writes
+    (Reviewer_Decision, Reviewer_Notes, Reviewed_By, Reviewed_At). No I/O, so
+    the row->range mapping is unit-testable as data in, data out. stamp is
+    passed in rather than read from the clock, keeping this deterministic."""
+    return [
+        {
+            "range": f"'{QUEUE_TAB}'!Q{d['row']['_sheet_row']}:T{d['row']['_sheet_row']}",
+            "values": [[d["decision"], d["failing_rule"], cfg.verifier_version, stamp]],
+        }
+        for d in decisions
+    ]
+
+
 def write_decisions(decisions: list[dict], cfg: Config) -> None:
+    """ONE batchUpdate for every decision (was one update call per row: N -> 1
+    write request against the 60/min quota). Also strictly safer than the old
+    loop: the batch is atomic, so decisions land all-or-none instead of leaving
+    a half-written set behind if the call fails."""
     stamp = datetime.now().isoformat(timespec="seconds")
-    for d in decisions:
-        sheet_row = d["row"]["_sheet_row"]
-        # Columns Q-T: Reviewer_Decision, Reviewer_Notes, Reviewed_By, Reviewed_At
-        sheets.update_values(
-            f"'{QUEUE_TAB}'!Q{sheet_row}:T{sheet_row}",
-            [[d["decision"], d["failing_rule"], cfg.verifier_version, stamp]],
-        )
+    sheets.batch_update_values(_plan_decisions(decisions, cfg, stamp))
 
 
 def run(cfg: Config) -> dict:

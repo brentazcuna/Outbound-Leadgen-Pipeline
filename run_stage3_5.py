@@ -75,40 +75,27 @@ def main() -> int:
     # which overstated the row count (showed 64 when only ~21 would survive
     # staleness_filter) -- caught via a real workflow run on 2026-07-19.
     print("=== Phase 1: what a --live run would actually process (read-only, no API calls) ===\n")
-    candidates = generation.read_eligible()
-    print(f"Stage: ACTION/Comment_Status eligible -> {len(candidates)} row(s)\n")
+    # ONE shared funnel with generation.run() and the cost estimator, so this
+    # preview cannot drift from what --live actually processes. catch_fm1=True:
+    # the dry run must always produce a report rather than crash. NOTE: catching
+    # it here does NOT make --live safe -- run() uses catch_fm1=False and will
+    # halt on the identical condition, so Phase 2 refuses on this flag below.
+    workable, funnel = generation.eligible_funnel(catch_fm1=True)
+    fm1_halted = funnel["fm1_halted"]
 
-    # Phase 1 is the always-safe dry run, so it must survive an FM-1 halt and
-    # still report rather than crash -- estimate_stage3_5_cost.py applies the
-    # identical catch. Recompute the split by hand so the preview still lists
-    # the fresh rows. NOTE: catching it here does NOT make --live safe;
-    # generation.run() calls staleness_filter() with no such catch and will
-    # hit the identical halt until the backlog is resolved (Phase 2 refuses to
-    # proceed on this flag below, rather than crashing inside generation.run()).
-    fm1_halted = False
-    try:
-        fresh, expired = generation.staleness_filter(candidates)
-    except RuntimeError as exc:
-        fm1_halted = True
-        print(f"NOTE: staleness_filter() FM-1 halt caught: {exc}")
+    print(f"Stage: ACTION/Comment_Status eligible -> {funnel['candidates']} row(s)\n")
+    if fm1_halted:
+        print(f"NOTE: staleness_filter() FM-1 halt caught: {funnel['fm1_detail']}")
         print("Reporting the split manually and continuing the read-only dry run.\n")
-        today = date.today()
-        fresh, expired = [], 0
-        for r in candidates:
-            eb = generation.parse_date(r["Engage_Before"])
-            if eb is None or eb < today:
-                expired += 1
-            else:
-                fresh.append(r)
-
     print(f"Stage: staleness_filter (Engage_Before not yet passed) -> "
-          f"{len(fresh)} row(s) survive, {expired} expired/unknown dropped\n")
-
-    workable = [r for r in fresh if not generation.gist_flag(r)]
-    gists = [r for r in fresh if generation.gist_flag(r)]
-    if gists:
-        print(f"Stage: gist_flag exclusion -> {len(gists)} row(s) dropped "
+          f"{funnel['candidates'] - funnel['expired_skipped']} row(s) survive, "
+          f"{funnel['expired_skipped']} expired/unknown dropped\n")
+    if funnel["gist_flagged"]:
+        print(f"Stage: gist_flag exclusion -> {funnel['gist_flagged']} row(s) dropped "
               f"(pre-v1.3 gist rows, never commented on)\n")
+    if funnel["inflight_skipped"]:
+        print(f"Stage: regen guard -> {len(funnel['inflight_skipped'])} row(s) skipped "
+              f"(a comment is already in flight for them)\n")
 
     print_eligible(workable, "would actually reach generation")
 

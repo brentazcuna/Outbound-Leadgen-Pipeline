@@ -70,6 +70,10 @@ def daily() -> None:
             notes.append(f"dropped after regen: {gen_summary['dropped']}")
         if gen_summary["gist_flagged"]:
             notes.append(f"gist-flagged rows skipped: {gen_summary['gist_flagged']}")
+        if gen_summary["inflight_skipped"]:
+            # Not routine noise: a guard skip is evidence a previous write_queue
+            # append landed without its Comment_Status write-back.
+            notes.append(f"regen guard skipped: {gen_summary['inflight_skipped']}")
         if gen_summary.get("mirror_exceptions"):
             notes.append(f"P35 mirror exceptions: {gen_summary['mirror_exceptions']}")
 

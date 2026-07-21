@@ -31,6 +31,7 @@ from googleapiclient.errors import HttpError
 from src import sheets
 from src.core import (
     CONFIG_TAB, QUEUE_COLUMNS, QUEUE_TAB, SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB,
+    extract_activity_id, normalize_url,
 )
 
 SMOKE_TAB = "_smoke"  # dedicated scratch tab; holds no pipeline data. Create once.
@@ -99,7 +100,33 @@ def main() -> int:
         skip("live write round-trip: update -> read-back equal",
              f"scratch tab '{SMOKE_TAB}' does not exist -- create it to enable the write-path check")
 
-    # 4. Observability plumbing runs in the deployed env.
+    # 4. Cross-tab URL integrity: every queue row must resolve to a Scored Posts
+    #    row by normalized URL OR activity id. A row resolving by NEITHER is the
+    #    URL-divergence pathology that strands a sync as unresolved -- catching it
+    #    here on demand is cheaper than discovering it mid-cycle from an alert.
+    try:
+        scored = sheets.get_values(f"'{SCORED_POSTS_TAB}'!C2:C")
+        keys = set()
+        for r in scored:
+            if r and r[0]:
+                keys.add(normalize_url(r[0]))
+                aid = extract_activity_id(r[0])
+                if aid is not None:
+                    keys.add(f"aid:{aid}")
+        qurls = sheets.get_values(f"'{QUEUE_TAB}'!B2:B")
+        orphans = []
+        for i, r in enumerate(qurls):
+            if not (r and r[0]):
+                continue
+            aid = extract_activity_id(r[0])
+            if normalize_url(r[0]) not in keys and not (aid is not None and f"aid:{aid}" in keys):
+                orphans.append(f"queue row {i + 2}: {r[0]}")
+        check("cross-tab integrity: every queue row resolves to a Scored Posts row",
+              not orphans, f"{len(orphans)} unresolvable -> {orphans[:3]}")
+    except Exception as exc:  # noqa: BLE001
+        check("cross-tab integrity check ran", False, f"{type(exc).__name__}: {exc}")
+
+    # 5. Observability plumbing runs in the deployed env.
     st = sheets.snapshot_retry_stats()
     check("observability: snapshot has the expected keys",
           set(st) == {"retries", "backoff_s", "by_status", "max_single_call"}, str(st))

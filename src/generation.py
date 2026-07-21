@@ -22,7 +22,8 @@ from .claude_api import complete_json
 from .config import Config
 from .core import (
     CS_NOT_QUEUED, CS_QUEUED, QUEUE_COLUMNS, QUEUE_TAB, RUBRIC_VERSION,
-    SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB, now_et, parse_date, rows_to_dicts,
+    SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB, extract_activity_id, normalize_url,
+    now_et, parse_date, rows_to_dicts,
 )
 from .mechanical_checks import check_comment, check_run_lengths
 
@@ -72,6 +73,58 @@ def staleness_filter(rows: list[dict]) -> tuple[list[dict], int]:
             "Upstream timing is broken."
         )
     return inside, expired
+
+
+def _inflight_keys(queue_rows: list[dict]) -> set[str]:
+    """PURE: resolver keys of posts that already have an UNDECIDED queue row --
+    a comment is in flight for them. Keyed on BOTH normalized URL and activity
+    id (same defense-in-depth as scoring.dedup and queue_sync), so a reshaped
+    URL on either tab still matches. Decided rows are deliberately excluded:
+    see filter_inflight."""
+    keys: set[str] = set()
+    for r in queue_rows:
+        if str(r.get("Reviewer_Decision", "")).strip():
+            continue  # decided -> must not block (preserves the manual-reset path)
+        url = r.get("Post_URL", "")
+        if not url:
+            continue
+        keys.add(normalize_url(url))
+        aid = extract_activity_id(url)
+        if aid is not None:
+            keys.add(f"aid:{aid}")
+    return keys
+
+
+def read_inflight_keys() -> set[str]:
+    """One queue read -> the in-flight key set used by the regen guard."""
+    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:X")
+    return _inflight_keys(rows_to_dicts(values, QUEUE_COLUMNS))
+
+
+def filter_inflight(rows: list[dict], inflight: set[str]) -> tuple[list[dict], list[str]]:
+    """PURE regen guard. Drops a Scored Posts row when an UNDECIDED queue row
+    already exists for the same post.
+
+    Why: write_queue appends the queue rows, THEN writes Comment_Status=Queued
+    back. If the append lands and the write-back does not, the source row still
+    reads eligible and the next cycle regenerates it -> duplicate queue rows ->
+    a real risk of commenting twice on one post, the cardinal automation
+    failure. This guard closes that window.
+
+    Keyed on UNDECIDED rows ONLY, deliberately: a decided row must not block, so
+    the documented manual-reset path (clear Comment_Status to regenerate a
+    Rejected row -- breaker-triage runbook) keeps working. A stuck undecided row
+    only blocks temporarily: the verifier picks it up (read_pending selects
+    blank-decision rows) and it resolves."""
+    kept, skipped = [], []
+    for r in rows:
+        url = r["Post_URL"]
+        aid = extract_activity_id(url)
+        if normalize_url(url) in inflight or (aid is not None and f"aid:{aid}" in inflight):
+            skipped.append(url)
+        else:
+            kept.append(r)
+    return kept, skipped
 
 
 def gist_flag(row: dict) -> bool:
@@ -161,11 +214,11 @@ def next_queue_id() -> int:
     return (max(ids) + 1) if ids else 1
 
 
-def write_queue(entries: list[dict], cfg: Config) -> int:
-    """Queue rows + Comment_Status=Queued write-back on Scored Posts."""
-    sheets.verify_header(QUEUE_TAB, QUEUE_COLUMNS)
-    qid = next_queue_id()
+def _plan_queue_rows(entries: list[dict], start_qid: int) -> list[list]:
+    """PURE: build the 24-column queue rows for append. No I/O (start_qid is
+    injected), so the column layout and Queue_ID sequencing are unit-testable."""
     out_rows = []
+    qid = start_qid
     for e in entries:
         row = e["row"]
         out_rows.append([
@@ -182,23 +235,101 @@ def write_queue(entries: list[dict], cfg: Config) -> int:
             "",                         # Posted_Comment_ID
         ])
         qid += 1
+    return out_rows
+
+
+def _plan_status_writes(entries: list[dict]) -> list[dict]:
+    """PURE: batchUpdate payload marking each source row Comment_Status=Queued."""
+    return [
+        {"range": f"'{SCORED_POSTS_TAB}'!W{e['row']['_sheet_row']}", "values": [[CS_QUEUED]]}
+        for e in entries
+    ]
+
+
+def write_queue(entries: list[dict], cfg: Config) -> int:
+    """Queue rows + Comment_Status=Queued write-back on Scored Posts.
+
+    The write-backs are now ONE batchUpdate (was one update call per entry:
+    N -> 1 write request). Order is unchanged and deliberate: append the queue
+    rows first, then mark the source rows Queued.
+
+    KNOWN WINDOW (pre-existing, narrowed but NOT closed by batching): if the
+    append succeeds and the write-back does not, those source rows still read
+    as eligible and next cycle regenerates them -> duplicate queue rows.
+    Batching shrinks this from a partial per-row state to one atomic call, but
+    the real fix is a regen guard (skip a row that already has a queue entry for
+    its Post_URL, regardless of Comment_Status) -- tracked as a separate change,
+    deliberately not bundled here."""
+    sheets.verify_header(QUEUE_TAB, QUEUE_COLUMNS)
+    out_rows = _plan_queue_rows(entries, next_queue_id())
     written = sheets.append_rows(QUEUE_TAB, out_rows, expected_width=len(QUEUE_COLUMNS))
-    for e in entries:
-        sheets.update_values(f"'{SCORED_POSTS_TAB}'!W{e['row']['_sheet_row']}", [[CS_QUEUED]])
+    sheets.batch_update_values(_plan_status_writes(entries))
     return written
 
 
-def run(cfg: Config) -> dict:
+def eligible_funnel(*, catch_fm1: bool = False) -> tuple[list[dict], dict]:
+    """THE eligibility funnel, defined ONCE:
+    read_eligible -> staleness_filter -> gist_flag -> filter_inflight.
+
+    Three callers share it -- run(), the run_stage3_5 preview, and the cost
+    estimator -- so adding a filter is one edit and a preview can no longer
+    drift from what run() actually processes. That drift has bitten this
+    pipeline three times (staleness once, the regen guard twice), each time as
+    a preview/estimate overstating the batch.
+
+    catch_fm1=False (run): a same-day FM-1 halt MUST propagate and stop the
+    cycle -- it is the upstream-timing tripwire.
+    catch_fm1=True (previews/estimates): report it via breakdown["fm1_halted"]
+    and continue on the fresh rows, so a read-only run always produces a report.
+
+    Prints NOTHING. Callers own their messaging because it differs by context:
+    the estimator's FM-1 note carries a "--live is not safe" warning the
+    preview's does not, and flattening them here would lose that warning.
+
+    Returns (workable, breakdown) with every count a caller reports."""
     candidates = read_eligible()
-    fresh, expired = staleness_filter(candidates)
-    gists = [r for r in fresh if gist_flag(r)]
+    fm1_halted, fm1_detail = False, ""
+    try:
+        fresh, expired = staleness_filter(candidates)
+    except RuntimeError as exc:
+        if not catch_fm1:
+            raise
+        fm1_halted, fm1_detail = True, str(exc)
+        today = date.today()
+        fresh, expired = [], 0
+        for r in candidates:
+            eb = parse_date(r["Engage_Before"])
+            if eb is None or eb < today:
+                expired += 1
+            else:
+                fresh.append(r)
+
+    gist_flagged = sum(1 for r in fresh if gist_flag(r))
     workable = [r for r in fresh if not gist_flag(r)]
+    # Regen guard: never regenerate a post that already has an undecided queue
+    # row (closes the write_queue append/write-back window -> no duplicates).
+    workable, inflight_skipped = filter_inflight(workable, read_inflight_keys())
+    return workable, {
+        "candidates": len(candidates),
+        "expired_skipped": expired,
+        "gist_flagged": gist_flagged,
+        "inflight_skipped": inflight_skipped,
+        "fm1_halted": fm1_halted,
+        "fm1_detail": fm1_detail,
+    }
+
+
+def run(cfg: Config) -> dict:
+    # catch_fm1=False: a same-day staleness halt must stop the cycle, not be
+    # reported and stepped over.
+    workable, funnel = eligible_funnel()
     entries, dropped, mirror_log = generate_comments(workable, cfg)
     written = write_queue(entries, cfg) if entries else 0
     return {
-        "candidates": len(candidates),
-        "expired_skipped": expired,
-        "gist_flagged": len(gists),
+        "candidates": funnel["candidates"],
+        "expired_skipped": funnel["expired_skipped"],
+        "gist_flagged": funnel["gist_flagged"],
+        "inflight_skipped": funnel["inflight_skipped"],
         "generated": len(entries),
         "dropped": dropped,
         "queued": written,

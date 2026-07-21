@@ -63,7 +63,10 @@ def run_daily_capturing(inject):
     main.apify_client.fetch_items = lambda ds: []
     main.apify_client.map_record = lambda i: i
     main.scoring.run = lambda records, scrape_time, cfg: {}
-    main.generation.run = lambda cfg: {"generated": 0, "dropped": [], "gist_flagged": 0, "mirror_exceptions": []}
+    # Must mirror generation.run()'s real return contract -- including
+    # inflight_skipped, which main.py now surfaces in Run_Log notes.
+    main.generation.run = lambda cfg: {"generated": 0, "dropped": [], "gist_flagged": 0,
+                                       "inflight_skipped": [], "mirror_exceptions": []}
 
     def fake_verifier_run(cfg):
         if inject:
