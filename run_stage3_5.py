@@ -45,6 +45,7 @@ read access). Requires ANTHROPIC_API_KEY only for --live.
 from __future__ import annotations
 
 import sys
+from datetime import date
 
 sys.path.insert(0, ".")
 from src import config as config_mod
@@ -77,7 +78,29 @@ def main() -> int:
     candidates = generation.read_eligible()
     print(f"Stage: ACTION/Comment_Status eligible -> {len(candidates)} row(s)\n")
 
-    fresh, expired = generation.staleness_filter(candidates)
+    # Phase 1 is the always-safe dry run, so it must survive an FM-1 halt and
+    # still report rather than crash -- estimate_stage3_5_cost.py applies the
+    # identical catch. Recompute the split by hand so the preview still lists
+    # the fresh rows. NOTE: catching it here does NOT make --live safe;
+    # generation.run() calls staleness_filter() with no such catch and will
+    # hit the identical halt until the backlog is resolved (Phase 2 refuses to
+    # proceed on this flag below, rather than crashing inside generation.run()).
+    fm1_halted = False
+    try:
+        fresh, expired = generation.staleness_filter(candidates)
+    except RuntimeError as exc:
+        fm1_halted = True
+        print(f"NOTE: staleness_filter() FM-1 halt caught: {exc}")
+        print("Reporting the split manually and continuing the read-only dry run.\n")
+        today = date.today()
+        fresh, expired = [], 0
+        for r in candidates:
+            eb = generation.parse_date(r["Engage_Before"])
+            if eb is None or eb < today:
+                expired += 1
+            else:
+                fresh.append(r)
+
     print(f"Stage: staleness_filter (Engage_Before not yet passed) -> "
           f"{len(fresh)} row(s) survive, {expired} expired/unknown dropped\n")
 
@@ -101,10 +124,30 @@ def main() -> int:
         return 0
 
     # --- Phase 2: live, only with explicit --live flag ---
+    # Safety gates before any live API call or sheet write.
+    cfg = config_mod.load()
+
+    # Breaker latch gate: mirror main.py's preflight(). run_stage3_5 --live is a
+    # manual backlog push, disproportionately likely to be invoked right after a
+    # breaker trip while state is being repaired by hand -- exactly when a fresh
+    # generate -> verify -> sync must NOT run on top of unresolved state.
+    if cfg.breaker_tripped:
+        print(f"\nRefusing --live: breaker latch set: {cfg.breaker_tripped}")
+        print("Resolve the breaker and clear the latch (Config tab) before running live.")
+        return 1
+
+    # If Phase 1 already hit FM-1, generation.run() will raise the identical
+    # halt with no catch. Stop cleanly here instead of crashing mid-Stage-3.
+    if fm1_halted:
+        print(
+            "\nRefusing --live: Phase 1 hit the FM-1 batch-staleness halt, and "
+            "generation.run() has no catch for it. Resolve the upstream "
+            "staleness backlog before running live."
+        )
+        return 1
+
     print("\n=== Phase 2: LIVE -- generation -> verifier -> sync ===")
     print("(--live passed; proceeding with real API calls and sheet writes)\n")
-
-    cfg = config_mod.load()
 
     print("--- Stage 3: generation ---")
     gen_summary = generation.run(cfg)
