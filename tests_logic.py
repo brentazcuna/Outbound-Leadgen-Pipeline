@@ -1,5 +1,6 @@
 """Offline logic tests: pure functions only (no network, no sheets).
 Run: python3 tests_logic.py"""
+import json
 import socket
 import ssl
 import sys
@@ -566,6 +567,60 @@ try:
     check("funnel: prints nothing (callers own their messaging)", b3["fm1_detail"] != "" and b3["fm1_halted"])
 finally:
     _gen.read_eligible, _gen.read_inflight_keys = _o_funnel
+
+# --- Verifier JSON parse. daily_cycle 29827738067 died at Stage 4 with
+# "Expecting value: line 1 column 2 (char 1)" raised from the json.loads(slice)
+# line -- proving the brackets balanced and the extracted span was not JSON
+# (a truncated reply could never balance). No Anthropic call anywhere here:
+# _extract_json is pure, and complete() is monkeypatched for the full path.
+from src import claude_api as _api
+
+_REAL = [{"queue_id": 7, "decision": "Approve", "failing_rule": ""}]
+
+# 1. THE live failure mode: prose containing a bracket before the payload.
+check("json: prose bracket before payload no longer hijacks the parse",
+      _api._extract_json('Here are the decisions [see below]:\n[{"queue_id": 7, "decision": "Approve", "failing_rule": ""}]') == _REAL)
+check("json: the old naive scan really would have failed on that text",
+      _api._extract_json("x [not json] " + json.dumps(_REAL)) == _REAL)
+
+# 2. Brackets/braces INSIDE string values must not miscount depth.
+check("json: ']' inside a string value",
+      _api._extract_json('[{"failing_rule": "P35.2 [sic] problem"}]') == [{"failing_rule": "P35.2 [sic] problem"}])
+check("json: '}' inside a string value",
+      _api._extract_json('[{"failing_rule": "use {approach} instead"}]') == [{"failing_rule": "use {approach} instead"}])
+check("json: escaped quote inside a string value",
+      _api._extract_json('[{"failing_rule": "say \\"no\\" here"}]') == [{"failing_rule": 'say "no" here'}])
+
+# 3. Ordinary shapes still work.
+check("json: prose before and after the payload",
+      _api._extract_json("Sure!\n" + json.dumps(_REAL) + "\nHope that helps.") == _REAL)
+check("json: object payload (generation returns an object)",
+      _api._extract_json('Note: {n/a}\n{"comment": "hi", "mirrored_terms": []}') == {"comment": "hi", "mirrored_terms": []})
+
+# 4. Real failure must be diagnosable -- the old code discarded the reply.
+try:
+    _api._extract_json("I could not comply with that request.")
+    check("json: unparseable reply raises", False)
+except ValueError as exc:
+    check("json: unparseable reply raises WITH an excerpt for diagnosis",
+          "could not comply" in str(exc), str(exc)[:80])
+try:
+    _api._extract_json('[{"queue_id": 7, "decision": "Appro')  # truncated
+    check("json: truncated reply raises", False)
+except ValueError as exc:
+    check("json: truncated reply raises with excerpt", "queue_id" in str(exc))
+
+# 5. Full complete_json path, with complete() patched -> NO API CALL.
+_orig_complete = _api.complete
+try:
+    _api.complete = lambda *a, **k: "```json\n" + json.dumps(_REAL) + "\n```"
+    check("json: fenced payload parses via complete_json (no API call made)",
+          _api.complete_json("s", "u") == _REAL)
+    _api.complete = lambda *a, **k: 'Decisions [below]:\n' + json.dumps(_REAL)
+    check("json: complete_json survives the live failure mode end to end",
+          _api.complete_json("s", "u") == _REAL)
+finally:
+    _api.complete = _orig_complete
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
