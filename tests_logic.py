@@ -1093,6 +1093,57 @@ try:
 finally:
     (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments, _gen.write_queue) = _o_p36r
 
+# --- Phase B freshness guard [2026-07-22]: the poster must never post an
+# approved comment onto a post past Engage_Before ("expired is expired").
+# Pure selection function; no network anywhere.
+from src import poster as _poster
+from src.core import PS_SKIPPED_EXPIRED as _PS_SKIP
+from datetime import date as _date2
+
+def _qrow(qid, url, sheet_row, posted=""):
+    return {"Queue_ID": qid, "Post_URL": url, "_sheet_row": sheet_row,
+            "Posted_Status": posted, "Posted_At": "", "Reviewer_Decision": "Approve",
+            "Sync_Status": "Synced"}
+
+_TODAY_G = _date2(2026, 7, 22)
+_ebx = {"https://x/old": _date2(2026, 7, 1),      # long expired
+        "https://x/fresh": _date2(2026, 8, 10),   # in window
+        "https://x/fresh2": _date2(2026, 8, 11)}
+
+# 1. Oldest candidate expired -> marked; first FRESH one becomes the target.
+_t, _marks = _poster._select_fresh_target(
+    [_qrow(1, "https://x/old", 2), _qrow(9, "https://x/fresh", 10), _qrow(12, "https://x/fresh2", 13)],
+    _ebx, _TODAY_G)
+check("guard: expired oldest is skipped-marked, oldest FRESH is the target",
+      _t["Queue_ID"] == 9 and len(_marks) == 1 and "U2" in _marks[0]["range"]
+      and _marks[0]["values"] == [[_PS_SKIP]], str((_t["Queue_ID"], _marks)))
+
+# 2. Unresolvable Engage_Before -> never post unverifiable (Patch 50 doctrine).
+_t, _marks = _poster._select_fresh_target(
+    [_qrow(3, "https://x/unknown-url", 4), _qrow(7, "https://x/fresh", 8)], _ebx, _TODAY_G)
+check("guard: unresolvable Engage_Before is skipped, not posted",
+      _t["Queue_ID"] == 7 and len(_marks) == 1, str((_t, _marks)))
+
+# 3. Everything expired -> no target, ALL marked (pool drains durably).
+_t, _marks = _poster._select_fresh_target(
+    [_qrow(1, "https://x/old", 2), _qrow(2, "https://x/old", 3)], _ebx, _TODAY_G)
+check("guard: all-expired pool -> no target, every row marked",
+      _t is None and len(_marks) == 2, str(_marks))
+
+# 4. Skipped rows never count toward B2 (only "Failed:" does).
+_b2rows = [_qrow(1, "u", 2, posted=_PS_SKIP), _qrow(2, "u", 3, posted="Failed: x"),
+           _qrow(3, "u", 4, posted="Failed: y")]
+for r in _b2rows:
+    r["Posted_At"] = "2026-07-22T10:00:00"
+check("guard: Skipped rows are invisible to the B2 failure streak",
+      _poster._consecutive_failures(_b2rows) == 2, str(_poster._consecutive_failures(_b2rows)))
+
+# 5. Candidate filter excludes Skipped rows (non-blank Posted_Status).
+_cand = [r for r in [_qrow(1, "u", 2, posted=_PS_SKIP), _qrow(2, "https://x/fresh", 3)]
+         if r["Reviewer_Decision"].strip() == "Approve"
+         and r["Sync_Status"].strip() == "Synced" and not r["Posted_Status"].strip()]
+check("guard: a Skipped row leaves candidacy permanently", [r["Queue_ID"] for r in _cand] == [2])
+
 # --- Verifier JSON parse. daily_cycle 29827738067 died at Stage 4 with
 # "Expecting value: line 1 column 2 (char 1)" raised from the json.loads(slice)
 # line -- proving the brackets balanced and the extracted span was not JSON

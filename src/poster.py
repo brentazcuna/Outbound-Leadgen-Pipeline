@@ -33,8 +33,9 @@ from . import sheets
 from .config import Config
 from .core import (
     ENGAGEMENT_LOG_COLUMNS, ENGAGEMENT_LOG_TAB, ET, PS_FAILED_PREFIX,
-    PS_POSTED, PS_POSTING, QUEUE_COLUMNS, QUEUE_TAB, SCORED_POSTS_TAB,
-    extract_activity_id, normalize_url, now_et, rows_to_dicts,
+    PS_POSTED, PS_POSTING, PS_SKIPPED_EXPIRED, QUEUE_COLUMNS, QUEUE_TAB,
+    SCORED_POSTS_TAB, extract_activity_id, normalize_url, now_et, parse_date,
+    rows_to_dicts,
 )
 
 MIN_GAP_HARD_FLOOR_MIN = 35  # never 2 posts within 35 minutes, whatever the draw
@@ -83,6 +84,51 @@ def _consecutive_failures(rows: list[dict]) -> int:
         else:
             break
     return streak
+
+
+def _scored_eb_index() -> dict[str, "object"]:
+    """Resolver keys -> Engage_Before date, joined from Scored Posts (cols C, K).
+    Same dual-key resolution the sync and dedup layers use."""
+    urls = sheets.get_values(f"'{SCORED_POSTS_TAB}'!C2:C")
+    ebs = sheets.get_values(f"'{SCORED_POSTS_TAB}'!K2:K")
+    index: dict[str, object] = {}
+    for i, row in enumerate(urls):
+        if not (row and row[0]):
+            continue
+        eb = parse_date(ebs[i][0]) if i < len(ebs) and ebs[i] else None
+        index.setdefault(normalize_url(row[0]), eb)
+        aid = extract_activity_id(row[0])
+        if aid is not None:
+            index.setdefault(f"aid:{aid}", eb)
+    return index
+
+
+def _select_fresh_target(candidates: list[dict], eb_index: dict, today) -> tuple[dict | None, list[dict]]:
+    """PURE — the Phase B freshness guard [2026-07-22]. Approved queue rows are
+    the one state the scored-side Expired marking never covers, and the poster
+    picks OLDEST-first — so without this, day one of Phase B would post the
+    oldest approved comment onto a weeks-dead post ("expired is expired"
+    predates automation and stands). Walk candidates oldest-first; any whose
+    post is past Engage_Before — or whose Engage_Before cannot be resolved at
+    all (never post unverifiable, the Patch 50 doctrine) — is marked
+    PS_SKIPPED_EXPIRED, which ends its candidacy without ever counting toward
+    B2 (only "Failed:" values do). Returns (first fresh target or None, the
+    batchUpdate payload for the skip marks)."""
+    ordered = sorted(candidates, key=lambda r: int(float(r["Queue_ID"])))
+    skip_marks: list[dict] = []
+    for cand in ordered:
+        url = cand["Post_URL"]
+        eb = eb_index.get(normalize_url(url))
+        if eb is None:
+            aid = extract_activity_id(url)
+            eb = eb_index.get(f"aid:{aid}") if aid is not None else None
+        if eb is None or eb < today:
+            skip_marks.append(
+                {"range": f"'{QUEUE_TAB}'!U{cand['_sheet_row']}", "values": [[PS_SKIPPED_EXPIRED]]}
+            )
+            continue
+        return cand, skip_marks
+    return None, skip_marks
 
 
 def resolve_social_id(post_url: str, account_id: str) -> tuple[str, int]:
@@ -222,7 +268,16 @@ def run(cfg: Config) -> dict:
     if not candidates:
         summary["skipped_reason"] = "no approved unposted rows"
         return summary
-    target = min(candidates, key=lambda r: int(float(r["Queue_ID"])))
+    # Phase B freshness guard: mark expired/unverifiable candidates out of
+    # candidacy FIRST (durable even if this wake later crashes), then post the
+    # oldest fresh one.
+    target, skip_marks = _select_fresh_target(candidates, _scored_eb_index(), now.date())
+    if skip_marks:
+        sheets.batch_update_values(skip_marks)
+        summary["expired_skipped"] = len(skip_marks)
+    if target is None:
+        summary["skipped_reason"] = "no FRESH approved rows (expired ones marked)"
+        return summary
 
     account_id = cfg.unipile_account_id
     sheet_row = target["_sheet_row"]
