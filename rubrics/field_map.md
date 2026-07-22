@@ -1,5 +1,5 @@
 # HuddleUp Pipeline Field Map
-**Last synced:** 2026-07-19
+**Last synced:** 2026-07-22
 
 ## PATCH LOG
 
@@ -8,6 +8,7 @@
 | v1.0 | 2026-06-29 | Initial version |
 | v1.1 | 2026-07-13 | Post_Text write contract made explicit after root-causing the gist-in-sheet bug: the sheet must receive raw Apify `content`, never the scoring pass's 400-char string or any summary. Added null-content guard. Confirmed empirically (live actor run 2026-07-13) that `content` returns full untruncated post text. |
 | v1.2 | 2026-07-19 | ENGAGE_BEFORE changed from SCRAPE_DATE + 2 calendar days to POST_DATE + 21 calendar days — universal 3-week window for scraping and comment eligibility, per Derek. Set 2026-07-19 per Derek: may tighten to 2 weeks later as this becomes a recurring automation. |
+| v1.3 | 2026-07-22 | **Date_Added appended to Comment_Review_Queue (col Y, 24→25 cols)** per Derek's request. Semantics: the date the queue row was CREATED (generation time, ET date), NOT the post's Scrape_Date — backlog and manually-reset rows generate days after scraping, and conflating the two would misdate them. Written by `_plan_queue_rows` at append; all four queue readers widened A2:X→A2:Y; `verify_header` now requires the 25-col header. One-time backfill of Queue_ID 1–71 from Run_Log generation dates (6–37: 2026-07-20; 38–52: 2026-07-21; 53–71: 2026-07-22; 1–5 are chat-era calibration rows with no Run_Log record — backfilled "pre-2026-07-19" rather than a fabricated date). Old 24-cell rows read safely under the 25-col schema (`rows_to_dicts` pads). Derek's companion ask — "Post Date once live" — already exists as `Posted_At` (col V), poster-written. |
 | — | 2026-07-20 | **Manual data backfill (not a rubric/code patch):** Engage_Before backfilled to POST_DATE+21 days on 2026-07-20 to align existing rows with Patch 50 (ratified 2026-07-19). Does not confirm the live scrape cycle is applying Patch 50 correctly — verify separately. Scope: all 64 ACTION-eligible (Engage/Usually Engage, Actioned≠TRUE, Comment_Status blank/Not_Queued) rows in Scored Posts as of 2026-07-20, both the 21 "fresh" rows and the 43-row pre-Patch-50 backlog. All 64 values changed. Result: 46 of 64 now fall inside the 21-day window from 2026-07-20, 18 remain outside (their POST_DATE was already >21 days old, so even the new formula doesn't bring them back into eligibility). |
 
 ---

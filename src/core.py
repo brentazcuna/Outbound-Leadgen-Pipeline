@@ -25,14 +25,16 @@ SCORED_POSTS_COLUMNS = [
     "Suppression_Reason",
 ]
 
-# Comment_Review_Queue: 24 columns, A-X, header at ROW 1 (normalized 2026-07-18).
+# Comment_Review_Queue: 25 columns, A-Y, header at ROW 1 (normalized 2026-07-18;
+# Date_Added appended 2026-07-22 per Derek — the date the queue row was CREATED,
+# which is NOT always the Scrape_Date: backlog/reset rows generate days later).
 QUEUE_COLUMNS = [
     "Queue_ID", "Post_URL", "Author_Name", "Author_Headline",
     "Generated_Comment", "F1", "F2", "F3", "F4", "F5", "Total", "ACTION",
     "Rubric_Version", "Auto_Check_Status", "Auto_Check_Detail",
     "Escalation_Reason", "Reviewer_Decision", "Reviewer_Notes", "Reviewed_By",
     "Reviewed_At", "Posted_Status", "Posted_At", "Sync_Status",
-    "Posted_Comment_ID",
+    "Posted_Comment_ID", "Date_Added",
 ]
 
 # Engagement Log: 14 columns (verified live 2026-07-18). Lead_ID format L-#### .

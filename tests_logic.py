@@ -411,7 +411,7 @@ finally:
     sheets.batch_update_values = _orig_bu
 
 # --- #3 batching, brick 3: generation.write_queue -> pure plans + ONE batchUpdate.
-# Both the 24-col row layout and the Comment_Status write-backs are pure plans,
+# Both the 25-col row layout and the Comment_Status write-backs are pure plans,
 # so column order/width and Queue_ID sequencing are verified as data, and the
 # executor is asserted to issue exactly one batched write-back (was N).
 from src import generation as _gen
@@ -425,12 +425,15 @@ def _entry(sheet_row, qurl):
             "comment": "c"}
 _entries = [_entry(10, "u1"), _entry(25, "u2")]
 
-_rows = _gen._plan_queue_rows(_entries, 41)
+_rows = _gen._plan_queue_rows(_entries, 41, "2026-07-22")
 check("generation plan: one queue row per entry", len(_rows) == 2, str(len(_rows)))
-check("generation plan: rows are exactly the 24-col schema width",
+check("generation plan: rows are exactly the 25-col schema width",
       all(len(r) == len(_QCOLS) for r in _rows), str([len(r) for r in _rows]))
 check("generation plan: Queue_ID sequences from start_qid", [_rows[0][0], _rows[1][0]] == [41, 42], str([_rows[0][0], _rows[1][0]]))
 check("generation plan: Sync_Status seeded Not_Synced", _rows[0][22] == "Not_Synced", str(_rows[0][22]))
+check("generation plan: Date_Added rides in col Y (index 24), the injected creation date",
+      _QCOLS[24] == "Date_Added" and all(r[24] == "2026-07-22" for r in _rows),
+      str((_QCOLS[24], _rows[0][24])))
 
 _sw = _gen._plan_status_writes(_entries)
 check("generation plan: one status write-back per entry", len(_sw) == 2, str(len(_sw)))

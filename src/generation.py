@@ -137,7 +137,7 @@ def _inflight_keys(queue_rows: list[dict]) -> set[str]:
 
 def read_inflight_keys() -> set[str]:
     """One queue read -> the in-flight key set used by the regen guard."""
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:X")
+    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:Y")
     return _inflight_keys(rows_to_dicts(values, QUEUE_COLUMNS))
 
 
@@ -302,9 +302,12 @@ def next_queue_id() -> int:
     return (max(ids) + 1) if ids else 1
 
 
-def _plan_queue_rows(entries: list[dict], start_qid: int) -> list[list]:
-    """PURE: build the 24-column queue rows for append. No I/O (start_qid is
-    injected), so the column layout and Queue_ID sequencing are unit-testable."""
+def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> list[list]:
+    """PURE: build the 25-column queue rows for append. No I/O (start_qid and
+    date_added are injected), so the column layout and Queue_ID sequencing are
+    unit-testable. Date_Added = the day the row is CREATED (per Derek,
+    2026-07-22) — not the Scrape_Date, because backlog/reset rows generate
+    days after their post was scraped."""
     out_rows = []
     qid = start_qid
     for e in entries:
@@ -321,6 +324,7 @@ def _plan_queue_rows(entries: list[dict], start_qid: int) -> list[list]:
             "", "",                     # Posted_Status, Posted_At
             "Not_Synced",
             "",                         # Posted_Comment_ID
+            date_added,
         ])
         qid += 1
     return out_rows
@@ -378,7 +382,7 @@ def write_queue(entries: list[dict], cfg: Config) -> int:
     its Post_URL, regardless of Comment_Status) -- tracked as a separate change,
     deliberately not bundled here."""
     sheets.verify_header(QUEUE_TAB, QUEUE_COLUMNS)
-    out_rows = _plan_queue_rows(entries, next_queue_id())
+    out_rows = _plan_queue_rows(entries, next_queue_id(), now_et().date().isoformat())
     written = sheets.append_rows(QUEUE_TAB, out_rows, expected_width=len(QUEUE_COLUMNS))
     sheets.batch_update_values(_plan_status_writes(entries))
     return written
