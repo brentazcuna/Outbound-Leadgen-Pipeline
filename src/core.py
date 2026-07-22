@@ -68,6 +68,13 @@ CS_EXPIRED = "Expired"                # generation, past Engage_Before. TERMINAL
 PS_POSTING = "posting"                # sentinel written BEFORE the Unipile call
 PS_POSTED = "Posted"
 PS_FAILED_PREFIX = "Failed: "
+PS_SKIPPED_EXPIRED = "Skipped: expired before posting"  # Phase B guard
+                                      # [2026-07-22]: an APPROVED queue row
+                                      # whose post passed Engage_Before before
+                                      # it ever posted. Terminal for candidacy
+                                      # (non-blank U), deliberately NOT a
+                                      # "Failed:" value so it never counts
+                                      # toward B2's consecutive-failure streak.
 
 RUBRIC_VERSION = "v1.6.4"
 SCORING_RUBRIC_VERSION = "v7_patched51"
