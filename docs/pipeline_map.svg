@@ -49,7 +49,7 @@
 
   <!-- S2 Score -->
   <rect x="60" y="433" width="620" height="145" rx="8" fill="#e8eef7" stroke="#1a3d6e" stroke-width="1.5"/>
-  <text x="76" y="455" font-size="13" font-weight="bold" fill="#1a3d6e">Stage 2 — SCORE (rubric v7_patched50, batched)</text>
+  <text x="76" y="455" font-size="13" font-weight="bold" fill="#1a3d6e">Stage 2 — SCORE (rubric v7_patched51, batched)</text>
   <text x="76" y="474" font-size="11" fill="#0b6e4f" font-style="italic">Plain English: drop duplicates, grade each new post 0–80, sort into Engage / Monitor / Skip. Costs tokens.</text>
   <text x="76" y="492" font-size="11" fill="#333">Dedup: dual key (normalized URL + activity id), cross-query + cross-run.</text>
   <text x="76" y="510" font-size="11" fill="#333">Null-content auto-skip. Writes: <tspan font-weight="bold">Scored Posts</tspan> append, 24 cols A–X.</text>

@@ -70,7 +70,7 @@ PS_POSTED = "Posted"
 PS_FAILED_PREFIX = "Failed: "
 
 RUBRIC_VERSION = "v1.6.4"
-SCORING_RUBRIC_VERSION = "v7_patched50"
+SCORING_RUBRIC_VERSION = "v7_patched51"
 
 def normalize_url(url: str) -> str:
     """THE matching rule, used everywhere two rows must agree on a post.
