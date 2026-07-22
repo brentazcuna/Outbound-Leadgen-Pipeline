@@ -134,6 +134,21 @@ def daily() -> None:
             notes=" | ".join(notes)[:2000],
         )
 
+    # Notification lever (runs only on a non-crashing cycle; a crash already
+    # re-raised above and exits non-zero). A breaker that latches WITHOUT
+    # crashing -- B1 kill-rate, B7 volume -- otherwise returns exit 0 and is
+    # invisible: GitHub only notifies on a failed run, and alert() is SMTP-only.
+    # So convert "breaker latched" into a failed run AFTER the Run_Log is
+    # written, and emit a GitHub error annotation. Exit code != Cycle_Status by
+    # design: the cycle DID its bookkeeping (logged OK); the non-zero exit means
+    # "needs attention", and the Run_Log's Breakers column says which.
+    if breakers:
+        joined = "; ".join(breakers)
+        print(f"::error title=Breaker tripped::Daily cycle latched a breaker: {joined}. "
+              "Bookkeeping completed and the Run_Log was written; posting stays halted "
+              "until the breaker_tripped cell is cleared.")
+        raise SystemExit(f"Breaker(s) tripped this cycle: {joined}")
+
 
 def post() -> None:
     cfg = config_mod.load()

@@ -99,8 +99,10 @@ h, eb = compute_times({"POST_DATE": "2026-07-01"}, boundary_scrape)
 check("compute_times 504h boundary age_hours", h == 504, str(h))
 check("compute_times 504h boundary engage_before", eb == "2026-07-22", str(eb))
 
-# FM-1 staleness_filter: null Engage_Before (from a missing-POST_DATE row)
-# must be treated as not-yet-eligible, never as always-eligible.
+# staleness_filter: null Engage_Before (missing POST_DATE) must be treated as
+# not-yet-eligible, never always-eligible. These rows carry NO Scrape_Date, so
+# under the 2026-07-22 recalibration they are BACKLOG: expired ones drop
+# quietly and never count toward FM-1 (fresh_total stays 0).
 def scored_row(engage_before, url):
     return {"Post_Text": "x", "Author_Name": "A", "Author_Headline": "", "Post_Date": "2026-07-01",
             "Post_URL": url, "Total_Score": "50", "ACTION": "Engage", "Engage_Before": engage_before}
@@ -111,6 +113,52 @@ srows = [scored_row(future1, "u1"), scored_row(future2, "u4"),
 inside, expired = staleness_filter(srows)  # 2/4 expired: at the 50% guard, not over it
 check("staleness_filter keeps future engage_before", {r["Post_URL"] for r in inside} == {"u1", "u4"}, str(inside))
 check("staleness_filter counts past+null as expired", expired == 2, str(expired))
+
+# --- FM-1 freshness partition [recalibrated 2026-07-22]. FM-1 judges only
+# THIS CYCLE'S freshly-scraped rows; aged backlog expires quietly. This is the
+# fix for the live doom loop (generation fails -> backlog ages -> FM-1 halts
+# every later cycle: the "19 of 27 expired" halts of 2026-07-19..21).
+_TODAY_S = date.today().isoformat()
+_OLD_S = (date.today() - timedelta(days=6)).isoformat()
+_IN_WIN = (date.today() + timedelta(days=7)).isoformat()
+def fm1_row(url, eb, scrape):
+    return {"Post_Text": "x", "Author_Name": "A", "Author_Headline": "", "Post_Date": "2026-07-01",
+            "Post_URL": url, "Total_Score": "50", "ACTION": "Engage",
+            "Engage_Before": eb, "Scrape_Date": scrape}
+
+# T1: real upstream break preserved -- today's scrape mostly expired -> FIRES.
+_t1 = [fm1_row(f"f{i}", "2020-01-01", _TODAY_S) for i in range(3)] + [fm1_row("f3", _IN_WIN, _TODAY_S)]
+try:
+    staleness_filter(_t1); check("FM-1 fires when TODAY'S scrape is mostly expired", False)
+except RuntimeError as exc:
+    check("FM-1 fires when TODAY'S scrape is mostly expired", "3 of 4 freshly" in str(exc), str(exc))
+
+# T2: THE LIVE DOOM-LOOP SHAPE -- few fresh in-window + big aged-expired backlog
+# -> must NOT halt; returns the fresh rows and drops the dead backlog quietly.
+_t2 = ([fm1_row(f"fresh{i}", _IN_WIN, _TODAY_S) for i in range(8)]
+       + [fm1_row(f"old{i}", "2020-01-01", _OLD_S) for i in range(19)])
+_in2, _drop2 = staleness_filter(_t2)
+check("FM-1 does NOT halt on aged backlog (the 8-fresh/19-dead live shape)",
+      len(_in2) == 8 and _drop2 == 19, f"in={len(_in2)} dropped={_drop2}")
+
+# T3: below the FM1_MIN_FRESH floor -> ratio is noise, no halt even at 100%.
+_t3 = [fm1_row(f"x{i}", "2020-01-01", _TODAY_S) for i in range(3)]
+_in3, _drop3 = staleness_filter(_t3)
+check("FM-1 floor: <4 fresh rows never halts", _in3 == [] and _drop3 == 3, str(_drop3))
+
+# T4: backlog rows still inside their window remain workable.
+_t4 = [fm1_row("bw", _IN_WIN, _OLD_S)]
+check("backlog in-window rows stay workable", len(staleness_filter(_t4)[0]) == 1)
+
+# T5: unparseable Scrape_Date = backlog -- expired ones can never false-trip FM-1.
+_t5 = [fm1_row(f"u{i}", "2020-01-01", "not-a-date") for i in range(10)]
+_in5, _drop5 = staleness_filter(_t5)
+check("unparseable Scrape_Date never counts toward FM-1", _in5 == [] and _drop5 == 10)
+
+# T6: exactly 50% fresh-expired does not fire (strict >).
+_t6 = ([fm1_row(f"a{i}", "2020-01-01", _TODAY_S) for i in range(2)]
+       + [fm1_row(f"b{i}", _IN_WIN, _TODAY_S) for i in range(2)])
+check("FM-1 boundary: exactly 50% does not fire", len(staleness_filter(_t6)[0]) == 2)
 
 # dedup(): activity-id matching closes a URL-shape gap normalize_url() alone can't catch
 # (defense-in-depth, no confirmed live incident).
@@ -524,10 +572,11 @@ check("regen guard: short/blank queue rows are ignored safely",
 # preview, and the cost estimator. Retires the drift class that bit three times
 # (a preview/estimate applying fewer filters than run() and overstating).
 _FUT = (date.today() + timedelta(days=9)).isoformat()
-def _srow(url, eb=_FUT, text="x" * 500):
+def _srow(url, eb=_FUT, text="x" * 500, scrape=None):
     return {"Post_Text": text, "Author_Name": "A", "Author_Headline": "",
             "Post_Date": "2026-07-01", "Post_URL": url, "Total_Score": "50",
-            "ACTION": "Engage", "Engage_Before": eb, "_sheet_row": 2}
+            "ACTION": "Engage", "Engage_Before": eb, "_sheet_row": 2,
+            "Scrape_Date": scrape if scrape is not None else date.today().isoformat()}
 
 _o_funnel = (_gen.read_eligible, _gen.read_inflight_keys)
 try:
@@ -552,8 +601,10 @@ try:
 
     # FM-1: run() must halt; previews must survive and report
     _gen.read_inflight_keys = lambda: set()
+    # 4 FRESH rows (>= FM1_MIN_FRESH), 3 expired -> 75% of today's scrape: fires.
     _gen.read_eligible = lambda: [_srow("https://x/a", eb="2020-01-01"),
-                                  _srow("https://x/b", eb="2020-01-01"), _srow("https://x/c")]
+                                  _srow("https://x/b", eb="2020-01-01"),
+                                  _srow("https://x/d", eb="2020-01-01"), _srow("https://x/c")]
     try:
         _gen.eligible_funnel(catch_fm1=False)
         check("funnel: catch_fm1=False propagates the FM-1 halt (run must stop)", False)

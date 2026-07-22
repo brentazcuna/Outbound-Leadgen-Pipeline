@@ -13,7 +13,7 @@
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from . import config as config_mod
@@ -50,29 +50,62 @@ def read_eligible() -> list[dict]:
     return eligible
 
 
+FM1_MIN_FRESH = 4  # below this many fresh rows, the ratio is noise, not signal
+
+
 def staleness_filter(rows: list[dict]) -> tuple[list[dict], int]:
-    """FM-1: skip rows past Engage_Before at generation time, and rows with
-    a null/blank Engage_Before (POST_DATE was missing at scoring time —
-    Patch 50 leaves Engage_Before null rather than faking a date). A null
-    Engage_Before means eligibility can't be confirmed, so it is treated as
-    not-yet-eligible, never as always-eligible. If >50% of the candidate
-    batch is expired/unknown in a same-day cycle, that is a broken-upstream
-    signal, not a normal condition."""
+    """Skip rows past (or missing) Engage_Before; judge the FM-1 tripwire on
+    THIS CYCLE'S FRESHLY-SCRAPED rows only. [RECALIBRATED 2026-07-22]
+
+    The original check measured expired/total over ALL eligible rows. But
+    read_eligible() returns the accumulated Not_Queued backlog, which ages
+    naturally -- and when generation fails for a few cycles, backlog aging
+    alone pushed the ratio past 50% and halted every subsequent cycle (the
+    2026-07-19..21 doom loop: generation fails -> rows stay Not_Queued ->
+    they age out -> FM-1 -> generation fails again). Backlog aging is not an
+    upstream timing break; conflating them is what kept the pipeline down.
+
+    Partition by Scrape_Date (fresh = scraped within 1 day, tolerance for
+    cron/timezone edges; unparseable Scrape_Date = backlog, never an alarm):
+      fresh   + in-window -> workable
+      fresh   + expired   -> counts toward FM-1 (today's scrape produced
+                             already-expired rows: the real timing signal)
+      backlog + in-window -> workable (legitimately still commentable)
+      backlog + expired   -> dropped quietly (dead backlog, not an alarm)
+
+    FM-1 fires when fresh-expired / fresh-total > 0.5 with at least
+    FM1_MIN_FRESH fresh rows. The one sub-case this no longer detects --
+    "the scrape did not run at all" -- cannot reach this code in a daily
+    cycle: Stage 1 raising already fails the run before generation starts.
+
+    Null/blank Engage_Before still counts as expired/unknown (Patch 50:
+    missing POST_DATE means eligibility cannot be confirmed -- treated as
+    not-yet-eligible, never always-eligible). Returns (workable, dropped)."""
     today = date.today()
-    inside, expired = [], 0
+    fresh_cutoff = today - timedelta(days=1)
+    inside: list[dict] = []
+    dropped = 0
+    fresh_total = fresh_expired = 0
     for r in rows:
+        scraped = parse_date(r.get("Scrape_Date", ""))
+        is_fresh = scraped is not None and scraped >= fresh_cutoff
         eb = parse_date(r["Engage_Before"])
-        if eb is None or eb < today:
-            expired += 1
+        is_expired = eb is None or eb < today
+        if is_fresh:
+            fresh_total += 1
+            if is_expired:
+                fresh_expired += 1
+        if is_expired:
+            dropped += 1
         else:
             inside.append(r)
-    if rows and expired / len(rows) > 0.5:
+    if fresh_total >= FM1_MIN_FRESH and fresh_expired / fresh_total > 0.5:
         raise RuntimeError(
-            f"FM-1 batch-staleness halt: {expired} of {len(rows)} candidates "
-            "past Engage_Before or missing POST_DATE in a same-day cycle. "
-            "Upstream timing is broken."
+            f"FM-1 batch-staleness halt: {fresh_expired} of {fresh_total} freshly "
+            "scraped candidates past Engage_Before or missing POST_DATE in a "
+            "same-day cycle. Upstream timing is broken."
         )
-    return inside, expired
+    return inside, dropped
 
 
 def _inflight_keys(queue_rows: list[dict]) -> set[str]:

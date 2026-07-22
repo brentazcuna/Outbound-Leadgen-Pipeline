@@ -48,11 +48,14 @@ def _drive_retries(per_call_retry_counts):
         sheets._execute(_FakeReq([_httperr(429)] * n + [{"ok": 1}]), idempotent=True)
 
 
-def run_daily_capturing(inject):
+def run_daily_capturing(inject, *, b1=False):
     """Run main.daily() with all stages mocked. `inject` (or None) is called
-    inside a mocked stage to simulate Sheets retry pressure during the cycle.
-    Returns (append_kwargs, alert_calls)."""
+    inside a mocked stage to simulate Sheets retry pressure. `b1=True` makes the
+    mocked verifier trip B1 (a breaker that latches without crashing).
+    Returns (append_kwargs, alert_calls, exit_code) where exit_code is None on a
+    normal return or the SystemExit code when a breaker forced a non-zero exit."""
     appended, alerts = {}, []
+    order = []  # records the sequence of append vs exit, to prove log-before-exit
     sheets.time.sleep = lambda s: None  # no real waits
 
     main.config_mod.load = lambda: _FakeCfg()
@@ -71,41 +74,51 @@ def run_daily_capturing(inject):
     def fake_verifier_run(cfg):
         if inject:
             inject()
-        return {"approved": 0, "rejected": 0, "kill_rate": 0.0, "b1_tripped": False, "reject_detail": []}
+        return {"approved": 0, "rejected": 1 if b1 else 0, "kill_rate": 1.0 if b1 else 0.0,
+                "b1_tripped": b1, "reject_detail": ["Queue_ID 9 (X): test"] if b1 else []}
     main.verifier.run = fake_verifier_run
 
     main.run_log.alert = lambda subject, body: alerts.append((subject, body))
-    def fake_append(**kwargs): appended.update(kwargs)
+    def fake_append(**kwargs):
+        appended.update(kwargs); order.append("append")
     main.run_log.append = fake_append
 
     # Pre-pollute stats so the clean-run assertion also proves reset-at-start works.
     sheets._retry_stats.update(retries=99, backoff_s=99.0, by_status={"429": 99}, max_single_call=99)
 
-    main.daily()
-    return appended, alerts
+    exit_code = None
+    try:
+        main.daily()
+    except SystemExit as e:
+        exit_code = e.code
+        order.append("exit")
+    appended["_order"] = order
+    return appended, alerts, exit_code
 
 
 # --- Scenario A: clean run, no retries. Also proves reset-at-start clears the
 #     pre-polluted stats (retries=99) so nothing leaks into a clean cycle. ---
-appended, alerts = run_daily_capturing(inject=None)
+appended, alerts, exit_code = run_daily_capturing(inject=None)
 check("A clean run: status OK", appended.get("cycle_status") == "OK", str(appended.get("cycle_status")))
 check("A clean run: reset cleared pre-polluted stats (no retry note)",
       "sheets retries" not in appended.get("notes", ""), appended.get("notes", ""))
 check("A clean run: no near-miss alert", not any("near-miss" in s for s, _ in alerts), str(alerts))
+check("A clean run: exits 0 (no breaker)", exit_code is None, str(exit_code))
 
 # --- Scenario B: retry pressure, below near-miss. Two calls each needing one
 #     retry -> retries=2, max_single_call=1. Note appended, NO alert. ---
-appended, alerts = run_daily_capturing(inject=lambda: _drive_retries([1, 1]))
+appended, alerts, exit_code = run_daily_capturing(inject=lambda: _drive_retries([1, 1]))
 check("B pressure: retry note appended with count",
       "sheets retries: 2" in appended.get("notes", ""), appended.get("notes", ""))
 check("B pressure: by_status shown in note",
       "'429': 2" in appended.get("notes", ""), appended.get("notes", ""))
 check("B pressure: NOT a near-miss -> no alert",
       not any("near-miss" in s for s, _ in alerts), str(alerts))
+check("B pressure: retries alone do NOT exit non-zero (no breaker)", exit_code is None, str(exit_code))
 
 # --- Scenario C: near-miss. One call needing MAX_RETRIES-1 retries -> the
 #     single-call budget nearly exhausted. Note appended AND alert fired. ---
-appended, alerts = run_daily_capturing(inject=lambda: _drive_retries([sheets.MAX_RETRIES - 1]))
+appended, alerts, exit_code = run_daily_capturing(inject=lambda: _drive_retries([sheets.MAX_RETRIES - 1]))
 check("C near-miss: retry note appended",
       "sheets retries" in appended.get("notes", ""), appended.get("notes", ""))
 near = [ (s, b) for s, b in alerts if "near-miss" in s ]
@@ -115,6 +128,21 @@ check("C near-miss: alert body reports the ratio",
       str(near))
 check("C near-miss: cycle still logged OK (alert is non-latching)",
       appended.get("cycle_status") == "OK", str(appended.get("cycle_status")))
+check("C near-miss: near-miss alert alone does NOT exit non-zero", exit_code is None, str(exit_code))
+
+# --- Scenario D (#1 Part A): a breaker latches WITHOUT crashing (B1). The cycle
+#     must (1) still write the Run_Log with Cycle_Status OK -- it did its job --
+#     then (2) exit NON-ZERO so GitHub surfaces it. Log strictly BEFORE exit. ---
+appended, alerts, exit_code = run_daily_capturing(inject=None, b1=True)
+check("D breaker: Run_Log still written, Cycle_Status OK (bookkeeping done)",
+      appended.get("cycle_status") == "OK", str(appended.get("cycle_status")))
+check("D breaker: Breakers column records B1",
+      "B1" in (appended.get("breakers") or ""), str(appended.get("breakers")))
+check("D breaker: process exits NON-ZERO (GitHub failure notification fires)",
+      exit_code not in (None, 0), str(exit_code))
+check("D breaker: Run_Log was written BEFORE the non-zero exit (truth logged first)",
+      appended.get("_order") == ["append", "exit"], str(appended.get("_order")))
+check("D breaker: the B1 alert also fired", any(s == "B1 tripped" for s, _ in alerts), str(alerts))
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
