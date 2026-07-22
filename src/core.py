@@ -56,7 +56,7 @@ PS_POSTING = "posting"                # sentinel written BEFORE the Unipile call
 PS_POSTED = "Posted"
 PS_FAILED_PREFIX = "Failed: "
 
-RUBRIC_VERSION = "v1.6.2"
+RUBRIC_VERSION = "v1.6.3"
 SCORING_RUBRIC_VERSION = "v7_patched50"
 
 COMPETITOR_ALIASES = {

@@ -1,6 +1,6 @@
 # HuddleUp LinkedIn Comment Rubric
-**Version:** v1.6.2
-**Last synced:** 2026-07-17
+**Version:** v1.6.3
+**Last synced:** 2026-07-21
 **Author account:** Derek Luebbe's personal LinkedIn
 **Used by:** Aico
 
@@ -20,6 +20,7 @@
 | v1.6 | 2026-07-12 | **Two overcorrections reversed on Derek's direct review — v1.5 output regressed below the v1.4 baseline.** P51: **REVERSES P41/Decision 4 entirely.** The implementation-gap / visibility / sustainability territory is NOT banned — it is the HU-aligned territory Derek wants. Derek's own approved Claude outputs use "implementation visible" verbatim. The only remaining constraint is the pitch guard: never name HuddleUp, never pitch a product/service, never use first-person "we/our" company framing. GTM-KB grounding is RE-ENABLED — the ICP Playbooks' persona-problem framing is used to select angles, as originally tested. P52: **operational Hormozi-voice definition** (from Derek's ChatGPT testing) added as a five-part mechanical test alongside the P35 vocabulary/complexity heuristic. P53: **REWRITES P30's milestone instruction** — the forward-looking line must be a genuine, arguable claim, not a well-wish or statement of interest; adds a banned filler-closer list ("will give it a listen," "enjoy the work ahead," "hope it goes well," "excited to see," and kin). Everything else held exactly: dash ban, per-author cap, register detection, hedge-opener ban, "same way" implication ban, ~6-word punch closer. |
 | v1.6.1 | 2026-07-15 | P54: **Step 4 run-level checks and the Step 5 run summary made a hard blocking gate, not advisory documentation.** Root cause: the 2026-07-13 live batch (16 comments) passed every per-comment check individually but failed multiple run-level checks — P22 shape reuse (3x), P45 closer fingerprinting, P36 length clustering, P47 rhythm (~84% subject-first vs. the 60% cap) — and no run summary was ever produced to catch it, so the batch shipped uncaught. P54 does not add new rules; it makes the existing P50 two-pass structure and Step 4 run-level checklist non-skippable: if any run-level check fails, the batch must not be written to the sheet, only the offending comments get regenerated, and the full run-level check re-runs before any write. |
 | v1.6.2 | 2026-07-17 | **Removed the P21 per-author cap (old Step 0 Check 2, old Hard Rule 9).** Author frequency is no longer a comment-generation-time concern. It is now enforced upstream, at scoring time, in `project_instructions` (v1.6): max 1 eligible post per author per calendar week, decided before a row ever becomes eligible for comment generation, with the loser of any same-week collision written to Scored Posts as `Comment_Status = Suppressed_Author_Cap`. A row reaching this rubric with `Comment_Status = Not_Queued` has therefore already cleared the weekly author check. This rubric performs no author-cap logic of any kind as of v1.6.2. Reasoning for the move: the old rule was checked twice, inconsistently — once per-run here (max 2/run) and once again at queue-write time in project_instructions (max 2 in-queue-or-posted) — and a real batch (2026-07-17) showed a gap between those two counts for the same author. One rule, one place, checked earlier, closes it. |
+| v1.6.3 | 2026-07-21 | **P55: closer quality over shape policing.** Two changes, both from Derek's direct review of the 2026-07-20 batch. (1) **P22 RECALIBRATED — the shape-reuse reading is reversed.** A recurring construction across a run is fine ("I don't actually mind the repetitive pattern... that's OK"); the violation is near-identical WORDING. The batch that triggered this had 12 comments rejected for "run-level shape reuse" that Derek judged acceptable — each was independently worded and grounded in its own post. Target state is 1 dominant construction now, 2-3 in rotation later. (2) **Know-it-all guard on closers.** The real defect in that batch was closers that instruct the reader/"the room" what to track or ask ("Worth asking the room what they'll actually track afterward", "That visibility is the hard part, not the training day") — lecturing, not curious, and a P52(e) failure. Closers must land a verdict about the substance or ask a genuine, post-specific question. Also adds the **systemic problem bank** (5 archetypes + "visible implementation" resolution vocabulary) so variety comes from the problem pivoted into rather than from banning the shape. **Rejected alternative:** the personal-stakes closer variant (put the author on the spot about their own situation, per Hormozi's "What are you most afraid of happening if you buy?") was simulated and liked, but held back — "challenging, which isn't always great for a public LinkedIn post." Kept as a watch item. Also **lifts 3d's per-device 1-use-per-run cap**, which was the same shape-policing written a second time (the one-rule-in-two-places failure v1.6.2 had to unpick for the author cap). **Closer rule finalized 2026-07-21 (Derek confirmed the calibration set):** P37's ~20/45/35 closer-distribution target is REMOVED. The closer is a genuine Alex Hormozi question — thought-provoking, challenging, realistic — defined by four properties (names the gap, anchors in a concrete moment, reframes, invites a real answer) and anchored to a FAIL/PASS calibration table in 3e. Derek: the Alex-question issue is "more problematic than the repeatable pattern issue." Aim the challenge at the situation, not the person (public-safe). The personal-stakes variant stays deferred as too pointed for public. Punch/verdict closers become the exception, not a quota. **Trial gate:** run P55 for one week or ~100 posts, then review before widening to 2-3 constructions or promoting the personal-stakes variant. |
 
 ---
 
@@ -138,8 +139,26 @@ Hormozi-style means, concretely: distilled wisdom compressed into single undenia
 ### 3b. Hook bank [P24] — unchanged
 Same bank, 2x-per-run cap, no-hook-in-1-of-5. Milestone exception unchanged: brief genuine acknowledgment, nothing evaluative.
 
-### 3c. Reframe [P22] — unchanged
-One specific idea, extended into the systemic layer. No language-pattern shape reused more than once per run. Register-dependent framing: Standard → as sharp as the post supports; Milestone → one forward-looking observation that is a **genuine, arguable claim, not a well-wish** [P53], and not a critique.
+### 3c. Reframe [P22 — RECALIBRATED at v1.6.3 by P55]
+One specific idea, extended into the systemic layer. Register-dependent framing: Standard → as sharp as the post supports; Milestone → one forward-looking observation that is a **genuine, arguable claim, not a well-wish** [P53], and not a critique.
+
+**The starter pattern [P55], in Derek's words:** *"name something good"* → *"pivot to a problem (list a few)"* → *"close with a question."* The problem is drawn from the bank below; the close is a genuine Alex question (3e). Start with this one pattern; 2–3 patterns may follow once it is working.
+
+**A recurring construction across a run is FINE — expected, even. The violation is repeated WORDING.** [P55 recalibrates P22; the old reading treated a shared *shape* as the defect and produced 12 rejects in the 2026-07-20 batch that Derek overturned on review.] What is banned is near-identical phrasing across comments: the same phrases, sentence templates, or transitions reused. Derek's test, verbatim:
+
+> "If someone looked at these comments next to each other, would it be OBVIOUS they are scripted (same words over and over)? Answer = no. The pattern is probably visible to the observant eye, but each comment is still personal and relevant to that post. So, I'm fine with the 'pattern' … or even better, have 2 or 3 patterns. But we can start with one."
+
+So: one dominant construction is the current target state. Each comment must still be independently worded and grounded in its own post's specifics.
+
+**Systemic problem bank [P55].** Variety comes from the PROBLEM you pivot into, not from avoiding the shape. Choose the one that fits the specific post — do not default to #1:
+
+1. **Momentum stalls** — training lands, but nobody can see whether it held once the weeks pass.
+2. **Top-down, no peer learning** — everyone gets the same input at the same time; nobody sees how the peer next to them is actually running it, and that gap widens as the work gets more nuanced.
+3. **Perceptions over evidence** — the meetings meant to track progress drift into impressions ("how's it going") instead of actual practice-sharing, which quietly erodes shared accountability.
+4. **No systems approach** — coaches, leaders, and teachers have no shared way to see implementation unfold, so the only lever anyone pulls is another meeting. Doesn't scale.
+5. **Collaboration bottlenecked on meetings** — teachers need peer collaboration to grow and build shared accountability, but it only happens if it is gated behind a scheduled meeting.
+
+Resolution vocabulary: name **"(more) visible implementation"** as the approach worth considering, framed as a systems fix — freeing up time, fostering collaboration, sustaining momentum, either making meetings count for more or reducing how much weight meetings have to carry. This is the territory P51 already licenses; the bank just makes the entry points concrete instead of leaving "extend to the systemic layer" abstract.
 
 **P53 — the milestone forward-line rule.** Warm acknowledgment does not license a content-free comment. After the one-line acknowledgment, the comment must land a specific, arguable point — the kind of thing a reader could push back on. The v1.4 De'Shawn comment is the standard: a warm open, then a real claim ("teacher prep programs and district PD will need to move at the same pace as the mandate, not catch up to it a few years later").
 
@@ -152,10 +171,12 @@ One specific idea, extended into the systemic layer. No language-pattern shape r
 
 A milestone comment may still *end* warmly, but the warmth rides on top of a claim — it is not the only thing in the final line. If the last sentence could be deleted with zero loss of substance, it is filler; rewrite it into a claim or cut it and let the claim be the closer.
 
-### 3d. Language pattern bank — unchanged
-Contrast pair, reversal, compounding-symptom, specific callout, depth question, data-vs-action. 1-use-per-run cap each.
+### 3d. Language pattern bank [cap RECONCILED with P55 at v1.6.3]
+Contrast pair, reversal, compounding-symptom, specific callout, depth question, data-vs-action.
 
-**P40 boundary, stated as the test [P49].** The teacher-reading test needs a floor, or a cautious judge sands off every generalization — and verdict closers ARE generalizations, so P40 read maximally would defeat P37 and flatten the voice. The boundary:
+**The old "1-use-per-run cap each" is LIFTED.** It was the same shape-policing P55 reverses in 3c, written a second time — exactly the one-rule-in-two-places failure that v1.6.2 had to unpick for the author cap. A device may recur across a run; what may not recur is the **wording** (3c). Reuse the same device only when the post genuinely calls for it, and word each instance freshly from its own post's specifics. The hook cap [P24, 2x per run] is unaffected and still stands.
+
+**P40 boundary, stated as the test [P49].** The teacher-reading test needs a floor, or a cautious judge sands off every generalization — and verdict closers ARE generalizations, so P40 read maximally would flatten the voice. The boundary:
 
 - **Always legal:** uniformity claims about systems, schedules, sequences, structures, and incentives. "The master schedule treats every minute alike." "Districts either decide this in June or rediscover it in October."
 - **Always illegal:** any claim that teachers, students, or classrooms are uniform or interchangeable, in any wording. "What works in one room works in the next." "Every classroom runs the same playbook."
@@ -164,15 +185,35 @@ Contrast pair, reversal, compounding-symptom, specific callout, depth question, 
 
 The imagined-teacher read is still the final check, but it operates on top of this boundary, not instead of it.
 
-### 3e. Closer [P25, revised under P37]
+### 3e. Closer [P25; P37 REMOVED and REPLACED at v1.6.3 by P55]
 
-**Distribution across a run: ~20% question / ~45% punch / ~35% none.** (Was 40/30/30.)
+**P37 (the ~20/45/35 distribution target) is REMOVED.** It was derived from a voice theory that questions read as engagement-bait, and it capped questions at 20%. Derek's actual instruction is the opposite: the pattern **closes with a question**, and getting that question right is, in his words, "more problematic than the repeatable pattern issue." A distribution quota that fights the pattern's own closer is gone. (When 2–3 patterns exist, a per-pattern closer rule may return; for the one starter pattern, the closer is a question.)
 
-Rationale, derived from the documented public voice rather than preference: the voice states verdicts. Compressed declaratives delivered as settled truths are its signature move; questions appear as rhetorical setups inside an argument, almost never as sign-offs. A 40% question-closer rate reads as an engagement-bait pattern, which is the opposite of reading human. Questions are kept at 20% (not zero) because a comment, unlike a post, partly exists to open a thread, and Derek's own approved closer was a curiosity fragment.
+**THE CLOSER IS A GENUINE ALEX HORMOZI QUESTION** — thought-provoking, challenging, realistic. Not a rhetorical challenge with a "?" bolted on, not a verdict, not an instruction. One question max per comment (mechanical rule stands).
 
-**Punch closer, defined [Decision 5]: 4–8 words, single clause, no subordinate clause attached.** Anchor example (Derek-approved, 6 words): "Curious what you found worked there." Verdict fragments ("It has to live in Tier 1.") and warm sign-offs on milestone posts ("Hope both rooms are packed.") both qualify.
+**What makes it a good Alex question — the four properties, all required:**
 
-**Question closers:** still mechanism-level and specific, one question max per comment, no word cap.
+1. **Names the gap** between what the author is proud of and what actually decides whether the thing works — the uncomfortable distance they have not confronted.
+2. **Anchors in a concrete, realistic future moment** they will recognize (October, week two, a random Wednesday, a year in), never an abstract "how do you track that?".
+3. **Reframes** — the real question turns out harder or different than the one they were asking.
+4. **Is genuinely answerable and invites a reckoning** — they could actually answer it, and answering forces them to face the gap. It opens the thread; it does not close it.
+
+**Anchored comparison (the calibration set Derek confirmed 2026-07-21):**
+
+| FAIL — know-it-all (Derek flagged these) | PASS — good Alex question |
+|---|---|
+| "Almost none make the running visible six months later. Curious how you plan to close that gap." | "Walk into one of those buildings in October. Are you watching the architecture work, or trusting the binder and hoping?" |
+| "That visibility is the hard part, not the training day." | "A year in, what would tell you a district actually teaches differently and not just booked you?" |
+| "Worth asking the room what they'll actually track afterward." | "When week two gets harder than the talk sounded, who does a teacher turn to first?" |
+| "Curious how you're tracking that stretch." | "When one of them cracks a problem, how does that ever reach the rest?" |
+
+The FAIL column **tells** ("worth asking…") or **declares** ("that's the hard part"); the PASS column **asks something the author would have to stop and answer**, and answering exposes the gap.
+
+**Public-safe calibration.** Aim the challenge at the SITUATION, not at the person's competence. The more confronting "personal-stakes" form ("if a district asked you right now, would you have a real answer?") is a genuine Alex question but too pointed for a public post — Derek: "challenging, which isn't always great for a public LinkedIn post." Keep the Hormozi edge (a real, slightly uncomfortable reckoning); aim it at what the system does, not at whether the author is doing their job.
+
+**Know-it-all guard [P55] — still a hard Reject.** A closer must never instruct the reader, the author, or "the room" what they should go track, ask, or measure. That lectures instead of opening the conversation and fails P52(e) even when every word is plain. This guard is what keeps the questions genuine rather than rhetorical.
+
+**Punch / statement closers are the EXCEPTION, not the target.** When a post genuinely calls for a verdict rather than a question — a strong close that lands a claim about the substance ("Buildings decide the frequency.") — that is allowed. It is no longer a distribution quota to hit; it is a fallback when a real question does not fit. A milestone warm sign-off is still fine on a milestone post [P30/P53]. There is no per-run closer-type ratio anymore.
 
 ### 3f. Opener structure [P39, REWRITES P33 — Decision 2]
 
@@ -292,8 +333,8 @@ All three are documented parts of the target voice and are adopted — as textur
 - [ ] Names the specific "how" in plain words — compressed, not completed [P29 + P36 precedence]
 
 ### Run-level checks
-- No hook >2x; no language-pattern shape >1x; no shared near-identical phrasing across authors
-- Closer distribution roughly 20/45/35 [P37] (distribution targets apply to runs of 8+ posts; smaller runs: just never repeat a closer type three times consecutively)
+- No hook >2x. **A shared language-pattern SHAPE is allowed** [P55]; what fails is near-identical *phrasing* across comments (same words, sentence templates, transitions). Read them side by side: would it be obvious they are scripted?
+- Every closer is a genuine Alex question (or, by exception, a substance verdict) [P55]; no know-it-all directives. No closer-type distribution quota anymore [P37 removed].
 - Emphasis fragments ≤30%, reader address ≤25%, binary framing ≤20% of comments [P38]
 - Word counts vary with substance; no ±10-word clustering [P36]
 - No more than 60% of sentences in the run open directly with their subject [P47]
@@ -302,7 +343,7 @@ All three are documented parts of the target voice and are adopted — as textur
 - Every comment audited against the P52 five-part Hormozi test [P52]
 - New register-offender vocabulary logged for the next patch [P43]
 
-**Blocking gate [P54 — makes the above list enforceable, not advisory].** The run-level checks above are a pass/fail gate, not a report. If any run-level check fails (a shape or hook exceeds its cap, closer distribution or word-count clustering falls outside range, rhythm exceeds 60% subject-first, or the pitch guard fails anywhere in the run), **the batch must not be written to the sheet.** Identify which specific comments are driving the failure, regenerate only those, and re-run the full run-level check list against the corrected batch before writing anything. This closes the gap exposed by the 2026-07-13 batch: 16 comments passed every per-comment check individually while failing multiple run-level checks (P22 shape reuse 3x, P45 closer fingerprinting, P36 length clustering, P47 rhythm at ~84%), and no run summary was ever produced to catch it before the batch shipped.
+**Blocking gate [P54 — makes the above list enforceable, not advisory].** The run-level checks above are a pass/fail gate, not a report. If any run-level check fails (a shape or hook exceeds its cap, word-count clustering falls outside range, rhythm exceeds 60% subject-first, or the pitch guard fails anywhere in the run), **the batch must not be written to the sheet.** Identify which specific comments are driving the failure, regenerate only those, and re-run the full run-level check list against the corrected batch before writing anything. This closes the gap exposed by the 2026-07-13 batch: 16 comments passed every per-comment check individually while failing multiple run-level checks (P22 shape reuse 3x, P45 closer fingerprinting, P36 length clustering, P47 rhythm at ~84%), and no run summary was ever produced to catch it before the batch shipped.
 
 ---
 
@@ -331,7 +372,7 @@ See v1.2 for block format and end-of-batch run-level summary. The run summary mu
 9. ~~Never generate more than 2 comments for the same author in a single run [P21]~~ — **removed at v1.6.2.** Author frequency is enforced upstream at scoring time, not here. See project_instructions v1.6.
 10. Never use a dash-separated clause interruption, any glyph [P34]
 11. Never use exclamation points [P27]
-12. Never reuse a language-pattern shape more than once per run [P22]
+12. Never reuse near-identical WORDING across a run — the same phrases, sentence templates, or transitions. A recurring *construction*, freshly worded each time and grounded in its own post, is ALLOWED and is the current target state [P22 as recalibrated by P55 at v1.6.3; the old shape-reuse reading is reversed]
 13. Never let a hook repeat more than twice per run [P24]
 14. Never open a sharp/critical reframe on a Personal/Milestone-register post [P30 + P42]
 15. Never imply, in any wording, that teachers, students, or classrooms are uniform or interchangeable — meaning-level, judged by how a teacher would read it [P40, supersedes the P32 phrase ban]
@@ -356,7 +397,7 @@ At or above bar → ship; subsequent complaints become numbered patches, not ver
 ---
 
 ## NEEDS DEREK'S CALL — updated at v1.6
-1. Closer distribution 20/45/35 is derived from the public voice, not from Derek's stated preference. Confirm.
+1. ~~Closer distribution 20/45/35~~ — RESOLVED at v1.6.3: P37 removed, closer is a genuine Alex question (P55). Derek's stated preference is now the rule, not the derived voice theory.
 2. Banned-vocabulary list contents (3i Check 1) — veto or add. List is now explicitly non-exhaustive [P43].
 3. The 20-word sentence cap and the P47 five-word fronted-phrase limit are calibrated first guesses — validate against how this batch reads.
 4. Texture caps (30/25/20) are proposals.

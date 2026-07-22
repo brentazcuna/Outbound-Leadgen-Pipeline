@@ -12,7 +12,7 @@ a fresh pull rather than a reuse.
 
 For each post, replicates generation.py's _generate_one() prompt-building
 exactly: same system prompt (prompts/generation_system.md with {{RUBRIC}}
-filled in from rubrics/comment_rubric_v1_6_2.md), same P46-whitelisted user
+filled in from rubrics/comment_rubric_v1_6_3.md), same P46-whitelisted user
 payload, same JSON response contract. Single-shot per model (no regen
 loop) -- this script compares first-draft quality, not the full pipeline's
 bounded-retry behavior.
