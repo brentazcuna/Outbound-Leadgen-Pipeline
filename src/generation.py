@@ -27,7 +27,7 @@ from .core import (
 )
 from .mechanical_checks import check_comment, check_run_lengths
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_6_2.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_6_3.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 
 P46_WHITELIST = [
