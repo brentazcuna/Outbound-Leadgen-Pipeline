@@ -50,6 +50,12 @@ CS_SUPPRESSED_COMPETITOR = "Suppressed_Competitor"  # scoring, competitor check
 CS_QUEUED = "Queued"                  # comment generation
 CS_APPROVED = "Approved"              # queue sync, on Approve
 CS_REJECTED = "Rejected"              # queue sync, on Reject. TERMINAL by design.
+CS_EXPIRED = "Expired"                # generation, past Engage_Before. TERMINAL:
+                                      # the row leaves the eligible pool for good
+                                      # (read_eligible only admits blank/Not_Queued).
+                                      # Manual revive = clear Comment_Status, but
+                                      # that is only meaningful if Engage_Before
+                                      # is also corrected -- expired is expired.
 
 # Posted_Status on the queue. Blank = never attempted.
 PS_POSTING = "posting"                # sentinel written BEFORE the Unipile call

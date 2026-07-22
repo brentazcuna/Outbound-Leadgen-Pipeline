@@ -112,7 +112,8 @@ srows = [scored_row(future1, "u1"), scored_row(future2, "u4"),
          scored_row("2020-01-01", "u2"), scored_row("", "u3")]
 inside, expired = staleness_filter(srows)  # 2/4 expired: at the 50% guard, not over it
 check("staleness_filter keeps future engage_before", {r["Post_URL"] for r in inside} == {"u1", "u4"}, str(inside))
-check("staleness_filter counts past+null as expired", expired == 2, str(expired))
+check("staleness_filter returns past+null as dropped ROWS (#2B: run() marks them)",
+      {r["Post_URL"] for r in expired} == {"u2", "u3"}, str(expired))
 
 # --- FM-1 freshness partition [recalibrated 2026-07-22]. FM-1 judges only
 # THIS CYCLE'S freshly-scraped rows; aged backlog expires quietly. This is the
@@ -139,12 +140,12 @@ _t2 = ([fm1_row(f"fresh{i}", _IN_WIN, _TODAY_S) for i in range(8)]
        + [fm1_row(f"old{i}", "2020-01-01", _OLD_S) for i in range(19)])
 _in2, _drop2 = staleness_filter(_t2)
 check("FM-1 does NOT halt on aged backlog (the 8-fresh/19-dead live shape)",
-      len(_in2) == 8 and _drop2 == 19, f"in={len(_in2)} dropped={_drop2}")
+      len(_in2) == 8 and len(_drop2) == 19, f"in={len(_in2)} dropped={len(_drop2)}")
 
 # T3: below the FM1_MIN_FRESH floor -> ratio is noise, no halt even at 100%.
 _t3 = [fm1_row(f"x{i}", "2020-01-01", _TODAY_S) for i in range(3)]
 _in3, _drop3 = staleness_filter(_t3)
-check("FM-1 floor: <4 fresh rows never halts", _in3 == [] and _drop3 == 3, str(_drop3))
+check("FM-1 floor: <4 fresh rows never halts", _in3 == [] and len(_drop3) == 3, str(_drop3))
 
 # T4: backlog rows still inside their window remain workable.
 _t4 = [fm1_row("bw", _IN_WIN, _OLD_S)]
@@ -153,7 +154,7 @@ check("backlog in-window rows stay workable", len(staleness_filter(_t4)[0]) == 1
 # T5: unparseable Scrape_Date = backlog -- expired ones can never false-trip FM-1.
 _t5 = [fm1_row(f"u{i}", "2020-01-01", "not-a-date") for i in range(10)]
 _in5, _drop5 = staleness_filter(_t5)
-check("unparseable Scrape_Date never counts toward FM-1", _in5 == [] and _drop5 == 10)
+check("unparseable Scrape_Date never counts toward FM-1", _in5 == [] and len(_drop5) == 10)
 
 # T6: exactly 50% fresh-expired does not fire (strict >).
 _t6 = ([fm1_row(f"a{i}", "2020-01-01", _TODAY_S) for i in range(2)]
@@ -586,8 +587,11 @@ try:
     _gen.read_inflight_keys = lambda: set()
     w, b = _gen.eligible_funnel()
     check("funnel: breakdown exposes every count a caller reports",
-          set(b) == {"candidates", "expired_skipped", "gist_flagged", "inflight_skipped",
-                     "fm1_halted", "fm1_detail"}, str(sorted(b)))
+          set(b) == {"candidates", "expired_skipped", "expired_rows", "gist_flagged",
+                     "inflight_skipped", "fm1_halted", "fm1_detail"}, str(sorted(b)))
+    check("funnel: expired ROWS exposed for #2B terminal-marking (count stays consistent)",
+          [r["Post_URL"] for r in b["expired_rows"]] == ["https://x/b"]
+          and b["expired_skipped"] == len(b["expired_rows"]), str(b["expired_rows"]))
     check("funnel: counts each stage", (b["candidates"], b["expired_skipped"], b["gist_flagged"]) == (3, 1, 1),
           str((b["candidates"], b["expired_skipped"], b["gist_flagged"])))
     check("funnel: returns only the workable rows", [r["Post_URL"] for r in w] == ["https://x/a"], str(w))
@@ -618,6 +622,58 @@ try:
     check("funnel: prints nothing (callers own their messaging)", b3["fm1_detail"] != "" and b3["fm1_halted"])
 finally:
     _gen.read_eligible, _gen.read_inflight_keys = _o_funnel
+
+# --- #2B: CS_EXPIRED terminal status. Dead rows are marked Expired (W:X, with
+# a Suppression_Reason audit note) so they leave the eligible pool instead of
+# being re-read and re-dropped by every future cycle. The write happens in
+# run() ONLY (funnel stays read-only for previews/estimates) and BEFORE
+# generation (crash-safety: a generation failure still shrinks the backlog).
+from src.core import CS_EXPIRED as _CS_EXP, SCORED_POSTS_TAB as _SP_TAB
+
+# 1. PURE plan: W:X range per row, status+reason paired, sheet rows honored.
+_exp_plan = _gen._plan_expiry_writes([dict(_srow("https://x/dead1"), _sheet_row=7),
+                                      dict(_srow("https://x/dead2"), _sheet_row=41)])
+check("#2B plan: one W:X range per dead row",
+      [p["range"] for p in _exp_plan] == [f"'{_SP_TAB}'!W7:X7", f"'{_SP_TAB}'!W41:X41"],
+      str(_exp_plan))
+check("#2B plan: Expired status + Engage_Before audit reason paired",
+      all(p["values"][0][0] == _CS_EXP and "Past Engage_Before" in p["values"][0][1]
+          for p in _exp_plan), str(_exp_plan))
+
+# 2. run(): marks BEFORE generation, one batchUpdate, nothing when clean.
+_o_2b = (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
+         _gen.write_queue, sheets.batch_update_values)
+_2b_events = []
+try:
+    _gen.read_eligible = lambda: [dict(_srow("https://x/live"), _sheet_row=2),
+                                  dict(_srow("https://x/dead", eb="2020-01-01"), _sheet_row=9)]
+    _gen.read_inflight_keys = lambda: set()
+    sheets.batch_update_values = lambda data, **kw: (_2b_events.append(("mark", data)),
+                                                     {"totalUpdatedCells": len(data)})[1]
+    _gen.generate_comments = lambda rows, cfg: (_2b_events.append(("gen", [r["Post_URL"] for r in rows])),
+                                                ([], [], []))[1]
+    _gen.write_queue = lambda entries, cfg: 0
+    _sum = _gen.run(None)
+    check("#2B run: expiry mark lands BEFORE generation (crash-safety ordering)",
+          [e[0] for e in _2b_events] == ["mark", "gen"], str([e[0] for e in _2b_events]))
+    check("#2B run: only the dead row is marked, at its real sheet row",
+          _2b_events[0][1][0]["range"] == f"'{_SP_TAB}'!W9:X9" and len(_2b_events[0][1]) == 1,
+          str(_2b_events[0][1]))
+    check("#2B run: summary reports expired_marked (main.py notes it)",
+          _sum["expired_marked"] == 1 and _sum["expired_skipped"] == 1, str(_sum))
+    check("#2B run: generation still sees only the workable rows",
+          _2b_events[1][1] == ["https://x/live"], str(_2b_events[1]))
+
+    # Clean batch -> zero marks, zero extra write calls (quota discipline).
+    _2b_events.clear()
+    _gen.read_eligible = lambda: [dict(_srow("https://x/live"), _sheet_row=2)]
+    _sum2 = _gen.run(None)
+    check("#2B run: clean batch writes NO expiry batchUpdate",
+          [e[0] for e in _2b_events] == ["gen"] and _sum2["expired_marked"] == 0,
+          str(_2b_events))
+finally:
+    (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
+     _gen.write_queue, sheets.batch_update_values) = _o_2b
 
 # --- Verifier JSON parse. daily_cycle 29827738067 died at Stage 4 with
 # "Expecting value: line 1 column 2 (char 1)" raised from the json.loads(slice)

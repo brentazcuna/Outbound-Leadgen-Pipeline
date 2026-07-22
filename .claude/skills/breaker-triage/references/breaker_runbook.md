@@ -236,6 +236,15 @@ toward this ratio -- they are dropped quietly as dead. Before the
 recalibration, backlog aging alone tripped FM-1 on every cycle once
 generation had failed a few times (the 2026-07-19..21 doom loop).
 
+**Expiry is terminal (#2B):** every row the staleness filter drops is
+marked `Comment_Status = Expired` (with a Suppression_Reason audit note)
+before generation runs, so dead rows leave the eligible pool instead of
+being re-read every cycle. Run_Log notes show `expired marked terminal: N`.
+On an FM-1 halt nothing is marked -- a halted cycle's view is untrusted.
+Reviving an Expired row by hand means clearing `Comment_Status` AND
+correcting `Engage_Before`; clearing the status alone just re-expires it
+next cycle (and "save an expired post" is against the rule below anyway).
+
 **Check:** Did Stage 1/2 run today (Run_Log, Actions log)? What are the
 `Engage_Before` values on the candidates vs today's date?
 

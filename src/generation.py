@@ -21,7 +21,7 @@ from . import sheets
 from .claude_api import complete_json
 from .config import Config
 from .core import (
-    CS_NOT_QUEUED, CS_QUEUED, QUEUE_COLUMNS, QUEUE_TAB, RUBRIC_VERSION,
+    CS_EXPIRED, CS_NOT_QUEUED, CS_QUEUED, QUEUE_COLUMNS, QUEUE_TAB, RUBRIC_VERSION,
     SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB, extract_activity_id, normalize_url,
     now_et, parse_date, rows_to_dicts,
 )
@@ -80,11 +80,15 @@ def staleness_filter(rows: list[dict]) -> tuple[list[dict], int]:
 
     Null/blank Engage_Before still counts as expired/unknown (Patch 50:
     missing POST_DATE means eligibility cannot be confirmed -- treated as
-    not-yet-eligible, never always-eligible). Returns (workable, dropped)."""
+    not-yet-eligible, never always-eligible).
+
+    Returns (workable, dropped_rows) -- the dropped ROWS, not a count, so
+    run() can mark them CS_EXPIRED (#2B) and they leave the eligible pool
+    instead of being re-read and re-dropped every cycle forever."""
     today = date.today()
     fresh_cutoff = today - timedelta(days=1)
     inside: list[dict] = []
-    dropped = 0
+    dropped: list[dict] = []
     fresh_total = fresh_expired = 0
     for r in rows:
         scraped = parse_date(r.get("Scrape_Date", ""))
@@ -96,7 +100,7 @@ def staleness_filter(rows: list[dict]) -> tuple[list[dict], int]:
             if is_expired:
                 fresh_expired += 1
         if is_expired:
-            dropped += 1
+            dropped.append(r)
         else:
             inside.append(r)
     if fresh_total >= FM1_MIN_FRESH and fresh_expired / fresh_total > 0.5:
@@ -279,6 +283,35 @@ def _plan_status_writes(entries: list[dict]) -> list[dict]:
     ]
 
 
+def _plan_expiry_writes(rows: list[dict]) -> list[dict]:
+    """PURE: batchUpdate payload marking staleness-dropped rows terminal (#2B).
+    W:X per row = Comment_Status + Suppression_Reason together -- the same
+    status+reason pairing scoring uses for Suppressed_* rows. Safe to pair
+    unconditionally: expired rows were eligible (blank/Not_Queued), so X is
+    empty -- suppression and expiry are mutually exclusive by the state machine."""
+    reason = f"Past Engage_Before at generation {date.today().isoformat()}"
+    return [
+        {"range": f"'{SCORED_POSTS_TAB}'!W{r['_sheet_row']}:X{r['_sheet_row']}",
+         "values": [[CS_EXPIRED, reason]]}
+        for r in rows
+    ]
+
+
+def mark_expired(rows: list[dict]) -> int:
+    """CS_EXPIRED write (#2B): dead rows leave the eligible pool instead of
+    being re-read and re-dropped by every future cycle. Called by run() ONLY
+    -- the funnel stays read-only so previews/estimates never write. Runs
+    BEFORE generation, deliberately: if generation crashes, the marks are
+    already down and the backlog still shrinks -- the anti-doom-loop property
+    of the FM-1 recalibration compounds instead of requiring a clean cycle.
+    (On an FM-1 halt nothing is marked: the raise precedes this call, and a
+    halted cycle's view of the sheet is untrusted by definition.)"""
+    if not rows:
+        return 0
+    sheets.batch_update_values(_plan_expiry_writes(rows))
+    return len(rows)
+
+
 def write_queue(entries: list[dict], cfg: Config) -> int:
     """Queue rows + Comment_Status=Queued write-back on Scored Posts.
 
@@ -323,17 +356,17 @@ def eligible_funnel(*, catch_fm1: bool = False) -> tuple[list[dict], dict]:
     candidates = read_eligible()
     fm1_halted, fm1_detail = False, ""
     try:
-        fresh, expired = staleness_filter(candidates)
+        fresh, expired_rows = staleness_filter(candidates)
     except RuntimeError as exc:
         if not catch_fm1:
             raise
         fm1_halted, fm1_detail = True, str(exc)
         today = date.today()
-        fresh, expired = [], 0
+        fresh, expired_rows = [], []
         for r in candidates:
             eb = parse_date(r["Engage_Before"])
             if eb is None or eb < today:
-                expired += 1
+                expired_rows.append(r)
             else:
                 fresh.append(r)
 
@@ -344,7 +377,11 @@ def eligible_funnel(*, catch_fm1: bool = False) -> tuple[list[dict], dict]:
     workable, inflight_skipped = filter_inflight(workable, read_inflight_keys())
     return workable, {
         "candidates": len(candidates),
-        "expired_skipped": expired,
+        "expired_skipped": len(expired_rows),
+        # Rows, not just a count: run() terminal-marks these (#2B). The funnel
+        # itself stays read-only so previews/estimates inherit the data without
+        # inheriting the write.
+        "expired_rows": expired_rows,
         "gist_flagged": gist_flagged,
         "inflight_skipped": inflight_skipped,
         "fm1_halted": fm1_halted,
@@ -356,11 +393,14 @@ def run(cfg: Config) -> dict:
     # catch_fm1=False: a same-day staleness halt must stop the cycle, not be
     # reported and stepped over.
     workable, funnel = eligible_funnel()
+    # #2B: terminal-mark the dead rows BEFORE generation (see mark_expired).
+    expired_marked = mark_expired(funnel["expired_rows"])
     entries, dropped, mirror_log = generate_comments(workable, cfg)
     written = write_queue(entries, cfg) if entries else 0
     return {
         "candidates": funnel["candidates"],
         "expired_skipped": funnel["expired_skipped"],
+        "expired_marked": expired_marked,
         "gist_flagged": funnel["gist_flagged"],
         "inflight_skipped": funnel["inflight_skipped"],
         "generated": len(entries),
