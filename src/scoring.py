@@ -9,7 +9,9 @@ Code-enforced invariants (never left to the model):
 - Patch 41 Total_Score arithmetic re-verified here; discrepancies corrected
   and logged.
 - Patch 30 ICP_Unverified Engage downgrade re-verified here as insurance.
-- AUTHOR WEEKLY CAP and competitor suppression applied here, before writing.
+- AUTHOR WEEKLY CAP applied here, before writing. (Competitor suppression
+  REMOVED 2026-07-22 per Derek — competitor authors now score and flow
+  normally; historical rows keep the Suppressed_Competitor value.)
 - POST_TEXT_FULL is the only Post_Text source. If a write batch is about to
   send mostly <=400-char or bracket-summary text, it aborts (gist guard).
 """
@@ -24,7 +26,7 @@ from . import sheets
 from .claude_api import complete_json
 from .config import Config
 from .core import (
-    CS_NOT_QUEUED, CS_SUPPRESSED_AUTHOR, CS_SUPPRESSED_COMPETITOR,
+    CS_NOT_QUEUED, CS_SUPPRESSED_AUTHOR,
     SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB, extract_activity_id, iso_week_key,
     normalize_url, parse_date, rows_to_dicts,
 )
@@ -186,20 +188,6 @@ def apply_weekly_cap(rows: list[dict]) -> int:
     return suppressed
 
 
-def apply_competitor_suppression(rows: list[dict], competitor_terms: list[str]) -> int:
-    """Suppressed_Competitor at scoring time: competitor posts never reach
-    comment generation, because there is no human left to flag them to."""
-    count = 0
-    for row in rows:
-        hay = f"{row['Author_Name']} {row['Author_Headline']}".lower()
-        if any(term in hay for term in competitor_terms):
-            if row["Comment_Status"] == CS_NOT_QUEUED:
-                row["Comment_Status"] = CS_SUPPRESSED_COMPETITOR
-                row["Suppression_Reason"] = "Competitor-authored, excluded from automation"
-                count += 1
-    return count
-
-
 def assemble_row(record: dict, scored: dict, scrape_time: datetime) -> dict:
     """Merge Apify record + model output into a Scored Posts row dict.
     Field provenance: URL/headline/LI URL/location/Post_Text come from the
@@ -296,7 +284,6 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
         rows.extend(assemble_row(rec, s, scrape_time) for rec, s in zip(batch, scored))
 
     author_suppressed = apply_weekly_cap(rows)
-    competitor_suppressed = apply_competitor_suppression(rows, cfg.competitor_terms)
     all_rows = rows + null_rows
     written = write_rows(all_rows) if all_rows else 0
 
@@ -311,7 +298,10 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
         "scored": len(rows),
         "actions": actions,
         "author_suppressed": author_suppressed,
-        "competitor_suppressed": competitor_suppressed,
+        # Competitor suppression REMOVED 2026-07-22 (Derek's decision, field_map
+        # v1.4). Key kept as literal 0 so Run_Log column N stays populated and
+        # its schema mapping in run_log.append never shifts.
+        "competitor_suppressed": 0,
         "written": written,
         "rows": all_rows,
     }

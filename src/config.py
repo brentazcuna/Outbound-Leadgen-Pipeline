@@ -2,7 +2,7 @@
 
 Two kinds of keys live here:
 - Operator keys (human-edited): caps, window, spacing, breaker threshold,
-  account id, competitor list, pipeline_enabled.
+  account id, pipeline_enabled.
 - Runtime keys (orchestrator-managed, humans normally leave alone):
   next_post_not_before, breaker_tripped. These are upserted by code.
 
@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from . import sheets
-from .core import CONFIG_TAB, COMPETITOR_ALIASES
+from .core import CONFIG_TAB
 
 
 @dataclass
@@ -73,18 +73,8 @@ class Config:
     def verifier_version(self) -> str:
         return self.raw.get("verifier_version", "verifier_v1")
 
-    @property
-    def competitor_terms(self) -> list[str]:
-        """Lowercased match terms: the Config list plus known aliases."""
-        names = [
-            t.strip().lower()
-            for t in self.raw.get("competitor_list", "").split(",")
-            if t.strip()
-        ]
-        terms = list(names)
-        for name in names:
-            terms.extend(COMPETITOR_ALIASES.get(name, []))
-        return terms
+    # competitor_terms REMOVED 2026-07-22 (field_map v1.4): competitor
+    # suppression retired per Derek; the Config competitor_list key is ignored.
 
     # ---- runtime keys ----
     @property

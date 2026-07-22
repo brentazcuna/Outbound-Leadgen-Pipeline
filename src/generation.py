@@ -175,7 +175,8 @@ def gist_flag(row: dict) -> bool:
 
 def escalation_reason(row: dict) -> str:
     """Audit metadata only under full automation (these post anyway).
-    Competitor flag can no longer occur here: suppressed at Stage 2."""
+    (Competitor suppression was removed entirely 2026-07-22, field_map v1.4 —
+    competitor-authored rows now flow through here like any other.)"""
     if row["ICP_Unverified"] == "Yes" and row["ACTION"] == "Engage":
         return "Unverified ICP at Engage"
     if row["ICP_Unverified"] == "Yes":

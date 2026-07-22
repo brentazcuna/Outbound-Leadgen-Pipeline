@@ -48,7 +48,12 @@ ENGAGEMENT_LOG_COLUMNS = [
 # Comment_Status state machine (Scored Posts). Each value set by exactly one step.
 CS_NOT_QUEUED = "Not_Queued"          # scoring default (blank equivalent)
 CS_SUPPRESSED_AUTHOR = "Suppressed_Author_Cap"   # scoring, weekly cap
-CS_SUPPRESSED_COMPETITOR = "Suppressed_Competitor"  # scoring, competitor check
+CS_SUPPRESSED_COMPETITOR = "Suppressed_Competitor"  # RETIRED 2026-07-22 (Derek's
+                                      # decision, field_map v1.4): no longer
+                                      # written by any code path. Historical
+                                      # Scored Posts rows retain the value, so
+                                      # the constant stays for the state-machine
+                                      # record; read_eligible never admits it.
 CS_QUEUED = "Queued"                  # comment generation
 CS_APPROVED = "Approved"              # queue sync, on Approve
 CS_REJECTED = "Rejected"              # queue sync, on Reject. TERMINAL by design.
@@ -66,12 +71,6 @@ PS_FAILED_PREFIX = "Failed: "
 
 RUBRIC_VERSION = "v1.6.4"
 SCORING_RUBRIC_VERSION = "v7_patched50"
-
-COMPETITOR_ALIASES = {
-    # canonical name in Config -> extra match strings seen in the wild
-    "national literacy institute": ["nli", "ingrid haynes"],
-}
-
 
 def normalize_url(url: str) -> str:
     """THE matching rule, used everywhere two rows must agree on a post.
