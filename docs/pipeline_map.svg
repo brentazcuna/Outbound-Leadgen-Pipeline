@@ -44,7 +44,7 @@
   <text x="76" y="341" font-size="11" fill="#333">Retry: poll tolerates 5 consecutive blips (cadence = backoff); fetch GETs</text>
   <text x="76" y="359" font-size="11" fill="#333">back off; guarded non-idempotent start; orphaned runs get an abort.</text>
   <text x="76" y="377" font-size="11" fill="#c0392b"><tspan font-weight="bold">■ B7</tspan> volume ceiling: &gt;400 records → latch (cycle continues; red exit at end).</text>
-  <text x="76" y="395" font-size="11" fill="#b45309"><tspan font-weight="bold">▲ gap:</tspan> no per-batch failure isolation — one bad batch fails the whole run.</text>
+  <text x="76" y="395" font-size="11" fill="#c0392b"><tspan font-weight="bold">■ FM-2</tspan> (checked in Stage 2): failed batches defer, majority → loud halt.</text>
   <line x1="330" y1="409" x2="330" y2="431" stroke="#1a3d6e" stroke-width="2" marker-end="url(#arr)"/>
 
   <!-- S2 Score -->
@@ -55,7 +55,7 @@
   <text x="76" y="510" font-size="11" fill="#333">Null-content auto-skip. Writes: <tspan font-weight="bold">Scored Posts</tspan> append, 24 cols A–X.</text>
   <text x="76" y="528" font-size="11" fill="#333"><tspan font-family="Consolas, monospace">Comment_Status</tspan> (col W) starts Not_Queued, or Suppressed_Author_Cap</text>
   <text x="76" y="546" font-size="11" fill="#333">(+ reason, col X). Also ACTION, Engage_Before, F1–F5. (Competitor suppression removed 2026-07-22.)</text>
-  <text x="76" y="564" font-size="11" fill="#666">Suppression is scoring's job only — it never reaches generation.</text>
+  <text x="76" y="564" font-size="11" fill="#c0392b"><tspan font-weight="bold">■ FM-2</tspan>: batches fail alone; failures defer to tomorrow; &gt;50% → survivors written, then halt.</text>
   <line x1="330" y1="578" x2="330" y2="600" stroke="#1a3d6e" stroke-width="2" marker-end="url(#arr)"/>
 
   <!-- S3 Generate -->
@@ -226,8 +226,7 @@
   <text x="760" y="1618" font-size="11" fill="#333">5. Phase B: raising daily_post_cap above 0</text>
   <text x="760" y="1638" font-size="11" fill="#666">Everything else runs with zero human input.</text>
 
-  <text x="760" y="1670" font-size="14" font-weight="bold" fill="#b45309">Known gaps (all four verified in code today)</text>
-  <text x="760" y="1690" font-size="11" fill="#b45309">▲ No per-batch failure isolation in the daily cycle</text>
+  <text x="760" y="1670" font-size="14" font-weight="bold" fill="#b45309">Known gaps (3 open — batch isolation fixed 07-22)</text>
   <text x="760" y="1708" font-size="11" fill="#b45309">▲ P36 run-level clustering check is a computed no-op</text>
   <text x="760" y="1726" font-size="11" fill="#b45309">▲ Apps Script human-edit trigger unconfirmed (Phase B gate)</text>
   <text x="760" y="1744" font-size="11" fill="#b45309">▲ P35.2 sentence-cap drop rate on watch (24%, was 62%)</text>
@@ -236,6 +235,6 @@
 
   <!-- footer -->
   <text x="40" y="1826" font-size="11" fill="#666">Tabs: Scored Posts (24 cols A–X) · Comment_Review_Queue (25 cols A–Y) · Config · Run_Log (26 cols) · Engagement Log (14 cols) · _smoke (scratch).</text>
-  <text x="40" y="1844" font-size="11" fill="#666">Breakers in code: B1 (kill rate) · B2 (consecutive post failures) · B3 (unverified post / stale sentinel) · B4 (regen exhaustion) · B7 (volume) · FM-1 (staleness).</text>
+  <text x="40" y="1844" font-size="11" fill="#666">Breakers in code: B1 (kill rate) · B2 (consecutive post failures) · B3 (unverified post / stale sentinel) · B4 (regen exhaustion) · B7 (volume) · FM-1 (staleness) · FM-2 (scoring batch exhaustion).</text>
   <text x="40" y="1862" font-size="11" fill="#666">Nothing posts while daily_post_cap=0. The queue accumulates Approved comments for Derek's P55 trial review.</text>
 </svg>

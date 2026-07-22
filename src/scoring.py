@@ -22,6 +22,8 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import anthropic
+
 from . import sheets
 from .claude_api import complete_json
 from .config import Config
@@ -278,14 +280,47 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
     system_prompt = build_system_prompt()
     rows: list[dict] = []
     size = cfg.scoring_batch_size
+    # Per-batch isolation [2026-07-22]: one bad batch must not abort its
+    # siblings' paid work. A failed batch's records are simply NOT written --
+    # cross-sheet dedup only checks written rows, so tomorrow's scrape re-fetches
+    # and re-scores them for free (deferral without deferral state). The SDK
+    # already retried each call twice, so anything caught here failed hard.
+    failed: list[str] = []
+    deferred = 0
+    total_batches = 0
     for start in range(0, len(scorable), size):
         batch = scorable[start : start + size]
-        scored = score_batch(batch, scrape_time, system_prompt)
+        total_batches += 1
+        try:
+            scored = score_batch(batch, scrape_time, system_prompt)
+        except (anthropic.APIError, ValueError, RuntimeError) as exc:
+            failed.append(f"{type(exc).__name__}: {str(exc)[:120]}")
+            deferred += len(batch)
+            print(f"scoring batch {start // size} FAILED, {len(batch)} records "
+                  f"deferred to tomorrow's scrape: {exc}")
+            continue
         rows.extend(assemble_row(rec, s, scrape_time) for rec, s in zip(batch, scored))
 
     author_suppressed = apply_weekly_cap(rows)
     all_rows = rows + null_rows
     written = write_rows(all_rows) if all_rows else 0
+
+    # FM-2 majority tripwire, AFTER the write (survivors-first, the same
+    # crash-safety ordering as B4 and the Expired marking): a minority of
+    # failed batches is transient weather and continues with a Run_Log note;
+    # a majority is a systemic signal (credit exhaustion, outage) and must
+    # fail LOUDLY -- never a quiet OK with most of the scrape unscored.
+    if failed and len(failed) / total_batches > 0.5:
+        counts: dict[str, int] = {}
+        for f in failed:
+            label = f.split(":", 1)[0]
+            counts[label] = counts.get(label, 0) + 1
+        hist = ", ".join(f"{k} x{n}" for k, n in sorted(counts.items(), key=lambda kv: -kv[1]))
+        raise RuntimeError(
+            f"FM-2: scoring batch exhaustion -- {len(failed)} of {total_batches} batches "
+            f"failed ({deferred} records deferred; {written} surviving rows written); "
+            f"error split: {hist}"
+        )
 
     actions = {"Engage": 0, "Usually Engage": 0, "Monitor": 0, "Skip": 0}
     for r in rows:
@@ -304,4 +339,9 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
         "competitor_suppressed": 0,
         "written": written,
         "rows": all_rows,
+        # Empty string when clean; daily() surfaces it in Run_Log notes.
+        "score_batches_failed": (
+            f"{len(failed)} of {total_batches} batches ({deferred} records deferred): "
+            + "; ".join(failed)
+        ) if failed else "",
     }

@@ -14,6 +14,7 @@ resolution, the trap, and what a repeat trip means. Latch = the
 - [B6 — Dedup sanity (0 existing URLs)](#b6)
 - [B7 — Volume anomaly](#b7)
 - [FM-1 — Batch staleness halt](#fm1)
+- [FM-2 — Scoring batch exhaustion](#fm2)
 - [Unresolved queue syncs (alert, no latch)](#unresolved)
 - [Single Failed post (alert, no latch)](#failedpost)
 - [Daily cycle FAILED (crash paths)](#crash)
@@ -256,6 +257,36 @@ next cycle (and "save an expired post" is against the rule below anyway).
 **Resolve:** Fix the schedule/timing cause; re-trigger the daily workflow.
 Do not comment on expired posts to "save" them — expired is expired, the
 rule predates automation and stands.
+
+---
+
+<a name="fm2"></a>
+## FM-2 — Scoring batch exhaustion (>50% of scoring batches failed)
+
+**Means [added 2026-07-22, per-batch isolation]:** Scoring batches fail
+independently now — a failed batch's records are simply not written and
+tomorrow's scrape re-fetches them for free (cross-sheet dedup only checks
+written rows). A MINORITY of failed batches is transient weather: the cycle
+continues and Run_Log notes carry `scoring batches failed: X of Y (...)`.
+FM-2 fires only when a MAJORITY failed — the surviving rows were written
+FIRST (same survivors-first ordering as B4), then the cycle FAILED loudly.
+This is almost always systemic: credit exhaustion (the live 2026-07-19
+case), an Anthropic outage, or a broken scoring prompt.
+
+**Check:** The FM-2 message carries an error histogram
+(`error split: APIStatusError x3, ...`). One class dominating tells you
+which: `APIStatusError`/`APIConnectionError` = provider side or credits;
+`ValueError` = responses not parsing (prompt or model change);
+`RuntimeError` = batch-count mismatches (schema drift in the reply).
+
+**Resolve:** Transient/provider → nothing to do; tomorrow retries the
+deferred records automatically. Credits → top up, then optionally
+workflow_dispatch the cycle. Parse/count errors repeating → the scoring
+prompt or model changed; that is rubric-patcher territory.
+
+**Trap:** Do not loosen the 50% threshold to make red runs green — a
+majority-failed scoring pass means most of the day's scrape went unscored,
+and hiding that is how a quiet outage eats a week.
 
 ---
 
