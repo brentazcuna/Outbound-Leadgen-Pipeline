@@ -28,6 +28,7 @@ def preflight(cfg) -> None:
 def daily() -> None:
     cfg = config_mod.load()
     sheets.reset_retry_stats()  # count Sheets backoff pressure for THIS cycle only
+    apify_client.reset_retry_stats()  # same lifecycle for Apify retry pressure
     preflight(cfg)
     notes, breakers = [], []
     counts: dict = {}
@@ -120,6 +121,14 @@ def daily() -> None:
             notes.append(
                 f"sheets retries: {rstats['retries']} "
                 f"({rstats['backoff_s']:.0f}s backoff; {rstats['by_status']})"
+            )
+        astats = apify_client.snapshot_retry_stats()
+        if astats["retries"]:
+            # Same observability contract as the sheets note: silent on a clean
+            # run, a count when transient Apify pressure was absorbed.
+            notes.append(
+                f"apify retries: {astats['retries']} "
+                f"({astats['backoff_s']:.0f}s backoff; {astats['by_status']})"
             )
         if rstats["max_single_call"] >= sheets.MAX_RETRIES - 1:
             run_log.alert(
