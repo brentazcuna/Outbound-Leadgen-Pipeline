@@ -29,7 +29,7 @@ VERIFIER_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "verifier_syst
 
 
 def read_pending() -> list[dict]:
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:X")
+    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:Y")
     rows = rows_to_dicts(values, QUEUE_COLUMNS)
     return [
         dict(r, _sheet_row=i + 2)

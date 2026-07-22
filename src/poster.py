@@ -60,7 +60,7 @@ def _todays_cap(cfg: Config, now: datetime) -> int:
 
 
 def _queue_rows() -> list[dict]:
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:X")
+    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:Y")
     rows = rows_to_dicts(values, QUEUE_COLUMNS)
     return [dict(r, _sheet_row=i + 2) for i, r in enumerate(rows) if str(r["Queue_ID"]).strip()]
 
