@@ -675,6 +675,163 @@ finally:
     (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
      _gen.write_queue, sheets.batch_update_values) = _o_2b
 
+# --- Apify retry policy (scrape stage). Fault classes mirror sheets.py:
+# idempotent GETs back off; the non-idempotent start retries a smaller set;
+# the poll tolerates consecutive failed ticks (its cadence IS the backoff).
+# All offline: requests and time are faked, no Apify call anywhere.
+import os as _os
+import requests as _rq
+from types import SimpleNamespace as _NS
+from src import apify_client as _ap
+
+_os.environ.setdefault("APIFY_TOKEN", "test-token")
+
+class _AResp:
+    def __init__(self, status=200, payload=None):
+        self.status_code = status
+        self._payload = {} if payload is None else payload
+    def json(self):
+        return self._payload
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise _rq.HTTPError(str(self.status_code), response=self)
+
+class _ATime:
+    def __init__(self):
+        self.t, self.sleeps = 0.0, []
+    def time(self):
+        return self.t
+    def sleep(self, s):
+        self.sleeps.append(s)
+        self.t += max(s, 1.0)
+
+def _aq(queues):
+    """Fake requests module: each method pops its scripted queue; an exception
+    instance is raised, a response is returned. Real exception classes kept so
+    the client's except clauses match."""
+    def _pop(q):
+        def _call(*a, **kw):
+            item = queues[q].pop(0)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+        return _call
+    return _NS(request=_pop("request"), get=_pop("get"), post=_pop("post"),
+               ConnectionError=_rq.ConnectionError, Timeout=_rq.Timeout,
+               HTTPError=_rq.HTTPError, RequestException=_rq.RequestException)
+
+_o_ap = (_ap.requests, _ap.time)
+try:
+    # 1. Idempotent GET: transport error + 503 absorbed, then success.
+    _ap.reset_retry_stats()
+    _ap.time = _ATime()
+    _ap.requests = _aq({"request": [_rq.ConnectionError("reset"), _AResp(503), _AResp(200, {"ok": 1})],
+                        "get": [], "post": []})
+    _r = _ap._request_with_retry("GET", "u", max_retries=_ap.MAX_RETRIES)
+    _st = _ap.snapshot_retry_stats()
+    check("apify: idempotent GET absorbs transport error + 503",
+          _r.json() == {"ok": 1} and _st["retries"] == 2, str(_st))
+    check("apify: backoff is exponential from BASE_DELAY_S",
+          _ap.time.sleeps == [1.0, 2.0], str(_ap.time.sleeps))
+    check("apify: by_status names each failure class",
+          _st["by_status"] == {"ConnectionError": 1, "503": 1}, str(_st["by_status"]))
+
+    # 2. Non-retryable 4xx raises immediately, zero retries.
+    _ap.reset_retry_stats()
+    _ap.requests = _aq({"request": [_AResp(401)], "get": [], "post": []})
+    try:
+        _ap._request_with_retry("GET", "u", max_retries=_ap.MAX_RETRIES)
+        check("apify: 401 is not retried", False)
+    except _rq.HTTPError:
+        check("apify: 401 is not retried", _ap.snapshot_retry_stats()["retries"] == 0)
+
+    # 3. Exhaustion: retryable status every attempt -> raises after the cap.
+    _ap.reset_retry_stats()
+    _ap.time = _ATime()
+    _ap.requests = _aq({"request": [_AResp(503)] * (_ap.START_RETRIES + 1), "get": [], "post": []})
+    try:
+        _ap._request_with_retry("POST", "u", max_retries=_ap.START_RETRIES)
+        check("apify: start POST exhausts at START_RETRIES and raises", False)
+    except _rq.HTTPError:
+        check("apify: start POST exhausts at START_RETRIES and raises",
+              _ap.snapshot_retry_stats()["retries"] == _ap.START_RETRIES,
+              str(_ap.snapshot_retry_stats()))
+
+    # 4. run_scrape end to end: start retried once, poll blips twice
+    #    (transport + 502) without dying, then completes.
+    _ap.reset_retry_stats()
+    _ap.time = _ATime()
+    _run_obj = {"id": "r1", "status": "READY"}
+    _ap.requests = _aq({
+        "request": [_rq.Timeout("t"), _AResp(201, {"data": _run_obj})],
+        "get": [_rq.ConnectionError("blip"), _AResp(502),
+                _AResp(200, {"data": {"id": "r1", "status": "RUNNING"}}),
+                _AResp(200, {"data": {"id": "r1", "status": "SUCCEEDED", "finishedAt": "x", "defaultDatasetId": "d"}})],
+        "post": []})
+    _run = _ap.run_scrape(["q"], timeout_s=100000)
+    check("apify: run_scrape survives start timeout + two poll blips",
+          _run["status"] == "SUCCEEDED", str(_run))
+    check("apify: poll blips counted as retries (0s backoff -- cadence is the backoff)",
+          _ap.snapshot_retry_stats()["retries"] == 3
+          and _ap.snapshot_retry_stats()["backoff_s"] == 1.0,  # start retry's 1s only
+          str(_ap.snapshot_retry_stats()))
+
+    # 5. Poll gives up after POLL_FAULT_TOLERANCE consecutive failures.
+    _ap.reset_retry_stats()
+    _ap.time = _ATime()
+    _ap.requests = _aq({
+        "request": [_AResp(201, {"data": dict(_run_obj)})],
+        "get": [_rq.ConnectionError(f"b{i}") for i in range(_ap.POLL_FAULT_TOLERANCE + 1)],
+        "post": []})
+    try:
+        _ap.run_scrape(["q"], timeout_s=100000)
+        check("apify: poll gives up after consecutive-failure budget", False)
+    except RuntimeError as exc:
+        check("apify: poll gives up after consecutive-failure budget",
+              "consecutive failures" in str(exc), str(exc))
+
+    # 6. A real 4xx on the poll (dead run / bad token) raises immediately.
+    _ap.requests = _aq({
+        "request": [_AResp(201, {"data": dict(_run_obj)})],
+        "get": [_AResp(404)], "post": []})
+    try:
+        _ap.run_scrape(["q"], timeout_s=100000)
+        check("apify: poll 404 will not heal -> immediate raise", False)
+    except _rq.HTTPError:
+        check("apify: poll 404 will not heal -> immediate raise", True)
+
+    # 7. Deadline: still RUNNING -> best-effort abort fired, honest message.
+    _ap.time = _ATime()
+    _aborts = []
+    _fake = _aq({
+        "request": [_AResp(201, {"data": dict(_run_obj)})],
+        "get": [_AResp(200, {"data": {"id": "r1", "status": "RUNNING"}})] * 3,
+        "post": []})
+    _fake.post = lambda url, **kw: (_aborts.append(url), _AResp(200))[1]
+    _ap.requests = _fake
+    try:
+        _ap.run_scrape(["q"], timeout_s=50)
+        check("apify: deadline raises with honest 'still RUNNING' message", False)
+    except RuntimeError as exc:
+        check("apify: deadline raises with honest 'still RUNNING' message",
+              "still RUNNING" in str(exc) and "abort requested" in str(exc), str(exc))
+    check("apify: orphaned run gets a best-effort abort",
+          len(_aborts) == 1 and "/abort" in _aborts[0], str(_aborts))
+
+    # 8. fetch_items: page retry absorbed, short page still terminates.
+    _ap.reset_retry_stats()
+    _ap.time = _ATime()
+    _p1 = [{"i": n} for n in range(_ap.FETCH_PAGE_SIZE)]
+    _ap.requests = _aq({"request": [_rq.ConnectionError("x"), _AResp(200, _p1), _AResp(200, [{"i": 99}])],
+                        "get": [], "post": []})
+    _items = _ap.fetch_items("d")
+    check("apify: fetch_items retries a page blip and still counts actual items",
+          len(_items) == _ap.FETCH_PAGE_SIZE + 1 and _ap.snapshot_retry_stats()["retries"] == 1,
+          str(len(_items)))
+finally:
+    _ap.requests, _ap.time = _o_ap
+    _ap.reset_retry_stats()
+
 # --- Verifier JSON parse. daily_cycle 29827738067 died at Stage 4 with
 # "Expecting value: line 1 column 2 (char 1)" raised from the json.loads(slice)
 # line -- proving the brackets balanced and the extracted span was not JSON

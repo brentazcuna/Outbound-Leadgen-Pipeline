@@ -27,6 +27,78 @@ APIFY_BASE = "https://api.apify.com/v2"
 ACTOR_ID = "harvestapi~linkedin-post-search"
 FETCH_PAGE_SIZE = 50
 
+# Retry policy, split by failure class (same contract as sheets.py):
+# - fetch GETs are idempotent -> bounded exponential backoff.
+# - the actor-start POST is NOT idempotent -> retried only on 429/5xx/
+#   connection-class failures, fewer attempts. Accepted risk, deliberate:
+#   an ambiguous failure (request landed, response lost) can orphan a
+#   duplicate actor run. That costs cents and nothing else -- we only ever
+#   read the dataset of the run whose id WE hold, so a stray run can never
+#   inject data into the cycle.
+# - the status poll gets NO per-call backoff: its 20s cadence IS the
+#   backoff. It tolerates POLL_FAULT_TOLERANCE consecutive failed ticks
+#   (~100s of continuous API unavailability) instead; one success resets
+#   the counter. Before this, ONE transient blip among the ~90 polls of a
+#   long run crashed the whole cycle while the actor itself was fine.
+MAX_RETRIES = 4            # idempotent GETs: ~1+2+4+8 = 15s worst case
+START_RETRIES = 2          # non-idempotent actor start
+BASE_DELAY_S = 1.0
+MAX_DELAY_S = 8.0
+POLL_FAULT_TOLERANCE = 5
+_RETRYABLE_STATUS = (429, 500, 502, 503, 504)
+_TRANSPORT_ERRORS = (requests.ConnectionError, requests.Timeout)
+
+# Same lifecycle as sheets._retry_stats: module-level, reset by main.py at
+# cycle start, surfaced in Run_Log notes as "apify retries: N".
+_retry_stats = {"retries": 0, "backoff_s": 0.0, "by_status": {}}
+
+
+def reset_retry_stats() -> None:
+    _retry_stats.update(retries=0, backoff_s=0.0, by_status={})
+
+
+def snapshot_retry_stats() -> dict:
+    return dict(_retry_stats, by_status=dict(_retry_stats["by_status"]))
+
+
+def _count_retry(key: str, wait: float) -> None:
+    _retry_stats["retries"] += 1
+    _retry_stats["backoff_s"] += wait
+    _retry_stats["by_status"][key] = _retry_stats["by_status"].get(key, 0) + 1
+
+
+def _classify(resp_or_exc) -> str:
+    return (str(resp_or_exc.status_code) if hasattr(resp_or_exc, "status_code")
+            else type(resp_or_exc).__name__)
+
+
+def _request_with_retry(method: str, url: str, *, max_retries: int, **kw):
+    """Bounded-backoff HTTP for the non-poll calls. Retries transport errors
+    and _RETRYABLE_STATUS; a non-retryable status raises immediately via
+    raise_for_status. Returns the successful Response."""
+    for attempt in range(max_retries + 1):
+        try:
+            resp = requests.request(method, url, **kw)
+        except _TRANSPORT_ERRORS as exc:
+            if attempt == max_retries:
+                raise
+            wait = min(BASE_DELAY_S * 2 ** attempt, MAX_DELAY_S)
+            _count_retry(_classify(exc), wait)
+            print(f"Apify {type(exc).__name__} on {method} "
+                  f"(attempt {attempt + 1}/{max_retries}); backing off {wait:.1f}s.")
+            time.sleep(wait)
+            continue
+        if resp.status_code in _RETRYABLE_STATUS and attempt < max_retries:
+            wait = min(BASE_DELAY_S * 2 ** attempt, MAX_DELAY_S)
+            _count_retry(_classify(resp), wait)
+            print(f"Apify API {resp.status_code} on {method} "
+                  f"(attempt {attempt + 1}/{max_retries}); backing off {wait:.1f}s.")
+            time.sleep(wait)
+            continue
+        resp.raise_for_status()
+        return resp
+    raise RuntimeError("unreachable")  # loop always returns or raises
+
 TIER1_QUERIES = [
     "#scienceofreading", "MTSS literacy", "literacy implementation",
     "literacy coaching", "phonics instruction", "#structuredliteracy",
@@ -60,31 +132,67 @@ def _token() -> str:
     return os.environ["APIFY_TOKEN"]
 
 
+_TERMINAL = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT")
+
+
 def run_scrape(queries: list[str], timeout_s: int = 1800) -> dict:
     """Start an actor run and poll to completion. Returns the run object
-    (contains defaultDatasetId and finishedAt)."""
+    (contains defaultDatasetId and finishedAt). Retry policy per the module
+    header: bounded retry on start, fault-tolerant ticks on the poll."""
     payload = dict(BASE_INPUT)
     payload["searchQueries"] = queries
-    resp = requests.post(
-        f"{APIFY_BASE}/acts/{ACTOR_ID}/runs",
+    resp = _request_with_retry(
+        "POST", f"{APIFY_BASE}/acts/{ACTOR_ID}/runs",
+        max_retries=START_RETRIES,
         params={"token": _token()},
         json=payload,
         timeout=60,
     )
-    resp.raise_for_status()
     run = resp.json()["data"]
     run_id = run["id"]
 
     deadline = time.time() + timeout_s
+    consecutive_failures = 0
     while time.time() < deadline:
-        r = requests.get(
-            f"{APIFY_BASE}/actor-runs/{run_id}", params={"token": _token()}, timeout=60
-        )
-        r.raise_for_status()
+        try:
+            r = requests.get(
+                f"{APIFY_BASE}/actor-runs/{run_id}", params={"token": _token()}, timeout=60
+            )
+            if r.status_code in _RETRYABLE_STATUS:
+                raise requests.HTTPError(f"{r.status_code} on poll", response=r)
+            r.raise_for_status()
+        except (_TRANSPORT_ERRORS + (requests.HTTPError,)) as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if isinstance(exc, requests.HTTPError) and status not in _RETRYABLE_STATUS:
+                raise  # a real 4xx (bad token, deleted run) will not heal
+            consecutive_failures += 1
+            _count_retry(_classify(getattr(exc, "response", None) or exc), 0.0)
+            if consecutive_failures > POLL_FAULT_TOLERANCE:
+                raise RuntimeError(
+                    f"Apify poll for run {run_id}: {consecutive_failures} consecutive "
+                    f"failures (last: {exc}); giving up."
+                ) from exc
+            print(f"Apify poll blip {consecutive_failures}/{POLL_FAULT_TOLERANCE} "
+                  f"({exc}); next tick retries.")
+            time.sleep(20)
+            continue
+        consecutive_failures = 0
         run = r.json()["data"]
-        if run["status"] in ("SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT"):
+        if run["status"] in _TERMINAL:
             break
         time.sleep(20)
+    if run["status"] not in _TERMINAL:
+        # Deadline hit while the actor is still running: without an abort the
+        # orphan keeps burning Apify credit invisibly. Best-effort only -- the
+        # abort failing must not mask the timeout error itself.
+        try:
+            requests.post(f"{APIFY_BASE}/actor-runs/{run_id}/abort",
+                          params={"token": _token()}, timeout=30)
+        except requests.RequestException:
+            pass
+        raise RuntimeError(
+            f"Apify run {run_id} still {run['status']} after {timeout_s}s; abort requested"
+        )
     if run["status"] != "SUCCEEDED":
         raise RuntimeError(f"Apify run {run_id} ended {run['status']}")
     return run
@@ -95,8 +203,9 @@ def fetch_items(dataset_id: str) -> list[dict]:
     items: list[dict] = []
     offset = 0
     while True:
-        r = requests.get(
-            f"{APIFY_BASE}/datasets/{dataset_id}/items",
+        r = _request_with_retry(
+            "GET", f"{APIFY_BASE}/datasets/{dataset_id}/items",
+            max_retries=MAX_RETRIES,
             params={
                 "token": _token(),
                 "format": "json",
@@ -106,7 +215,6 @@ def fetch_items(dataset_id: str) -> list[dict]:
             },
             timeout=120,
         )
-        r.raise_for_status()
         page = r.json()
         items.extend(page)
         if len(page) < FETCH_PAGE_SIZE:
