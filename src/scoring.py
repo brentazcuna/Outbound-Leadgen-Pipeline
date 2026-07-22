@@ -33,7 +33,7 @@ from .core import (
     normalize_url, parse_date, rows_to_dicts,
 )
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_v7_patched50.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_v7_patched51.md"
 POST_TEXT_SHEET_CAP = 5000
 F4_REASON_CAP = 2000
 BRACKET_SUMMARY_RE = re.compile(r"\[Post about", re.IGNORECASE)
