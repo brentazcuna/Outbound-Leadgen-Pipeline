@@ -143,7 +143,7 @@
   <text x="812" y="847" font-size="11" fill="#666">API writes do not fire the simple onEdit trigger — the</text>
   <text x="812" y="865" font-size="11" fill="#666">two writer paths are disjoint, so no double-append.</text>
   <text x="796" y="884" font-size="11" fill="#333">Probe 2026-07-22: API writes CONFIRMED exempt from the</text>
-  <text x="812" y="902" font-size="11" fill="#333">trigger — no double-append. Human-edit type: visual check.</text>
+  <text x="812" y="902" font-size="11" fill="#333">trigger — no double-append. Confirmed simple onEdit (source).</text>
   <text x="796" y="922" font-size="11" fill="#333">8. Draw next gap: uniform 50–140 min, hard floor 35 min;</text>
   <text x="812" y="940" font-size="11" fill="#333">persist <tspan font-family="Consolas, monospace">next_post_not_before</tspan> to Config.</text>
   <text x="796" y="962" font-size="11" fill="#666">Writes: queue U/V/X · Scored Posts V · Engagement Log.</text>
