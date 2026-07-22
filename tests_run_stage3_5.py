@@ -45,15 +45,16 @@ def _setup(*, argv, eligible, fm1, breaker, gen_called, inflight=frozenset()):
             raise RuntimeError("FM-1 batch-staleness halt: simulated")
         R.generation.staleness_filter = _raise
     else:
-        R.generation.staleness_filter = lambda rows: (list(rows), 0)
+        R.generation.staleness_filter = lambda rows: (list(rows), [])
     R.generation.gist_flag = lambda r: False
     R.generation.parse_date = lambda s: FUTURE if s else None  # manual-split fallback
     R.config_mod.load = lambda: _Cfg(breaker=breaker)
 
     def _gen_run(cfg):
         gen_called[0] = True
-        return {"candidates": 1, "expired_skipped": 0, "gist_flagged": 0,
-                "generated": 1, "dropped": [], "queued": 1, "mirror_exceptions": []}
+        return {"candidates": 1, "expired_skipped": 0, "expired_marked": 0,
+                "gist_flagged": 0, "generated": 1, "dropped": [], "queued": 1,
+                "mirror_exceptions": []}
     R.generation.run = _gen_run
     R.verifier.run = lambda cfg: {"approved": 1, "rejected": 0, "kill_rate": 0.0}
     R.queue_sync.run = lambda: {"scored_updated": 1, "unresolved": [], "consistency_flags": []}

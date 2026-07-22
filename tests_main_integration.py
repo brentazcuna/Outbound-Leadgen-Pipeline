@@ -67,9 +67,11 @@ def run_daily_capturing(inject, *, b1=False):
     main.apify_client.map_record = lambda i: i
     main.scoring.run = lambda records, scrape_time, cfg: {}
     # Must mirror generation.run()'s real return contract -- including
-    # inflight_skipped, which main.py now surfaces in Run_Log notes.
+    # inflight_skipped and expired_marked (#2B), which main.py surfaces in
+    # Run_Log notes.
     main.generation.run = lambda cfg: {"generated": 0, "dropped": [], "gist_flagged": 0,
-                                       "inflight_skipped": [], "mirror_exceptions": []}
+                                       "inflight_skipped": [], "mirror_exceptions": [],
+                                       "expired_marked": 3}
 
     def fake_verifier_run(cfg):
         if inject:
@@ -104,6 +106,8 @@ check("A clean run: reset cleared pre-polluted stats (no retry note)",
       "sheets retries" not in appended.get("notes", ""), appended.get("notes", ""))
 check("A clean run: no near-miss alert", not any("near-miss" in s for s, _ in alerts), str(alerts))
 check("A clean run: exits 0 (no breaker)", exit_code is None, str(exit_code))
+check("A clean run: #2B expiry marks surfaced in Run_Log notes",
+      "expired marked terminal: 3" in appended.get("notes", ""), appended.get("notes", ""))
 
 # --- Scenario B: retry pressure, below near-miss. Two calls each needing one
 #     retry -> retries=2, max_single_call=1. Note appended, NO alert. ---

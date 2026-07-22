@@ -125,7 +125,7 @@ def main() -> int:
 
     inside, expired = staleness_filter(scored_rows)
     inside_urls = {r["Post_URL"] for r in inside}
-    print(f"staleness_filter: {len(inside)} eligible, {expired} expired/unknown out of {len(scored_rows)}")
+    print(f"staleness_filter: {len(inside)} eligible, {len(expired)} expired/unknown out of {len(scored_rows)}")
     for r in scored_rows:
         if r["Engage_Before"] == "" and r["Post_URL"] in inside_urls:
             flagged.append(

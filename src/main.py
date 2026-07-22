@@ -66,6 +66,10 @@ def daily() -> None:
         # Stage 3.
         gen_summary = generation.run(cfg)
         counts["generated"] = gen_summary["generated"]
+        if gen_summary.get("expired_marked"):
+            # Routine bookkeeping (#2B), noted for the audit trail: these rows
+            # went terminal and will not appear in future candidate counts.
+            notes.append(f"expired marked terminal: {gen_summary['expired_marked']}")
         if gen_summary["dropped"]:
             notes.append(f"dropped after regen: {gen_summary['dropped']}")
         if gen_summary["gist_flagged"]:
