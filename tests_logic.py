@@ -11,7 +11,7 @@ from google.auth.exceptions import TransportError
 from googleapiclient.errors import HttpError
 from src.core import normalize_url, extract_activity_id, iso_week_key
 from src.mechanical_checks import check_comment, check_run_lengths
-from src.scoring import apply_weekly_cap, apply_competitor_suppression, _verify_scores, compute_times, dedup
+from src.scoring import apply_weekly_cap, _verify_scores, compute_times, dedup
 from src.generation import staleness_filter
 from src import sheets
 from src.core import CS_NOT_QUEUED
@@ -60,12 +60,14 @@ check("cap next week untouched", rows[3]["Comment_Status"] == CS_NOT_QUEUED)
 check("cap tie keeps earlier", rows[5]["Comment_Status"] == CS_NOT_QUEUED and rows[4]["Comment_Status"] == "Suppressed_Author_Cap")
 check("cap reason names keeper", rows[1]["Suppression_Reason"].endswith("lower score."))
 
-# Competitor suppression incl. alias (Ingrid Haynes -> NLI)
-crows = [row("Ingrid Haynes","2026-07-14",70), row("Jane Doe","2026-07-14",60)]
-crows[0]["Author_Headline"] = "Founder"; 
-m = apply_competitor_suppression(crows, ["national literacy institute","ingrid haynes","amplify"])
-check("competitor via alias", m == 1 and crows[0]["Comment_Status"] == "Suppressed_Competitor")
-check("non-competitor untouched", crows[1]["Comment_Status"] == CS_NOT_QUEUED)
+# Competitor suppression REMOVED 2026-07-22 (field_map v1.4). Regression: the
+# mechanism must stay gone, and Run_Log's column mapping must stay stable (the
+# summary still carries competitor_suppressed as literal 0 so col N never shifts).
+import src.scoring as _scoring_mod
+check("competitor suppression stays removed (no resurrect without a patch)",
+      not hasattr(_scoring_mod, "apply_competitor_suppression"))
+check("Run_Log schema stability: competitor_suppressed reported as literal 0",
+      '"competitor_suppressed": 0' in open("src/scoring.py", encoding="utf-8").read())
 
 # Patch 41 + Patch 30 enforcement
 obj = {"F1_Score":20,"F2_Score":20,"F3_Score":10,"F4_Score":14,"F5_Score":10,"Total_Score":70,"ACTION":"Engage","ICP_Unverified":"No","F1_Reason":""}
