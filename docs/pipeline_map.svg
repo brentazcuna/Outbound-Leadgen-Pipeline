@@ -74,7 +74,7 @@
   <text x="76" y="823" font-size="11" fill="#333">Writes: <tspan font-weight="bold">Comment_Review_Queue</tspan> append (A–Y) + <tspan font-family="Consolas, monospace">Comment_Status=Queued</tspan> (W).</text>
   <text x="76" y="841" font-size="11" fill="#c0392b"><tspan font-weight="bold">■ B4:</tspan> &gt;50% of batch dropped → halt AFTER survivors are queued; the</text>
   <text x="76" y="859" font-size="11" fill="#c0392b">message carries the failure-rule histogram.</text>
-  <text x="76" y="877" font-size="11" fill="#b45309"><tspan font-weight="bold">▲ gap:</tspan> P36 clustering check is a no-op · <tspan font-weight="bold">▲ watch:</tspan> P35.2 drops 24% post-P56.</text>
+  <text x="76" y="877" font-size="11" fill="#333">P36 clustering → Run_Log note, never enforced [P55] · <tspan fill="#b45309" font-weight="bold">▲ watch:</tspan><tspan fill="#b45309"> P35.2 drops 24% post-P56.</tspan></text>
   <line x1="330" y1="891" x2="330" y2="913" stroke="#1a3d6e" stroke-width="2" marker-end="url(#arr)"/>
 
   <!-- S4 Verify -->
@@ -142,8 +142,8 @@
   <text x="796" y="828" font-size="11" fill="#333">7. Append <tspan font-weight="bold">Engagement Log</tspan> row directly (14 cols, L-####)</text>
   <text x="812" y="847" font-size="11" fill="#666">API writes do not fire the simple onEdit trigger — the</text>
   <text x="812" y="865" font-size="11" fill="#666">two writer paths are disjoint, so no double-append.</text>
-  <text x="796" y="884" font-size="11" fill="#b45309"><tspan font-weight="bold">▲ gap:</tspan> human-edit trigger type UNCONFIRMED in the</text>
-  <text x="812" y="902" font-size="11" fill="#b45309">Apps Script editor — Phase B gate before caps rise.</text>
+  <text x="796" y="884" font-size="11" fill="#333">Probe 2026-07-22: API writes CONFIRMED exempt from the</text>
+  <text x="812" y="902" font-size="11" fill="#333">trigger — no double-append. Human-edit type: visual check.</text>
   <text x="796" y="922" font-size="11" fill="#333">8. Draw next gap: uniform 50–140 min, hard floor 35 min;</text>
   <text x="812" y="940" font-size="11" fill="#333">persist <tspan font-family="Consolas, monospace">next_post_not_before</tspan> to Config.</text>
   <text x="796" y="962" font-size="11" fill="#666">Writes: queue U/V/X · Scored Posts V · Engagement Log.</text>
@@ -226,10 +226,10 @@
   <text x="760" y="1618" font-size="11" fill="#333">5. Phase B: raising daily_post_cap above 0</text>
   <text x="760" y="1638" font-size="11" fill="#666">Everything else runs with zero human input.</text>
 
-  <text x="760" y="1670" font-size="14" font-weight="bold" fill="#b45309">Known gaps (3 open — batch isolation fixed 07-22)</text>
-  <text x="760" y="1708" font-size="11" fill="#b45309">▲ P36 run-level clustering check is a computed no-op</text>
-  <text x="760" y="1726" font-size="11" fill="#b45309">▲ Apps Script human-edit trigger unconfirmed (Phase B gate)</text>
-  <text x="760" y="1744" font-size="11" fill="#b45309">▲ P35.2 sentence-cap drop rate on watch (24%, was 62%)</text>
+  <text x="760" y="1670" font-size="14" font-weight="bold" fill="#b45309">Known gaps (1 watch open — 3 closed 2026-07-22)</text>
+  <text x="760" y="1708" font-size="11" fill="#b45309">▲ P35.2 drop-rate watch (24%, was 62%). Rule: two cycles</text>
+  <text x="760" y="1726" font-size="11" fill="#b45309">≥20% P35.2-dominated drops → P57 embed slimming (the</text>
+  <text x="760" y="1744" font-size="11" fill="#b45309">version-history table is 21% of the generation prompt).</text>
   <text x="760" y="1764" font-size="10.5" fill="#666">Intentionally absent (fixed): unbatched sheet writes (PR #2);</text>
   <text x="760" y="1778" font-size="10.5" fill="#666">run_stage3_5.py breaker check (present at line 121).</text>
 

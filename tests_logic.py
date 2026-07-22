@@ -656,7 +656,7 @@ try:
     sheets.batch_update_values = lambda data, **kw: (_2b_events.append(("mark", data)),
                                                      {"totalUpdatedCells": len(data)})[1]
     _gen.generate_comments = lambda rows, cfg: (_2b_events.append(("gen", [r["Post_URL"] for r in rows])),
-                                                ([], [], []))[1]
+                                                ([], [], [], ""))[1]
     _gen.write_queue = lambda entries, cfg: 0
     _sum = _gen.run(None)
     check("#2B run: expiry mark lands BEFORE generation (crash-safety ordering)",
@@ -930,7 +930,7 @@ try:
         [{"row": rows[0], "comment": "x", "mirrored": []}],
         ["A: P35.2 sentence over 20 words", "B: P35.2 sentence over 20 words",
          "C: P35 banned vocabulary: leverage"],
-        [])
+        [], "")
     _gen.write_queue = lambda entries, cfg: (_b4_events.append("write"), 1)[1]
     try:
         _gen.run(None)
@@ -946,7 +946,7 @@ try:
     # Below the threshold: no raise, summary flows through unchanged.
     _gen.generate_comments = lambda rows, cfg: (
         [{"row": r, "comment": "x", "mirrored": []} for r in rows[:3]],
-        ["A: P35.2 sentence over 20 words"], [])
+        ["A: P35.2 sentence over 20 words"], [], "")
     _sum_b4 = _gen.run(None)
     check("P56 B4: below 50% does not raise; dropped still reported",
           _sum_b4["dropped"] == ["A: P35.2 sentence over 20 words"], str(_sum_b4["dropped"]))
@@ -1048,6 +1048,50 @@ try:
           len(_gcj_calls) == 1, str(len(_gcj_calls)))
 finally:
     _gen.complete_json = _o_gcj
+
+# --- P36 conversion [2026-07-22]: clustering is REPORTED (Run_Log note via
+# the summary), never enforced. Live evidence: the 2026-07-22 batch's spread
+# was 21 words -- one past the flag line -- so the signal is real and marginal,
+# exactly what observability is for. No API call: complete_json mocked.
+_P36_LONG = ("Districts keep buying training and hoping it sticks without any "
+             "way to see practice change. Coaches watch the first week go well. "
+             "Then the visits stop and nobody knows what held. The calendar "
+             "fills, the data thins, and the next cohort starts anyway. "
+             "Short version: visibility beats volume.")
+
+_o_p36 = _gen.complete_json
+try:
+    _p36_cfg = _NS2(regen_max_cycles=2)
+    _p36_rows = [_srow(f"https://x/p36-{i}") for i in range(4)]
+
+    # 1. Four same-length comments -> clustering note produced, nothing raised.
+    _gen.complete_json = lambda s, u, max_tokens=2000: {"comment": _P56_GOOD}
+    _e, _d, _m, _note = _gen.generate_comments(_p36_rows, _p36_cfg)
+    check("P36: clustered batch produces a note, not an enforcement action",
+          len(_e) == 4 and "P36 clustering" in _note, _note)
+
+    # 2. Varied lengths (23 vs 48 words, spread > 20) -> empty note.
+    _p36_q = [{"comment": _P56_GOOD}, {"comment": _P36_LONG},
+              {"comment": _P56_GOOD}, {"comment": _P36_LONG}]
+    _gen.complete_json = lambda s, u, max_tokens=2000: _p36_q.pop(0)
+    _e, _d, _m, _note = _gen.generate_comments(_p36_rows, _p36_cfg)
+    check("P36: varied batch -> empty note (no false alarms)",
+          len(_e) == 4 and _note == "", repr(_note))
+finally:
+    _gen.complete_json = _o_p36
+
+# 3. run() carries the note to the summary main.py reads.
+_o_p36r = (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments, _gen.write_queue)
+try:
+    _gen.read_eligible = lambda: [dict(_srow("https://x/p36run"), _sheet_row=2)]
+    _gen.read_inflight_keys = lambda: set()
+    _gen.generate_comments = lambda rows, cfg: ([], [], [], "P36 clustering: all 4 comments within 3 words (70-73)")
+    _gen.write_queue = lambda entries, cfg: 0
+    _sum36 = _gen.run(None)
+    check("P36: run() summary exposes p36_note for Run_Log",
+          "70-73" in _sum36["p36_note"], _sum36["p36_note"])
+finally:
+    (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments, _gen.write_queue) = _o_p36r
 
 # --- Verifier JSON parse. daily_cycle 29827738067 died at Stage 4 with
 # "Expecting value: line 1 column 2 (char 1)" raised from the json.loads(slice)

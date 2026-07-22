@@ -167,6 +167,15 @@ rubric-patcher with a patch number or not at all.
 **Repeat trip:** Second consecutive B4 = stop retrying, the conflict is
 real; patch before the next cycle.
 
+**Standing watch rule [2026-07-22, P35.2]:** if TWO consecutive daily
+cycles each show a mechanical drop rate ≥20% with P35.2 (sentence cap)
+dominating the histogram, execute **P57 — rubric-embed slimming** via
+rubric-patcher: strip the version-history table from what `{{RUBRIC}}`
+feeds the generator (measured 2026-07-22: 11,412 of 54,196 chars = 21% of
+every generation call is changelog, not rules). If drops trend under 20%,
+the watch retires with no patch. Do not patch earlier — P56 needs
+steady-state data first.
+
 ---
 
 <a name="b5"></a>
