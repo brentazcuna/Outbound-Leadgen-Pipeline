@@ -226,10 +226,15 @@ rubric-patcher.
 <a name="fm1"></a>
 ## FM-1 — Batch staleness halt
 
-**Means:** Over half the comment-generation candidates were past
-`Engage_Before` *in a same-day cycle*. Structurally impossible unless
-upstream timing broke: the scrape didn't run, ran late, or Engage_Before
-computation regressed. The cycle FAILED at Stage 3; alert sent.
+**Means [recalibrated 2026-07-22]:** Over half of THIS CYCLE'S FRESHLY
+SCRAPED candidates (Scrape_Date within 1 day; minimum 4 fresh rows) were past
+`Engage_Before`. Structurally impossible unless upstream timing broke: the
+scrape ran late, returned only old posts, or Engage_Before computation
+regressed. The cycle FAILED at Stage 3; alert sent.
+Aged BACKLOG rows (older Scrape_Date, past their window) no longer count
+toward this ratio -- they are dropped quietly as dead. Before the
+recalibration, backlog aging alone tripped FM-1 on every cycle once
+generation had failed a few times (the 2026-07-19..21 doom loop).
 
 **Check:** Did Stage 1/2 run today (Run_Log, Actions log)? What are the
 `Engage_Before` values on the candidates vs today's date?
