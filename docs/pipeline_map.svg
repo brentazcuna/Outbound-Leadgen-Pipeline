@@ -1,0 +1,217 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1640" viewBox="0 0 1240 1640" font-family="Segoe UI, Arial, sans-serif">
+  <!-- HuddleUp pipeline map. Reflects master e3e8b89, 2026-07-22.
+       Hand-generated from src/core.py, src/main.py, src/generation.py, src/poster.py,
+       src/queue_sync.py, src/mechanical_checks.py, run_stage3_5.py.
+       Colors: blue #1a3d6e automatic stage | red #c0392b breaker/halt | dashed blue #1d4ed8 human | amber #b45309 known gap. -->
+  <title>HuddleUp pipeline map (master e3e8b89, 2026-07-22)</title>
+  <defs>
+    <marker id="arr" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+      <path d="M0,0 L10,4 L0,8 z" fill="#1a3d6e"/>
+    </marker>
+    <marker id="arrR" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+      <path d="M0,0 L10,4 L0,8 z" fill="#c0392b"/>
+    </marker>
+    <marker id="arrH" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+      <path d="M0,0 L10,4 L0,8 z" fill="#1d4ed8"/>
+    </marker>
+  </defs>
+  <rect width="1240" height="1640" fill="#ffffff"/>
+
+  <!-- ============ HEADER ============ -->
+  <text x="40" y="42" font-size="21" font-weight="bold" fill="#111">HuddleUp LinkedIn Pipeline — end-to-end map</text>
+  <text x="40" y="64" font-size="12" fill="#666">Reflects master <tspan font-family="Consolas, monospace">e3e8b89</tspan> · 2026-07-22 · drawn from src/*.py (real column letters, breaker IDs, state values)</text>
+
+  <!-- ============ ENTRY GATE ============ -->
+  <rect x="40" y="80" width="1160" height="86" rx="8" fill="#fdecea" stroke="#c0392b" stroke-width="2"/>
+  <text x="60" y="102" font-size="14" font-weight="bold" fill="#c0392b">ENTRY GATE — shared by every workflow</text>
+  <text x="60" y="122" font-size="11.5" fill="#333"><tspan font-family="Consolas, monospace">pipeline_enabled</tspan>=FALSE → clean exit (SystemExit, not an error)&#160;&#160;·&#160;&#160;<tspan font-family="Consolas, monospace">breaker_tripped</tspan> latch set → alert + SystemExit. <tspan fill="#1d4ed8" font-weight="bold">Only a HUMAN clears a latch</tspan> (Config tab, runbook triage).</text>
+  <text x="60" y="140" font-size="11.5" fill="#333"><tspan font-family="Consolas, monospace">run_stage3_5.py --live</tspan> refuses on the same latch. Reads: Config tab (key/value pairs incl. caps, window, spacing, verifier_version).</text>
+  <line x1="330" y1="166" x2="330" y2="196" stroke="#1a3d6e" stroke-width="2" marker-end="url(#arr)"/>
+  <line x1="960" y1="166" x2="960" y2="196" stroke="#1a3d6e" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- ============ LEFT: DAILY CYCLE ============ -->
+  <text x="60" y="216" font-size="14" font-weight="bold" fill="#1a3d6e">DAILY CYCLE — GitHub Actions cron 0 10 * * * UTC · Stages 1–5 in one run</text>
+
+  <!-- S1 Scrape -->
+  <rect x="60" y="228" width="620" height="106" rx="8" fill="#e8eef7" stroke="#1a3d6e" stroke-width="1.5"/>
+  <text x="76" y="250" font-size="13" font-weight="bold" fill="#1a3d6e">Stage 1 — SCRAPE (Apify harvestapi, Tier 1 + Tier 2 queries)</text>
+  <text x="76" y="269" font-size="11" fill="#333">Reads: Apify REST. SCRAPE_TIME = run finishedAt (never wall clock). Writes: nothing yet (records in memory).</text>
+  <text x="76" y="287" font-size="11" fill="#333">Retry policy: poll tolerates 5 consecutive blips (cadence = backoff) · fetch GETs back off ·  guarded non-idempotent start · orphan abort.</text>
+  <text x="76" y="306" font-size="11" fill="#c0392b"><tspan font-weight="bold">■ B7</tspan> volume ceiling: &gt;400 records → latch (cycle continues; exits non-zero at end).</text>
+  <text x="76" y="324" font-size="11" fill="#b45309"><tspan font-weight="bold">▲ gap:</tspan> no per-batch failure isolation anywhere in the cycle — one bad batch fails the whole run.</text>
+  <line x1="330" y1="334" x2="330" y2="356" stroke="#1a3d6e" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- S2 Score -->
+  <rect x="60" y="358" width="620" height="112" rx="8" fill="#e8eef7" stroke="#1a3d6e" stroke-width="1.5"/>
+  <text x="76" y="380" font-size="13" font-weight="bold" fill="#1a3d6e">Stage 2 — SCORE (rubric v7_patched50, batched)</text>
+  <text x="76" y="399" font-size="11" fill="#333">Dedup: dual key (normalized URL + activity id), cross-query and cross-run. Null-content auto-skip.</text>
+  <text x="76" y="417" font-size="11" fill="#333">Writes: <tspan font-weight="bold">Scored Posts</tspan> append, 24 cols A–X. Sets <tspan font-family="Consolas, monospace">Comment_Status</tspan> (col W) = Not_Queued,</text>
+  <text x="76" y="435" font-size="11" fill="#333">or Suppressed_Author_Cap / Suppressed_Competitor (+ <tspan font-family="Consolas, monospace">Suppression_Reason</tspan>, col X). ACTION, Engage_Before, F1–F5.</text>
+  <text x="76" y="455" font-size="11" fill="#666">Suppression is scoring's job only — competitor and weekly author cap never reach generation.</text>
+  <line x1="330" y1="470" x2="330" y2="492" stroke="#1a3d6e" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- S3 Generate -->
+  <rect x="60" y="494" width="620" height="226" rx="8" fill="#e8eef7" stroke="#1a3d6e" stroke-width="1.5"/>
+  <text x="76" y="516" font-size="13" font-weight="bold" fill="#1a3d6e">Stage 3 — GENERATE (comment rubric v1.6.4, P46-whitelisted input)</text>
+  <text x="76" y="535" font-size="11" fill="#333">Reads: Scored Posts where ACTION ∈ {Engage, Usually Engage}, Actioned ≠ TRUE, Comment_Status ∈ {blank, Not_Queued}.</text>
+  <text x="76" y="554" font-size="11" fill="#333">Eligibility funnel (defined once, shared with previews/estimator):</text>
+  <text x="90" y="572" font-size="11" fill="#c0392b"><tspan font-weight="bold">■ FM-1</tspan> staleness tripwire: judged on FRESHLY-SCRAPED rows only (Scrape_Date ≤ 1 day, min 4 = FM1_MIN_FRESH); &gt;50% expired → halt.</text>
+  <text x="90" y="590" font-size="11" fill="#333"><tspan font-weight="bold">Expired marking:</tspan> rows past Engage_Before → <tspan font-family="Consolas, monospace">Comment_Status=Expired</tspan> (terminal, W:X) BEFORE generation — crash-safe.</text>
+  <text x="90" y="608" font-size="11" fill="#333"><tspan font-weight="bold">Gist flag</tspan> (pre-v1.3 gist rows never commented) · <tspan font-weight="bold">regen guard</tspan>: an UNDECIDED queue row for the same post blocks regeneration.</text>
+  <text x="76" y="628" font-size="11" fill="#333">P56 attempt ladder per post (same budget, regen_max_cycles=2): <tspan font-weight="bold">generate → minimal-edit REPAIR → full regen</tspan>.</text>
+  <text x="76" y="646" font-size="11" fill="#333">Mechanical checks in code (word/sentence caps, dash ban, banned vocab, pitch guard) gate every attempt.</text>
+  <text x="76" y="665" font-size="11" fill="#333">Writes: <tspan font-weight="bold">Comment_Review_Queue</tspan> append (24 cols A–X) + <tspan font-family="Consolas, monospace">Comment_Status=Queued</tspan> (Scored Posts W), one batchUpdate.</text>
+  <text x="76" y="684" font-size="11" fill="#c0392b"><tspan font-weight="bold">■ B4</tspan> regeneration exhaustion: &gt;50% of batch dropped → halt, AFTER survivors are queued; message carries rule histogram.</text>
+  <text x="76" y="703" font-size="11" fill="#b45309"><tspan font-weight="bold">▲ gap:</tspan> P36 run-level length-clustering check is a computed no-op · <tspan font-weight="bold">▲ watch:</tspan> P35.2 sentence-cap drop rate 24% post-P56 (was 62%).</text>
+  <line x1="330" y1="720" x2="330" y2="742" stroke="#1a3d6e" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- S4 Verify -->
+  <rect x="60" y="744" width="620" height="96" rx="8" fill="#e8eef7" stroke="#1a3d6e" stroke-width="1.5"/>
+  <text x="76" y="766" font-size="13" font-weight="bold" fill="#1a3d6e">Stage 4 — VERIFY (verifier_v2 — the reviewer's replacement)</text>
+  <text x="76" y="785" font-size="11" fill="#333">Reads: queue rows with blank <tspan font-family="Consolas, monospace">Reviewer_Decision</tspan> (col Q). Judges meaning-level rules: closer standard, pitch guard, P52 test.</text>
+  <text x="76" y="803" font-size="11" fill="#333">Writes: <tspan font-family="Consolas, monospace">Reviewer_Decision</tspan> = Approve | Reject (+ notes, Reviewed_By/At, cols R–T).</text>
+  <text x="76" y="822" font-size="11" fill="#c0392b"><tspan font-weight="bold">■ B1</tspan> kill-rate breaker: rejects / decided &gt; 0.40 → latch (a working verifier can legitimately trip this).</text>
+  <line x1="330" y1="840" x2="330" y2="862" stroke="#1a3d6e" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- S5 Sync -->
+  <rect x="60" y="864" width="620" height="104" rx="8" fill="#e8eef7" stroke="#1a3d6e" stroke-width="1.5"/>
+  <text x="76" y="886" font-size="13" font-weight="bold" fill="#1a3d6e">Stage 5 — SYNC (decisions flow back to the source of truth)</text>
+  <text x="76" y="905" font-size="11" fill="#333">Reads: decided queue rows with <tspan font-family="Consolas, monospace">Sync_Status</tspan>=Not_Synced (col W). Match by normalized URL + activity id.</text>
+  <text x="76" y="923" font-size="11" fill="#333">Writes: Scored Posts <tspan font-family="Consolas, monospace">Comment_Status</tspan> = Approved | Rejected (W) → queue <tspan font-family="Consolas, monospace">Sync_Status</tspan>=Synced.</text>
+  <text x="76" y="942" font-size="11" fill="#333">Consistency check: the source row must read Comment_Status=Queued, else flagged. Unresolved URL → repeating alert, retries next cycle.</text>
+  <text x="76" y="960" font-size="11" fill="#666">Nothing here posts. Posting is a different workflow entirely (right column).</text>
+  <line x1="330" y1="968" x2="330" y2="990" stroke="#1a3d6e" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- Run_Log / exit lever -->
+  <rect x="60" y="992" width="620" height="96" rx="8" fill="#fdecea" stroke="#c0392b" stroke-width="1.5"/>
+  <text x="76" y="1014" font-size="13" font-weight="bold" fill="#c0392b">ALWAYS (finally): Run_Log append → exit lever</text>
+  <text x="76" y="1033" font-size="11" fill="#333">Writes: <tspan font-weight="bold">Run_Log</tspan> row (26 cols): Cycle_Status, per-stage counts, Breakers_Tripped, rubric/verifier versions, notes</text>
+  <text x="76" y="1051" font-size="11" fill="#333">(drop reasons, mirror exceptions, reject detail, sheets/apify retry pressure). Truth is logged BEFORE any exit.</text>
+  <text x="76" y="1070" font-size="11" fill="#c0392b">A breaker that latched without crashing still exits NON-ZERO after the write → GitHub failure email. Exit code ≠ Cycle_Status by design.</text>
+
+  <!-- ============ RIGHT: POSTER ============ -->
+  <text x="780" y="216" font-size="14" font-weight="bold" fill="#1a3d6e">POSTER — separate cron */30 12–22 UTC · at most ONE comment per wake</text>
+
+  <rect x="780" y="228" width="420" height="330" rx="8" fill="#e8eef7" stroke="#1a3d6e" stroke-width="1.5"/>
+  <text x="796" y="250" font-size="13" font-weight="bold" fill="#1a3d6e">Wake gauntlet — checks in order, any miss = quiet skip</text>
+  <text x="796" y="272" font-size="11" fill="#333">1. <tspan font-family="Consolas, monospace">pipeline_enabled</tspan> · 2. no breaker latch</text>
+  <text x="796" y="291" font-size="11" fill="#333">3. inside ET posting window (08:30–17:30)</text>
+  <text x="796" y="310" font-size="11" fill="#c0392b">4. <tspan font-weight="bold">■ stale "posting" sentinel</tspan> found → LATCH. A wake crashed</text>
+  <text x="812" y="328" font-size="11" fill="#c0392b">mid-post; never blind-retry (double-post risk). Human verifies</text>
+  <text x="812" y="346" font-size="11" fill="#c0392b">on LinkedIn, resolves the row by hand, clears the latch.</text>
+  <text x="796" y="366" font-size="11" fill="#333">5. daily cap — <tspan font-family="Consolas, monospace">daily_post_cap</tspan> / <tspan font-family="Consolas, monospace">weekend_post_cap</tspan></text>
+  <text x="812" y="384" font-size="11" fill="#666">(both 0 today = Phase A shadow: NOTHING can post)</text>
+  <text x="796" y="403" font-size="11" fill="#333">6. spacing — now ≥ <tspan font-family="Consolas, monospace">next_post_not_before</tspan></text>
+  <text x="796" y="422" font-size="11" fill="#c0392b">7. <tspan font-weight="bold">■ B2</tspan> — 2 consecutive Failed posts → latch</text>
+  <text x="796" y="444" font-size="11" fill="#333">Candidate: OLDEST row with Reviewer_Decision=Approve,</text>
+  <text x="796" y="462" font-size="11" fill="#333">Sync_Status=Synced, blank Posted_Status (col U).</text>
+  <text x="796" y="484" font-size="11" fill="#666">Reads: Comment_Review_Queue A–X · Config pacing state.</text>
+  <text x="796" y="503" font-size="11" fill="#666">All pacing state lives in Config — the poster is stateless</text>
+  <text x="796" y="521" font-size="11" fill="#666">across wakes.</text>
+  <line x1="960" y1="558" x2="960" y2="580" stroke="#1a3d6e" stroke-width="2" marker-end="url(#arr)"/>
+
+  <rect x="780" y="582" width="420" height="330" rx="8" fill="#e8eef7" stroke="#1a3d6e" stroke-width="1.5"/>
+  <text x="796" y="604" font-size="13" font-weight="bold" fill="#1a3d6e">Post sequence (Unipile) — every failure becomes sheet state</text>
+  <text x="796" y="626" font-size="11" fill="#333">1. Resolve social_id FRESH from the post URL (never derived)</text>
+  <text x="796" y="645" font-size="11" fill="#333">2. Write <tspan font-family="Consolas, monospace">Posted_Status="posting"</tspan> sentinel (col U) BEFORE the call</text>
+  <text x="796" y="664" font-size="11" fill="#333">3. POST comment → expect HTTP 201 {"object": "CommentSent"}</text>
+  <text x="796" y="683" font-size="11" fill="#c0392b">4. <tspan font-weight="bold">■ B3</tspan> verify: re-fetch, comment_counter must increment;</text>
+  <text x="812" y="701" font-size="11" fill="#c0392b">201-but-no-increment → Failed + latch</text>
+  <text x="796" y="721" font-size="11" fill="#333">5. Write <tspan font-family="Consolas, monospace">Posted_Status=Posted</tspan> + Posted_At (U:V) + comment id (X)</text>
+  <text x="796" y="740" font-size="11" fill="#333">6. Scored Posts <tspan font-family="Consolas, monospace">Actioned=TRUE</tspan> (col V)</text>
+  <text x="796" y="759" font-size="11" fill="#333">7. Append <tspan font-weight="bold">Engagement Log</tspan> row directly (14 cols, Lead_ID L-####)</text>
+  <text x="812" y="778" font-size="11" fill="#666">API writes do not fire the simple onEdit trigger — the two</text>
+  <text x="812" y="796" font-size="11" fill="#666">writer paths are disjoint, so no double-append.</text>
+  <text x="796" y="815" font-size="11" fill="#b45309"><tspan font-weight="bold">▲ gap:</tspan> human-edit trigger type UNCONFIRMED in the Apps</text>
+  <text x="812" y="833" font-size="11" fill="#b45309">Script editor — Phase B gate before caps rise above 0.</text>
+  <text x="796" y="853" font-size="11" fill="#333">8. Draw next gap: uniform 50–140 min, hard floor 35 min;</text>
+  <text x="812" y="871" font-size="11" fill="#333">persist <tspan font-family="Consolas, monospace">next_post_not_before</tspan> to Config.</text>
+  <text x="796" y="893" font-size="11" fill="#666">Writes: queue U/V/X · Scored Posts V · Engagement Log · Config.</text>
+
+  <!-- ============ BOTTOM LEFT: STATE MACHINE ============ -->
+  <rect x="40" y="1108" width="680" height="420" rx="8" fill="#fafafa" stroke="#999" stroke-width="1"/>
+  <text x="60" y="1132" font-size="14" font-weight="bold" fill="#111">Comment_Status state machine (Scored Posts col W) — one writer per value</text>
+
+  <!-- nodes row 1 -->
+  <rect x="70" y="1160" width="130" height="34" rx="6" fill="#fff" stroke="#1a3d6e" stroke-width="1.5"/>
+  <text x="135" y="1182" font-size="11.5" text-anchor="middle" font-family="Consolas, monospace">blank / Not_Queued</text>
+  <rect x="300" y="1160" width="100" height="34" rx="6" fill="#fff" stroke="#1a3d6e" stroke-width="1.5"/>
+  <text x="350" y="1182" font-size="11.5" text-anchor="middle" font-family="Consolas, monospace">Queued</text>
+  <rect x="500" y="1140" width="110" height="34" rx="6" fill="#fff" stroke="#1a3d6e" stroke-width="1.5"/>
+  <text x="555" y="1162" font-size="11.5" text-anchor="middle" font-family="Consolas, monospace">Approved</text>
+  <rect x="500" y="1190" width="110" height="34" rx="6" fill="#fff" stroke="#1a3d6e" stroke-width="3"/>
+  <text x="555" y="1212" font-size="11.5" text-anchor="middle" font-family="Consolas, monospace">Rejected ⏹</text>
+  <!-- arrows row 1 -->
+  <line x1="200" y1="1177" x2="298" y2="1177" stroke="#1a3d6e" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="249" y="1170" font-size="9.5" text-anchor="middle" fill="#666" font-style="italic">generation</text>
+  <line x1="400" y1="1170" x2="498" y2="1157" stroke="#1a3d6e" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="400" y1="1184" x2="498" y2="1200" stroke="#1a3d6e" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="449" y="1168" font-size="9.5" text-anchor="middle" fill="#666" font-style="italic">queue_sync</text>
+  <!-- row 2: scoring-set + terminal states -->
+  <rect x="70" y="1250" width="170" height="34" rx="6" fill="#fff" stroke="#1a3d6e" stroke-width="3"/>
+  <text x="155" y="1272" font-size="11" text-anchor="middle" font-family="Consolas, monospace">Suppressed_Author_Cap ⏹</text>
+  <rect x="260" y="1250" width="180" height="34" rx="6" fill="#fff" stroke="#1a3d6e" stroke-width="3"/>
+  <text x="350" y="1272" font-size="11" text-anchor="middle" font-family="Consolas, monospace">Suppressed_Competitor ⏹</text>
+  <rect x="500" y="1250" width="110" height="34" rx="6" fill="#fff" stroke="#1a3d6e" stroke-width="3"/>
+  <text x="555" y="1272" font-size="11.5" text-anchor="middle" font-family="Consolas, monospace">Expired ⏹</text>
+  <text x="60" y="1310" font-size="10.5" fill="#666" font-style="italic">Suppressed_* set by SCORING at write time (never re-enter). Expired written by GENERATION for rows past Engage_Before (terminal).</text>
+  <line x1="135" y1="1194" x2="150" y2="1248" stroke="#1a3d6e" stroke-width="1.2" marker-end="url(#arr)"/>
+  <line x1="180" y1="1194" x2="330" y2="1248" stroke="#1a3d6e" stroke-width="1.2" marker-end="url(#arr)"/>
+  <text x="195" y="1230" font-size="9.5" fill="#666" font-style="italic">scoring (initial value)</text>
+  <line x1="185" y1="1190" x2="510" y2="1252" stroke="#1a3d6e" stroke-width="1.2" marker-end="url(#arr)"/>
+  <text x="392" y="1240" font-size="9.5" fill="#666" font-style="italic">generation</text>
+  <!-- manual reset -->
+  <path d="M 555 1224 C 555 1330, 250 1330, 150 1196" fill="none" stroke="#1d4ed8" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#arrH)"/>
+  <text x="330" y="1345" font-size="10.5" fill="#1d4ed8">manual reset (HUMAN clears col W): row regenerates — the regen guard keys on UNDECIDED queue rows,</text>
+  <text x="330" y="1361" font-size="10.5" fill="#1d4ed8">so Rejected queue history never blocks it. Reviving Expired also requires fixing Engage_Before.</text>
+
+  <!-- Posted_Status sub-machine -->
+  <text x="60" y="1400" font-size="13" font-weight="bold" fill="#111">Posted_Status sub-machine (queue col U, written by the poster only)</text>
+  <rect x="70" y="1414" width="90" height="32" rx="6" fill="#fff" stroke="#1a3d6e" stroke-width="1.5"/>
+  <text x="115" y="1435" font-size="11.5" text-anchor="middle" font-family="Consolas, monospace">blank</text>
+  <rect x="230" y="1414" width="110" height="32" rx="6" fill="#fff" stroke="#1a3d6e" stroke-width="1.5"/>
+  <text x="285" y="1435" font-size="11.5" text-anchor="middle" font-family="Consolas, monospace">"posting"</text>
+  <rect x="410" y="1396" width="100" height="32" rx="6" fill="#fff" stroke="#1a3d6e" stroke-width="3"/>
+  <text x="460" y="1417" font-size="11.5" text-anchor="middle" font-family="Consolas, monospace">Posted ⏹</text>
+  <rect x="410" y="1440" width="130" height="32" rx="6" fill="#fff" stroke="#c0392b" stroke-width="1.5"/>
+  <text x="475" y="1461" font-size="11.5" text-anchor="middle" font-family="Consolas, monospace">Failed: &lt;reason&gt;</text>
+  <line x1="160" y1="1430" x2="228" y2="1430" stroke="#1a3d6e" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="194" y="1423" font-size="9" text-anchor="middle" fill="#666" font-style="italic">sentinel first</text>
+  <line x1="340" y1="1422" x2="408" y2="1414" stroke="#1a3d6e" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="340" y1="1438" x2="408" y2="1452" stroke="#c0392b" stroke-width="1.5" marker-end="url(#arrR)"/>
+  <text x="60" y="1498" font-size="10.5" fill="#c0392b">A "posting" sentinel left behind by a crashed wake LATCHES the poster; a human resolves the row (Posted or Failed) after checking LinkedIn.</text>
+  <text x="60" y="1516" font-size="10.5" fill="#666">Two consecutive Failed → B2. Failed rows are never blindly retried.</text>
+
+  <!-- ============ BOTTOM RIGHT: LEGEND + HUMANS + GAPS ============ -->
+  <rect x="740" y="1108" width="460" height="420" rx="8" fill="#fafafa" stroke="#999" stroke-width="1"/>
+  <text x="760" y="1132" font-size="14" font-weight="bold" fill="#111">Legend</text>
+  <rect x="760" y="1144" width="18" height="12" fill="#e8eef7" stroke="#1a3d6e"/>
+  <text x="786" y="1155" font-size="11" fill="#333">automatic stage / mechanism (no human involved)</text>
+  <rect x="760" y="1164" width="18" height="12" fill="#fdecea" stroke="#c0392b"/>
+  <text x="786" y="1175" font-size="11" fill="#333"><tspan fill="#c0392b" font-weight="bold">■ breaker / halt</tspan> — latches in Config; pipeline stays down until cleared</text>
+  <line x1="760" y1="1192" x2="778" y2="1192" stroke="#1d4ed8" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="786" y="1196" font-size="11" fill="#333"><tspan fill="#1d4ed8" font-weight="bold">human action</tspan> — the only paths requiring a person</text>
+  <text x="760" y="1216" font-size="11" fill="#333"><tspan fill="#b45309" font-weight="bold">▲ known gap / watch item</tspan> — verified open as of 2026-07-22</text>
+
+  <text x="760" y="1248" font-size="14" font-weight="bold" fill="#1d4ed8">Where humans re-enter the loop</text>
+  <text x="760" y="1268" font-size="11" fill="#333">1. Clearing ANY breaker latch (B1/B2/B3/B4/B7, FM-1 fail state) — runbook triage first</text>
+  <text x="760" y="1286" font-size="11" fill="#333">2. Resolving a stale "posting" sentinel (check LinkedIn, set Posted/Failed by hand)</text>
+  <text x="760" y="1304" font-size="11" fill="#333">3. Manual Comment_Status reset (regenerate a Rejected row after a rule change)</text>
+  <text x="760" y="1322" font-size="11" fill="#333">4. Derek's P55 trial review (~1 week / ~100 posts): closers, pattern count decision</text>
+  <text x="760" y="1340" font-size="11" fill="#333">5. Phase B: raising daily_post_cap above 0 — the switch that makes posting real</text>
+  <text x="760" y="1360" font-size="11" fill="#666">Everything else — scrape to sync to (future) posting — runs with zero human input.</text>
+
+  <text x="760" y="1392" font-size="14" font-weight="bold" fill="#b45309">Known gaps (all four verified in code today)</text>
+  <text x="760" y="1412" font-size="11" fill="#b45309">▲ No per-batch failure isolation: one bad Anthropic batch fails the whole cycle</text>
+  <text x="760" y="1430" font-size="11" fill="#b45309">▲ P36 run-level length-clustering check is a computed no-op in generate_comments</text>
+  <text x="760" y="1448" font-size="11" fill="#b45309">▲ Apps Script human-edit trigger type unconfirmed (Phase B gate; API-write path safe)</text>
+  <text x="760" y="1466" font-size="11" fill="#b45309">▲ P35.2 sentence-cap drop rate under watch: 24% post-P56 (was 62% pre-P56)</text>
+  <text x="760" y="1492" font-size="10.5" fill="#666">Intentionally absent (fixed, do not re-report): unbatched sheet writes / 60-per-min</text>
+  <text x="760" y="1508" font-size="10.5" fill="#666">quota risk (PR #2 batching, live-verified retries=0) · run_stage3_5.py missing breaker</text>
+  <text x="760" y="1524" font-size="10.5" fill="#666">check (present at run_stage3_5.py:121).</text>
+
+  <!-- footer -->
+  <text x="40" y="1568" font-size="11" fill="#666">Tabs: Scored Posts (24 cols A–X) · Comment_Review_Queue (24 cols A–X) · Config · Run_Log (26 cols) · Engagement Log (14 cols) · _smoke (scratch).</text>
+  <text x="40" y="1586" font-size="11" fill="#666">Breaker IDs in code: B1 (kill rate), B2 (consecutive post failures), B3 (unverified post / stale sentinel), B4 (regen exhaustion), B7 (scrape volume), FM-1 (staleness halt).</text>
+  <text x="40" y="1604" font-size="11" fill="#666">Nothing posts while daily_post_cap=0. The queue accumulates Approved comments for Derek's P55 trial review.</text>
+</svg>
