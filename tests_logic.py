@@ -832,6 +832,123 @@ finally:
     _ap.requests, _ap.time = _o_ap
     _ap.reset_retry_stats()
 
+# --- P56: repair pass + B4 survivor queueing + failure histogram. The regen
+# mechanism's answer to a deterministic, named mechanical failure is now a
+# minimal EDIT of the failing draft (small static prompt) before any full
+# regeneration; B4 fires in run() AFTER write_queue so paid survivors are
+# queued, and its message carries the rule histogram. No API call anywhere:
+# complete_json is monkeypatched.
+
+# One sentence of 25 words (over the cap), then a compliant short sentence.
+_P56_BAD = ("This is a very long single sentence that goes on and on and keeps "
+            "adding words until it is well past the twenty word cap. Short one here.")
+# Same shape, first sentence 16 words: passes every mechanical check.
+_P56_GOOD = ("This is a long sentence that stays under the twenty word cap for "
+             "sure right now. It keeps within limits. Short one here.")
+_P56_BAD_M = ("Their pedagogy framing goes on and on and keeps adding words until "
+              "it is well past the twenty word cap in this sentence. Short one here.")
+_P56_GOOD_M = ("Their pedagogy framing stays under the twenty word cap for sure "
+               "right now. It keeps within limits. Short one here.")
+
+_p56_calls = []
+def _p56_cj(script):
+    def f(system, user, max_tokens=2000):
+        _p56_calls.append((system, user))
+        return script.pop(0)
+    return f
+
+# 0. Histogram is pure and sorts by frequency.
+check("P56 histogram: counts rules across drops, most frequent first",
+      _gen._failure_histogram(["A: r1; r2", "B: r1"]) == "r1 x2, r2 x1",
+      _gen._failure_histogram(["A: r1; r2", "B: r1"]))
+
+_o_p56 = _gen.complete_json
+try:
+    row56 = _srow("https://x/p56")
+    # 1. Failing draft -> REPAIR call (small prompt, carries draft + failures)
+    #    -> success in exactly 2 calls.
+    _p56_calls.clear()
+    _gen.complete_json = _p56_cj([{"comment": _P56_BAD}, {"comment": _P56_GOOD}])
+    _c, _note, _m = _gen._generate_one("GENSYS", row56, 2)
+    check("P56 repair: minimal-edit attempt fixes the draft in 2 calls",
+          _c == _P56_GOOD and len(_p56_calls) == 2, f"{_note} calls={len(_p56_calls)}")
+    check("P56 repair: second call uses the repair prompt, NOT the rubric embed",
+          "mechanical-repair" in _p56_calls[1][0] and _p56_calls[1][0] != "GENSYS",
+          _p56_calls[1][0][:60])
+    check("P56 repair: user turn carries the failing draft and the named failure",
+          _P56_BAD in _p56_calls[1][1] and "P35.2 sentence over 20 words" in _p56_calls[1][1],
+          _p56_calls[1][1][:120])
+
+    # 2. Repair fails -> falls through to a FULL regen with feedback (budget respected).
+    _p56_calls.clear()
+    _gen.complete_json = _p56_cj([{"comment": _P56_BAD}, {"comment": _P56_BAD}, {"comment": _P56_GOOD}])
+    _c, _note, _m = _gen._generate_one("GENSYS", row56, 2)
+    check("P56 ladder: failed repair falls through to full regen and succeeds",
+          _c == _P56_GOOD and len(_p56_calls) == 3, f"calls={len(_p56_calls)}")
+    check("P56 ladder: third call is generation again (system prompt restored)",
+          _p56_calls[2][0] == "GENSYS" and "Prior draft failed mechanical checks" in _p56_calls[2][1],
+          _p56_calls[2][0][:40])
+
+    # 3. Empty first output has nothing to edit -> attempt 1 is generation, not repair.
+    _p56_calls.clear()
+    _gen.complete_json = _p56_cj([{"comment": ""}, {"comment": _P56_GOOD}])
+    _c, _note, _m = _gen._generate_one("GENSYS", row56, 2)
+    check("P56 ladder: empty output skips repair (no draft to edit)",
+          _c == _P56_GOOD and _p56_calls[1][0] == "GENSYS", _p56_calls[1][0][:40])
+
+    # 4. Budget: max_cycles=2 -> exactly 3 calls, then drop with the failure note.
+    _p56_calls.clear()
+    _gen.complete_json = _p56_cj([{"comment": _P56_BAD}] * 3)
+    _c, _note, _m = _gen._generate_one("GENSYS", row56, 2)
+    check("P56 ladder: budget unchanged (3 calls max), drop carries the rule",
+          _c is None and len(_p56_calls) == 3 and "P35.2" in _note, f"{_note} calls={len(_p56_calls)}")
+
+    # 5. Repair inherits the draft's mirror declarations when the edit omits them.
+    _p56_calls.clear()
+    _gen.complete_json = _p56_cj([{"comment": _P56_BAD_M, "mirrored_terms": ["pedagogy"]},
+                                  {"comment": _P56_GOOD_M}])
+    _c, _note, _m = _gen._generate_one("GENSYS", row56, 2)
+    check("P56 repair: inherits mirror declarations (banned word survives the edit legally)",
+          _c == _P56_GOOD_M and _m == ["pedagogy"], f"{_note} m={_m}")
+finally:
+    _gen.complete_json = _o_p56
+
+# 6. B4 fires in run() AFTER write_queue: survivors queued, histogram in message.
+_o_b4 = (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
+         _gen.write_queue, sheets.batch_update_values)
+_b4_events = []
+try:
+    _gen.read_eligible = lambda: [dict(_srow(f"https://x/b4-{i}"), _sheet_row=2 + i) for i in range(4)]
+    _gen.read_inflight_keys = lambda: set()
+    sheets.batch_update_values = lambda data, **kw: {"totalUpdatedCells": len(data)}
+    _gen.generate_comments = lambda rows, cfg: (
+        [{"row": rows[0], "comment": "x", "mirrored": []}],
+        ["A: P35.2 sentence over 20 words", "B: P35.2 sentence over 20 words",
+         "C: P35 banned vocabulary: leverage"],
+        [])
+    _gen.write_queue = lambda entries, cfg: (_b4_events.append("write"), 1)[1]
+    try:
+        _gen.run(None)
+        check("P56 B4: >50% dropped still halts the cycle", False)
+    except RuntimeError as exc:
+        check("P56 B4: survivors were queued BEFORE the raise",
+              _b4_events == ["write"], str(_b4_events))
+        check("P56 B4: message reports survivors and the rule histogram",
+              "after queueing 1 survivors" in str(exc)
+              and "P35.2 sentence over 20 words x2" in str(exc)
+              and "P35 banned vocabulary: leverage x1" in str(exc), str(exc))
+
+    # Below the threshold: no raise, summary flows through unchanged.
+    _gen.generate_comments = lambda rows, cfg: (
+        [{"row": r, "comment": "x", "mirrored": []} for r in rows[:3]],
+        ["A: P35.2 sentence over 20 words"], [])
+    _sum_b4 = _gen.run(None)
+    check("P56 B4: below 50% does not raise; dropped still reported",
+          _sum_b4["dropped"] == ["A: P35.2 sentence over 20 words"], str(_sum_b4["dropped"]))
+finally:
+    (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
+     _gen.write_queue, sheets.batch_update_values) = _o_b4
+
 # --- Verifier JSON parse. daily_cycle 29827738067 died at Stage 4 with
 # "Expecting value: line 1 column 2 (char 1)" raised from the json.loads(slice)
 # line -- proving the brackets balanced and the extracted span was not JSON

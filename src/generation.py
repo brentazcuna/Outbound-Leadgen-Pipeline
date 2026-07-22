@@ -8,8 +8,10 @@
 - FM-1 staleness stays as a tripwire: same-day cycles should never trip it;
   if one does, something upstream broke, so halt rather than skip quietly.
 - Mechanical checks run in code BEFORE any comment reaches the verifier.
-  Regen loop bounded at cfg.regen_max_cycles; survivors that still fail are
-  dropped (rows stay Not_Queued for tomorrow); >50% dropped trips B4.
+  Attempt ladder [P56]: generate -> mechanical REPAIR (minimal edit of the
+  failing draft) -> full regen, bounded at cfg.regen_max_cycles total retries.
+  Drafts that still fail are dropped (rows stay Not_Queued for tomorrow);
+  >50% dropped trips B4 in run(), AFTER the survivors are queued.
 """
 from __future__ import annotations
 
@@ -27,8 +29,9 @@ from .core import (
 )
 from .mechanical_checks import check_comment, check_run_lengths
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_6_3.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_6_4.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
+REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 
 P46_WHITELIST = [
     "Post_Text", "Author_Name", "Author_Headline", "Post_Date", "Post_URL",
@@ -196,16 +199,19 @@ def generate_comments(rows: list[dict], cfg: Config) -> tuple[list[dict], list[s
     for row in rows:
         comment, fail_note, mirrored = _generate_one(system, row, cfg.regen_max_cycles)
         if comment is None:
-            dropped.append(f"{row['Author_Name']}: {fail_note}")
+            note = f"{row['Author_Name']}: {fail_note}"
+            dropped.append(note)
+            # stdout on purpose: the Actions log keeps the per-drop evidence
+            # even if the cycle later crashes before Run_Log notes are written
+            # (pre-P56, a B4 crash destroyed every drop reason).
+            print(f"dropped after regen: {note}")
             continue
         if mirrored:
             mirror_log.append(f"{row['Author_Name']}: {', '.join(mirrored)}")
         entries.append({"row": row, "comment": comment, "mirrored": mirrored})
 
-    if rows and len(dropped) / len(rows) > 0.5:
-        raise RuntimeError(
-            f"B4: regeneration exhaustion would drop {len(dropped)} of {len(rows)} comments"
-        )
+    # The B4 >50% tripwire moved to run() [P56]: it now fires AFTER write_queue
+    # so the paid survivors are queued instead of discarded with the failures.
     run_check = check_run_lengths([e["comment"] for e in entries])
     if not run_check.ok:
         # One targeted remedy pass: regenerate the median-length half once.
@@ -220,29 +226,74 @@ def _generate_one(system: str, row: dict, max_cycles: int) -> tuple[str | None, 
     any P35-listed/technical term it used under the mirror exception; only
     it sees the post, so only it can make that call. Declarations are logged
     to the run summary (a rubric-required output) and honored by the
-    mechanical check; undeclared banned words remain hard failures."""
+    mechanical check; undeclared banned words remain hard failures.
+
+    Attempt ladder [P56]: generate -> REPAIR -> full regen, same total call
+    budget as before (max_cycles + 1). Mechanical failures are deterministic
+    and named, so the first retry is a minimal EDIT of the failing draft
+    against a small static repair prompt (no rubric embed) -- an easier task
+    than regenerating, and it preserves the content that already passed.
+    Repair runs at most once, and only when a draft exists (an empty output
+    has nothing to edit): if a minimal edit could not clear deterministic
+    checks, the draft itself is the problem, so the fallback is a fresh
+    generation with the failure feedback (the pre-P56 behavior)."""
     feedback = ""
-    for _ in range(max_cycles + 1):
-        user = (
-            "Write ONE comment for this post per the rubric. Return JSON: "
-            '{"comment": "...", "mirrored_terms": ["<any technical/banned-list '
-            "word you used ONLY because the post itself uses it (P35 mirror "
-            'exception); empty list if none>"]}\n\n'
-            + "\n".join(f"{k}: {v}" for k, v in _payload(row).items())
-            + (f"\n\nPrior draft failed mechanical checks: {feedback}. Fix those specifically." if feedback else "")
-        )
-        result = complete_json(system, user, max_tokens=2000)
+    draft = ""                       # last failing draft (repair input)
+    draft_mirrored: list[str] = []
+    for attempt in range(max_cycles + 1):
+        repairing = attempt == 1 and bool(draft)
+        if repairing:
+            call_system = REPAIR_SYSTEM_PATH.read_text(encoding="utf-8")
+            user = (
+                f"Your draft LinkedIn comment failed these mechanical checks: {feedback}.\n\n"
+                f"Draft:\n{draft}\n\n"
+                "Edit the draft MINIMALLY to fix exactly those failures. Preserve the "
+                "wording, angle, and closer everywhere a failure does not force a change. "
+                'Return JSON: {"comment": "...", "mirrored_terms": [...]} -- carry over '
+                f"your original mirror declarations {draft_mirrored} for any term still present."
+            )
+        else:
+            call_system = system
+            user = (
+                "Write ONE comment for this post per the rubric. Return JSON: "
+                '{"comment": "...", "mirrored_terms": ["<any technical/banned-list '
+                "word you used ONLY because the post itself uses it (P35 mirror "
+                'exception); empty list if none>"]}\n\n'
+                + "\n".join(f"{k}: {v}" for k, v in _payload(row).items())
+                + (f"\n\nPrior draft failed mechanical checks: {feedback}. Fix those specifically." if feedback else "")
+            )
+        result = complete_json(call_system, user, max_tokens=2000)
         comment = (result or {}).get("comment", "").strip() if isinstance(result, dict) else ""
         mirrored = result.get("mirrored_terms", []) if isinstance(result, dict) else []
         mirrored = [m for m in mirrored if isinstance(m, str)]
+        if repairing and not mirrored:
+            # A minimal edit rarely re-declares; inherit the draft's mirror
+            # list (extra declarations are harmless -- the check only uses
+            # them to skip banned words actually present in the text).
+            mirrored = list(draft_mirrored)
         if not comment:
             feedback = "empty output"
+            draft = ""               # nothing to repair
             continue
         check = check_comment(comment, set(mirrored))
         if check.ok:
             return comment, "", mirrored
         feedback = "; ".join(check.failures)
+        draft, draft_mirrored = comment, mirrored
     return None, feedback, []
+
+
+def _failure_histogram(dropped: list[str]) -> str:
+    """PURE [P56]: 'Author: rule1; rule2' drop notes -> 'rule1 x2, rule2 x1',
+    most frequent first. This string rides in the B4 exception message, so the
+    runbook's B4 Check step (find the dominant rule) works from Run_Log notes
+    alone -- pre-P56 the crash destroyed every per-drop reason."""
+    counts: dict[str, int] = {}
+    for note in dropped:
+        _, _, rules = note.partition(": ")
+        for rule in filter(None, (r.strip() for r in rules.split(";"))):
+            counts[rule] = counts.get(rule, 0) + 1
+    return ", ".join(f"{r} x{n}" for r, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
 def next_queue_id() -> int:
@@ -397,6 +448,18 @@ def run(cfg: Config) -> dict:
     expired_marked = mark_expired(funnel["expired_rows"])
     entries, dropped, mirror_log = generate_comments(workable, cfg)
     written = write_queue(entries, cfg) if entries else 0
+    # B4 AFTER the queue write, deliberately [P56]: the survivors passed the
+    # same deterministic checks the failures flunked, so discarding them
+    # protected nothing and re-billed them the next cycle (the 2026-07-22 run
+    # burned 9 paid survivors this way). Queue what passed, THEN halt. The
+    # raise still fails the cycle loudly; the histogram in the message lands
+    # in Run_Log notes via main.py's crash path.
+    if workable and len(dropped) / len(workable) > 0.5:
+        raise RuntimeError(
+            f"B4: regeneration exhaustion dropped {len(dropped)} of {len(workable)} "
+            f"comments after queueing {written} survivors; rule split: "
+            f"{_failure_histogram(dropped)}"
+        )
     return {
         "candidates": funnel["candidates"],
         "expired_skipped": funnel["expired_skipped"],

@@ -138,15 +138,20 @@ quota) at that step.
 <a name="b4"></a>
 ## B4 — Regeneration exhaustion (>50% of batch dropped)
 
-**Means:** After the bounded regen cycles, more than half the batch still
-failed *mechanical* checks, so nothing was queued. The affected rows stayed
-`Not_Queued` (they retry tomorrow). This is almost never about the posts —
-it's a conflict between what generation produces and what
-`mechanical_checks.py` demands.
+**Means [amended P56]:** After the attempt ladder (generate -> mechanical
+repair -> full regen), more than half the batch still failed *mechanical*
+checks. The SURVIVORS were queued before the halt (the raise fires in run()
+after write_queue) — only the failed rows stay `Not_Queued` and retry
+tomorrow, where the regen guard keeps the queued survivors from re-billing.
+This is almost never about the posts — it's a conflict between what
+generation produces and what `mechanical_checks.py` demands.
 
-**Check:** Run_Log Notes lists each drop as `Author: failing checks`. Look
-for one rule dominating (e.g., every drop naming the same banned word or
-the sentence cap).
+**Check:** The B4 message itself now carries the failure-rule histogram
+(`rule split: P35.2 sentence over 20 words x13, ...`) and lands in Run_Log
+Notes via the crash path; per-drop `Author: failing checks` lines are also
+printed to the Actions log. Look for one rule dominating. (Pre-P56 a B4
+crash destroyed this evidence; the 2026-07-22 trip could not be diagnosed
+from the sheet.)
 
 **Resolve:** A dominant rule = a generation-prompt vs code-check mismatch →
 rubric-patcher handoff (the fix is a rule/prompt change, possibly a mirror-
