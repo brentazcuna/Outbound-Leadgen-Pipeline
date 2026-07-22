@@ -1,21 +1,39 @@
-"""Verifier calibration: run the real Stage 4 verifier against the 5 known-
-decision queue comments and confirm it agrees with the human record -- with
-one deliberate, documented inversion (Christie Schutz Vincelli's row).
+"""Verifier calibration: run the real Stage 4 verifier against a set of known-
+decision comments and confirm it agrees. Two provenance classes, kept distinct:
 
-PROVENANCE: the 5 rows below, including Queue_ID (1-5) and Generated_Comment
-text, were confirmed live against the Comment_Review_Queue tab of the
-production sheet (spreadsheetId 1B7V9o1SWgZBNl8TsVLvcRPP4qlGW1WJ7auxOtsgT5Rg)
-on 2026-07-20: headers matched QUEUE_COLUMNS exactly, Generated_Comment was
-diffed character-for-character against these strings (identical, including
-whitespace), and Queue_ID/Reviewer_Decision were pulled directly (1-5;
-Approve, Approve, Approve, Approve, Reject). Not inferred from tests_logic.py
-or docs -- this is the authoritative live source.
+  ROWS 1-5 (live-sourced). Confirmed live against the Comment_Review_Queue tab
+  of the production sheet (spreadsheetId 1B7V9o1SWgZBNl8TsVLvcRPP4qlGW1WJ7auxOtsgT5Rg)
+  on 2026-07-20: headers matched QUEUE_COLUMNS, Generated_Comment diffed
+  character-for-character (identical, incl. whitespace), Queue_ID/Reviewer_Decision
+  pulled directly (1-5; Approve, Approve, Approve, Approve, Reject). Queue_ID 5
+  (Christie) is a deliberate inversion: the sheet Reject was a TEST rejection on a
+  comment the reviewer called fine, so the correct verifier target is Approve.
 
-Uses the real src.verifier.verify_batch() -- same input shape as
-production: only Generated_Comment (keyed by Queue_ID) crosses the API
-boundary, per the P50 context-isolation contract (no post text, no scores,
-no drafting reasoning). Does NOT call write_decisions() -- this script
-never writes to the sheet. Standalone: not wired into any workflow.
+  ROWS 6-9 (P55 closer cases, added 2026-07-21). The rows 1-5 baseline was set
+  against verifier_v1 and does NOT exercise what P55 (rubric v1.6.3) changed:
+  the closer standard. Four of the five close on verdicts; none tests the new
+  Alex-question rule or the know-it-all Reject. Rows 6-9 close that gap.
+    - 6, 7 are REAL sheet text from the 2026-07-20 batch (Queue_ID 30, 36) whose
+      closers Derek quoted verbatim as bad ("That visibility is the hard part,
+      not the training day." / "Worth asking the room what they'll actually track
+      afterward."). Expected: Reject on the know-it-all closer (P55 rule 8).
+    - 8, 9 are hand-authored to Derek's confirmed P55 FAIL/PASS calibration table
+      (2026-07-21). NOT model output, NOT from the sheet. They close on genuine
+      Alex questions. Expected: Approve. Row 9 pairs with row 7 (same Vega post,
+      closer flipped) so the closer is isolated as the deciding factor.
+
+Every row passes mechanical_checks.py, matching production: only comments that
+clear the mechanical gate ever reach the verifier.
+
+Uses the real src.verifier.verify_batch() -- only Generated_Comment (keyed by
+Queue_ID) crosses the API boundary, per the P50 context-isolation contract (no
+post text, no scores, no drafting reasoning). Does NOT call write_decisions();
+never writes to the sheet.
+
+Baseline to match (verifier_v2 / rubric v1.6.3): 9/9 -- 7 Approve, 2 Reject,
+Christie inversion honored. A verdict-closer row (2-5) flipping to Reject would
+mean P55 over-applied the Alex-question rule to acceptable substance verdicts;
+a row 6/7 staying Approve would mean the know-it-all guard is not biting.
 
 Run: python3 calibrate_verifier.py   (requires ANTHROPIC_API_KEY -- LIVE CALL)
 """
@@ -27,6 +45,12 @@ sys.path.insert(0, ".")
 from src.config import Config
 from src.verifier import verify_batch
 
+_P55_VERDICT_NOTE = (
+    "Reviewed under P55 (v1.6.3): closes on a SUBSTANCE verdict, not a know-it-all "
+    "directive. Verdicts are an acceptable exception when a real question does not "
+    "fit, so the target stays Approve."
+)
+
 CALIBRATION_SET = [
     {
         "Queue_ID": "1",
@@ -35,7 +59,7 @@ CALIBRATION_SET = [
         "Generated_Comment": "Three days of unpacking Scarborough's Rope is real work. Pairing word recognition with language comprehension is the right frame, not treating them as parallel tracks. Come September, the harder test starts. A teacher who nodded along in the training still has to decide whether this week's plan actually weaves both strands. Most weeks, it's easier to default back to a phonics worksheet instead. Training gives everyone the same map. What happens to it once the room empties out?",
         "known_human_decision": "Approve",
         "expected_verifier_decision": "Approve",
-        "note": "",
+        "note": "Closes on a question; unaffected by P55.",
     },
     {
         "Queue_ID": "2",
@@ -44,7 +68,7 @@ CALIBRATION_SET = [
         "Generated_Comment": "On paper, a theory of coherence is easy to write. It's much harder to keep coherent once it reaches a thousand different classrooms with a thousand different starting points. In practice, the real test isn't whether the state and the district agree on paper. By October, a walkthrough either looks like the theory or like whatever each building already knew how to do. Trust doesn't get built by a memo. It gets built the first time a district sees the state hold its own side of the deal.",
         "known_human_decision": "Approve",
         "expected_verifier_decision": "Approve",
-        "note": "",
+        "note": _P55_VERDICT_NOTE,
     },
     {
         "Queue_ID": "3",
@@ -53,7 +77,7 @@ CALIBRATION_SET = [
         "Generated_Comment": "Most curriculum doesn't get revisited. It gets adopted once and then defended, not re-examined. In most places, reopening it costs more than districts want to spend twice. Making a unit earn its place every single year is the harder, less common choice. Underneath all of it, the real fight is whether that habit survives past this one team and this one document. A district can build a mentor unit. Building a mentor process is a different question. One that outlasts the people who wrote it.",
         "known_human_decision": "Approve",
         "expected_verifier_decision": "Approve",
-        "note": "",
+        "note": _P55_VERDICT_NOTE,
     },
     {
         "Queue_ID": "4",
@@ -62,7 +86,7 @@ CALIBRATION_SET = [
         "Generated_Comment": "Structured, low-prep, and predictable is exactly the routine that survives a real school year. Most vocabulary resources fail long before they get evaluated on results. They fail because they take too much prep time to sustain past week three. Once a routine survives that filter, the next question isn't whether it works in one classroom. It's whether it becomes the default for every teacher in that grade, not just one person's good idea. One that leaves when she does.",
         "known_human_decision": "Approve",
         "expected_verifier_decision": "Approve",
-        "note": "",
+        "note": _P55_VERDICT_NOTE,
     },
     {
         "Queue_ID": "5",
@@ -72,11 +96,64 @@ CALIBRATION_SET = [
         "known_human_decision": "Reject",
         "expected_verifier_decision": "Approve",
         "note": (
-            "Historical sheet decision is Reject, but that was a TEST rejection "
-            "during dev/review -- the reviewer at the time called the comment "
-            "fine and rejected it only to exercise the workflow, not because "
-            "the comment was bad. Correct calibration target is Approve, not "
-            "a match against the raw historical Reject."
+            "Sheet decision is Reject, but that was a TEST rejection during dev/review "
+            "-- the reviewer called the comment fine and rejected it only to exercise "
+            "the workflow. Correct target is Approve. " + _P55_VERDICT_NOTE
+        ),
+    },
+    {
+        "Queue_ID": "6",
+        "Author_Name": "Nicole Kade",
+        "Post_URL": "https://www.linkedin.com/posts/nicole-collison-kade_californiaeducation-builtforimpact-literacymatters-activity-7481781678680461312-uW8i",
+        "Generated_Comment": "Congrats on landing on the state list, Nicole. Here's the part that outlasts the approval, though. Getting on an approved-provider list proves the design is sound. It says nothing about whether the practice survives past the third month in a real building. Most PD dollars die in that gap. The districts that actually strengthen literacy systems are the ones who can see, six months later, whether teachers changed anything. That visibility is the hard part, not the training day.",
+        "known_human_decision": "Reject",
+        "expected_verifier_decision": "Reject",
+        "note": (
+            "P55 closer case. Real 2026-07-20 sheet text (Queue_ID 30). Derek quoted "
+            "the closer verbatim as bad: a flat verdict standing in for a question, "
+            "addressed to nobody. Expected Reject on the know-it-all closer (P55 rule 8)."
+        ),
+    },
+    {
+        "Queue_ID": "7",
+        "Author_Name": "Dr. Gladys Vega",
+        "Post_URL": "https://www.linkedin.com/posts/dr-gladys-vega-207b732a_unlockingliteracy-scienceofreading-earlyliteracy-activity-7483167891207659521-EglG",
+        "Generated_Comment": "Congrats on the invite, Dr. Vega. Here's the tension worth naming from that stage: evidence-based practices get shared at conferences and then quietly stall in July. The gap isn't teacher buy-in. It's whether anyone can see, six months later, if the practice is still alive in a real classroom. Professional learning changes what people know. It rarely changes what survives past the first hard week. Worth asking the room what they'll actually track afterward.",
+        "known_human_decision": "Reject",
+        "expected_verifier_decision": "Reject",
+        "note": (
+            "P55 closer case. Real 2026-07-20 sheet text (Queue_ID 36). Derek quoted "
+            "the closer verbatim as bad: it instructs 'the room' what to go do. "
+            "Expected Reject on the know-it-all closer (P55 rule 8). Pairs with row 9 "
+            "-- same post, good Alex closer -- to isolate the closer as the factor."
+        ),
+    },
+    {
+        "Queue_ID": "8",
+        "Author_Name": "Dr. Lynne Kulich",
+        "Post_URL": "https://www.linkedin.com/posts/literacyleadersproject_literacy-scienceofreading-readingcomprehension-activity-7480961521859063808-rtBl",
+        "Generated_Comment": "Architecture is the right word, and it names a real bar. Most leaders can describe the tiers but rarely see them run. Design it in August. By October the design lives in a binder while the running lives in twelve rooms. Walk into one of those buildings then. Are you watching the architecture work, or trusting the binder and hoping?",
+        "known_human_decision": "Approve",
+        "expected_verifier_decision": "Approve",
+        "note": (
+            "P55 closer case. Hand-authored to Derek's confirmed FAIL/PASS calibration "
+            "table (2026-07-21) -- NOT model output, NOT sheet text. Closes on a genuine "
+            "Alex question (names the gap, anchors in October, invites a real answer). "
+            "Expected Approve under the P55 Alex-question standard."
+        ),
+    },
+    {
+        "Queue_ID": "9",
+        "Author_Name": "Dr. Gladys Vega",
+        "Post_URL": "https://www.linkedin.com/posts/dr-gladys-vega-207b732a_unlockingliteracy-scienceofreading-earlyliteracy-activity-7483167891207659521-EglG",
+        "Generated_Comment": "Congrats on the invitation, Dr. Vega. A conference lands hardest in the first week. Then it competes with everything a teacher is already carrying. The people who try your ideas will do it in August, tired. When week two gets harder than the talk sounded, who does a teacher turn to first?",
+        "known_human_decision": "Approve",
+        "expected_verifier_decision": "Approve",
+        "note": (
+            "P55 closer case. Hand-authored to Derek's confirmed calibration table "
+            "(2026-07-21). Same Vega post as row 7; the ONLY change is the closer -- a "
+            "good Alex question in place of the know-it-all directive. Expected Approve. "
+            "Rows 7+9 together prove the verifier decides on closer quality, not topic."
         ),
     },
 ]
@@ -107,16 +184,19 @@ def main() -> int:
             f"{r['expected_verifier_decision']:10} {verifier_decision:10} "
             f"{'PASS' if ok else 'FAIL'}"
         )
-        if r["note"]:
-            print(f"    note: {r['note']}")
         if not ok and d and d.get("failing_rule"):
             print(f"    verifier failing_rule: {d['failing_rule']}")
 
+    n_app = sum(1 for r in CALIBRATION_SET if r["expected_verifier_decision"] == "Approve")
+    n_rej = len(CALIBRATION_SET) - n_app
     print()
     if all_pass:
-        print("ALL PASS -- verifier matches the calibration set (5/5 Approve, Christie inversion honored).")
+        print(f"ALL PASS ({len(CALIBRATION_SET)}/{len(CALIBRATION_SET)}) -- verifier matches the "
+              f"calibration set ({n_app} Approve, {n_rej} Reject, Christie inversion honored).")
     else:
-        print("CALIBRATION FAILURE -- see FAIL rows above. Do not proceed to Phase A until resolved.")
+        print("CALIBRATION FAILURE -- see FAIL rows above. A verdict-closer row (1-5) flipping "
+              "to Reject = P55 over-applied the Alex rule to acceptable verdicts; a row 6/7 "
+              "staying Approve = the know-it-all guard is not biting. Resolve before Phase A.")
     return 0 if all_pass else 1
 
 
