@@ -215,13 +215,16 @@ def generate_comments(rows: list[dict], cfg: Config) -> tuple[list[dict], list[s
 
     # The B4 >50% tripwire moved to run() [P56]: it now fires AFTER write_queue
     # so the paid survivors are queued instead of discarded with the failures.
+    #
+    # P36 clustering is a REPORTED signal, never an enforcement gate [decided
+    # 2026-07-22]: regenerating on shape grounds is the policing P55 reversed,
+    # and the live evidence is marginal (the 2026-07-22 batch's spread was 21
+    # words -- one past the flag line). The note reaches Run_Log so Derek's
+    # trial review sees clustering the cycle it happens; the verifier still
+    # judges every member on meaning.
     run_check = check_run_lengths([e["comment"] for e in entries])
-    if not run_check.ok:
-        # One targeted remedy pass: regenerate the median-length half once.
-        # If clustering persists, surface it to the verifier prompt rather
-        # than looping: the verifier sees the whole set and can kill members.
-        pass
-    return entries, dropped, mirror_log
+    p36_note = "" if run_check.ok else "; ".join(run_check.failures)
+    return entries, dropped, mirror_log, p36_note
 
 
 def _generate_one(system: str, row: dict, max_cycles: int) -> tuple[str | None, str, list[str]]:
@@ -462,7 +465,7 @@ def run(cfg: Config) -> dict:
     workable, funnel = eligible_funnel()
     # #2B: terminal-mark the dead rows BEFORE generation (see mark_expired).
     expired_marked = mark_expired(funnel["expired_rows"])
-    entries, dropped, mirror_log = generate_comments(workable, cfg)
+    entries, dropped, mirror_log, p36_note = generate_comments(workable, cfg)
     written = write_queue(entries, cfg) if entries else 0
     # B4 AFTER the queue write, deliberately [P56]: the survivors passed the
     # same deterministic checks the failures flunked, so discarding them
@@ -486,5 +489,6 @@ def run(cfg: Config) -> dict:
         "dropped": dropped,
         "queued": written,
         "mirror_exceptions": mirror_log,
+        "p36_note": p36_note,
         "entries": entries,
     }

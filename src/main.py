@@ -86,6 +86,10 @@ def daily() -> None:
             notes.append(f"regen guard skipped: {gen_summary['inflight_skipped']}")
         if gen_summary.get("mirror_exceptions"):
             notes.append(f"P35 mirror exceptions: {gen_summary['mirror_exceptions']}")
+        if gen_summary.get("p36_note"):
+            # Reported, never enforced [P36 decision 2026-07-22]: clustering
+            # evidence for the P55 trial review, visible the cycle it happens.
+            notes.append(f"P36 length clustering: {gen_summary['p36_note']}")
 
         # Stage 4.
         ver_summary = verifier.run(cfg)
