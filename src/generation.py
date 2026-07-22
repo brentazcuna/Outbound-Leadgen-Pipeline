@@ -18,6 +18,8 @@ from __future__ import annotations
 from datetime import date, timedelta
 from pathlib import Path
 
+import anthropic
+
 from . import config as config_mod
 from . import sheets
 from .claude_api import complete_json
@@ -263,7 +265,16 @@ def _generate_one(system: str, row: dict, max_cycles: int) -> tuple[str | None, 
                 + "\n".join(f"{k}: {v}" for k, v in _payload(row).items())
                 + (f"\n\nPrior draft failed mechanical checks: {feedback}. Fix those specifically." if feedback else "")
             )
-        result = complete_json(call_system, user, max_tokens=2000)
+        try:
+            result = complete_json(call_system, user, max_tokens=2000)
+        except (anthropic.APIError, ValueError) as exc:
+            # Transport/parse failure that survived the SDK's own retries
+            # [per-batch isolation, 2026-07-22]: drop THIS post immediately --
+            # a hard error will repeat, so burning the repair/regen budget on
+            # it is waste -- and let the batch continue. If the API is down
+            # for most of the batch, >50% dropped trips B4 after survivors
+            # are queued: the systemic case stays loud with no new machinery.
+            return None, f"API failure: {type(exc).__name__}: {str(exc)[:120]}", []
         comment = (result or {}).get("comment", "").strip() if isinstance(result, dict) else ""
         mirrored = result.get("mirrored_terms", []) if isinstance(result, dict) else []
         mirrored = [m for m in mirrored if isinstance(m, str)]

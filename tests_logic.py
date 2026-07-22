@@ -954,6 +954,101 @@ finally:
     (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
      _gen.write_queue, sheets.batch_update_values) = _o_b4
 
+# --- Per-batch failure isolation [2026-07-22]. One bad Anthropic batch must
+# not abort its siblings' paid work. Scoring: failed batches defer (records
+# unwritten -> tomorrow's scrape retries free), minority -> note, majority ->
+# FM-2 AFTER survivors are written. Generation: transport failures join the
+# P56 drop lane, one call only. All offline: score_batch / complete_json mocked.
+import anthropic as _anthro
+from types import SimpleNamespace as _NS2
+import src.scoring as _sc
+
+class _FakeAPIErr(_anthro.APIError):
+    def __init__(self):  # bypass the SDK's request-object plumbing
+        Exception.__init__(self, "boom")
+
+def _iso_records(n):
+    return [{"POST_TEXT_FULL": "text", "POST_URL": f"https://x/iso{i}",
+             "QUERY": "q", "TYPE": "post"} for i in range(n)]
+
+_iso_events = []
+_o_iso = (_sc.read_existing_urls, _sc.build_system_prompt, _sc.score_batch,
+          _sc.assemble_row, _sc.apply_weekly_cap, _sc.write_rows)
+def _iso_setup(script):
+    _iso_events.clear()
+    q = list(script)
+    _sc.read_existing_urls = lambda: (set(), set())
+    _sc.build_system_prompt = lambda: "SYS"
+    def _sb(batch, st, sys):
+        item = q.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return [{"ok": 1}] * len(batch)
+    _sc.score_batch = _sb
+    _sc.assemble_row = lambda rec, s, st: {"ACTION": "Skip", "u": rec["POST_URL"]}
+    _sc.apply_weekly_cap = lambda rows: 0
+    _sc.write_rows = lambda rows: (_iso_events.append("write"), len(rows))[1]
+_iso_cfg = _NS2(scoring_batch_size=12)
+from datetime import datetime as _dt2, timezone as _tz2
+_iso_t = _dt2(2026, 7, 22, tzinfo=_tz2.utc)
+
+try:
+    # 1. Minority failure (APIError class): siblings written, note carried.
+    _iso_setup(["ok", _FakeAPIErr(), "ok"])
+    _sum = _sc.run(_iso_records(30), _iso_t, _iso_cfg)
+    check("iso scoring: one failed batch does not abort siblings (18 of 30 scored)",
+          _sum["scored"] == 18 and _sum["written"] == 18, str(_sum["scored"]))
+    check("iso scoring: minority failure carried as a note, not a crash",
+          "1 of 3 batches" in _sum["score_batches_failed"] and "_FakeAPIErr" in _sum["score_batches_failed"],
+          _sum["score_batches_failed"])
+
+    # 2. RuntimeError (batch-count mismatch) isolated the same way.
+    _iso_setup([RuntimeError("Scoring returned 3 objects for a batch of 12"), "ok", "ok"])
+    _sum = _sc.run(_iso_records(30), _iso_t, _iso_cfg)
+    check("iso scoring: count-mismatch RuntimeError isolated like transport",
+          _sum["scored"] == 18 and "RuntimeError" in _sum["score_batches_failed"],
+          _sum["score_batches_failed"])
+
+    # 3. Majority failure -> survivors WRITTEN, THEN FM-2 with histogram.
+    _iso_setup([_FakeAPIErr(), "ok", ValueError("no JSON found")])
+    try:
+        _sc.run(_iso_records(30), _iso_t, _iso_cfg)
+        check("iso FM-2: majority failure halts the cycle", False)
+    except RuntimeError as exc:
+        check("iso FM-2: survivors written BEFORE the raise", _iso_events == ["write"], str(_iso_events))
+        check("iso FM-2: message carries counts + error histogram",
+              "FM-2" in str(exc) and "2 of 3 batches" in str(exc)
+              and "_FakeAPIErr x1" in str(exc) and "ValueError x1" in str(exc), str(exc))
+
+    # 4. Total failure (the live credit-exhaustion shape) stays LOUD.
+    _iso_setup([_FakeAPIErr(), _FakeAPIErr(), _FakeAPIErr()])
+    try:
+        _sc.run(_iso_records(30), _iso_t, _iso_cfg)
+        check("iso FM-2: all-batches-failed never becomes a quiet OK", False)
+    except RuntimeError as exc:
+        check("iso FM-2: all-batches-failed never becomes a quiet OK",
+              "3 of 3 batches" in str(exc), str(exc))
+finally:
+    (_sc.read_existing_urls, _sc.build_system_prompt, _sc.score_batch,
+     _sc.assemble_row, _sc.apply_weekly_cap, _sc.write_rows) = _o_iso
+
+# 5. Generation: a hard API failure drops THIS post in ONE call (no budget burn)
+#    and feeds the existing drop lane (B4 sees it via the normal ratio).
+_o_gcj = _gen.complete_json
+_gcj_calls = []
+try:
+    def _gcj_raise(system, user, max_tokens=2000):
+        _gcj_calls.append(1)
+        raise _FakeAPIErr()
+    _gen.complete_json = _gcj_raise
+    _c, _note, _m = _gen._generate_one("GENSYS", _srow("https://x/apifail"), 2)
+    check("iso generation: API failure drops the post with a labeled note",
+          _c is None and _note.startswith("API failure: _FakeAPIErr"), _note)
+    check("iso generation: exactly ONE call — no repair/regen budget burned",
+          len(_gcj_calls) == 1, str(len(_gcj_calls)))
+finally:
+    _gen.complete_json = _o_gcj
+
 # --- Verifier JSON parse. daily_cycle 29827738067 died at Stage 4 with
 # "Expecting value: line 1 column 2 (char 1)" raised from the json.loads(slice)
 # line -- proving the brackets balanced and the extracted span was not JSON

@@ -63,6 +63,11 @@ def daily() -> None:
         score_summary = scoring.run(records, scrape_time, cfg)
         counts.update(score_summary)
         counts.pop("rows", None)
+        sbf = counts.pop("score_batches_failed", "")
+        if sbf:
+            # A minority of scoring batches failed and their records deferred
+            # to tomorrow's scrape -- noted, not fatal (majority = FM-2 raise).
+            notes.append(f"scoring batches failed: {sbf}")
 
         # Stage 3.
         gen_summary = generation.run(cfg)
