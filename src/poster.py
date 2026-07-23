@@ -42,7 +42,15 @@ MIN_GAP_HARD_FLOOR_MIN = 35  # never 2 posts within 35 minutes, whatever the dra
 
 
 def _unipile_base() -> str:
-    return os.environ["UNIPILE_DSN"].rstrip("/")
+    """Scheme-safe [2026-07-23]: the live UNIPILE_DSN secret is stored without
+    a scheme ("api56.unipile.com:18612"), which requests rejects with
+    "No connection adapters were found" -- discovered on the FIRST live post
+    attempt (QID 53, first wake of Phase B). Prepend https:// when missing
+    rather than requiring the secret to change."""
+    dsn = os.environ["UNIPILE_DSN"].strip().rstrip("/")
+    if not dsn.lower().startswith(("http://", "https://")):
+        dsn = "https://" + dsn
+    return dsn
 
 
 def _headers() -> dict:

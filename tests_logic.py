@@ -1144,6 +1144,22 @@ _cand = [r for r in [_qrow(1, "u", 2, posted=_PS_SKIP), _qrow(2, "https://x/fres
          and r["Sync_Status"].strip() == "Synced" and not r["Posted_Status"].strip()]
 check("guard: a Skipped row leaves candidacy permanently", [r["Queue_ID"] for r in _cand] == [2])
 
+# --- Unipile DSN scheme guard [2026-07-23]: the live secret lacks https://,
+# which killed the FIRST-EVER post attempt (QID 53) with "No connection
+# adapters". The base URL must be scheme-safe for both storage styles.
+import os as _os2
+_o_dsn = _os2.environ.get("UNIPILE_DSN")
+try:
+    _os2.environ["UNIPILE_DSN"] = "api56.unipile.com:18612"
+    check("unipile: schemeless DSN gets https:// prepended",
+          _poster._unipile_base() == "https://api56.unipile.com:18612", _poster._unipile_base())
+    _os2.environ["UNIPILE_DSN"] = "https://api56.unipile.com:18612/"
+    check("unipile: schemed DSN passes through (trailing slash stripped)",
+          _poster._unipile_base() == "https://api56.unipile.com:18612", _poster._unipile_base())
+finally:
+    if _o_dsn is None: _os2.environ.pop("UNIPILE_DSN", None)
+    else: _os2.environ["UNIPILE_DSN"] = _o_dsn
+
 # --- Verifier JSON parse. daily_cycle 29827738067 died at Stage 4 with
 # "Expecting value: line 1 column 2 (char 1)" raised from the json.loads(slice)
 # line -- proving the brackets balanced and the extracted span was not JSON
