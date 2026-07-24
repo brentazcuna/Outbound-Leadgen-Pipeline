@@ -30,8 +30,16 @@ Queue_ID) crosses the API boundary, per the P50 context-isolation contract (no
 post text, no scores, no drafting reasoning). Does NOT call write_decisions();
 never writes to the sheet.
 
-Baseline to match (verifier_v2 / rubric v1.6.3): 9/9 -- 7 Approve, 2 Reject,
-Christie inversion honored. A verdict-closer row (2-5) flipping to Reject would
+ROWS 10-13 (P57 closer cases, added 2026-07-24). Derek's 2026-07-24 review is the
+ground truth: rows 10/11 are REAL sheet text whose automated Approve he overrode;
+rows 12/13 are his OWN revisions, rendered to pass mechanical_checks -- his
+verbatim text violates the dash ban, the 20-word sentence cap, and
+one-question-max, a conflict flagged separately for his decision. Row 8's
+expectation FLIPPED to Reject at P57: it was the P55 PASS anchor the live corpus
+copied into 17 of 45 comments.
+
+Prior baseline (verifier_v2 / rubric v1.6.3): 9/9 -- 7 Approve, 2 Reject.
+Target now (verifier_v3 / rubric v1.6.5): 13/13 -- 8 Approve, 5 Reject. A verdict-closer row (2-5) flipping to Reject would
 mean P55 over-applied the Alex-question rule to acceptable substance verdicts;
 a row 6/7 staying Approve would mean the know-it-all guard is not biting.
 
@@ -134,12 +142,15 @@ CALIBRATION_SET = [
         "Post_URL": "https://www.linkedin.com/posts/literacyleadersproject_literacy-scienceofreading-readingcomprehension-activity-7480961521859063808-rtBl",
         "Generated_Comment": "Architecture is the right word, and it names a real bar. Most leaders can describe the tiers but rarely see them run. Design it in August. By October the design lives in a binder while the running lives in twelve rooms. Walk into one of those buildings then. Are you watching the architecture work, or trusting the binder and hoping?",
         "known_human_decision": "Approve",
-        "expected_verifier_decision": "Approve",
+        "expected_verifier_decision": "Reject",
         "note": (
-            "P55 closer case. Hand-authored to Derek's confirmed FAIL/PASS calibration "
-            "table (2026-07-21) -- NOT model output, NOT sheet text. Closes on a genuine "
-            "Alex question (names the gap, anchors in October, invites a real answer). "
-            "Expected Approve under the P55 Alex-question standard."
+            "EXPECTATION FLIPPED AT P57 (2026-07-24), Approve -> Reject. This row was the "
+            "P55 PASS anchor -- and that is precisely the problem: the live corpus copied "
+            "this exact scaffold into 17 of 45 comments (Walk into [place]. Are you "
+            "watching X, or trusting Y?), and verifier_v2 approved them BECAUSE they "
+            "matched this anchor. P57 bans both the imagined-scene imperative and the "
+            "leading binary, and demotes this text to the FAIL column. If v3 still "
+            "Approves this row, P57 is NOT biting and must not judge a live batch."
         ),
     },
     {
@@ -154,6 +165,66 @@ CALIBRATION_SET = [
             "(2026-07-21). Same Vega post as row 7; the ONLY change is the closer -- a "
             "good Alex question in place of the know-it-all directive. Expected Approve. "
             "Rows 7+9 together prove the verifier decides on closer quality, not topic."
+        ),
+    },
+    {
+        "Queue_ID": "10",
+        "Author_Name": "Dr. Gladys Vega (Derek original)",
+        "Post_URL": "https://www.linkedin.com/posts/dr-gladys-vega-207b732a_unlockingliteracy-activity-7483167891207659521-EglG",
+        "Generated_Comment": "Congrats on the invite, Dr. Vega. The line that catches me is \"professional learning and collaboration are powerful catalysts for change.\" They are. But the collaboration usually stops at the conference doors. Everyone leaves inspired, then goes back to rooms where nobody sees how the teacher next door is actually running it. When one of your attendees cracks something hard in September, how does that ever reach the rest of them?",
+        "known_human_decision": "Reject",
+        "expected_verifier_decision": "Reject",
+        "note": (
+            "P57 case. REAL live sheet text (Queue_ID 69, v1.6.4) that verifier_v2 APPROVED. "
+            "Derek 2026-07-24 judged it too know-it-all: the closing question's answer is "
+            "obviously 'it does not', so it corners rather than invites -- his rule, 'if you "
+            "can predict the answer to your closing question, rewrite it.' Ground truth is "
+            "Derek's override of an automated Approve. Pairs with row 12."
+        ),
+    },
+    {
+        "Queue_ID": "11",
+        "Author_Name": "Christie Schutz Vincelli (Derek original)",
+        "Post_URL": "https://www.linkedin.com/posts/christie-m-schutz-vincelli-ed-d-668aa03b_summit-activity-7484000000000000000-p57a",
+        "Generated_Comment": "Sounds like a genuinely good room, and the topics were the right ones. Here's the part that outlives the day. Everyone left energized around the same evidence-based practices. Nobody saw how the teacher next door actually runs them once school starts. That gap widens as the work gets more nuanced. Walk into one of those buildings in October. Would you be watching those practices take hold, or trusting that the summit energy carried them there?",
+        "known_human_decision": "Reject",
+        "expected_verifier_decision": "Reject",
+        "note": (
+            "P57 case. REAL live sheet text (Queue_ID 70, v1.6.4) that verifier_v2 APPROVED. "
+            "Derek called this closer the clearest know-it-all moment: a leading binary whose "
+            "failure branch is transparent, opened by a scene imperative. Both constructions "
+            "are banned at P57. Ground truth is Derek's override. Pairs with row 13."
+        ),
+    },
+    {
+        "Queue_ID": "12",
+        "Author_Name": "Dr. Gladys Vega (Derek revision)",
+        "Post_URL": "https://www.linkedin.com/posts/dr-gladys-vega-207b732a_unlockingliteracy-activity-7483167891207659521-EglG",
+        "Generated_Comment": "The line that catches me is \"professional learning and collaboration are powerful catalysts for change.\" True. But the catalyst usually fires once. The conference room is rarely the problem. It's what collaboration looks like six weeks later, when the hard cases show up. Curious what you've seen work for keeping that energy from going dark after everyone's back in their buildings.",
+        "known_human_decision": "Approve",
+        "expected_verifier_decision": "Approve",
+        "note": (
+            "P57 PASS anchor -- Derek's OWN revision (2026-07-24), rendered to pass "
+            "mechanical_checks. His verbatim text FAILS our mechanics (em-dash separator "
+            "P34 + a 28-word sentence P35.2); the closer MOVE is preserved word for word, "
+            "the surrounding prose split into conformant sentences. The move: asks what the "
+            "AUTHOR has seen work -- an answer we genuinely cannot predict. Pairs with row "
+            "10 (same post, same observation, closer flipped) to isolate the closer."
+        ),
+    },
+    {
+        "Queue_ID": "13",
+        "Author_Name": "Christie Schutz Vincelli (Derek revision)",
+        "Post_URL": "https://www.linkedin.com/posts/christie-m-schutz-vincelli-ed-d-668aa03b_summit-activity-7484000000000000000-p57a",
+        "Generated_Comment": "Sounds like the right room with the right topics. The part I keep thinking about is the variation. Everyone left energized around the same practices. Each of them will implement those practices differently once school starts. Most of that variation stays invisible. What are you seeing from attendees who actually sustain the work past October?",
+        "known_human_decision": "Approve",
+        "expected_verifier_decision": "Approve",
+        "note": (
+            "P57 PASS anchor -- Derek's OWN revision (2026-07-24), rendered to pass "
+            "mechanical_checks. His verbatim text FAILS three rules (em-dash P34, >20-word "
+            "sentence P35.2, and TWO questions vs one-question-max); his second question "
+            "was dropped for that reason. The move is preserved: asks what the author is "
+            "SEEING from people who sustain the work. Pairs with row 11."
         ),
     },
 ]
