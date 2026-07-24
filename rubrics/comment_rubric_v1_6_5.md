@@ -68,7 +68,7 @@ Derek reviewed the v1.5 batch against the v1.4 baseline and rejected it as a reg
 
 ## STEP 1 — SORT AND FILTER — unchanged
 
-Sort by Total_Score descending. Auto-skip Monitor/Skip and no-angle milestone posts. Flag competitor-authored posts (NLI, Success for All, Amplify, Curriculum Associates, 95 Percent Group) for manual review.
+Sort by Total_Score descending. Auto-skip Monitor/Skip and no-angle milestone posts. (The competitor-flag step was REMOVED 2026-07-22 with competitor suppression itself -- see field_map v1.4. Those literacy-PD authors are target audience, not rivals; comment on them normally.)
 
 ---
 
@@ -381,7 +381,7 @@ See v1.2 for block format and end-of-batch run-level summary. The run summary mu
 4. Never open with "Great post!" or any variant
 5. Never ask more than one question per comment
 6. Never write more than 150 words [and never fewer than 20 — P36]
-7. Never comment on a competitor-authored post without flagging for Derek first
+7. ~~Never comment on a competitor-authored post without flagging for Derek first~~ — **REMOVED 2026-07-22** with competitor suppression (field_map v1.4). Left visible, struck, because this rule outlived its deletion in code and made the generator emit a refusal instead of a comment on 2026-07-24 (QID 116).
 8. Never comment after the Engage_Before date [P18]
 9. ~~Never generate more than 2 comments for the same author in a single run [P21]~~ — **removed at v1.6.2.** Author frequency is enforced upstream at scoring time, not here. See project_instructions v1.6.
 10. Never use a dash-separated clause interruption, any glyph [P34]
