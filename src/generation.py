@@ -29,9 +29,10 @@ from .core import (
     SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB, extract_activity_id, normalize_url,
     now_et, parse_date, rows_to_dicts,
 )
-from .mechanical_checks import check_comment, check_run_lengths
+from .mechanical_checks import (check_closer_novelty, check_comment,
+                                check_run_lengths, closer_signature)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_6_4.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_6_5.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 
@@ -143,6 +144,29 @@ def read_inflight_keys() -> set[str]:
     return _inflight_keys(rows_to_dicts(values, QUEUE_COLUMNS))
 
 
+def _closer_counts(queue_rows: list[dict]) -> dict[str, int]:
+    """PURE [P57]: how often each closer scaffold appears among APPROVED
+    comments. Rejected comments are deliberately not counted -- they were
+    already judged bad, and counting them would penalise a novel closer that
+    happens to share a scaffold with something we threw away."""
+    counts: dict[str, int] = {}
+    for r in queue_rows:
+        if str(r.get("Reviewer_Decision", "")).strip() != "Approve":
+            continue
+        for sig in closer_signature(r.get("Generated_Comment", "")):
+            counts[sig] = counts.get(sig, 0) + 1
+    return counts
+
+
+def read_prior_closer_counts() -> dict[str, int]:
+    """One queue read -> the cross-run closer-scaffold census [P57]. A separate
+    read from read_inflight_keys by choice: Sheets GETs are cheap and batched
+    elsewhere, and keeping the two concerns separate avoids reshaping
+    eligible_funnel's signature for every caller (previews, estimator)."""
+    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:Y")
+    return _closer_counts(rows_to_dicts(values, QUEUE_COLUMNS))
+
+
 def filter_inflight(rows: list[dict], inflight: set[str]) -> tuple[list[dict], list[str]]:
     """PURE regen guard. Drops a Scored Posts row when an UNDECIDED queue row
     already exists for the same post.
@@ -190,7 +214,8 @@ def _payload(row: dict) -> dict:
     return {k: row[k] for k in P46_WHITELIST}
 
 
-def generate_comments(rows: list[dict], cfg: Config) -> tuple[list[dict], list[str], list[str]]:
+def generate_comments(rows: list[dict], cfg: Config,
+                      prior_closers: dict[str, int] | None = None) -> tuple[list[dict], list[str], list[str], str]:
     """Returns (queue_entries, dropped_reasons). Bounded regen on mechanical
     failures; the verifier (Stage 4) does the meaning-level pass afterward."""
     system = GEN_SYSTEM_PATH.read_text(encoding="utf-8").replace(
@@ -199,8 +224,12 @@ def generate_comments(rows: list[dict], cfg: Config) -> tuple[list[dict], list[s
     entries: list[dict] = []
     dropped: list[str] = []
     mirror_log: list[str] = []
+    # P57: cross-run closer census, updated in-batch so later comments also
+    # avoid scaffolds used earlier in THIS run.
+    closer_counts = dict(prior_closers or {})
     for row in rows:
-        comment, fail_note, mirrored = _generate_one(system, row, cfg.regen_max_cycles)
+        comment, fail_note, mirrored = _generate_one(
+            system, row, cfg.regen_max_cycles, closer_counts)
         if comment is None:
             note = f"{row['Author_Name']}: {fail_note}"
             dropped.append(note)
@@ -211,6 +240,8 @@ def generate_comments(rows: list[dict], cfg: Config) -> tuple[list[dict], list[s
             continue
         if mirrored:
             mirror_log.append(f"{row['Author_Name']}: {', '.join(mirrored)}")
+        for sig in closer_signature(comment):
+            closer_counts[sig] = closer_counts.get(sig, 0) + 1
         entries.append({"row": row, "comment": comment, "mirrored": mirrored})
 
     # The B4 >50% tripwire moved to run() [P56]: it now fires AFTER write_queue
@@ -227,7 +258,8 @@ def generate_comments(rows: list[dict], cfg: Config) -> tuple[list[dict], list[s
     return entries, dropped, mirror_log, p36_note
 
 
-def _generate_one(system: str, row: dict, max_cycles: int) -> tuple[str | None, str, list[str]]:
+def _generate_one(system: str, row: dict, max_cycles: int,
+                  closer_counts: dict[str, int] | None = None) -> tuple[str | None, str, list[str]]:
     """Returns (comment, fail_note, mirrored_terms). The generator declares
     any P35-listed/technical term it used under the mirror exception; only
     it sees the post, so only it can make that call. Declarations are logged
@@ -291,9 +323,10 @@ def _generate_one(system: str, row: dict, max_cycles: int) -> tuple[str | None, 
             draft = ""               # nothing to repair
             continue
         check = check_comment(comment, set(mirrored))
-        if check.ok:
+        novelty = check_closer_novelty(comment, closer_counts or {})
+        if check.ok and novelty.ok:
             return comment, "", mirrored
-        feedback = "; ".join(check.failures)
+        feedback = "; ".join(check.failures + novelty.failures)
         draft, draft_mirrored = comment, mirrored
     return None, feedback, []
 
@@ -465,7 +498,8 @@ def run(cfg: Config) -> dict:
     workable, funnel = eligible_funnel()
     # #2B: terminal-mark the dead rows BEFORE generation (see mark_expired).
     expired_marked = mark_expired(funnel["expired_rows"])
-    entries, dropped, mirror_log, p36_note = generate_comments(workable, cfg)
+    entries, dropped, mirror_log, p36_note = generate_comments(
+        workable, cfg, read_prior_closer_counts())
     written = write_queue(entries, cfg) if entries else 0
     # B4 AFTER the queue write, deliberately [P56]: the survivors passed the
     # same deterministic checks the failures flunked, so discarding them
