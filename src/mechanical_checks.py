@@ -6,7 +6,8 @@ Split of responsibility, stated honestly:
 - CODE (this module): word count, exclamation ban, dash-interruption
   whitespace test, sentence caps, banned vocabulary (list check only), one
   question max, "Great post"/sycophancy opener, "model" ban, HU-name ban,
-  we/our company framing patterns, run-level length clustering.
+  we/our company framing patterns, run-level length clustering, and
+  cross-run closer-scaffold novelty [P57].
 - VERIFIER (meaning-level, cannot be regexed): pitch guard in substance,
   P52 five-part Hormozi test, P40/P49 teacher-uniformity boundary, P35.4
   anchored say-it-out-loud, P53 milestone forward-line arguability, register
@@ -96,4 +97,48 @@ def check_run_lengths(texts: list[str]) -> CheckResult:
             failures=[f"P36 clustering: all {len(counts)} comments within "
                       f"{counts[-1] - counts[0]} words ({counts[0]}-{counts[-1]})"],
         )
+    return CheckResult(ok=True)
+
+
+# --- P57: cross-run closer novelty ------------------------------------------
+# Rules can be copied; a mechanical diversity check cannot. The v1.6.4 corpus
+# collapsed onto the rubric's own PASS anchors -- 17 of 45 comments reused one
+# closer scaffold and the verifier approved 11 of them BECAUSE they matched its
+# anchor. This check is the durable defense: it is construction-level (opening
+# bigrams of the closing sentences), so it catches any scaffold that starts
+# repeating, including ones nobody has written yet.
+CLOSER_MAX_REUSE = 2   # a construction may appear twice; the third is a template
+
+
+def closer_signature(text: str) -> tuple[str, ...]:
+    """PURE: structural fingerprint of a comment's closer -- the opening bigram
+    of its final sentence, plus that of the penultimate sentence (the scaffold
+    slot: 'walk into ...' / 'picture ...' lived there). Content words are
+    ignored; only the opening scaffold matters, which is what repeats."""
+    sents = _sentences(text)
+    if not sents:
+        return ()
+    def _opening(sentence: str) -> str:
+        words = re.findall(r"[a-z']+", sentence.lower())
+        return " ".join(words[:2])
+    sigs = [_opening(sents[-1])]
+    if len(sents) >= 2:
+        sigs.append(_opening(sents[-2]))
+    return tuple(sig for sig in sigs if sig)
+
+
+def check_closer_novelty(text: str, prior_counts: dict[str, int],
+                         max_reuse: int = CLOSER_MAX_REUSE) -> CheckResult:
+    """Fail when this comment's closer scaffold has already been used
+    max_reuse times across EXISTING approved/posted comments plus the current
+    batch. Cross-run by design: the 2026-07-24 audit found each cycle judged
+    only its own batch, so a scaffold could recur indefinitely across days."""
+    for sig in closer_signature(text):
+        used = prior_counts.get(sig, 0)
+        if used >= max_reuse:
+            return CheckResult(
+                ok=False,
+                failures=[f"P57 closer scaffold reuse: \"{sig}...\" already used "
+                          f"{used} times in recent comments"],
+            )
     return CheckResult(ok=True)

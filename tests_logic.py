@@ -590,6 +590,7 @@ try:
     _gen.read_eligible = lambda: [_srow("https://x/a"), _srow("https://x/b", eb="2020-01-01"),
                                   _srow("https://x/gist", text="[Post about stuff]")]
     _gen.read_inflight_keys = lambda: set()
+    _gen.read_prior_closer_counts = lambda: {}
     w, b = _gen.eligible_funnel()
     check("funnel: breakdown exposes every count a caller reports",
           set(b) == {"candidates", "expired_skipped", "expired_rows", "gist_flagged",
@@ -610,6 +611,7 @@ try:
 
     # FM-1: run() must halt; previews must survive and report
     _gen.read_inflight_keys = lambda: set()
+    _gen.read_prior_closer_counts = lambda: {}
     # 4 FRESH rows (>= FM1_MIN_FRESH), 3 expired -> 75% of today's scrape: fires.
     _gen.read_eligible = lambda: [_srow("https://x/a", eb="2020-01-01"),
                                   _srow("https://x/b", eb="2020-01-01"),
@@ -653,9 +655,10 @@ try:
     _gen.read_eligible = lambda: [dict(_srow("https://x/live"), _sheet_row=2),
                                   dict(_srow("https://x/dead", eb="2020-01-01"), _sheet_row=9)]
     _gen.read_inflight_keys = lambda: set()
+    _gen.read_prior_closer_counts = lambda: {}
     sheets.batch_update_values = lambda data, **kw: (_2b_events.append(("mark", data)),
                                                      {"totalUpdatedCells": len(data)})[1]
-    _gen.generate_comments = lambda rows, cfg: (_2b_events.append(("gen", [r["Post_URL"] for r in rows])),
+    _gen.generate_comments = lambda rows, cfg, prior=None: (_2b_events.append(("gen", [r["Post_URL"] for r in rows])),
                                                 ([], [], [], ""))[1]
     _gen.write_queue = lambda entries, cfg: 0
     _sum = _gen.run(None)
@@ -925,8 +928,9 @@ _b4_events = []
 try:
     _gen.read_eligible = lambda: [dict(_srow(f"https://x/b4-{i}"), _sheet_row=2 + i) for i in range(4)]
     _gen.read_inflight_keys = lambda: set()
+    _gen.read_prior_closer_counts = lambda: {}
     sheets.batch_update_values = lambda data, **kw: {"totalUpdatedCells": len(data)}
-    _gen.generate_comments = lambda rows, cfg: (
+    _gen.generate_comments = lambda rows, cfg, prior=None: (
         [{"row": rows[0], "comment": "x", "mirrored": []}],
         ["A: P35.2 sentence over 20 words", "B: P35.2 sentence over 20 words",
          "C: P35 banned vocabulary: leverage"],
@@ -944,7 +948,7 @@ try:
               and "P35 banned vocabulary: leverage x1" in str(exc), str(exc))
 
     # Below the threshold: no raise, summary flows through unchanged.
-    _gen.generate_comments = lambda rows, cfg: (
+    _gen.generate_comments = lambda rows, cfg, prior=None: (
         [{"row": r, "comment": "x", "mirrored": []} for r in rows[:3]],
         ["A: P35.2 sentence over 20 words"], [], "")
     _sum_b4 = _gen.run(None)
@@ -1064,8 +1068,19 @@ try:
     _p36_cfg = _NS2(regen_max_cycles=2)
     _p36_rows = [_srow(f"https://x/p36-{i}") for i in range(4)]
 
-    # 1. Four same-length comments -> clustering note produced, nothing raised.
-    _gen.complete_json = lambda s, u, max_tokens=2000: {"comment": _P56_GOOD}
+    # 1. Four same-LENGTH comments with DISTINCT closers -> clustering note
+    #    produced, nothing raised. (Distinct closers required since P57: four
+    #    identical comments would now fail closer-novelty instead, which would
+    #    test the wrong thing.)
+    _STEM = "The rollout looks strong on paper and the training landed well with staff."
+    _p36_batch = [
+        {"comment": f"{_STEM} Coaches notice drift early. Short one here."},
+        {"comment": f"{_STEM} Data arrives far too late. Nobody tracks that."},
+        {"comment": f"{_STEM} Teachers adapt on their own. Momentum fades quietly."},
+        {"comment": f"{_STEM} Systems rarely show the gap. November tells the truth."},
+    ]
+    _q36 = list(_p36_batch)
+    _gen.complete_json = lambda s, u, max_tokens=2000: _q36.pop(0)
     _e, _d, _m, _note = _gen.generate_comments(_p36_rows, _p36_cfg)
     check("P36: clustered batch produces a note, not an enforcement action",
           len(_e) == 4 and "P36 clustering" in _note, _note)
@@ -1085,7 +1100,8 @@ _o_p36r = (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments, 
 try:
     _gen.read_eligible = lambda: [dict(_srow("https://x/p36run"), _sheet_row=2)]
     _gen.read_inflight_keys = lambda: set()
-    _gen.generate_comments = lambda rows, cfg: ([], [], [], "P36 clustering: all 4 comments within 3 words (70-73)")
+    _gen.read_prior_closer_counts = lambda: {}
+    _gen.generate_comments = lambda rows, cfg, prior=None: ([], [], [], "P36 clustering: all 4 comments within 3 words (70-73)")
     _gen.write_queue = lambda entries, cfg: 0
     _sum36 = _gen.run(None)
     check("P36: run() summary exposes p36_note for Run_Log",
@@ -1159,6 +1175,61 @@ try:
 finally:
     if _o_dsn is None: _os2.environ.pop("UNIPILE_DSN", None)
     else: _os2.environ["UNIPILE_DSN"] = _o_dsn
+
+# --- P57 closer novelty [2026-07-24]. The v1.6.4 corpus collapsed onto the
+# rubric's own PASS anchors: 17 of 45 comments reused one closer scaffold and
+# the verifier approved 11 because they MATCHED its anchor. Rules can be copied;
+# this mechanical cross-run check cannot. Includes a regression over the real
+# shipped closers.
+from src.mechanical_checks import closer_signature as _csig, check_closer_novelty as _cnov
+
+check("P57 signature: captures scene-imperative scaffold + final opening",
+      _csig("Walk into one of those buildings in October. Are you watching X, or trusting Y?")
+      == ("are you", "walk into"))
+check("P57 signature: single-sentence closer still yields an opening",
+      _csig("What have you seen actually hold past the first month?") == ("what have",))
+check("P57 signature: empty text is safe", _csig("") == ())
+_NL_COMMENT = "First para." + chr(10) + chr(10) + "Coaches notice drift. Short one here."
+check("P57 signature: survives newlines (queue comments contain them)",
+      _csig(_NL_COMMENT) == ("short one", "coaches notice"), str(_csig(_NL_COMMENT)))
+
+# The real shipped scaffolds, verbatim from the live corpus.
+_REAL_A = "Walk into a random second-grade room in November. Are you seeing the training actually running, or trusting that a spring workshop stuck?"
+_REAL_B = "Walk into one of those buildings in October. Would you be watching those practices take hold, or trusting that the summit energy carried them there?"
+_REAL_C = "Walk into those classrooms in October. Are you watching all the strands get taught, or trusting that the message stuck?"
+_FRESH = "Curious what you have seen work for keeping that energy from going dark."
+
+_counts = {}
+for _c in (_REAL_A, _REAL_B):
+    check(f"P57: scaffold use #{len(_counts)//2 + 1} allowed (2-3 patterns are fine)",
+          _cnov(_c, _counts).ok, str(_counts))
+    for _sg in _csig(_c):
+        _counts[_sg] = _counts.get(_sg, 0) + 1
+check("P57 REGRESSION: the THIRD real 'Walk into...' comment is now rejected",
+      not _cnov(_REAL_C, _counts).ok, str(_counts))
+check("P57 regression: the failure names the offending scaffold",
+      "closer scaffold reuse" in _cnov(_REAL_C, _counts).failures[0], str(_cnov(_REAL_C, _counts).failures))
+check("P57: a genuinely novel closer still passes against the same history",
+      _cnov(_FRESH, _counts).ok)
+
+# Rejected comments must NOT poison the census.
+_rej_rows = [{"Reviewer_Decision": "Reject", "Generated_Comment": _REAL_A},
+             {"Reviewer_Decision": "Reject", "Generated_Comment": _REAL_B},
+             {"Reviewer_Decision": "Approve", "Generated_Comment": _REAL_C}]
+_cc = _gen._closer_counts(_rej_rows)
+check("P57 census: only APPROVED comments count toward reuse",
+      _cc.get("walk into") == 1, str(_cc))
+
+# In-batch: the ladder must feed novelty failures back as regen feedback.
+_o_p57 = _gen.complete_json
+try:
+    _seq = [{"comment": _REAL_C}, {"comment": _FRESH + " It keeps within limits. Short one here."}]
+    _gen.complete_json = lambda s, u, max_tokens=2000: _seq.pop(0)
+    _c57, _n57, _m57 = _gen._generate_one("SYS", _srow("https://x/p57"), 2, dict(_counts))
+    check("P57 ladder: a scaffold collision is retried, not silently accepted",
+          _c57 is not None and "Walk into" not in _c57, str(_c57))
+finally:
+    _gen.complete_json = _o_p57
 
 # --- Verifier JSON parse. daily_cycle 29827738067 died at Stage 4 with
 # "Expecting value: line 1 column 2 (char 1)" raised from the json.loads(slice)
