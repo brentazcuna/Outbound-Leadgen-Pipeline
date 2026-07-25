@@ -71,7 +71,12 @@ class Config:
 
     @property
     def verifier_version(self) -> str:
-        return self.raw.get("verifier_version", "verifier_v1")
+        # Fallback only -- the Config tab is authoritative. Kept in step with the
+        # shipped prompt identity [P59]: a stale default here would stamp
+        # Reviewed_By with a version that never judged the comment, breaking the
+        # audit trail the calibration process depends on. It sat at verifier_v1
+        # through the v2 and v3 bumps; corrected at v1.7.
+        return self.raw.get("verifier_version", "verifier_v4")
 
     # competitor_terms REMOVED 2026-07-22 (field_map v1.4): competitor
     # suppression retired per Derek; the Config competitor_list key is ignored.

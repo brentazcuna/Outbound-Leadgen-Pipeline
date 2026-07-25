@@ -25,6 +25,15 @@ decision comments and confirm it agrees. Two provenance classes, kept distinct:
 Every row passes mechanical_checks.py, matching production: only comments that
 clear the mechanical gate ever reach the verifier.
 
+  KNOWN EXCEPTION, pre-existing and deliberately not "fixed" [noted P59]: row 2
+  contains "coherence", which is on the P35 banned-vocabulary list, so a bare
+  check_comment() call fails it. In production that word would ride the P35
+  mirror exception (the generator declares a term the post itself used) and the
+  row would pass. It is REAL live sheet text, so editing it to satisfy a check
+  the production path would not have applied would corrupt the row's provenance,
+  which is the only thing that makes it useful as ground truth. Left as-is; if a
+  future sweep asserts "all rows pass", it needs to pass the mirror declaration.
+
 Uses the real src.verifier.verify_batch() -- only Generated_Comment (keyed by
 Queue_ID) crosses the API boundary, per the P50 context-isolation contract (no
 post text, no scores, no drafting reasoning). Does NOT call write_decisions();
@@ -32,16 +41,66 @@ never writes to the sheet.
 
 ROWS 10-13 (P57 closer cases, added 2026-07-24). Derek's 2026-07-24 review is the
 ground truth: rows 10/11 are REAL sheet text whose automated Approve he overrode;
-rows 12/13 are his OWN revisions, rendered to pass mechanical_checks -- his
-verbatim text violates the dash ban, the 20-word sentence cap, and
-one-question-max, a conflict flagged separately for his decision. Row 8's
-expectation FLIPPED to Reject at P57: it was the P55 PASS anchor the live corpus
-copied into 17 of 45 comments.
+rows 12/13 are his OWN revisions. Row 8's expectation FLIPPED to Reject at P57:
+it was the P55 PASS anchor the live corpus copied into 17 of 45 comments.
 
-Prior baseline (verifier_v2 / rubric v1.6.3): 9/9 -- 7 Approve, 2 Reject.
-Target now (verifier_v3 / rubric v1.6.5): 13/13 -- 8 Approve, 5 Reject. A verdict-closer row (2-5) flipping to Reject would
-mean P55 over-applied the Alex-question rule to acceptable substance verdicts;
-a row 6/7 staying Approve would mean the know-it-all guard is not biting.
+  [P59, 2026-07-26] THE MECHANICAL CONFLICT ON ROWS 12/13 IS RESOLVED. Those rows
+  previously carried a note saying Derek's verbatim revisions violated the dash
+  ban, the 20-word sentence cap and one-question-max, and that the conflict was
+  "flagged for his decision". He decided: loosen the rules. Dashes are allowed,
+  the sentence cap is 30, and two connected questions are permitted. The rows now
+  carry his text closer to as written, and the note no longer describes an open
+  question that has been answered.
+
+ROWS 14-17 (P59 family coverage, added 2026-07-26). P59 replaced the single
+closer standard with eight rhetorical families, so a set that only exercises
+"asks the author for their experience" no longer covers the rule. These four
+test the families most likely to be misjudged:
+  - 14: family 3 (diagnosis, NO question) using Derek's own wording. The verifier
+    must not Reject a comment merely for ending without a question mark.
+  - 15: the INERT verdict -- a statement that asserts which part is hardest
+    without reframing. Expected Reject. Rows 14/15 are the pair that isolates
+    "re-categorises the problem" from "just sounds firm", which is the single
+    distinction P59 is most likely to blur.
+  - 16: family 6 (challenge the measurement), a question whose answer is NOT
+    available inside the author's conventional paradigm. Expected Approve.
+  - 17: a question that IS answerable from inside the conventional paradigm
+    ("we need more time to collaborate"). Expected Reject under the P59 governing
+    rule even though it is a polite, non-instructing, unpredictable-sounding
+    question -- this is the rule P59 added, and nothing else in the set tests it.
+
+ROW 4 (Diana P.) -- RESOLVED AS A STANDING DISAGREEMENT, NOT NOISE [2026-07-26].
+It came back Reject against an Approve expectation under verifier_v3 (run
+30061856615) on the P40/P49 teacher-uniformity boundary, and it did so AGAIN
+under verifier_v4 (run 30177792867) with the identical verdict and the identical
+failing_rule. Two verifier versions that differ only in their closer rules agree
+on it, so the earlier open question is answered: this is neither model
+nondeterminism nor v3 strictness drift. The verifier stably reads
+  "the default for every teacher in that grade, not just one person's good idea.
+   One that leaves when she does."
+as flattening teacher practice; Derek judged the comment acceptable.
+
+The expectation is deliberately NOT changed to match the model -- fitting the
+test to the answer is what voids a calibration set, and Derek's judgment is the
+ground truth this file exists to encode. It is a genuine P40/P49 calibration gap
+and belongs to rubric-patcher as its own patch, with Derek asked directly
+whether that sentence crosses the boundary. It is NOT P59's to fix: P59 never
+touched P40/P49, and folding an unrelated rule into a closer patch is how
+blast radius stops being traceable.
+
+Prior baselines: verifier_v2 / v1.6.3 -- 9/9. verifier_v3 / v1.6.5 -- 12/13
+(row 4 the only miss).
+RESULT, verifier_v4 / rubric v1.7 (run 30177792867, 2026-07-26): 16/17 -- row 4
+the only miss, and the same miss as last time. All four new P59 rows (14-17)
+passed, including row 14 approving a closer that asks nothing (the P57 failure
+mode is not returning) and row 17 rejecting a paradigm-answerable question (the
+new governing rule bites). All five P57-critical rows held.
+Target: 17/17 once row 4 is resolved on Derek's word.
+Reading a failure: rows 2-5 flipping to Reject would mean the diagnosis families
+over-applied to acceptable substance verdicts; rows 6/7 staying Approve would
+mean the know-it-all guard stopped biting; row 14 rejecting would mean the
+verifier is still treating a missing question mark as a defect (the P57 failure
+mode returning); row 17 approving would mean the governing rule is not landing.
 
 Run: python3 calibrate_verifier.py   (requires ANTHROPIC_API_KEY -- LIVE CALL)
 """
@@ -204,27 +263,101 @@ CALIBRATION_SET = [
         "known_human_decision": "Approve",
         "expected_verifier_decision": "Approve",
         "note": (
-            "P57 PASS anchor -- Derek's OWN revision (2026-07-24), rendered to pass "
-            "mechanical_checks. His verbatim text FAILS our mechanics (em-dash separator "
-            "P34 + a 28-word sentence P35.2); the closer MOVE is preserved word for word, "
-            "the surrounding prose split into conformant sentences. The move: asks what the "
+            "PASS anchor -- Derek's OWN revision (2026-07-24). The move: asks what the "
             "AUTHOR has seen work -- an answer we genuinely cannot predict. Pairs with row "
-            "10 (same post, same observation, closer flipped) to isolate the closer."
+            "10 (same post, same observation, closer flipped) to isolate the closer. "
+            "[P59] The note here used to record that his verbatim text FAILED our mechanics "
+            "(em-dash P34, 28-word sentence P35.2) and that the conflict was flagged for his "
+            "decision. He decided on 2026-07-26: loosen the rules. That conflict is closed. "
+            "Under v1.7 this text would pass as he wrote it. Retained in the lightly-split "
+            "form it was calibrated in so the row's history stays comparable across runs -- "
+            "the closer MOVE, which is what the row tests, is his word for word. This is now "
+            "family 1 (expose the constraint, then ask beyond it), capped at ~15-20% of a run."
         ),
     },
     {
         "Queue_ID": "13",
         "Author_Name": "Christie Schutz Vincelli (Derek revision)",
         "Post_URL": "https://www.linkedin.com/posts/christie-m-schutz-vincelli-ed-d-668aa03b_summit-activity-7484000000000000000-p57a",
-        "Generated_Comment": "Sounds like the right room with the right topics. The part I keep thinking about is the variation. Everyone left energized around the same practices. Each of them will implement those practices differently once school starts. Most of that variation stays invisible. What are you seeing from attendees who actually sustain the work past October?",
+        "Generated_Comment": "Sounds like the right room with the right topics. The part I keep thinking about is the variation. Everyone left energized around the same practices. Each of them will implement those practices differently once school starts. Most of that variation stays invisible. What are you seeing from attendees who actually sustain the work past October? Is there a pattern to what makes the difference?",
         "known_human_decision": "Approve",
         "expected_verifier_decision": "Approve",
         "note": (
-            "P57 PASS anchor -- Derek's OWN revision (2026-07-24), rendered to pass "
-            "mechanical_checks. His verbatim text FAILS three rules (em-dash P34, >20-word "
-            "sentence P35.2, and TWO questions vs one-question-max); his second question "
-            "was dropped for that reason. The move is preserved: asks what the author is "
-            "SEEING from people who sustain the work. Pairs with row 11."
+            "PASS anchor -- Derek's OWN revision (2026-07-24). Asks what the author is "
+            "SEEING from people who sustain the work. Pairs with row 11. "
+            "[P59] HIS SECOND QUESTION IS RESTORED. It had been deleted to satisfy "
+            "one-question-max, which he lifted on 2026-07-26; the row now carries the "
+            "closer as he actually wrote it, and doubles as the set's live check that a "
+            "second connected question does not draw a Reject."
+        ),
+    },
+    {
+        "Queue_ID": "14",
+        "Author_Name": "P59 family 3 -- diagnosis closer (Derek's wording)",
+        "Post_URL": "https://www.linkedin.com/posts/p59-family3-diagnosis",
+        "Generated_Comment": "Training every teacher in one summer is the right instinct. The part that decides it is what happens in September, when the calendar fills and the follow-up quietly stops. Most schools can tell you who attended. Far fewer can tell you what changed in a room. That feels less like a training and learning problem and more like an organizational implementation problem.",
+        "known_human_decision": "Approve",
+        "expected_verifier_decision": "Approve",
+        "note": (
+            "P59 family 3: lands a sharper diagnosis and asks NOTHING. The closing line is "
+            "Derek's own, from his 2026-07-26 email, including his correction of 'learning "
+            "problem' to 'implementation problem'. THE POINT OF THIS ROW: a Reject here "
+            "means the verifier is still treating a missing question mark as a defect, which "
+            "is the P57 failure mode returning in a new place. ~20-25% of comments are meant "
+            "to close exactly like this. Pairs with row 15."
+        ),
+    },
+    {
+        "Queue_ID": "15",
+        "Author_Name": "P59 inert verdict -- the near-miss of family 3",
+        "Post_URL": "https://www.linkedin.com/posts/p59-inert-verdict",
+        "Generated_Comment": "Training every teacher in one summer is the right instinct. The part that decides it is what happens in September, when the calendar fills and the follow-up quietly stops. Most schools can tell you who attended. Far fewer can tell you what changed in a room. That visibility is the hard part, not the training day.",
+        "known_human_decision": "Reject",
+        "expected_verifier_decision": "Reject",
+        "note": (
+            "The INERT verdict. Identical comment to row 14 except the final line, so the "
+            "closer is isolated as the only variable. Derek rejected this exact closing line "
+            "on 2026-07-20 as a flat verdict addressed to nobody -- it asserts which part is "
+            "hardest and stops, rather than re-categorising the problem the way row 14 does. "
+            "GROUND TRUTH IS DEREK'S OWN REJECTION AND IS DELIBERATELY NOT OVERRIDDEN: his "
+            "2026-07-26 instruction to use diagnosis closers sits close to this line, and it "
+            "is his call, not ours, whether P59 rehabilitates it. Flagged for him. If he says "
+            "it now passes, this row's expectation moves on his word."
+        ),
+    },
+    {
+        "Queue_ID": "16",
+        "Author_Name": "P59 family 6 -- challenge the measurement",
+        "Post_URL": "https://www.linkedin.com/posts/p59-family6-measurement",
+        "Generated_Comment": "A yearlong fellowship across three districts is a real commitment. Completion rates will look strong, because they almost always do. The harder number is what a classroom looks like in March. Attendance and satisfaction are easy to collect. What would you want to be able to see, not just hear about, to know this actually changed practice?",
+        "known_human_decision": "Approve",
+        "expected_verifier_decision": "Approve",
+        "note": (
+            "P59 family 6. Names the conventional evidence (attendance, satisfaction, "
+            "completion), marks its limit, then asks for something the author cannot answer "
+            "with 'we'll survey them'. Derek: this one 'challenges their paradigm because "
+            "we'll survey people is no longer an entirely satisfactory answer.' Expected "
+            "Approve; a Reject would mean the governing rule is over-applying to good "
+            "questions."
+        ),
+    },
+    {
+        "Queue_ID": "17",
+        "Author_Name": "P59 paradigm-answerable question -- the governing-rule case",
+        "Post_URL": "https://www.linkedin.com/posts/p59-paradigm-answerable",
+        "Generated_Comment": "The coaching approach here is a strong one. Teachers rarely get to see how the classroom next door is actually running the same lesson. That gap widens once the year gets busy and everyone retreats into their own room. Collaboration is the piece that usually slips first. What structures do you think help teams collaborate more effectively?",
+        "known_human_decision": "Reject",
+        "expected_verifier_decision": "Reject",
+        "note": (
+            "THE ROW THAT TESTS WHAT P59 ACTUALLY ADDED, and nothing else in the set does. "
+            "This closer is polite, non-instructing, aimed at the situation, and its exact "
+            "wording is not predictable -- so it passes every pre-P59 test. It still fails "
+            "the governing rule: the author answers it entirely from inside their own "
+            "paradigm ('give people time, build a culture of learning, meet more often'). "
+            "Derek: people 'are answering within their own paradigms... that's true, but it's "
+            "also BS.' A good closer names the conventional answer and its limitation first. "
+            "An Approve here means the governing rule is not landing and the verifier is "
+            "still judging closers on tone rather than on what they open up."
         ),
     },
 ]

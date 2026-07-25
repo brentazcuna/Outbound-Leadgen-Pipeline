@@ -86,6 +86,14 @@ def daily() -> None:
             notes.append(f"regen guard skipped: {gen_summary['inflight_skipped']}")
         if gen_summary.get("mirror_exceptions"):
             notes.append(f"P35 mirror exceptions: {gen_summary['mirror_exceptions']}")
+        if gen_summary.get("family_note"):
+            # P59: the closer-family histogram plus the REPORTED statement and
+            # expertise-ask shares. Reported every cycle, never gated -- a share
+            # is a property of the batch, not a fault in any one comment, and
+            # the bands are unsatisfiable at small batch sizes. This note is how
+            # a drift back toward monoculture becomes visible the cycle it
+            # starts, instead of two B4 halts later.
+            notes.append(f"P59 closers: {gen_summary['family_note']}")
         if gen_summary.get("p36_note"):
             # Reported, never enforced [P36 decision 2026-07-22]: clustering
             # evidence for the P55 trial review, visible the cycle it happens.

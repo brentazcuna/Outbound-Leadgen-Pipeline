@@ -1,6 +1,6 @@
 # HuddleUp LinkedIn Comment Rubric
-**Version:** v1.6.5
-**Last synced:** 2026-07-21
+**Version:** v1.7
+**Last synced:** 2026-07-26
 **Author account:** Derek Luebbe's personal LinkedIn
 **Used by:** Aico
 
@@ -23,6 +23,7 @@
 | v1.6.3 | 2026-07-21 | **P55: closer quality over shape policing.** Two changes, both from Derek's direct review of the 2026-07-20 batch. (1) **P22 RECALIBRATED — the shape-reuse reading is reversed.** A recurring construction across a run is fine ("I don't actually mind the repetitive pattern... that's OK"); the violation is near-identical WORDING. The batch that triggered this had 12 comments rejected for "run-level shape reuse" that Derek judged acceptable — each was independently worded and grounded in its own post. Target state is 1 dominant construction now, 2-3 in rotation later. (2) **Know-it-all guard on closers.** The real defect in that batch was closers that instruct the reader/"the room" what to track or ask ("Worth asking the room what they'll actually track afterward", "That visibility is the hard part, not the training day") — lecturing, not curious, and a P52(e) failure. Closers must land a verdict about the substance or ask a genuine, post-specific question. Also adds the **systemic problem bank** (5 archetypes + "visible implementation" resolution vocabulary) so variety comes from the problem pivoted into rather than from banning the shape. **Rejected alternative:** the personal-stakes closer variant (put the author on the spot about their own situation, per Hormozi's "What are you most afraid of happening if you buy?") was simulated and liked, but held back — "challenging, which isn't always great for a public LinkedIn post." Kept as a watch item. Also **lifts 3d's per-device 1-use-per-run cap**, which was the same shape-policing written a second time (the one-rule-in-two-places failure v1.6.2 had to unpick for the author cap). **Closer rule finalized 2026-07-21 (Derek confirmed the calibration set):** P37's ~20/45/35 closer-distribution target is REMOVED. The closer is a genuine Alex Hormozi question — thought-provoking, challenging, realistic — defined by four properties (names the gap, anchors in a concrete moment, reframes, invites a real answer) and anchored to a FAIL/PASS calibration table in 3e. Derek: the Alex-question issue is "more problematic than the repeatable pattern issue." Aim the challenge at the situation, not the person (public-safe). The personal-stakes variant stays deferred as too pointed for public. Punch/verdict closers become the exception, not a quota. **Trial gate:** run P55 for one week or ~100 posts, then review before widening to 2-3 constructions or promoting the personal-stakes variant. |
 | v1.6.5 | 2026-07-24 | **P57: closer predictability + template collapse.** **Gap identified:** Derek, 2026-07-24: "I'm still not in love with the comments... getting the comment and tone right is priority #1." He revised two v1.6.4 comments (QID 69 Vega, QID 70 Schutz Vincelli — both verifier_v2 APPROVED) and derived the rule: **"if you can predict the answer to your closing question, rewrite it."** A corpus audit of all 45 v1.6.4 comments found the problem was larger than the two he saw: **three closer templates had eaten the corpus** — "Walk into [place] in [month]. Are you watching X, or trusting Y?" (17 instances, 11 approved, 1 already POSTED), "When one teacher cracks something, how does that ever reach the rest?" (6), and "what would tell you X, and not just Y?" (4+). Derek's own P55 test — "would it be OBVIOUS they are scripted?" — answered YES. **ROOT CAUSE (the important part): the three templates ARE the three PASS anchors this rubric and the verifier prompt taught as the gold standard.** The generator reproduced the anchors nearly verbatim; the verifier approved them precisely because they matched its own PASS examples. Anchor examples become templates unless explicitly guarded. Contributing: 3e property 2 listed "October" as an example moment, and "October" duly appears in roughly half the corpus's closers. **Resolution:** (a) NEW deciding property 5 — the predictable-answer test, Derek's rule, mandatory before finalizing; (b) NEW property 6 — the closer asks for the author's EXPERTISE, not for their confession, with the "account for a deficiency" vs "share what you've seen" distinction stated explicitly so the verifier does not reject Derek's own preferred phrasing; (c) anchor table REBUILT — old PASS anchors declared BURNED and demoted to the FAIL column, Derek's two revisions installed as the new PASS anchors, with a standing warning that anchors illustrate the test and are never to be reproduced; (d) two constructions banned structurally: the leading binary and the imagined-scene imperative as scaffolding; (e) property 2 rewritten to forbid stock moments. **Enforcement moved to code where it belongs:** rules can be copied, so a mechanical cross-run closer-signature check (mechanical_checks.check_closer_novelty) now fails any comment whose closer opening scaffold already appears twice among existing approved/posted comments — the durable defense that survives future anchor-copying. **Rejected alternative:** patching only the predictability test as Derek proposed — rejected because it would have left the anchors (the actual cause) in place to be copied again. **Verified blast radius:** class 3. Verifier bumped v2 → v3 (calibration re-run required; Derek's 4 examples join the calibration set as ground truth — his 2 originals expected Reject, his 2 revisions expected Approve). All 32 approved-unposted comments regenerated; posting paused (daily_post_cap 0) during the fix; the 3 already-posted comments stand. **Location:** 3e (properties 2/4/5/6, anchor table, banned constructions); prompts/verifier_system.md rule 8; prompts/generation_system.md hard rules; src/mechanical_checks.py; src/generation.py. |
 | v1.6.4 | 2026-07-22 | **P56: sentence-cap promotion + mechanical repair pass.** **Gap identified:** daily cycle 2026-07-22 (Actions run 29917393559) FAILED with B4 — 15 of 24 comments still failing mechanical checks after the regen budget; the 2026-07-21 cycle's 8 named drops were ALL "P35.2 sentence over 20 words". The generation pass's hard-rules block promoted only the 8-word FLOOR (the prior fix, which worked); the 20-word CAP stayed buried in the ~400-line rubric embed, where instruction dilution loses it. Compounding mechanism flaws: the regen loop answered a deterministic, named failure ("sentence 3 is 24 words") by regenerating the entire comment from scratch (new dice-roll on the same failure); B4 raised before write_queue, discarding the paid survivors (9 on 07-22) and re-billing them the next cycle; and the B4 crash destroyed the per-drop reasons the runbook's own Check step depends on. **Resolution:** (1) the P35.2 sentence-mechanics pair (cap + floor) promoted into generation_system.md's hard operating rules — the exact fix pattern that worked for the floor; rule text unchanged, it was already binding. (2) NEW mechanical-repair pass [orchestrator]: on a mechanical failure with a draft in hand, the first retry is a minimal EDIT of that draft against a small static repair prompt (prompts/repair_system.md, no rubric embed, full constraint set listed so fixing one rule cannot blindly break another); full regeneration remains the fallback; same total call budget (regen_max_cycles unchanged); check_comment re-runs on every attempt — repair output earns nothing on trust. (3) B4 moved to run() AFTER write_queue: survivors are queued (verifier_v2 still gates meaning), the regen guard then blocks their re-billing, and the cycle still fails loudly. (4) The B4 message now carries a failure-rule histogram ("P35.2 sentence over 20 words x13, ..."), and each drop prints to stdout, so the evidence survives the crash. **Rejected alternatives:** raising regen_max_cycles (more spend at the same per-attempt success rate — treats the symptom); loosening the 20-word cap (a rubric change wearing a triage costume, per the B4 runbook trap); trimming the rubric embed (real dilution problem, larger risk surface — deferred with the P55 trial). **Verified blast radius:** class 1, codifies existing practice — P35.2 was already binding in code and rubric body; no scores, tiers, or verifier verdicts change; verifier prompt untouched (no calibration re-run required); no rescore needed. **Location:** prompts/generation_system.md (hard rules), prompts/repair_system.md (new), src/generation.py (_generate_one ladder, B4 relocation + histogram), 3f Check 2 note below; rubric rule text itself unchanged. |
+| v1.7 | 2026-07-26 | **P59: closer-move families + style loosening.** **Gap identified:** two consecutive B4 halts (2026-07-24, 11 of 20 dropped; 2026-07-25, 8 of 14 dropped), with `P57 closer scaffold reuse: "what have..."` as the single largest drop reason in both (7x each cycle). Root cause is P57 itself: its property 6 mandated that every closer "asks for the author's EXPERTISE," the generator complied on essentially 100% of comments, and the corpus collapsed onto *"what have you seen actually work / stick / hold?"*. The cross-run novelty check then correctly refused the third reuse of any opening, so the pipeline was rejecting its own mandated behaviour. **A single mandated move will always collapse; P57 fixed a template by installing a different template.** Triggering case: Derek's email of 2026-07-26, in which he reviewed the problem with his own AI and returned a rebuilt list of eight closing families, plus explicit decisions on the two questions put to him. **Resolution:** (a) 3e REBUILT — the closer is now a **selection among eight rhetorical families** chosen by fit, never rotated, with Derek's weighting (bias to 3/5/6/7; 1 and 8 when a real question advances; 2 and 4 when the post touches meetings, time, accountability, collaboration, visibility); (b) NEW **governing rule**, deciding for all families — never end with a question the author can answer entirely inside the conventional paradigm of their own post; name the conventional answer and its limitation first, then diagnose or ask past it. This sharpens rather than replaces P57's predictability test; (c) the closer is **OPTIONAL** — do not append a question when the preceding paragraph already lands; (d) **statement closers become a 20–25% target, reversing v1.6.5's "EXCEPTION, not the target"** (Derek: otherwise "Derek always appears to be interviewing people"); (e) the P57 expertise-ask survives as the tail of family 1, capped at ~15–20%, no longer universal; (f) **style loosening on Derek's explicit instruction** — P34's total dash ban LIFTED (3h, Hard Rule 10), P35.2 sentence cap raised 20 → 30 words (3i Check 2), one-question-max raised to two-when-connected (Hard Rule 5); the 8-word floor, exclamation ban, sycophancy ban, pitch guard, banned vocabulary and 20–150 word envelope are all UNCHANGED; (g) the P55 know-it-all guard gets its **boundary stated** — a diagnosis about the *system* is legal, an instruction to the *person* is not — without which the guard would reject families 2/3/5/7, which are statement closers by design; (h) enforcement moves to the **family level**: the generator declares its family, the declaration persists to `Comment_Review_Queue.Closer_Move`, and code caps concentration (no family >35–40% of a run, none 3x consecutive). Derek's own framing is the reason: "What have you seen work?" and "What approaches have you found successful?" are different strings but the same rhetorical move, and it is the move that must be capped. **Rejected alternatives:** (1) *Adding only 2–3 moves*, as originally proposed to Derek — he deliberately went to eight, on the reasoning that a small set produces "conceptual variety rather than synonym-swapping"; three moves would have delayed the same collapse, not prevented it. (2) *Hard-gating the 20–25% / 15–20% shares as blocking run-level checks* — rejected on two grounds: a share is a property of the batch, not a fault in any one comment, so the repair ladder has nothing to target and the only remedy is failing the batch (the B4 mechanism); and the bands are arithmetically unsatisfiable at real batch sizes (at n=6 the reachable statement shares are 16.7% and 33.3%; at n=7, 14.3% and 28.6%), so a hard band would fail those batches on counting alone. They are REPORTED per cycle instead, per the P36 precedent. (3) *Keeping the string-level scaffold check as the primary defence* — it is the wrong layer (it cannot see that two differently-worded closers are the same move) and it carried a latent defect: its census ran over **all** approved history with no time window, so every opening that reached two uses was banned permanently and the legal space shrank every day. Demoted to a backstop over a rolling window. (4) *Keeping the tight mechanics and merely borrowing Derek's move* — offered to him as an option; he chose to loosen, reasoning that "artificially prohibiting those things may actually make the automation more detectable." **Note on P56's rejected alternative, stated plainly:** P56 rejected "loosening the 20-word cap" as "a rubric change wearing a triage costume." That rejection was correct *for its reason* — loosening a rule to make a breaker stop firing is triage, not design. P59 raises the same cap on a different basis: the account owner's decision about his own voice, made with the tradeoff in front of him, after the cap was shown to be unable to express his own approved revisions. The cap remains a cap, at 30, and compression-precedence (3g) still governs. If the drop rate merely moves to 30 words, that is evidence of a generation-prompt problem, not a licence to raise it again. **Verified blast radius:** class 3. Verifier prompt rebuilt → identity `verifier_v3` → `verifier_v4`, calibration re-run REQUIRED before it judges a live batch. No rescore needed — the scoring rubric is untouched and no post's score or ACTION changes. All approved-unposted comments regenerate (the existing pool is ~100% the collapsed move and would publish the same monoculture); posting stays paused at `daily_post_cap` 0 through the transition; the three already-posted comments (L-0006/7/8) stand. **Location:** 3e (rebuilt in full), 3h (dash), 3i Check 2 (sentence cap), Step 4 checklist (question count, dash line replaced by family checks, sentence cap), Hard Rules 5 and 10 (struck-and-visible); prompts/generation_system.md; prompts/verifier_system.md rule 8; prompts/repair_system.md; src/mechanical_checks.py; src/generation.py; src/core.py (RUBRIC_VERSION, QUEUE_COLUMNS); calibrate_verifier.py. **Deployed:** code and documents landed 2026-07-26; NOT live-verified — un-pause gated on verifier_v4 calibration, a clean regeneration without B4, and manual inspection of family spread. |
 
 ---
 
@@ -32,9 +33,9 @@ Derek rejected 7 of 7 live v1.4 comments on tone: "so technical it reads like a 
 
 **3g is REPLACED, not tweaked (P36).** Post substance should drive length, not post score. A high-scoring post can deserve 30 words; the old bands forced padding and forced the two densest posts in the verified batch to the top of the long band (114 and 122 words). Length is now decided the way the target voice decides it: say what lands the point, then stop.
 
-**Carried forward unchanged:** the P34 dash ban (whitespace test), Post_URL collision check, tone-matching register system and its treatment rules, hook bank and caps, language-pattern bank and caps, no exclamation points, one-question max, all pitch hard rules. (Per-author cap removed at v1.6.2 — see patch log.)
+**Carried forward unchanged** *(as of v1.5 — this is a historical record of that version, not current rule text; two items below were later changed and are marked)*: ~~the P34 dash ban (whitespace test)~~ *[LIFTED at v1.7, P59]*, Post_URL collision check, tone-matching register system and its treatment rules, hook bank and caps, language-pattern bank and caps, no exclamation points, ~~one-question max~~ *[now two-when-connected, v1.7, P59]*, all pitch hard rules. (Per-author cap removed at v1.6.2 — see patch log.)
 
-**Known deviation, still accepted (from v1.4):** the dash ban constrains output more tightly than Derek's own approved writing. Revisit with Derek only if this batch reads flat.
+**Known deviation — RESOLVED at v1.7 [P59].** This entry read: "the dash ban constrains output more tightly than Derek's own approved writing. Revisit with Derek only if this batch reads flat." It was revisited on 2026-07-26 and Derek lifted the ban. The observation was correct for three versions before anything was done about it — kept visible as the record of a watch item that sat open too long.
 
 ---
 
@@ -51,6 +52,20 @@ Derek reviewed the v1.5 batch against the v1.4 baseline and rejected it as a reg
 **The territory ban (P41/Decision 4) was wrong, not just broad.** Derek ran his own three-way comparison (his Claude, his ChatGPT, Brent's Claude reading the Drive KB) and treats those outputs as the standard. They use the exact language P41 banned — "implementation visible" appears nearly verbatim in his preferred Barbara Davidson and Lynne Kulich comments, which is the internal concept name "Visible Implementation" in paraphrase. That is revealed preference from approved output, and it overrides the earlier answer to the pitch-language question. The implementation-gap territory is not a landmine to avoid; it is the sharp, HU-aligned ground Derek is trying to stand on. P51 reverses the ban and re-enables GTM-KB grounding. The only real constraint was always the pitch guard, and that stays.
 
 **Milestone comments went content-free.** P30 under v1.5 produced warm openers followed by filler closers — "Will give it a listen," "Enjoy the 26-27 work ahead," "Hope both rooms are packed." Pleasant, but they say nothing, and "Congrats, that's a great table to be at" does the same social work as the banned "Great post!" Hormozi states something worth thinking about even when warm. P53 requires the forward line to be an arguable claim and bans the filler pattern by example.
+
+---
+
+## WHY v1.7 EXISTS
+
+**One mandated move is one template.** This is the lesson the rubric has now paid for twice, and it is the reason v1.7 is a version bump rather than another point patch.
+
+v1.6.4's corpus collapsed onto "Walk into [place] in [month]. Are you watching X, or trusting Y?" — 17 of 45 comments. P57 correctly identified the cause (the rubric's own PASS anchors were being copied) and correctly moved enforcement into code. But its remedy was a *new single rule*: property 6, "the closer asks for the author's EXPERTISE, not their confession." The generator obeyed. Within two cycles the corpus had collapsed again, this time onto *"what have you seen actually work?"* — and the novelty check P57 had just installed began rejecting the very behaviour P57 mandated. Two B4 halts followed, on 07-24 and 07-25.
+
+The structural error was not the choice of move. It was believing that a closer could be specified as *one* correct move at all. Any single instruction, applied to every post, produces a template — the specificity of the instruction only changes how long the collapse takes. v1.7 therefore specifies a **space of moves and a rule for choosing among them**, and puts the mechanical guard at the level where the repetition actually lives: the rhetorical move, not the words.
+
+**Style rules bent to the account owner, not the reverse.** The second thing v1.7 corrects is a slower failure. P34, P35.2 and the one-question rule had accumulated to the point where the pipeline could not reproduce Derek's own approved writing — his two revisions of 2026-07-24 violated three rules between them, and the calibration set had to render them into conformant prose to use them at all. A style guide that cannot express the voice it is modelling has stopped describing the target and started replacing it. Derek's instruction was direct: loosen them, because "artificially prohibiting those things may actually make the automation more detectable." The loosening is bounded and enumerated in P59 — everything he did not name stays exactly as it was.
+
+**What did not change.** The pitch guard (2d/P51), the register system, the teacher-uniformity boundary, the say-it-out-loud test, the banned-vocabulary principle, the hook cap, and the P54 blocking gate on run-level checks are all untouched. v1.7 is a closer rebuild plus a bounded style correction, not a rewrite.
 
 ---
 
@@ -187,45 +202,107 @@ Contrast pair, reversal, compounding-symptom, specific callout, depth question, 
 
 The imagined-teacher read is still the final check, but it operates on top of this boundary, not instead of it.
 
-### 3e. Closer [P25; P37 REMOVED and REPLACED at v1.6.3 by P55]
+### 3e. Closer [P25; P37 removed at v1.6.3 by P55; P57's single-move mandate SUPERSEDED; REBUILT at v1.7 by P59]
 
-**P37 (the ~20/45/35 distribution target) is REMOVED.** It was derived from a voice theory that questions read as engagement-bait, and it capped questions at 20%. Derek's actual instruction is the opposite: the pattern **closes with a question**, and getting that question right is, in his words, "more problematic than the repeatable pattern issue." A distribution quota that fights the pattern's own closer is gone. (When 2–3 patterns exist, a per-pattern closer rule may return; for the one starter pattern, the closer is a question.)
+**What P59 changes and why.** P57 replaced one template with one *rule* — "the closer asks for the author's EXPERTISE" — and the generator obeyed it on essentially every comment. The corpus collapsed onto *"what have you seen actually work?"*: the same monoculture in new clothes, and the string-level novelty check then blocked most of every batch. **A single mandated move will always collapse.** The closer is therefore no longer one move with properties; it is a **selection among eight rhetorical families**, chosen by what the specific post needs.
 
-**THE CLOSER IS A GENUINE ALEX HORMOZI QUESTION** — thought-provoking, challenging, realistic. Not a rhetorical challenge with a "?" bolted on, not a verdict, not an instruction. One question max per comment (mechanical rule stands).
+---
 
-**What makes it a good Alex question — the four properties, all required:**
+#### THE GOVERNING RULE [P59, Derek 2026-07-26] — deciding, applies to all eight families
 
-1. **Names the gap** between what the author is proud of and what actually decides whether the thing works — the uncomfortable distance they have not confronted.
-2. **Anchors in a concrete, realistic future moment** they will recognize, never an abstract "how do you track that?". **[P57 WARNING] Do NOT reach for a stock moment.** The v1.6.4 corpus collapsed onto "October" because this rule once listed it as an example: derive the moment from THIS post (their semester, their cohort, their launch date, their specific milestone). If the moment could be swapped into any other comment unchanged, it is scaffolding, not an anchor.
-3. **Reframes** — the real question turns out harder or different than the one they were asking.
-4. **Is genuinely answerable and invites a reckoning** — they could actually answer it, and answering forces them to face the gap. It opens the thread; it does not close it.
-5. **[P57 — THE DECIDING TEST, Derek 2026-07-24] Its answer must be genuinely unpredictable.** Before finalizing, ask: *"Can I predict how this author would answer?"* If yes, the closer is rhetorical — a gotcha wearing a question mark — and must be rewritten. Derek's rule, verbatim: **"if you can predict the answer to your closing question, rewrite it."**
-6. **[P57] It asks for the author's expertise, not for their confession.** The comment supplies the observation; the question asks what THEY have seen, tried, or learned. A closer that asks them to account for a deficiency we just named ("how do you plan to close that gap?") corners them and earns silence. A closer that treats them as a practitioner with knowledge worth having ("what have you seen actually hold past the first month?") earns a reply — which is the entire point of commenting.
+> **Do not end with an open-ended question the author can answer entirely within the conventional paradigm described in their post.** When appropriate, first name the conventional answer or current practice and identify its limitation. Then either offer a sharper diagnosis or ask a question that requires consideration of a different operating model.
 
-**Anchored comparison [REBUILT at v1.6.5 by P57 — the previous PASS anchors were copied into templates and are now BURNED].**
+This supersedes nothing in P57's predictability test — it sharpens it. P57 asked "can I predict the answer?". P59 asks the harder version: *even if I cannot predict the exact words, can they answer it comfortably from inside the thinking they already have?* Derek's reasoning, in his words: people "are answering within their own paradigms" — they will say *"we need to provide time, let people share practices, build a culture of learning"*, which is true and also insufficient, because they are imagining better prompts and more meetings.
 
-> ⚠️ **These illustrate the TEST. They are not phrasings to reproduce.** The v1.6.4 corpus proved that anchor examples become templates: the old PASS anchor *"Walk into one of those buildings in October. Are you watching the architecture work, or trusting the binder and hoping?"* was reproduced in **17 of 45 comments**, and the verifier approved 11 of them because they matched the anchor. Any closer that reuses an anchor's scaffolding is a Reject on those grounds alone.
+**A closer is OPTIONAL [P59].** If the preceding paragraph already lands the point, stop. Do not append a question because the structure expects one.
 
-| FAIL — predictable / cornering | PASS — genuinely open (Derek's own revisions, 2026-07-24) |
-|---|---|
-| "When one of your attendees cracks something hard in September, how does that ever reach the rest of them?" — the answer is obviously "it doesn't." A gotcha. | "Curious what you've seen work for keeping that energy from going dark after everyone's back in their buildings." |
-| "Walk into one of those buildings in October. Would you be watching those practices take hold, or trusting that the summit energy carried them there?" — a leading binary where one branch is transparently the failure state. | "What are you seeing from attendees who actually sustain the work past October? Is there a pattern to what makes the difference?" |
-| "Worth asking the room what they'll actually track afterward." — instructs (P55 know-it-all guard). | — |
-| "That visibility is the hard part, not the training day." — a verdict, not a question. | — |
+---
 
-**Reading the table.** The FAIL column either **tells** the author something, or asks a question whose answer we already know. The PASS column asks something **we genuinely cannot predict** — the author's own experience is the only source of the answer.
+#### The eight closer families
 
-**The subtle distinction P57 must not blur.** "Curious how you plan to close that gap" is still a FAIL; "Curious what you've seen work" is a PASS. Same opening word, opposite move: the first demands they account for a deficiency we just named; the second treats them as someone whose experience we want. Judge the move, never the opening word.
+Select the ONE family that most naturally advances *this author's* argument. **Do not rotate.** Do not pick by what has not been used lately — pick by fit, and let the run-level ceilings (below) catch concentration.
 
-**Two banned closer constructions [P57], stated structurally so they outlive any phrase list:**
-- **The leading binary.** A question offering two branches where one is transparently the failure ("Are you watching X, or trusting Y?"). It reads as a trap: there is only one acceptable answer and both parties know it.
-- **The imagined-scene imperative as scaffolding.** Opening the closer by directing the reader to visit or picture a scene ("Walk into…", "Picture…", "Imagine…"). It instructs (P55 guard) and it was the single most-copied scaffold in the v1.6.4 corpus.
+| # | Family | What it does | Reach for it when |
+|---|---|---|---|
+| 1 | **Expose the constraint, then ask beyond it** | Names the conventional solution and why it breaks down, *then* asks | The obvious answer ("more time", "more PD") is the one the author would give |
+| 2 | **Name the default behavior and challenge it** | Surfaces what organizations actually do when the problem appears | The post touches accountability, check-ins, or "we need to meet about this" |
+| 3 | **Land a sharper diagnosis** | Ends on a reframe. **No question at all** | The post has already asked the question; what it needs is a better name for the problem |
+| 4 | **Challenge the meeting dependency** | Questions whether this really requires everyone synchronous | The post assumes collaboration means scheduled time together |
+| 5 | **Surface the evidence gap** | Separates *discussing* implementation from *seeing evidence* of it | The post reports perceptions, surveys, or "how's it going" as evidence |
+| 6 | **Challenge the measurement** | Asks what evidence months later would show practice actually changed | The post celebrates completion, attendance, or adoption |
+| 7 | **Expose the implementation contradiction** | Puts two things the organization believes side by side and shows the inconsistency | The post wants continuous practice but describes periodic structures |
+| 8 | **Paint the alternative, then ask what's missing** | Shares enough of the thesis to make the question interesting, then asks what blocks it | The author is sophisticated enough to engage a real proposal |
 
-**Public-safe calibration.** Aim the challenge at the SITUATION, not at the person's competence. The more confronting "personal-stakes" form ("if a district asked you right now, would you have a real answer?") is a genuine Alex question but too pointed for a public post — Derek: "challenging, which isn't always great for a public LinkedIn post." Keep the Hormozi edge (a real, slightly uncomfortable reckoning); aim it at what the system does, not at whether the author is doing their job.
+**Weighting [Derek's, 2026-07-26].** Bias toward **3, 5, 6, 7** — these expose or diagnose the problem rather than asking the author to supply it. Use **1** and **8** when a genuine question would advance the conversation. Use **2** and **4** selectively, when the post naturally touches meetings, time, accountability, collaboration, or visibility.
 
-**Know-it-all guard [P55] — still a hard Reject.** A closer must never instruct the reader, the author, or "the room" what they should go track, ask, or measure. That lectures instead of opening the conversation and fails P52(e) even when every word is plain. This guard is what keeps the questions genuine rather than rhetorical.
+**The old expertise-ask is now a minority move, not the default.** "What have you seen work / stick / hold?" survives as the tail of family 1, capped at roughly **15–20%** of a run. It is a good move. It is not the only move, and P57's failure was treating it as universal.
 
-**Punch / statement closers are the EXCEPTION, not the target.** When a post genuinely calls for a verdict rather than a question — a strong close that lands a claim about the substance ("Buildings decide the frequency.") — that is allowed. It is no longer a distribution quota to hit; it is a fallback when a real question does not fit. A milestone warm sign-off is still fine on a milestone post [P30/P53]. There is no per-run closer-type ratio anymore.
+**Statement closers are a TARGET, not an exception [P59 — reverses the v1.6.5 line].** Roughly **20–25%** of comments should end with **no question whatsoever** (family 3 is the primary vehicle; 2, 5 and 7 also land as statements). Derek's reason, verbatim: otherwise "Derek always appears to be interviewing people." A milestone warm sign-off remains fine on a milestone post [P30/P53].
+
+---
+
+#### ⚠️ ANCHOR WARNING — read before using any example phrasing
+
+> **The stems below and in Derek's source email illustrate the MOVE. They are never phrasings to reproduce.** This warning is not boilerplate: it is the entire lesson of P57, where three PASS anchors were copied into 27 of 45 comments and the verifier approved them *because* they matched its own examples. Anchor examples become templates unless explicitly guarded.
+>
+> **A closer that reuses an example's scaffolding is a Reject on repetition grounds**, however well it reads in isolation. The family is what you select; the wording must be built fresh from this post's specifics.
+
+Derek's own framing of why this matters, which is also the test: *"What have you seen work?" / "What approaches have you found successful?" / "Which strategies seem to stick?"* look different to a string comparison but **are the same rhetorical move**. Whereas *"What have you seen work?"* and *"Maybe we're measuring attendance when we should be measuring behavior"* "sound like two different people having two different thoughts." **That** is the variety being asked for — and it is enforced mechanically at the family level, not the phrase level (see below).
+
+---
+
+#### Carried forward from P57 — still binding
+
+**The predictability test.** Before finalizing any closer that asks something: *can I predict how this author would answer?* If yes, it is rhetorical — a gotcha wearing a question mark — and must be rewritten. Derek's rule, verbatim: **"if you can predict the answer to your closing question, rewrite it."**
+
+**No stock moments.** Derive any concrete moment from THIS post (their semester, their cohort, their launch date). The v1.6.4 corpus collapsed onto "October" because an earlier version of this rule listed it as an example. If the moment could be swapped into another comment unchanged, it is scaffolding, not an anchor.
+
+**Two banned constructions, stated structurally so they outlive any phrase list:**
+- **The leading binary** — two branches where one is transparently the failure ("Are you watching X, or trusting Y?"). It reads as a trap; both parties know there is only one acceptable answer.
+- **The imagined-scene imperative as scaffolding** — opening with "Walk into…", "Picture…", "Imagine…". It instructs, and it was the single most-copied scaffold in the v1.6.4 corpus.
+
+**Public-safe calibration.** Aim the challenge at the SITUATION, never at the person's competence. The "personal-stakes" form ("if a district asked you right now, would you have a real answer?") stays deferred — Derek: "challenging, which isn't always great for a public LinkedIn post."
+
+---
+
+#### The know-it-all guard [P55], with its boundary stated [P59 — R13]
+
+The guard still stands: **a closer must never instruct the reader, the author, or "the room" what they should go track, ask, or measure.** "Worth asking the room what they'll actually track afterward" is still a hard Reject.
+
+**But P59 requires the boundary to be explicit, or the guard will reject the new families it was never aimed at.** Families 2, 3, 5 and 7 deliberately land *diagnostic statements*. That is not lecturing. The line:
+
+- **Legal — a claim about the SYSTEM:** "That feels less like a training/learning problem and more like an organizational implementation problem." "Most of our collaboration disappears the moment the meeting ends." A reader can agree or disagree; nobody is being assigned homework.
+- **Illegal — an instruction to the PERSON:** "Worth asking your team what they'll track." "You should be measuring behavior, not attendance." The sentence tells the author what to go do.
+
+Test: **does the sentence diagnose a condition, or issue a task?** Diagnosis passes. Tasks fail. A statement closer does not fail P52(e) ("leave them wanting to continue") merely by being a statement — a sharp diagnosis invites reply precisely because the reader wants to agree, qualify, or push back.
+
+**A third case, and the one most easily got wrong: the inert verdict.** Derek rejected *"That visibility is the hard part, not the training day"* on 2026-07-20 — not because it instructs (it does not), but because it just asserts which part is hardest and stops. **A family-3 diagnosis must RE-CATEGORISE the problem**, handing the reader a different name for what they are looking at: "less a training/learning problem than an organizational implementation problem"; "a visibility problem disguised as an accountability problem". A statement that restates the comment's own point in a firmer voice is not a diagnosis, and the fact that P59 wants more statement closers does not make an empty one acceptable.
+
+> **Open with Derek [P59].** His 2026-07-20 rejection of that line predates his 2026-07-24 instruction to use diagnosis closers, and the two sit close together. The rejection is preserved as ground truth in the calibration set and NOT overridden here — if he now reads that closer as an acceptable family-3 diagnosis, the calibration row moves on his word, not ours.
+
+---
+
+#### Pitch guard interaction [P59 — families 5 and 8]
+
+Families 5 and 8 walk deliberately close to HuddleUp's own territory — making practice visible between meetings, evidence over perceptions. **That is licensed by P51 and the pitch guard (2d) is unchanged and still absolute:** never name HuddleUp, never pitch a product or service, never use first-person "we/our" company framing.
+
+The distinction, worked:
+- **Fine (thesis-sharing):** "I'm increasingly interested in how teams share practices and feedback between meetings, so meeting time can go to decisions that actually need discussion. What gets in the way of working that way today?"
+- **Banned (product description):** the same sentence with "we built", "our platform", "we help districts", or the HuddleUp name in it.
+
+Family 8 is *intentionally* more leading than a typical LinkedIn question. Derek: "You're not pretending you don't have a thesis." Having a thesis is allowed; selling is not.
+
+---
+
+#### Mechanical enforcement [P59 — see `src/mechanical_checks.py`]
+
+Rules can be copied; the durable defense is code. Enforcement operates at the **family** level, because that is where the repetition actually lives:
+
+- The generator **declares** the family (1–8) it used for each comment; the declaration is persisted to `Comment_Review_Queue.Closer_Move` and logged in the run summary.
+- **Enforced:** no single family exceeds ~35–40% of a run; no family appears in three consecutive comments; the string-level scaffold check remains as a backstop over a rolling recent window.
+- **Reported, not enforced:** the statement-closer share (target 20–25%) and expertise-ask share (target 15–20%). These are batch properties, not per-comment faults — gating on them would fail whole batches on arithmetic (at n=6 the only reachable statement shares are 17% and 33%), which is how B4 happens. They are logged every cycle and reviewed, per the P36 precedent.
+
+One question max is **relaxed to two** at v1.7 (see Hard Rule 5) — two questions are permitted when genuinely connected, as in Derek's own revision.
 
 ### 3f. Opener structure [P39, REWRITES P33 — Decision 2]
 
@@ -260,7 +337,11 @@ Run-level: word counts should vary naturally with post substance. Clustering wit
 
 ### 3h. Punctuation and texture [P34, P27, P28] — unchanged
 
-Zero dash-separated clause interruptions, any glyph. Whitespace test stands: a hyphen with a space on either side is a separator and banned; bound on both sides is spelling and fine (drop-off, K-3, 26-27). No exclamation points. Contractions fine. Imperfect rhythm good.
+**P34's total dash ban is LIFTED at v1.7 [P59, Derek's decision 2026-07-26].** A dash used as a clause separator is now allowed, in moderation. Derek writes with them, and the ban meant the pipeline could not reproduce his own approved text; his reasoning for loosening: "Artificially prohibiting those things may actually make the automation more detectable." Bound-on-both-sides usage was always fine and remains so (drop-off, K-3, 26-27).
+
+*History, so this is not relitigated: P34 replaced the P23 glyph cap with a whitespace test, and that construction-level design was correct — it was the total prohibition, not the test, that was wrong. The whitespace test survives as the mechanical way to identify a separator; it now feeds reporting rather than a hard fail.*
+
+No exclamation points. Contractions fine. Imperfect rhythm good. Sentence fragments for emphasis are explicitly welcome [P59].
 
 ### 3i. Plain register [P35 — NEW, the operationalized voice test]
 
@@ -290,8 +371,8 @@ Four checks, all mechanical or example-anchored:
 **[P43] This list is explicitly non-exhaustive and subordinate.** Passing the list proves nothing; the binding rule is the principle: if the word wouldn't survive being said out loud between conference sessions, substitute it. The list exists because register is generative and lists are not — the same reason P23's glyph count lost to P34's construction ban. Unlisted offenders (the "orthographic mapping" / "instructional coherence" / "operationalize" family) are still violations. Every new offender caught in verification is logged in the run summary for the next patch — logged, never worked around.
 
 **Check 2 — sentence mechanics.**
-- No sentence over **20 words** (hard rule).
-- Every comment contains at least one sentence of **8 words or fewer**.
+- No sentence over **30 words** (hard rule). *[RAISED from 20 at v1.7 by P59. Derek authorised "occasional longer sentences"; 20 words was the single largest mechanical drop cause across the 07-21 → 07-25 cycles and could not express his own revisions. It stays a cap, not a licence: 30 is the ceiling, not the target, and the compression-precedence rule in 3g still says the sharpest version wins.]*
+- Every comment contains at least one sentence of **8 words or fewer**. *[KEPT at v1.7. Derek did not ask for this to move, and it is what protects the punchy register and the emphasis fragments he explicitly wants. Do not read the cap increase as licence to write long throughout.]*
 - No sentence with more than one comma (simple three-item lists exempt).
 
 *[P56] Both sentence-mechanics rules are promoted verbatim into the generation pass's hard operating rules (prompts/generation_system.md) — the 07-21/07-22 drops proved the cap does not survive the rubric embed alone. Enforcement is unchanged (code, `mechanical_checks.py`); a bounded mechanical-repair pass (minimal edit of the failing draft, prompts/repair_system.md) now runs before any full regeneration.*
@@ -331,14 +412,15 @@ All three are documented parts of the target voice and are adopted — as textur
 - [ ] Passes the P52 Hormozi five-part test: real problem found, unstated tension added, makes the author think, no pitch, opens the conversation [P52]
 - [ ] Does not use "model" (use "approach" if needed)
 - [ ] Does not open with "Great post!" or any sycophantic phrase
-- [ ] No more than one question
+- [ ] No more than **two** questions, and the second only when genuinely connected to the first [P59; was one]
 - [ ] No exclamation points
-- [ ] Zero dash-separated clause interruptions, any glyph [P34]
+- [ ] Closer family (1–8) selected by fit and declared; governing rule applied — the question is not answerable inside the author's conventional paradigm [P59]
+- [ ] Run-level: no closer family over ~35–40% of the batch, none three times consecutively [P59]
 - [ ] Teacher-reading test applied on top of the P49 boundary: systems-uniformity legal, people-uniformity illegal, wrong-assumption generalizations legal [P40 + P49]
 - [ ] No subject-dropped openers; at most one fronted phrase before the subject, five words max (exempt: punch fragments in the closer slot, imperatives, questions, milestone acknowledgment first lines) [P39 amended by P47]
 - [ ] Milestone forward-line is a genuine arguable claim, not a well-wish; no banned filler closer [P53]
 - [ ] No banned-register vocabulary; mirror exception applied only to the post's own terms [P35.1]
-- [ ] No sentence over 20 words; at least one sentence of 8 words or fewer; comma rule respected [P35.2]
+- [ ] No sentence over 30 words; at least one sentence of 8 words or fewer; comma rule respected [P35.2 as amended by P59]
 - [ ] No abstract-nominalization subjects beyond the single topic-word exception [P35.3]
 - [ ] Say-it-out-loud test passed [P35.4]
 - [ ] Register set by the Pass 1 first-sentence scan before anything else, P48 firing conditions applied, matched marker logged [P42 + P48]
@@ -379,19 +461,19 @@ See v1.2 for block format and end-of-batch run-level summary. The run summary mu
 2. Never pitch a service, product, or meeting
 3. Never use "model" — use "approach" if needed
 4. Never open with "Great post!" or any variant
-5. Never ask more than one question per comment
+5. ~~Never ask more than one question per comment~~ — **AMENDED at v1.7 [P59].** Up to **two** questions are allowed when they are genuinely connected (a question and its follow-on, as in Derek's own revision: "What are you seeing from attendees who actually sustain the work past October? Is there a pattern to what makes the difference?"). Three or more remains a hard fail. Two unrelated questions are still a fail — the test is connection, not count alone.
 6. Never write more than 150 words [and never fewer than 20 — P36]
 7. ~~Never comment on a competitor-authored post without flagging for Derek first~~ — **REMOVED 2026-07-22** with competitor suppression (field_map v1.4). Left visible, struck, because this rule outlived its deletion in code and made the generator emit a refusal instead of a comment on 2026-07-24 (QID 116).
 8. Never comment after the Engage_Before date [P18]
 9. ~~Never generate more than 2 comments for the same author in a single run [P21]~~ — **removed at v1.6.2.** Author frequency is enforced upstream at scoring time, not here. See project_instructions v1.6.
-10. Never use a dash-separated clause interruption, any glyph [P34]
+10. ~~Never use a dash-separated clause interruption, any glyph [P34]~~ — **LIFTED at v1.7 [P59],** on Derek's explicit decision. Dashes as clause separators are allowed in moderation. Left visible and struck rather than deleted, because this exact rule shape (a rule outliving its removal in one surface while another still enforced it) is what produced the QID 116 refusal on 2026-07-24. See 3h.
 11. Never use exclamation points [P27]
 12. Never reuse near-identical WORDING across a run — the same phrases, sentence templates, or transitions. A recurring *construction*, freshly worded each time and grounded in its own post, is ALLOWED and is the current target state [P22 as recalibrated by P55 at v1.6.3; the old shape-reuse reading is reversed]
 13. Never let a hook repeat more than twice per run [P24]
 14. Never open a sharp/critical reframe on a Personal/Milestone-register post [P30 + P42]
 15. Never imply, in any wording, that teachers, students, or classrooms are uniform or interchangeable — meaning-level, judged by how a teacher would read it [P40, supersedes the P32 phrase ban]
 16. Never open a declarative sentence with a subject-dropped construction, stacked fronted phrases, or a single fronted phrase over five words (exempt: punch fragments in the closer slot, imperatives, questions, milestone acknowledgment first lines) [P39 as amended by P47, supersedes the P33 phrase ban]
-17. Never let a single sentence exceed 20 words [P35]
+17. Never let a single sentence exceed **30 words** [P35.2 as amended by P59 at v1.7; was 20]. *This rule stated the sentence cap a second time, independently of 3i Check 2 — exactly the one-rule-in-two-places pattern v1.6.2 had to unpick for the author cap. Both places are now updated together; if the cap ever moves again, it moves in both.*
 18. Never cross the pitch guard: no first-person "we/our" framing that sounds like HuddleUp describing its own offering. The implementation-gap / visibility / sustainability territory itself is ALLOWED and wanted — the ban is on sounding like a company selling, not on the topic [P51, REVERSES the P41 territory ban]. (Rules 1 and 2 already cover naming HU and pitching; this rule closes the "we help districts..." construction specifically.)
 
 ---
@@ -406,14 +488,15 @@ See v1.2 for block format and end-of-batch run-level summary. The run summary mu
 
 At or above bar → ship; subsequent complaints become numbered patches, not version failures. Below bar → patch and re-run the **same 14 posts** (held constant as the benchmark set) before any live batch.
 
-**Pre-first-live-run ops checklist:** sync the Comment Rubric Cheat Sheet tab and Project Dashboard to v1.6 [FM-10]; confirm the pipeline's generation input matches the P46 whitelist; confirm the FM-1 staleness halt is wired; confirm the P50 two-pass structure is how the project actually calls the rubric; confirm the ICP Playbooks are reachable by the generation pass [P51].
+**Per-version ops checklist** *(was "pre-first-live-run … to v1.6"; generalised at v1.7 — it was written as a one-off but is actually run every version, and naming a fixed version made it read as satisfied when it was not)*: sync the Comment Rubric Cheat Sheet tab and Project Dashboard to **the current version in this file's header** [FM-10]; confirm the pipeline's generation input matches the P46 whitelist; confirm the FM-1 staleness halt is wired; confirm the P50 two-pass structure is how the project actually calls the rubric; confirm the ICP Playbooks are reachable by the generation pass [P51].
 
 ---
 
 ## NEEDS DEREK'S CALL — updated at v1.6
-1. ~~Closer distribution 20/45/35~~ — RESOLVED at v1.6.3: P37 removed, closer is a genuine Alex question (P55). Derek's stated preference is now the rule, not the derived voice theory.
+1. ~~Closer distribution 20/45/35~~ — RESOLVED at v1.6.3 (P37 removed), then REBUILT at v1.7: the closer is a selection among **eight families** (P59), not a single move. Derek supplied the families himself on 2026-07-26.
 2. Banned-vocabulary list contents (3i Check 1) — veto or add. List is now explicitly non-exhaustive [P43].
-3. The 20-word sentence cap and the P47 five-word fronted-phrase limit are calibrated first guesses — validate against how this batch reads.
+3. ~~The 20-word sentence cap and the P47 five-word fronted-phrase limit are calibrated first guesses~~ — the sentence cap is RESOLVED at v1.7: Derek raised it to 30 (P59). The **P47 five-word fronted-phrase limit remains an open first guess** and is still unvalidated.
 4. Texture caps (30/25/20) are proposals.
-6. Standing check from v1.4: does the dash ban make output read flat? If not, the deviation stays accepted.
+5. **[P59, new]** Do the reported closer-family shares settle near Derek's targets (statement 20–25%, expertise-ask 15–20%) without being gated there? If they drift far off after the trial window, that is a generation-prompt problem to fix at the source — not a reason to convert the reported shares into blocking checks.
+6. ~~Standing check from v1.4: does the dash ban make output read flat?~~ — RESOLVED at v1.7: ban lifted (P59). Superseded question: does the *loosened* style now read as Derek's own voice? Assess on the first regenerated batch.
 7. **Deferred watch items** [not patched, by design]: P45 punch-closer shape variety (trigger: Derek reads only the final lines of batch 2's comments in sequence — if they rhyme, P45 lands and the punch share drops toward 30%); the P36 clustering remedy (re-derive from substance, never pad — formalize if clustering appears in a live, non-prefiltered batch); the 20-word floor exemption for Milestone comments (patch on the first forced-padding sighting).

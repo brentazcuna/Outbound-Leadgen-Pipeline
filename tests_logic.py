@@ -659,7 +659,7 @@ try:
     sheets.batch_update_values = lambda data, **kw: (_2b_events.append(("mark", data)),
                                                      {"totalUpdatedCells": len(data)})[1]
     _gen.generate_comments = lambda rows, cfg, prior=None: (_2b_events.append(("gen", [r["Post_URL"] for r in rows])),
-                                                ([], [], [], ""))[1]
+                                                ([], [], [], "", ""))[1]
     _gen.write_queue = lambda entries, cfg: 0
     _sum = _gen.run(None)
     check("#2B run: expiry mark lands BEFORE generation (crash-safety ordering)",
@@ -848,13 +848,19 @@ finally:
 # complete_json is monkeypatched.
 
 # One sentence of 25 words (over the cap), then a compliant short sentence.
+# [P59] Re-lengthened: the cap moved 20 -> 30, and this fixture existed to be
+# OVER it. At 24 words it silently started passing, which made the repair-ladder
+# tests below assert nothing -- they went green because the draft never failed.
+# A fixture pinned to a threshold has to move when the threshold does.
 _P56_BAD = ("This is a very long single sentence that goes on and on and keeps "
-            "adding words until it is well past the twenty word cap. Short one here.")
+            "adding words until it is well past the thirty word cap that the "
+            "rubric sets for any one sentence in a comment. Short one here.")
 # Same shape, first sentence 16 words: passes every mechanical check.
 _P56_GOOD = ("This is a long sentence that stays under the twenty word cap for "
              "sure right now. It keeps within limits. Short one here.")
 _P56_BAD_M = ("Their pedagogy framing goes on and on and keeps adding words until "
-              "it is well past the twenty word cap in this sentence. Short one here.")
+              "it is well past the thirty word cap that the rubric now sets for "
+              "any one sentence in a comment. Short one here.")
 _P56_GOOD_M = ("Their pedagogy framing stays under the twenty word cap for sure "
                "right now. It keeps within limits. Short one here.")
 
@@ -877,20 +883,20 @@ try:
     #    -> success in exactly 2 calls.
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": _P56_BAD}, {"comment": _P56_GOOD}])
-    _c, _note, _m = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv = _gen._generate_one("GENSYS", row56, 2)
     check("P56 repair: minimal-edit attempt fixes the draft in 2 calls",
           _c == _P56_GOOD and len(_p56_calls) == 2, f"{_note} calls={len(_p56_calls)}")
     check("P56 repair: second call uses the repair prompt, NOT the rubric embed",
           "mechanical-repair" in _p56_calls[1][0] and _p56_calls[1][0] != "GENSYS",
           _p56_calls[1][0][:60])
     check("P56 repair: user turn carries the failing draft and the named failure",
-          _P56_BAD in _p56_calls[1][1] and "P35.2 sentence over 20 words" in _p56_calls[1][1],
+          _P56_BAD in _p56_calls[1][1] and "P35.2 sentence over 30 words" in _p56_calls[1][1],
           _p56_calls[1][1][:120])
 
     # 2. Repair fails -> falls through to a FULL regen with feedback (budget respected).
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": _P56_BAD}, {"comment": _P56_BAD}, {"comment": _P56_GOOD}])
-    _c, _note, _m = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv = _gen._generate_one("GENSYS", row56, 2)
     check("P56 ladder: failed repair falls through to full regen and succeeds",
           _c == _P56_GOOD and len(_p56_calls) == 3, f"calls={len(_p56_calls)}")
     check("P56 ladder: third call is generation again (system prompt restored)",
@@ -900,14 +906,14 @@ try:
     # 3. Empty first output has nothing to edit -> attempt 1 is generation, not repair.
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": ""}, {"comment": _P56_GOOD}])
-    _c, _note, _m = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv = _gen._generate_one("GENSYS", row56, 2)
     check("P56 ladder: empty output skips repair (no draft to edit)",
           _c == _P56_GOOD and _p56_calls[1][0] == "GENSYS", _p56_calls[1][0][:40])
 
     # 4. Budget: max_cycles=2 -> exactly 3 calls, then drop with the failure note.
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": _P56_BAD}] * 3)
-    _c, _note, _m = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv = _gen._generate_one("GENSYS", row56, 2)
     check("P56 ladder: budget unchanged (3 calls max), drop carries the rule",
           _c is None and len(_p56_calls) == 3 and "P35.2" in _note, f"{_note} calls={len(_p56_calls)}")
 
@@ -915,7 +921,7 @@ try:
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": _P56_BAD_M, "mirrored_terms": ["pedagogy"]},
                                   {"comment": _P56_GOOD_M}])
-    _c, _note, _m = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv = _gen._generate_one("GENSYS", row56, 2)
     check("P56 repair: inherits mirror declarations (banned word survives the edit legally)",
           _c == _P56_GOOD_M and _m == ["pedagogy"], f"{_note} m={_m}")
 finally:
@@ -934,7 +940,7 @@ try:
         [{"row": rows[0], "comment": "x", "mirrored": []}],
         ["A: P35.2 sentence over 20 words", "B: P35.2 sentence over 20 words",
          "C: P35 banned vocabulary: leverage"],
-        [], "")
+        [], "", "")
     _gen.write_queue = lambda entries, cfg: (_b4_events.append("write"), 1)[1]
     try:
         _gen.run(None)
@@ -950,7 +956,7 @@ try:
     # Below the threshold: no raise, summary flows through unchanged.
     _gen.generate_comments = lambda rows, cfg, prior=None: (
         [{"row": r, "comment": "x", "mirrored": []} for r in rows[:3]],
-        ["A: P35.2 sentence over 20 words"], [], "")
+        ["A: P35.2 sentence over 20 words"], [], "", "")
     _sum_b4 = _gen.run(None)
     check("P56 B4: below 50% does not raise; dropped still reported",
           _sum_b4["dropped"] == ["A: P35.2 sentence over 20 words"], str(_sum_b4["dropped"]))
@@ -1045,7 +1051,7 @@ try:
         _gcj_calls.append(1)
         raise _FakeAPIErr()
     _gen.complete_json = _gcj_raise
-    _c, _note, _m = _gen._generate_one("GENSYS", _srow("https://x/apifail"), 2)
+    _c, _note, _m, _mv = _gen._generate_one("GENSYS", _srow("https://x/apifail"), 2)
     check("iso generation: API failure drops the post with a labeled note",
           _c is None and _note.startswith("API failure: _FakeAPIErr"), _note)
     check("iso generation: exactly ONE call — no repair/regen budget burned",
@@ -1081,7 +1087,7 @@ try:
     ]
     _q36 = list(_p36_batch)
     _gen.complete_json = lambda s, u, max_tokens=2000: _q36.pop(0)
-    _e, _d, _m, _note = _gen.generate_comments(_p36_rows, _p36_cfg)
+    _e, _d, _m, _note, _fam = _gen.generate_comments(_p36_rows, _p36_cfg)
     check("P36: clustered batch produces a note, not an enforcement action",
           len(_e) == 4 and "P36 clustering" in _note, _note)
 
@@ -1089,7 +1095,7 @@ try:
     _p36_q = [{"comment": _P56_GOOD}, {"comment": _P36_LONG},
               {"comment": _P56_GOOD}, {"comment": _P36_LONG}]
     _gen.complete_json = lambda s, u, max_tokens=2000: _p36_q.pop(0)
-    _e, _d, _m, _note = _gen.generate_comments(_p36_rows, _p36_cfg)
+    _e, _d, _m, _note, _fam = _gen.generate_comments(_p36_rows, _p36_cfg)
     check("P36: varied batch -> empty note (no false alarms)",
           len(_e) == 4 and _note == "", repr(_note))
 finally:
@@ -1101,7 +1107,7 @@ try:
     _gen.read_eligible = lambda: [dict(_srow("https://x/p36run"), _sheet_row=2)]
     _gen.read_inflight_keys = lambda: set()
     _gen.read_prior_closer_counts = lambda: {}
-    _gen.generate_comments = lambda rows, cfg, prior=None: ([], [], [], "P36 clustering: all 4 comments within 3 words (70-73)")
+    _gen.generate_comments = lambda rows, cfg, prior=None: ([], [], [], "P36 clustering: all 4 comments within 3 words (70-73)", "")
     _gen.write_queue = lambda entries, cfg: 0
     _sum36 = _gen.run(None)
     check("P36: run() summary exposes p36_note for Run_Log",
@@ -1122,29 +1128,41 @@ def _qrow(qid, url, sheet_row, posted=""):
             "Sync_Status": "Synced"}
 
 _TODAY_G = _date2(2026, 7, 22)
-_ebx = {"https://x/old": _date2(2026, 7, 1),      # long expired
-        "https://x/fresh": _date2(2026, 8, 10),   # in window
-        "https://x/fresh2": _date2(2026, 8, 11)}
+# [2026-07-26] index entries are now (Engage_Before, Scored Posts sheet row) --
+# the row number is what lets the sweep close the scored side as well.
+_ebx = {"https://x/old": (_date2(2026, 7, 1), 50),      # long expired
+        "https://x/fresh": (_date2(2026, 8, 10), 51),   # in window
+        "https://x/fresh2": (_date2(2026, 8, 11), 52)}
 
-# 1. Oldest candidate expired -> marked; first FRESH one becomes the target.
+# 1. Oldest candidate expired -> marked on BOTH tabs; first FRESH one is target.
 _t, _marks = _poster._select_fresh_target(
     [_qrow(1, "https://x/old", 2), _qrow(9, "https://x/fresh", 10), _qrow(12, "https://x/fresh2", 13)],
     _ebx, _TODAY_G)
 check("guard: expired oldest is skipped-marked, oldest FRESH is the target",
-      _t["Queue_ID"] == 9 and len(_marks) == 1 and "U2" in _marks[0]["range"]
+      _t["Queue_ID"] == 9 and len(_marks) == 2 and "U2" in _marks[0]["range"]
       and _marks[0]["values"] == [[_PS_SKIP]], str((_t["Queue_ID"], _marks)))
+# REGRESSION [2026-07-26]: the sweep used to write only the queue side, leaving
+# Scored Posts reading 'Approved' for a post that can never be commented on
+# again -- the two tabs disagreed and drifted one group per sweep.
+check("guard: expiry sweep ALSO marks the Scored Posts row Expired",
+      "W50:X50" in _marks[1]["range"] and _marks[1]["values"][0][0] == "Expired"
+      and "expired before posting" in _marks[1]["values"][0][1], str(_marks[1]))
 
 # 2. Unresolvable Engage_Before -> never post unverifiable (Patch 50 doctrine).
+#    Queue mark only: with no Scored Posts row resolved there is nothing to mark
+#    there, and ending candidacy is the safety-critical half.
 _t, _marks = _poster._select_fresh_target(
     [_qrow(3, "https://x/unknown-url", 4), _qrow(7, "https://x/fresh", 8)], _ebx, _TODAY_G)
 check("guard: unresolvable Engage_Before is skipped, not posted",
       _t["Queue_ID"] == 7 and len(_marks) == 1, str((_t, _marks)))
+check("guard: unresolvable row gets the queue mark only (no phantom scored write)",
+      _marks[0]["range"].endswith("U4"), str(_marks))
 
-# 3. Everything expired -> no target, ALL marked (pool drains durably).
+# 3. Everything expired -> no target, ALL marked on both tabs (drains durably).
 _t, _marks = _poster._select_fresh_target(
     [_qrow(1, "https://x/old", 2), _qrow(2, "https://x/old", 3)], _ebx, _TODAY_G)
-check("guard: all-expired pool -> no target, every row marked",
-      _t is None and len(_marks) == 2, str(_marks))
+check("guard: all-expired pool -> no target, every row marked on both tabs",
+      _t is None and len(_marks) == 4, str(_marks))
 
 # 4. Skipped rows never count toward B2 (only "Failed:" does).
 _b2rows = [_qrow(1, "u", 2, posted=_PS_SKIP), _qrow(2, "u", 3, posted="Failed: x"),
@@ -1225,7 +1243,7 @@ _o_p57 = _gen.complete_json
 try:
     _seq = [{"comment": _REAL_C}, {"comment": _FRESH + " It keeps within limits. Short one here."}]
     _gen.complete_json = lambda s, u, max_tokens=2000: _seq.pop(0)
-    _c57, _n57, _m57 = _gen._generate_one("SYS", _srow("https://x/p57"), 2, dict(_counts))
+    _c57, _n57, _m57, _mv57 = _gen._generate_one("SYS", _srow("https://x/p57"), 2, dict(_counts))
     check("P57 ladder: a scaffold collision is retried, not silently accepted",
           _c57 is not None and "Walk into" not in _c57, str(_c57))
 finally:
@@ -1284,6 +1302,117 @@ try:
           _api.complete_json("s", "u") == _REAL)
 finally:
     _api.complete = _orig_complete
+
+# --- P59: closer families + style loosening [2026-07-26] --------------------
+from src.mechanical_checks import (check_closer_families, check_family_budget,
+                                   ends_with_question, family_allowance,
+                                   family_share_report)
+from src.core import SCORED_POSTS_COLUMNS as _SPC, QUEUE_COLUMNS as _QC
+
+# 1. Style loosening: exactly what Derek authorised, and nothing more.
+_p59_base = "The rollout is real. Most districts stop at the training day and never look again."
+check("P59: em dash no longer fails (P34 lifted)",
+      check_comment(_p59_base + " That gap - the one nobody watches - is where it dies. What holds?").ok)
+check("P59: two connected questions pass",
+      check_comment(_p59_base + " What holds past the first month? Is there a pattern?").ok)
+check("P59: three questions still fail",
+      not check_comment(_p59_base + " What holds? Why? How so?").ok)
+check("P59: 30-word sentence passes",
+      check_comment("Short line here. " + " ".join(["word"] * 30) + ".").ok)
+check("P59: 31-word sentence still fails",
+      "P35.2 sentence over 30 words" in check_comment("Short line. " + " ".join(["word"] * 31) + ".").failures)
+check("P59: 8-word floor KEPT (Derek did not move it)",
+      "P35.2 no sentence of 8 words or fewer" in
+      check_comment(" ".join(["word"] * 25) + ". " + " ".join(["word"] * 25) + ".").failures)
+check("P59: statement closer (no question) passes mechanically",
+      check_comment(_p59_base + " That feels less like a training problem and more like an "
+                    "implementation problem.").ok)
+check("P59: exclamation ban untouched",
+      not check_comment(_p59_base + " That is the whole game!").ok)
+
+# 2. THE anti-monoculture regression -- the test that would have caught P57.
+#    Real closers from the live v1.6.5 pool, all the same rhetorical move.
+_mono = [(f"QID{i}", 1) for i in range(1, 9)]
+_mono_res = check_closer_families(_mono)
+check("P59 REGRESSION: an all-one-family batch is rejected (the P57 collapse)",
+      not _mono_res.ok, str(_mono_res.failures))
+# Load-bearing: the failure must NAME comments, or it is a floor in disguise
+# and has no repair target -- which is how a diversity guard becomes a B4.
+check("P59: concentration failure names the specific offending comments",
+      any("QID" in f for f in _mono_res.failures), str(_mono_res.failures))
+check("P59: a genuinely varied batch passes",
+      check_closer_families([("a", 3), ("b", 5), ("c", 6), ("d", 7), ("e", 1), ("f", 2)]).ok)
+
+# 3. Small-batch safety: no batch may fail on share arithmetic alone. At n=6
+#    and n=7 the reachable statement shares straddle Derek's 20-25% band, which
+#    is exactly why the shares are reported and never gated.
+for _n in (6, 7):
+    _spread = [(f"c{i}", (i % 8) + 1) for i in range(_n)]
+    check(f"P59: healthy n={_n} batch does not fail on arithmetic",
+          check_closer_families(_spread).ok, str(check_closer_families(_spread).failures))
+check("P59: allowance never drops below the small-batch floor",
+      family_allowance(3) >= 2 and family_allowance(20) == 8, family_allowance(20))
+
+# 4. Undeclared move is EXEMPT -- a missing JSON key must not regenerate the
+#    whole batch into a B4 outage.
+check("P59: undeclared (None) move is exempt from the family budget",
+      check_family_budget(None, {None: 99}, 2, [None, None]).ok)
+check("P59: undeclared moves do not trigger concentration failure",
+      check_closer_families([("a", None)] * 8).ok)
+check("P59: undeclared moves are surfaced in the reported note",
+      "UNDECLARED" in family_share_report([("a", None), ("b", 3), ("c", 5), ("d", 6)],
+                                          ["x. y?", "x. y.", "x. y.", "x. y."]))
+check("P59: declared family 0 (deliberate no-closer) IS budgeted",
+      not check_family_budget(0, {0: 2}, 2, []).ok)
+
+# 5. Budget prevents in-ladder rather than rejecting after the fact.
+check("P59: family at allowance is refused so the generator picks another move",
+      not check_family_budget(6, {6: 2}, 2, []).ok)
+check("P59: consecutive-run guard fires on the third in a row",
+      not check_family_budget(6, {6: 0}, 99, [6, 6]).ok)
+check("P59: two in a row is fine",
+      check_family_budget(6, {6: 0}, 99, [3, 6]).ok)
+
+# 6. Reported metrics measure TEXT, not the declared taxonomy.
+check("P59: statement share measured from the text",
+      ends_with_question("A claim. And a question?") and
+      not ends_with_question("A question? Then a claim."))
+
+# 7. The rolling window -- guards against L1 (the monotonic ratchet) returning.
+_old = (date.today() - timedelta(days=90)).isoformat()
+_new = date.today().isoformat()
+_row = lambda d: {"Reviewer_Decision": "Approve", "Date_Added": d,
+                  "Generated_Comment": "Walk into the building. What holds past October?"}
+check("P59: closers aged out of the window stop blocking (ratchet fixed)",
+      _gen._closer_counts([_row(_old)] * 5) == {},
+      str(_gen._closer_counts([_row(_old)] * 5)))
+check("P59: recent closers still counted",
+      _gen._closer_counts([_row(_new)] * 2).get("walk into") == 2)
+check("P59: undated rows are counted (fail closed)",
+      _gen._closer_counts([_row("")]).get("walk into") == 1)
+
+# 8. Column-position guard. Scored Posts W/X and the queue's U/V/X are written
+#    by hardcoded letter across generation.py, queue_sync.py and poster.py, so
+#    an INSERT (rather than an append) silently corrupts live state.
+check("P59 guard: Comment_Status stays column W (index 22)",
+      _SPC.index("Comment_Status") == 22, _SPC.index("Comment_Status"))
+check("P59 guard: Suppression_Reason stays column X (index 23)",
+      _SPC.index("Suppression_Reason") == 23, _SPC.index("Suppression_Reason"))
+check("P59 guard: Posted_Status stays column U (index 20)",
+      _QC.index("Posted_Status") == 20, _QC.index("Posted_Status"))
+check("P59 guard: Posted_Comment_ID stays column X (index 23)",
+      _QC.index("Posted_Comment_ID") == 23, _QC.index("Posted_Comment_ID"))
+check("P59: Closer_Move appended last (column Z)",
+      _QC[-1] == "Closer_Move" and len(_QC) == 26, f"{_QC[-1]} len={len(_QC)}")
+
+# 9. Malformed declarations degrade to None, never to a real family.
+check("P59: malformed closer_move -> None, not family 0",
+      _gen._parse_closer_move({"closer_move": "banana"}) is None and
+      _gen._parse_closer_move({"closer_move": 99}) is None and
+      _gen._parse_closer_move({}) is None)
+check("P59: valid declarations parse, including 0",
+      _gen._parse_closer_move({"closer_move": 0}) == 0 and
+      _gen._parse_closer_move({"closer_move": "5"}) == 5)
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

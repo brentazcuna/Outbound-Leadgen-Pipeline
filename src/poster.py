@@ -32,7 +32,7 @@ from . import config as config_mod
 from . import sheets
 from .config import Config
 from .core import (
-    ENGAGEMENT_LOG_COLUMNS, ENGAGEMENT_LOG_TAB, ET, PS_FAILED_PREFIX,
+    CS_EXPIRED, ENGAGEMENT_LOG_COLUMNS, ENGAGEMENT_LOG_TAB, ET, PS_FAILED_PREFIX,
     PS_POSTED, PS_POSTING, PS_SKIPPED_EXPIRED, QUEUE_COLUMNS, QUEUE_TAB,
     SCORED_POSTS_TAB, extract_activity_id, normalize_url, now_et, parse_date,
     rows_to_dicts,
@@ -69,7 +69,7 @@ def _todays_cap(cfg: Config, now: datetime) -> int:
 
 
 def _queue_rows() -> list[dict]:
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:Y")
+    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:Z")
     rows = rows_to_dicts(values, QUEUE_COLUMNS)
     return [dict(r, _sheet_row=i + 2) for i, r in enumerate(rows) if str(r["Queue_ID"]).strip()]
 
@@ -95,8 +95,10 @@ def _consecutive_failures(rows: list[dict]) -> int:
 
 
 def _scored_eb_index() -> dict[str, "object"]:
-    """Resolver keys -> Engage_Before date, joined from Scored Posts (cols C, K).
-    Same dual-key resolution the sync and dedup layers use."""
+    """Resolver keys -> (Engage_Before date, Scored Posts sheet row), joined from
+    Scored Posts (cols C, K). Same dual-key resolution the sync and dedup layers
+    use. The ROW NUMBER is carried alongside the date [2026-07-26] so the expiry
+    sweep can close the scored side too -- see _select_fresh_target."""
     urls = sheets.get_values(f"'{SCORED_POSTS_TAB}'!C2:C")
     ebs = sheets.get_values(f"'{SCORED_POSTS_TAB}'!K2:K")
     index: dict[str, object] = {}
@@ -104,36 +106,57 @@ def _scored_eb_index() -> dict[str, "object"]:
         if not (row and row[0]):
             continue
         eb = parse_date(ebs[i][0]) if i < len(ebs) and ebs[i] else None
-        index.setdefault(normalize_url(row[0]), eb)
+        entry = (eb, i + 2)
+        index.setdefault(normalize_url(row[0]), entry)
         aid = extract_activity_id(row[0])
         if aid is not None:
-            index.setdefault(f"aid:{aid}", eb)
+            index.setdefault(f"aid:{aid}", entry)
     return index
 
 
 def _select_fresh_target(candidates: list[dict], eb_index: dict, today) -> tuple[dict | None, list[dict]]:
-    """PURE — the Phase B freshness guard [2026-07-22]. Approved queue rows are
-    the one state the scored-side Expired marking never covers, and the poster
-    picks OLDEST-first — so without this, day one of Phase B would post the
-    oldest approved comment onto a weeks-dead post ("expired is expired"
-    predates automation and stands). Walk candidates oldest-first; any whose
-    post is past Engage_Before — or whose Engage_Before cannot be resolved at
-    all (never post unverifiable, the Patch 50 doctrine) — is marked
-    PS_SKIPPED_EXPIRED, which ends its candidacy without ever counting toward
-    B2 (only "Failed:" values do). Returns (first fresh target or None, the
-    batchUpdate payload for the skip marks)."""
+    """PURE — the Phase B freshness guard [2026-07-22; scored side closed
+    2026-07-26]. Approved queue rows are the one state the scored-side Expired
+    marking never covers, and the poster picks OLDEST-first — so without this,
+    day one of Phase B would post the oldest approved comment onto a weeks-dead
+    post ("expired is expired" predates automation and stands). Walk candidates
+    oldest-first; any whose post is past Engage_Before — or whose Engage_Before
+    cannot be resolved at all (never post unverifiable, the Patch 50 doctrine) —
+    is marked PS_SKIPPED_EXPIRED, which ends its candidacy without ever counting
+    toward B2 (only "Failed:" values do).
+
+    BOTH SIDES ARE MARKED. The original version wrote only the queue's
+    Posted_Status, which left the source row on Scored Posts still reading
+    Comment_Status='Approved' forever — the two tabs then disagreed about the
+    same post. It was inert (read_eligible admits only blank/Not_Queued, and the
+    poster skips any non-blank Posted_Status), but it accumulated one stale group
+    per expiry sweep and made "how many approved comments are outstanding?"
+    unanswerable from Scored Posts alone. The sweep now also writes
+    Comment_Status=Expired + a Suppression_Reason, matching what
+    generation.mark_expired already does for rows that expire before generation.
+    A row whose Scored Posts position cannot be resolved gets the queue mark
+    only — its candidacy still ends, which is the safety-critical half.
+
+    Returns (first fresh target or None, the batchUpdate payload for the marks)."""
     ordered = sorted(candidates, key=lambda r: int(float(r["Queue_ID"])))
     skip_marks: list[dict] = []
+    reason = f"Approved comment expired before posting (swept {today.isoformat()})"
     for cand in ordered:
         url = cand["Post_URL"]
-        eb = eb_index.get(normalize_url(url))
-        if eb is None:
+        entry = eb_index.get(normalize_url(url))
+        if entry is None:
             aid = extract_activity_id(url)
-            eb = eb_index.get(f"aid:{aid}") if aid is not None else None
+            entry = eb_index.get(f"aid:{aid}") if aid is not None else None
+        eb, scored_row = entry if entry is not None else (None, None)
         if eb is None or eb < today:
             skip_marks.append(
                 {"range": f"'{QUEUE_TAB}'!U{cand['_sheet_row']}", "values": [[PS_SKIPPED_EXPIRED]]}
             )
+            if scored_row is not None:
+                skip_marks.append(
+                    {"range": f"'{SCORED_POSTS_TAB}'!W{scored_row}:X{scored_row}",
+                     "values": [[CS_EXPIRED, reason]]}
+                )
             continue
         return cand, skip_marks
     return None, skip_marks
