@@ -69,15 +69,33 @@ test the families most likely to be misjudged:
     rule even though it is a polite, non-instructing, unpredictable-sounding
     question -- this is the rule P59 added, and nothing else in the set tests it.
 
-STANDING WATCH ROW (carried forward from the verifier_v3 run, 2026-07-24): row 4
-(Diana P.) came back Reject against an Approve expectation, on the P40/P49
-teacher-uniformity boundary -- a rule P57 never touched. It was left unchanged
-rather than fitted to the model. If it fails again under v4, that is two runs of
-evidence for a real strictness drift rather than nondeterminism on one row.
+ROW 4 (Diana P.) -- RESOLVED AS A STANDING DISAGREEMENT, NOT NOISE [2026-07-26].
+It came back Reject against an Approve expectation under verifier_v3 (run
+30061856615) on the P40/P49 teacher-uniformity boundary, and it did so AGAIN
+under verifier_v4 (run 30177792867) with the identical verdict and the identical
+failing_rule. Two verifier versions that differ only in their closer rules agree
+on it, so the earlier open question is answered: this is neither model
+nondeterminism nor v3 strictness drift. The verifier stably reads
+  "the default for every teacher in that grade, not just one person's good idea.
+   One that leaves when she does."
+as flattening teacher practice; Derek judged the comment acceptable.
+
+The expectation is deliberately NOT changed to match the model -- fitting the
+test to the answer is what voids a calibration set, and Derek's judgment is the
+ground truth this file exists to encode. It is a genuine P40/P49 calibration gap
+and belongs to rubric-patcher as its own patch, with Derek asked directly
+whether that sentence crosses the boundary. It is NOT P59's to fix: P59 never
+touched P40/P49, and folding an unrelated rule into a closer patch is how
+blast radius stops being traceable.
 
 Prior baselines: verifier_v2 / v1.6.3 -- 9/9. verifier_v3 / v1.6.5 -- 12/13
 (row 4 the only miss).
-Target now (verifier_v4 / rubric v1.7): 17/17 -- 10 Approve, 7 Reject.
+RESULT, verifier_v4 / rubric v1.7 (run 30177792867, 2026-07-26): 16/17 -- row 4
+the only miss, and the same miss as last time. All four new P59 rows (14-17)
+passed, including row 14 approving a closer that asks nothing (the P57 failure
+mode is not returning) and row 17 rejecting a paradigm-answerable question (the
+new governing rule bites). All five P57-critical rows held.
+Target: 17/17 once row 4 is resolved on Derek's word.
 Reading a failure: rows 2-5 flipping to Reject would mean the diagnosis families
 over-applied to acceptable substance verdicts; rows 6/7 staying Approve would
 mean the know-it-all guard stopped biting; row 14 rejecting would mean the
