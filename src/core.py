@@ -34,8 +34,13 @@ QUEUE_COLUMNS = [
     "Rubric_Version", "Auto_Check_Status", "Auto_Check_Detail",
     "Escalation_Reason", "Reviewer_Decision", "Reviewer_Notes", "Reviewed_By",
     "Reviewed_At", "Posted_Status", "Posted_At", "Sync_Status",
-    "Posted_Comment_ID", "Date_Added",
+    "Posted_Comment_ID", "Date_Added", "Closer_Move",
 ]
+# Closer_Move APPENDED as column Z at v1.7 [P59]: the closer family 1-8 the
+# generator declared (0 = deliberate no-closer). Appended, never inserted --
+# poster.py writes Posted_Status/Posted_At at U:V and Posted_Comment_ID at X by
+# hardcoded letter, so shifting any earlier column silently corrupts those
+# writes. Any future queue column goes on the end for the same reason.
 
 # Engagement Log: 14 columns (verified live 2026-07-18). Lead_ID format L-#### .
 ENGAGEMENT_LOG_COLUMNS = [
@@ -76,7 +81,7 @@ PS_SKIPPED_EXPIRED = "Skipped: expired before posting"  # Phase B guard
                                       # "Failed:" value so it never counts
                                       # toward B2's consecutive-failure streak.
 
-RUBRIC_VERSION = "v1.6.5"
+RUBRIC_VERSION = "v1.7"
 SCORING_RUBRIC_VERSION = "v7_patched51"
 
 def normalize_url(url: str) -> str:

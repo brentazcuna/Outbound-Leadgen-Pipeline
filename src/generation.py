@@ -29,10 +29,12 @@ from .core import (
     SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB, extract_activity_id, normalize_url,
     now_et, parse_date, rows_to_dicts,
 )
-from .mechanical_checks import (check_closer_novelty, check_comment,
-                                check_run_lengths, closer_signature)
+from .mechanical_checks import (check_closer_families, check_closer_novelty,
+                                check_comment, check_family_budget,
+                                check_run_lengths, closer_signature,
+                                family_allowance, family_share_report)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_6_5.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_7.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 
@@ -140,18 +142,36 @@ def _inflight_keys(queue_rows: list[dict]) -> set[str]:
 
 def read_inflight_keys() -> set[str]:
     """One queue read -> the in-flight key set used by the regen guard."""
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:Y")
+    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:Z")
     return _inflight_keys(rows_to_dicts(values, QUEUE_COLUMNS))
 
 
-def _closer_counts(queue_rows: list[dict]) -> dict[str, int]:
-    """PURE [P57]: how often each closer scaffold appears among APPROVED
-    comments. Rejected comments are deliberately not counted -- they were
-    already judged bad, and counting them would penalise a novel closer that
-    happens to share a scaffold with something we threw away."""
+CLOSER_CENSUS_WINDOW_DAYS = 30
+
+
+def _closer_counts(queue_rows: list[dict], today: date | None = None,
+                   window_days: int = CLOSER_CENSUS_WINDOW_DAYS) -> dict[str, int]:
+    """PURE [P57, windowed at P59]: how often each closer scaffold appears among
+    APPROVED comments within the last `window_days`. Rejected comments are
+    deliberately not counted -- they were already judged bad, and counting them
+    would penalise a novel closer that happens to share a scaffold with
+    something we threw away.
+
+    THE WINDOW IS THE P59 FIX, and it is not cosmetic. Before it, this census
+    ran over ALL approved history: every opening bigram that reached the reuse
+    cap was banned PERMANENTLY, so the space of legal closers shrank every day
+    the corpus grew and generation got harder with no rule change. That is the
+    mechanism behind the B4 escalation from 2026-07-24 to 07-25. A row with an
+    unparseable or missing Date_Added is counted (fail closed: an undated row is
+    more likely recent than ancient, and over-counting is the safe direction for
+    a backstop)."""
+    cutoff = (today or date.today()) - timedelta(days=window_days)
     counts: dict[str, int] = {}
     for r in queue_rows:
         if str(r.get("Reviewer_Decision", "")).strip() != "Approve":
+            continue
+        added = parse_date(str(r.get("Date_Added", "")).strip())
+        if added is not None and added < cutoff:
             continue
         for sig in closer_signature(r.get("Generated_Comment", "")):
             counts[sig] = counts.get(sig, 0) + 1
@@ -159,11 +179,11 @@ def _closer_counts(queue_rows: list[dict]) -> dict[str, int]:
 
 
 def read_prior_closer_counts() -> dict[str, int]:
-    """One queue read -> the cross-run closer-scaffold census [P57]. A separate
-    read from read_inflight_keys by choice: Sheets GETs are cheap and batched
-    elsewhere, and keeping the two concerns separate avoids reshaping
+    """One queue read -> the windowed closer-scaffold census [P57, P59]. A
+    separate read from read_inflight_keys by choice: Sheets GETs are cheap and
+    batched elsewhere, and keeping the two concerns separate avoids reshaping
     eligible_funnel's signature for every caller (previews, estimator)."""
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:Y")
+    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:Z")
     return _closer_counts(rows_to_dicts(values, QUEUE_COLUMNS))
 
 
@@ -215,9 +235,11 @@ def _payload(row: dict) -> dict:
 
 
 def generate_comments(rows: list[dict], cfg: Config,
-                      prior_closers: dict[str, int] | None = None) -> tuple[list[dict], list[str], list[str], str]:
-    """Returns (queue_entries, dropped_reasons). Bounded regen on mechanical
-    failures; the verifier (Stage 4) does the meaning-level pass afterward."""
+                      prior_closers: dict[str, int] | None = None
+                      ) -> tuple[list[dict], list[str], list[str], str, str]:
+    """Returns (queue_entries, dropped_reasons, mirror_log, p36_note,
+    family_note). Bounded regen on mechanical failures; the verifier (Stage 4)
+    does the meaning-level pass afterward."""
     system = GEN_SYSTEM_PATH.read_text(encoding="utf-8").replace(
         "{{RUBRIC}}", RUBRIC_PATH.read_text(encoding="utf-8")
     )
@@ -227,9 +249,17 @@ def generate_comments(rows: list[dict], cfg: Config,
     # P57: cross-run closer census, updated in-batch so later comments also
     # avoid scaffolds used earlier in THIS run.
     closer_counts = dict(prior_closers or {})
+    # P59: closer-FAMILY budget for this run. The allowance is derived from the
+    # planned batch size up front, so the budget is knowable while comments are
+    # still being generated -- which is what lets an over-used family be
+    # regenerated into a different move instead of rejected at the end.
+    allowance = family_allowance(len(rows))
+    family_counts: dict[int, int] = {}
+    recent_families: list[int] = []
     for row in rows:
-        comment, fail_note, mirrored = _generate_one(
-            system, row, cfg.regen_max_cycles, closer_counts)
+        comment, fail_note, mirrored, closer_move = _generate_one(
+            system, row, cfg.regen_max_cycles, closer_counts,
+            family_counts, allowance, recent_families)
         if comment is None:
             note = f"{row['Author_Name']}: {fail_note}"
             dropped.append(note)
@@ -242,7 +272,11 @@ def generate_comments(rows: list[dict], cfg: Config,
             mirror_log.append(f"{row['Author_Name']}: {', '.join(mirrored)}")
         for sig in closer_signature(comment):
             closer_counts[sig] = closer_counts.get(sig, 0) + 1
-        entries.append({"row": row, "comment": comment, "mirrored": mirrored})
+        if closer_move is not None:
+            family_counts[closer_move] = family_counts.get(closer_move, 0) + 1
+            recent_families.append(closer_move)
+        entries.append({"row": row, "comment": comment, "mirrored": mirrored,
+                        "closer_move": closer_move})
 
     # The B4 >50% tripwire moved to run() [P56]: it now fires AFTER write_queue
     # so the paid survivors are queued instead of discarded with the failures.
@@ -255,16 +289,66 @@ def generate_comments(rows: list[dict], cfg: Config,
     # judges every member on meaning.
     run_check = check_run_lengths([e["comment"] for e in entries])
     p36_note = "" if run_check.ok else "; ".join(run_check.failures)
-    return entries, dropped, mirror_log, p36_note
+
+    # P59 post-batch audit. In-ladder budgeting (check_family_budget) should
+    # already have prevented concentration, so a failure here means the
+    # preventive path did not hold -- surfaced as a note, deliberately NOT a
+    # gate: at this point the comments are paid for and the survivors are still
+    # individually valid, and failing the write is the B4 mechanism this patch
+    # exists to stop feeding.
+    moves = [(f"QID-pending/{e['row']['Author_Name']}", e["closer_move"]) for e in entries]
+    family_check = check_closer_families(moves)
+    family_note = family_share_report(moves, [e["comment"] for e in entries])
+    if not family_check.ok:
+        family_note += " | UNPREVENTED: " + "; ".join(family_check.failures)
+    return entries, dropped, mirror_log, p36_note, family_note
+
+
+def _parse_closer_move(result: dict) -> int | None:
+    """PURE [P59]: the declared closer family as 0-8, or None when the generator
+    did not declare one.
+
+    UNDECLARED IS NOT FAMILY 0. Family 0 means "this comment deliberately ends
+    without a closer" -- a real editorial choice that gets budgeted like any
+    other. None means "we do not know what move this was", and an unknown move
+    cannot be budgeted, only counted.
+
+    Conflating the two is a live outage: a malformed declaration must not cost
+    a comment that is otherwise fine, and if the generator ever stops emitting
+    the field, EVERY comment in the batch would land in one family, exhaust its
+    allowance after two, and regenerate until the whole run drops through B4 --
+    a total posting outage caused by a missing JSON key. Undeclared comments are
+    therefore exempt from the budget and surface as "undeclared" in the run
+    summary, which is the visible signal that something upstream broke."""
+    raw = result.get("closer_move", None)
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        move = int(float(raw))
+    except (TypeError, ValueError):
+        return None
+    return move if 0 <= move <= 8 else None
 
 
 def _generate_one(system: str, row: dict, max_cycles: int,
-                  closer_counts: dict[str, int] | None = None) -> tuple[str | None, str, list[str]]:
-    """Returns (comment, fail_note, mirrored_terms). The generator declares
-    any P35-listed/technical term it used under the mirror exception; only
-    it sees the post, so only it can make that call. Declarations are logged
-    to the run summary (a rubric-required output) and honored by the
+                  closer_counts: dict[str, int] | None = None,
+                  family_counts: dict[int, int] | None = None,
+                  allowance: int = 10 ** 6,
+                  recent_families: list[int] | None = None
+                  ) -> tuple[str | None, str, list[str], int | None]:
+    """Returns (comment, fail_note, mirrored_terms, closer_move). The generator
+    declares any P35-listed/technical term it used under the mirror exception;
+    only it sees the post, so only it can make that call. Declarations are
+    logged to the run summary (a rubric-required output) and honored by the
     mechanical check; undeclared banned words remain hard failures.
+
+    It also declares its CLOSER FAMILY [P59, 1-8 per rubric 3e; 0 = deliberate
+    no-closer]. Same reasoning as the mirror declaration: only the generator
+    knows which rhetorical move it chose, and a classifier bolted on afterwards
+    would just be guessing at it. The declaration is what makes semantic
+    repetition capping possible at all -- Derek's point being that three
+    differently-worded expertise-asks are one move, and it is the move that has
+    to be capped, not the wording.
 
     Attempt ladder [P56]: generate -> REPAIR -> full regen, same total call
     budget as before (max_cycles + 1). Mechanical failures are deterministic
@@ -278,6 +362,7 @@ def _generate_one(system: str, row: dict, max_cycles: int,
     feedback = ""
     draft = ""                       # last failing draft (repair input)
     draft_mirrored: list[str] = []
+    draft_move: int | None = None
     for attempt in range(max_cycles + 1):
         repairing = attempt == 1 and bool(draft)
         if repairing:
@@ -287,8 +372,9 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                 f"Draft:\n{draft}\n\n"
                 "Edit the draft MINIMALLY to fix exactly those failures. Preserve the "
                 "wording, angle, and closer everywhere a failure does not force a change. "
-                'Return JSON: {"comment": "...", "mirrored_terms": [...]} -- carry over '
-                f"your original mirror declarations {draft_mirrored} for any term still present."
+                'Return JSON: {"comment": "...", "mirrored_terms": [...], "closer_move": N} '
+                f"-- carry over your original mirror declarations {draft_mirrored} for any "
+                f"term still present, and carry over closer_move {draft_move} unchanged."
             )
         else:
             call_system = system
@@ -296,7 +382,9 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                 "Write ONE comment for this post per the rubric. Return JSON: "
                 '{"comment": "...", "mirrored_terms": ["<any technical/banned-list '
                 "word you used ONLY because the post itself uses it (P35 mirror "
-                'exception); empty list if none>"]}\n\n'
+                'exception); empty list if none>"], "closer_move": <the closing '
+                "family 1-8 from the CLOSERS rule that you actually used, or 0 if "
+                'this comment deliberately ends without a closer>}\n\n'
                 + "\n".join(f"{k}: {v}" for k, v in _payload(row).items())
                 + (f"\n\nPrior draft failed mechanical checks: {feedback}. Fix those specifically." if feedback else "")
             )
@@ -309,10 +397,13 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             # it is waste -- and let the batch continue. If the API is down
             # for most of the batch, >50% dropped trips B4 after survivors
             # are queued: the systemic case stays loud with no new machinery.
-            return None, f"API failure: {type(exc).__name__}: {str(exc)[:120]}", []
+            return None, f"API failure: {type(exc).__name__}: {str(exc)[:120]}", [], None
         comment = (result or {}).get("comment", "").strip() if isinstance(result, dict) else ""
         mirrored = result.get("mirrored_terms", []) if isinstance(result, dict) else []
         mirrored = [m for m in mirrored if isinstance(m, str)]
+        closer_move = _parse_closer_move(result if isinstance(result, dict) else {})
+        if repairing and not closer_move:
+            closer_move = draft_move   # repair must not change the move
         if repairing and not mirrored:
             # A minimal edit rarely re-declares; inherit the draft's mirror
             # list (extra declarations are harmless -- the check only uses
@@ -324,11 +415,13 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             continue
         check = check_comment(comment, set(mirrored))
         novelty = check_closer_novelty(comment, closer_counts or {})
-        if check.ok and novelty.ok:
-            return comment, "", mirrored
-        feedback = "; ".join(check.failures + novelty.failures)
-        draft, draft_mirrored = comment, mirrored
-    return None, feedback, []
+        budget = check_family_budget(closer_move, family_counts or {}, allowance,
+                                     recent_families or [])
+        if check.ok and novelty.ok and budget.ok:
+            return comment, "", mirrored, closer_move
+        feedback = "; ".join(check.failures + novelty.failures + budget.failures)
+        draft, draft_mirrored, draft_move = comment, mirrored, closer_move
+    return None, feedback, [], None
 
 
 def _failure_histogram(dropped: list[str]) -> str:
@@ -351,11 +444,12 @@ def next_queue_id() -> int:
 
 
 def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> list[list]:
-    """PURE: build the 25-column queue rows for append. No I/O (start_qid and
+    """PURE: build the 26-column queue rows for append. No I/O (start_qid and
     date_added are injected), so the column layout and Queue_ID sequencing are
     unit-testable. Date_Added = the day the row is CREATED (per Derek,
     2026-07-22) — not the Scrape_Date, because backlog/reset rows generate
-    days after their post was scraped."""
+    days after their post was scraped. Closer_Move [P59] = the closer family
+    the generator declared, appended last as column Z."""
     out_rows = []
     qid = start_qid
     for e in entries:
@@ -373,6 +467,7 @@ def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> li
             "Not_Synced",
             "",                         # Posted_Comment_ID
             date_added,
+            "" if e.get("closer_move") is None else e["closer_move"],  # Closer_Move [P59]
         ])
         qid += 1
     return out_rows
@@ -498,7 +593,7 @@ def run(cfg: Config) -> dict:
     workable, funnel = eligible_funnel()
     # #2B: terminal-mark the dead rows BEFORE generation (see mark_expired).
     expired_marked = mark_expired(funnel["expired_rows"])
-    entries, dropped, mirror_log, p36_note = generate_comments(
+    entries, dropped, mirror_log, p36_note, family_note = generate_comments(
         workable, cfg, read_prior_closer_counts())
     written = write_queue(entries, cfg) if entries else 0
     # B4 AFTER the queue write, deliberately [P56]: the survivors passed the
@@ -524,5 +619,6 @@ def run(cfg: Config) -> dict:
         "queued": written,
         "mirror_exceptions": mirror_log,
         "p36_note": p36_note,
+        "family_note": family_note,
         "entries": entries,
     }
