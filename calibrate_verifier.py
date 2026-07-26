@@ -80,24 +80,29 @@ test the families most likely to be misjudged:
     rule even though it is a polite, non-instructing, unpredictable-sounding
     question -- this is the rule P59 added, and nothing else in the set tests it.
 
-ROW 4 (Diana P.) -- RESOLVED AS A STANDING DISAGREEMENT, NOT NOISE [2026-07-26].
-It came back Reject against an Approve expectation under verifier_v3 (run
-30061856615) on the P40/P49 teacher-uniformity boundary, and it did so AGAIN
-under verifier_v4 (run 30177792867) with the identical verdict and the identical
-failing_rule. Two verifier versions that differ only in their closer rules agree
-on it, so the earlier open question is answered: this is neither model
-nondeterminism nor v3 strictness drift. The verifier stably reads
+ROW 4 (Diana P.) -- A BORDERLINE ROW WITH AN UNSTABLE VERDICT. Three runs:
+  verifier_v3 / v1.6.5 (run 30061856615)  -> Reject  (P40/P49)
+  verifier_v4 / v1.7   (run 30177792867)  -> Reject  (P40/P49, identical)
+  verifier_v5 / v1.8   (run 30181185754)  -> Approve (matches expectation)
+
+CORRECTION, recorded rather than quietly overwritten: after the second Reject
+this note read "resolved as a standing disagreement, not noise -- two verifier
+versions agree, so this is neither nondeterminism nor drift." That conclusion
+was drawn from two data points and the third overturned it. P60 changed nothing
+in P40/P49 -- it corrected two statement-share lines and added a frame-reuse
+Reject -- so the flip cannot be attributed to a rule change. The honest read is
+that the flagged sentence
   "the default for every teacher in that grade, not just one person's good idea.
    One that leaves when she does."
-as flattening teacher practice; Derek judged the comment acceptable.
+sits close enough to the teacher-uniformity boundary that small perturbations
+anywhere in the prompt move the verdict.
 
-The expectation is deliberately NOT changed to match the model -- fitting the
-test to the answer is what voids a calibration set, and Derek's judgment is the
-ground truth this file exists to encode. It is a genuine P40/P49 calibration gap
-and belongs to rubric-patcher as its own patch, with Derek asked directly
-whether that sentence crosses the boundary. It is NOT P59's to fix: P59 never
-touched P40/P49, and folding an unrelated rule into a closer patch is how
-blast radius stops being traceable.
+WHAT THIS MEANS FOR THE ROW: keep it, keep the Approve expectation (Derek's
+judgment, unchanged), and do NOT read a single PASS as the matter being settled.
+A row that flips 2-1 across three runs is a genuine boundary case, and the
+useful signal is the flip rate over future runs, not any one verdict. If it
+Rejects again, that is a P40/P49 sharpening question for Derek -- still not
+something a closer patch should absorb.
 
 ROW 18 (P60 frame reuse, added 2026-07-26). The 2026-07-26 batch shipped six
 near-identical family-3 closers off one sentence frame. Code now flags frame
