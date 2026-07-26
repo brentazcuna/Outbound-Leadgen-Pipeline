@@ -11,7 +11,12 @@ name: Scrape probe (measure, do not change production)
 # written rows (scoring.py:93-101), so a probe write would make every post it
 # touched permanently invisible to the real pipeline.
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      arms:
+        description: "Comma-separated arms to run, e.g. 'D' or 'D,E'. Blank = ALL (re-spends on arms already measured)."
+        required: false
+        default: ""
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -25,8 +30,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
+      # PROBE_ARMS goes through env, never ${{ }} interpolation into the script:
+      # a workflow_dispatch input is controllable by anyone who can trigger the
+      # workflow, so interpolating it into `run:` would be shell injection.
+      # scrape_probe.py validates the value against its own arm list.
       - name: Run scrape probe (no Anthropic key in env; no sheet writes)
         run: python scrape_probe.py
         env:
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PROBE_ARMS: ${{ inputs.arms }}

@@ -32,10 +32,12 @@ from __future__ import annotations
 
 import collections
 import json
+import os
 import sys
 
 sys.path.insert(0, ".")
 from src import apify_client, scoring
+from src.apify_client import _token
 from src.core import extract_activity_id, normalize_url
 from calibrate_icp_proxy import ORDER, tier_of
 
@@ -129,14 +131,69 @@ def report(arm: str, label: str, rows: list[dict]) -> dict:
             "novel_us": len(novel_us), "predicted": round(pred, 1)}
 
 
+def budget_ok() -> bool:
+    """Pre-flight: refuse to start if Apify has already capped the account.
+
+    The 2026-07-26 probe discovered the billing cap by hitting it -- arms A and
+    B spent $1.72 (more than two days of production scraping), then D aborted
+    with "You've reached the maximum usage for your current billing cycle" and
+    E 403'd. The run was sized in POSTS and never checked remaining BUDGET.
+
+    Fails OPEN by design: if the limits endpoint is unreachable or its shape is
+    not what we expect, warn loudly and continue, because an over-cap arm now
+    fails safely for $0.00005 (caught per-arm, see main). The only case worth
+    blocking is one we can read with confidence."""
+    import requests
+    try:
+        resp = requests.get("https://api.apify.com/v2/users/me/limits",
+                            params={"token": _token()}, timeout=30)
+        resp.raise_for_status()
+        data = resp.json().get("data", {})
+    except Exception as exc:  # noqa: BLE001 -- see docstring: fail open
+        print(f"  [budget] could not read Apify limits ({type(exc).__name__}: {exc})")
+        print("  [budget] proceeding -- an over-cap arm fails safely and cheaply")
+        return True
+
+    limits = data.get("limits", {}) or {}
+    current = data.get("current", {}) or {}
+    used = current.get("monthlyUsageUsd")
+    cap = limits.get("maxMonthlyUsageUsd")
+    if used is None or cap is None:
+        print(f"  [budget] limits payload lacked the expected fields "
+              f"(keys: {sorted(data.keys())}) -- proceeding")
+        return True
+
+    print(f"  [budget] Apify monthly usage ${used:.2f} of ${cap:.2f} cap")
+    if used >= cap:
+        print("  [budget] ABORT -- account is already at its billing-cycle cap. "
+              "Every arm would abort. Not spending the run.")
+        return False
+    return True
+
+
 def main() -> int:
+    # Which arms to run. Default is every arm; the workflow passes PROBE_ARMS so
+    # a single arm can be re-run without re-spending on ones already measured.
+    wanted = [a.strip().upper() for a in os.environ.get("PROBE_ARMS", "").split(",")
+              if a.strip()]
+    arms = [a for a in ARMS if not wanted or a[0] in wanted]
+    if not arms:
+        print(f"No arms matched PROBE_ARMS={os.environ.get('PROBE_ARMS')!r}. "
+              f"Valid: {[a[0] for a in ARMS]}")
+        return 2
+    print(f"Arms selected: {[a[0] for a in arms]}"
+          + (f"  (PROBE_ARMS={os.environ.get('PROBE_ARMS')!r})" if wanted else " (all)"))
+
+    if not budget_ok():
+        return 3
+
     print("Reading dedup baseline from 'Scored Posts' (read-only)...")
     existing_urls, existing_ids = scoring.read_existing_urls()
     print(f"  {len(existing_urls)} known URLs, {len(existing_ids)} known activity ids\n")
 
     summary = []
     industry_dumped = False
-    for arm, label, queries, overrides in ARMS:
+    for arm, label, queries, overrides in arms:
         print(f"--- running arm {arm} ({len(queries)} queries, overrides={overrides}) ---")
         try:
             run = apify_client.run_scrape(queries, overrides=overrides)
