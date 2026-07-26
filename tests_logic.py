@@ -1500,6 +1500,38 @@ check("probe: override sets maxPosts on the payload only", _payload["maxPosts"] 
 check("probe: None override DELETES the key (not a null send)",
       "authorsIndustryId" not in _payload, str(_payload.get("authorsIndustryId")))
 
+# 7. scrape_probe.classify must run BOTH dedup layers, like production.
+# The probe shipped without Layer 1 and every arm overcounted ~17%: arm D
+# reported 187 rows that were 156 distinct posts, inflating predicted-eligible
+# from 37 to 45. A post carrying three of our hashtags matches three queries and
+# comes back three times. These pin the layer so it cannot go missing again.
+from scrape_probe import classify as _classify
+
+_A = "https://www.linkedin.com/posts/x_abc-activity-7482417994544025600-UFS-"
+_A_ALT = "https://www.linkedin.com/feed/update/urn:li:activity:7482417994544025600/"
+_B = "https://www.linkedin.com/posts/y_def-activity-7482962567326236673-tcRI"
+
+def _rec(url, q):
+    return {"POST_URL": url, "QUERY": q, "AUTHOR_LOCATION": "US",
+            "AUTHOR_HEADLINE": "Superintendent, Anytown USD"}
+
+_rows, _xq = _classify([_rec(_A, "q1"), _rec(_A, "q2"), _rec(_B, "q3")], set(), set())
+check("probe: Layer 1 collapses one post matched by two queries",
+      len(_rows) == 2 and _xq == 1, f"rows={len(_rows)} xquery={_xq}")
+
+# Same post, two URL shapes. normalize_url alone would miss this; the activity
+# id is what closes it, which is exactly why production keys on it first.
+_rows2, _xq2 = _classify([_rec(_A, "q1"), _rec(_A_ALT, "q2")], set(), set())
+check("probe: Layer 1 matches across URL shapes via activity id",
+      len(_rows2) == 1 and _xq2 == 1, f"rows={len(_rows2)} xquery={_xq2}")
+
+# Layer 2 still works, and runs AFTER Layer 1.
+_rows3, _xq3 = _classify([_rec(_A, "q1"), _rec(_B, "q2")],
+                         {normalize_url(_A)}, set())
+check("probe: Layer 2 still marks sheet-known posts as not novel",
+      len(_rows3) == 2 and [r["novel"] for r in _rows3] == [False, True],
+      str([r["novel"] for r in _rows3]))
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
