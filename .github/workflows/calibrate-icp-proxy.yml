@@ -1,0 +1,29 @@
+name: Calibrate ICP proxy (Step 0, read-only)
+# Step 0 of the scrape probe: measures what the ICP headline proxy is actually
+# worth, by running it over the ~489 rows of 'Scored Posts' we have already
+# paid to score.
+#
+# GOOGLE_SERVICE_ACCOUNT_JSON is the ONLY secret placed in the env. Neither
+# ANTHROPIC_API_KEY nor APIFY_TOKEN is present, so this job cannot spend a cent
+# by construction -- not on scoring, not on scraping. The script only reads
+# four columns and writes nothing, anywhere.
+#
+# This is the go/no-go gate on the probe: if proxy-positive rows convert no
+# better than proxy-negative ones, the instrument has no predictive power and
+# the probe is not worth running.
+on:
+  workflow_dispatch: {}
+jobs:
+  calibrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Calibrate ICP proxy against scored history (read-only; no billable key in env)
+        run: python calibrate_icp_proxy.py
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
