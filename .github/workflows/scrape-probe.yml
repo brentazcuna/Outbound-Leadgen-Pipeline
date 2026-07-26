@@ -1,0 +1,32 @@
+name: Scrape probe (measure, do not change production)
+# Runs four scrape arms to find which lever restores novel-post supply.
+# Writes NOTHING to the spreadsheet -- it reads the dedup baseline and stops.
+#
+# APIFY_TOKEN and GOOGLE_SERVICE_ACCOUNT_JSON are the only secrets in env.
+# ANTHROPIC_API_KEY is deliberately ABSENT, so a billed scoring call is
+# impossible by construction. Apify credit is the only spend: ~1190 posts
+# across four runs, roughly 6x a single production cycle, one time.
+#
+# The probe must never write to 'Scored Posts'. Cross-run dedup keys off
+# written rows (scoring.py:93-101), so a probe write would make every post it
+# touched permanently invisible to the real pipeline.
+on:
+  workflow_dispatch: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    # Each arm self-limits at run_scrape's own 1800s poll timeout, and a failed
+    # arm is caught and skipped rather than killing the probe. 120 covers the
+    # pathological case where every arm hangs; the realistic run is ~10 min.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Run scrape probe (no Anthropic key in env; no sheet writes)
+        run: python scrape_probe.py
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}

@@ -135,12 +135,29 @@ def _token() -> str:
 _TERMINAL = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT")
 
 
-def run_scrape(queries: list[str], timeout_s: int = 1800) -> dict:
+def run_scrape(queries: list[str], timeout_s: int = 1800,
+               overrides: dict | None = None) -> dict:
     """Start an actor run and poll to completion. Returns the run object
     (contains defaultDatasetId and finishedAt). Retry policy per the module
-    header: bounded retry on start, fault-tolerant ticks on the poll."""
+    header: bounded retry on start, fault-tolerant ticks on the poll.
+
+    overrides is for measurement harnesses only (scrape_probe.py) and MUST
+    stay None on every production path -- main.py passes queries and nothing
+    else, so production behaviour is unchanged by construction. A key mapped
+    to None is DELETED from the payload rather than sent as null, which is how
+    the probe drops authorsIndustryId to see the unfiltered author population.
+
+    BASE_INPUT is module-level and shared. dict() copies it shallowly, and the
+    loop below only ever rebinds keys -- it never mutates a nested value in
+    place -- so an override cannot leak into the next call. tests_logic.py
+    asserts this; a regression here would silently change live scraping."""
     payload = dict(BASE_INPUT)
     payload["searchQueries"] = queries
+    for key, value in (overrides or {}).items():
+        if value is None:
+            payload.pop(key, None)
+        else:
+            payload[key] = value
     resp = _request_with_retry(
         "POST", f"{APIFY_BASE}/acts/{ACTOR_ID}/runs",
         max_retries=START_RETRIES,
