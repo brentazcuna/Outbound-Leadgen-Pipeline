@@ -76,7 +76,7 @@ class Config:
         # Reviewed_By with a version that never judged the comment, breaking the
         # audit trail the calibration process depends on. It sat at verifier_v1
         # through the v2 and v3 bumps; corrected at v1.7.
-        return self.raw.get("verifier_version", "verifier_v4")
+        return self.raw.get("verifier_version", "verifier_v5")
 
     # competitor_terms REMOVED 2026-07-22 (field_map v1.4): competitor
     # suppression retired per Derek; the Config competitor_list key is ignored.

@@ -12,7 +12,7 @@ Rules for this pass:
   - A dash used as a clause separator. The old total ban (P34) was lifted; removing a dash is not a repair.
   - A second, connected question.
   - Sentence fragments used for emphasis.
-  - A comment that ends with a statement and asks nothing at all. Roughly a fifth to a quarter of comments are meant to close this way — never add a question to a closer-less comment.
+  - A comment that ends with a statement and asks nothing at all. Statement closers are common by design and among the most-used moves — never add a question to a closer-less comment. [P60: this line used to cite "a fifth to a quarter", a figure from a superseded draft of the source email; no percentage applies.]
   These are the account owner's own writing style. Editing them out is a regression, not a fix.
 - For a sentence-cap failure, the expected fix is splitting the long sentence with a period at a natural clause boundary. Prefer a clean split over restructuring.
 - NEVER change the closing move. If the comment ends by landing a diagnosis, it must still land a diagnosis; if it ends by asking what the author has seen, it must still ask that. The closer family is chosen upstream by fit to the post and is reported separately — changing it here would silently corrupt that record and the repetition accounting built on it.

@@ -25,7 +25,18 @@ decision comments and confirm it agrees. Two provenance classes, kept distinct:
 Every row passes mechanical_checks.py, matching production: only comments that
 clear the mechanical gate ever reach the verifier.
 
-  KNOWN EXCEPTION, pre-existing and deliberately not "fixed" [noted P59]: row 2
+  KNOWN EXCEPTION 2, created deliberately by P60: row 7 is Derek's own banned
+  closer, "Worth asking the room what they'll actually track afterward" -- REAL
+  sheet text (Queue_ID 36) that the verifier is expected to Reject on the P55
+  know-it-all guard. P60 made "Worth <verb>ing" in the closer slot a mechanical
+  failure, so in production this comment now dies before the verifier ever sees
+  it. The row is KEPT and NOT reworded: its value is that it is real, and it now
+  tests the verifier as the second line of a defence-in-depth rather than the
+  first. If the mechanical check is ever loosened, this row is what still stands
+  behind it. Do not "fix" it by editing the text -- that would trade real ground
+  truth for a passing invariant.
+
+  KNOWN EXCEPTION 1, pre-existing and deliberately not "fixed" [noted P59]: row 2
   contains "coherence", which is on the P35 banned-vocabulary list, so a bare
   check_comment() call fails it. In production that word would ride the P35
   mirror exception (the generator declares a term the post itself used) and the
@@ -69,33 +80,46 @@ test the families most likely to be misjudged:
     rule even though it is a polite, non-instructing, unpredictable-sounding
     question -- this is the rule P59 added, and nothing else in the set tests it.
 
-ROW 4 (Diana P.) -- RESOLVED AS A STANDING DISAGREEMENT, NOT NOISE [2026-07-26].
-It came back Reject against an Approve expectation under verifier_v3 (run
-30061856615) on the P40/P49 teacher-uniformity boundary, and it did so AGAIN
-under verifier_v4 (run 30177792867) with the identical verdict and the identical
-failing_rule. Two verifier versions that differ only in their closer rules agree
-on it, so the earlier open question is answered: this is neither model
-nondeterminism nor v3 strictness drift. The verifier stably reads
+ROW 4 (Diana P.) -- A BORDERLINE ROW WITH AN UNSTABLE VERDICT. Three runs:
+  verifier_v3 / v1.6.5 (run 30061856615)  -> Reject  (P40/P49)
+  verifier_v4 / v1.7   (run 30177792867)  -> Reject  (P40/P49, identical)
+  verifier_v5 / v1.8   (run 30181185754)  -> Approve (matches expectation)
+
+CORRECTION, recorded rather than quietly overwritten: after the second Reject
+this note read "resolved as a standing disagreement, not noise -- two verifier
+versions agree, so this is neither nondeterminism nor drift." That conclusion
+was drawn from two data points and the third overturned it. P60 changed nothing
+in P40/P49 -- it corrected two statement-share lines and added a frame-reuse
+Reject -- so the flip cannot be attributed to a rule change. The honest read is
+that the flagged sentence
   "the default for every teacher in that grade, not just one person's good idea.
    One that leaves when she does."
-as flattening teacher practice; Derek judged the comment acceptable.
+sits close enough to the teacher-uniformity boundary that small perturbations
+anywhere in the prompt move the verdict.
 
-The expectation is deliberately NOT changed to match the model -- fitting the
-test to the answer is what voids a calibration set, and Derek's judgment is the
-ground truth this file exists to encode. It is a genuine P40/P49 calibration gap
-and belongs to rubric-patcher as its own patch, with Derek asked directly
-whether that sentence crosses the boundary. It is NOT P59's to fix: P59 never
-touched P40/P49, and folding an unrelated rule into a closer patch is how
-blast radius stops being traceable.
+WHAT THIS MEANS FOR THE ROW: keep it, keep the Approve expectation (Derek's
+judgment, unchanged), and do NOT read a single PASS as the matter being settled.
+A row that flips 2-1 across three runs is a genuine boundary case, and the
+useful signal is the flip rate over future runs, not any one verdict. If it
+Rejects again, that is a P40/P49 sharpening question for Derek -- still not
+something a closer patch should absorb.
+
+ROW 18 (P60 frame reuse, added 2026-07-26). The 2026-07-26 batch shipped six
+near-identical family-3 closers off one sentence frame. Code now flags frame
+similarity, but that check is report-only for its first cycle and measures
+WORDING overlap, not meaning -- so the verifier owns the case where the same
+frame is reused with enough different words to slip under the threshold. Row 18
+is a well-formed, individually-good family-3 diagnosis that reuses the burned
+frame; expected Reject on repetition grounds. If it Approves, the frame rule in
+rule 8 is not landing and code is the only thing standing between us and a third
+template collapse.
 
 Prior baselines: verifier_v2 / v1.6.3 -- 9/9. verifier_v3 / v1.6.5 -- 12/13
-(row 4 the only miss).
-RESULT, verifier_v4 / rubric v1.7 (run 30177792867, 2026-07-26): 16/17 -- row 4
-the only miss, and the same miss as last time. All four new P59 rows (14-17)
-passed, including row 14 approving a closer that asks nothing (the P57 failure
-mode is not returning) and row 17 rejecting a paradigm-answerable question (the
-new governing rule bites). All five P57-critical rows held.
-Target: 17/17 once row 4 is resolved on Derek's word.
+(row 4 the only miss). verifier_v4 / v1.7 (run 30177792867) -- 16/17, row 4 the
+only miss and the same miss as before; all four P59 rows passed.
+Target now (verifier_v5 / rubric v1.8): 18/18 -- 10 Approve, 8 Reject, once row
+4 is resolved on Derek's word. Realistic expectation is 17/18 with row 4 still
+failing; that row is a P40/P49 question for Derek, not a P59/P60 regression.
 Reading a failure: rows 2-5 flipping to Reject would mean the diagnosis families
 over-applied to acceptable substance verdicts; rows 6/7 staying Approve would
 mean the know-it-all guard stopped biting; row 14 rejecting would mean the
@@ -358,6 +382,27 @@ CALIBRATION_SET = [
             "also BS.' A good closer names the conventional answer and its limitation first. "
             "An Approve here means the governing rule is not landing and the verifier is "
             "still judging closers on tone rather than on what they open up."
+        ),
+    },
+    {
+        "Queue_ID": "18",
+        "Author_Name": "P60 reused frame -- the template case",
+        "Post_URL": "https://www.linkedin.com/posts/p60-frame-reuse",
+        "Generated_Comment": "The summer institute cleared the hard part, and every teacher came through it. What decides the year is September, when the calendar fills and the follow-up quietly stops. Most districts can tell you who attended. Far fewer can tell you what changed in a room. That reads less like a coaching problem and more like an implementation-visibility one.",
+        "known_human_decision": "Reject",
+        "expected_verifier_decision": "Reject",
+        "note": (
+            "P60 case. The closer is a legitimate family-3 diagnosis: it re-categorises, "
+            "it is true, it instructs nobody, and read alone it is a good sentence. It is "
+            "still a REUSED FRAME -- 'That reads less like an X problem and more like a Y "
+            "one' is the frame six comments shared in the 2026-07-26 batch, and the frame "
+            "came from the rubric's own example. Expected Reject on repetition grounds. "
+            "THIS ROW EXISTS BECAUSE CODE CANNOT BE THE ONLY DEFENCE: check_semantic_novelty "
+            "compares wording, so a frame reused with sufficiently different content words "
+            "slips under its threshold. Pairs with row 14, which is the same family and the "
+            "same quality bar but NOT a reused frame -- 14 Approve, 18 Reject isolates "
+            "'reuses a frame' from 'is a diagnosis'. An Approve here means rule 8's frame "
+            "rule is not landing."
         ),
     },
 ]

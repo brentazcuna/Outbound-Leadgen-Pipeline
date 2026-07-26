@@ -31,6 +31,7 @@ What P59 changed here, and why [2026-07-26, Derek's decision]:
 """
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass, field
 
@@ -54,6 +55,17 @@ BANNED_VOCAB = [
 HU_NAME_RE = re.compile(r"huddle\s*up|huddleup", re.IGNORECASE)
 WE_OUR_PITCH_RE = re.compile(r"\b(we|our)\s+(help|work with|partner|offer|provide|build)\b", re.IGNORECASE)
 SYCOPHANT_OPENER_RE = re.compile(r"^\s*(great|awesome|amazing|fantastic|love this)\b", re.IGNORECASE)
+
+# [P60] The know-it-all guard, as a construction rather than a phrase list.
+# Derek's banned example is "Worth asking the room what they'll actually track
+# afterward." On 2026-07-26 the pipeline shipped "Worth thinking about what
+# makes implementation visible in the weeks a coach isn't standing in the
+# doorway" (QID 148) and verifier_v4 approved it -- different verb, identical
+# move: it hands the reader a task. "Worth <gerund>" opening the CLOSER is the
+# construction; checked in code because it is unambiguous, which is the P34
+# pattern (a construction test beat a glyph count) rather than spending
+# verifier judgment on something a regex settles.
+WORTH_GERUND_CLOSER_RE = re.compile(r"^\s*worth\s+\w+ing\b", re.IGNORECASE)
 
 
 @dataclass
@@ -98,6 +110,8 @@ def check_comment(text: str, mirrored_terms: set[str] | None = None) -> CheckRes
         if re.search(rf"\b{w}\b", text, re.IGNORECASE):
             fails.append(f"P35 banned vocabulary: {w}")
     sents = _sentences(text)
+    if sents and WORTH_GERUND_CLOSER_RE.match(sents[-1]):
+        fails.append('P55 know-it-all closer: "Worth <verb>ing..." hands the reader a task')
     if any(len(s.split()) > MAX_SENTENCE_WORDS for s in sents):
         fails.append(f"P35.2 sentence over {MAX_SENTENCE_WORDS} words")
     if sents and not any(len(s.split()) <= 8 for s in sents):
@@ -156,7 +170,7 @@ def check_run_lengths(texts: list[str]) -> CheckResult:
 #     PERMANENTLY and the legal space shrank every day the corpus grew. That is
 #     why B4 drops rose between 2026-07-24 and 07-25 with no rule change in
 #     between. The window is applied by the caller (see generation.py
-#     read_prior_closer_counts); this module stays pure.
+#     read_prior_closers); this module stays pure.
 CLOSER_MAX_REUSE = 2   # [P59] DELIBERATELY UNCHANGED. Raising it was considered
                        # and rejected: the B4 pressure came from the unbounded
                        # census and the single mandated move, and both are fixed
@@ -269,7 +283,16 @@ def check_closer_families(moves: list[tuple[str, int]]) -> CheckResult:
 
 
 def family_allowance(batch_size: int) -> int:
-    """PURE [P59]: how many times one family may be used in a batch this size."""
+    """PURE [P59, semantics corrected P60]: how many times one family may be
+    used in a batch this size.
+
+    `batch_size` must be the PROJECTED FINAL size of the batch, not the number
+    of rows fed in. P59 passed the planned row count and the ceiling silently
+    stopped binding: the 2026-07-26 cycle planned 53 rows, took an allowance of
+    21, then dropped 17 — so family 3 reached 17 of a REALIZED 34 (50%) while
+    still sitting under a ceiling calculated for a batch that never existed.
+    Callers recompute this as accepted + remaining, so the allowance tightens as
+    drops accumulate. See generate_comments."""
     return max(CLOSER_FAMILY_MIN_ALLOWANCE,
                int(batch_size * CLOSER_FAMILY_MAX_SHARE))
 
@@ -309,6 +332,73 @@ def check_family_budget(move: int | None, counts: dict[int, int], allowance: int
     return CheckResult(ok=not fails, failures=fails)
 
 
+# --- P60: semantic (template) novelty, one layer beneath the family cap ------
+# The 2026-07-26 batch broke the surface monoculture -- five families in use,
+# family 1 down to 14.7% -- and then collapsed AGAIN one level down: family 3
+# produced six near-identical sentences off a single frame ("That feels less
+# like a training problem and more like an implementation-visibility one").
+# Nothing caught it. The family cap could not, because all six ARE family 3;
+# closer_signature could not, because "That feels...", "That reads...",
+# "That's less..." and "Less a..." are four different opening bigrams for one
+# template.
+#
+# Measured against that real batch, with the six known instances as ground
+# truth: a function-word frame signature caught 2/6; a targeted contrastive
+# regex caught 6/6 but only ever catches the one shape it names (a phrase list
+# wearing a construction costume, which is what P34/P39/P40/P41 exist to
+# replace); difflib at 0.60 caught 6/6 AND surfaced a second template nobody
+# had noticed -- "The distance between X and Y is where Z quietly turns back
+# into W" / "The space between ... quietly turns back into ..." -- which
+# appears NOWHERE in our prompts. The model invented that one. That is the
+# case deletion cannot reach, and the reason this check exists.
+SEMANTIC_SIM_THRESHOLD = 0.60
+SEMANTIC_CHECK_ENFORCING = False   # [P60] REPORT-ONLY for its first live cycle.
+                                   # 0.60 is calibrated on one 34-comment batch
+                                   # on a single topic; every false positive
+                                   # costs a regeneration, which is the road
+                                   # back to B4. Flip to True once its hit rate
+                                   # is known on a batch it was not tuned
+                                   # against -- this constant is the whole
+                                   # switch, deliberately, so enforcing it is
+                                   # one reviewable line.
+
+
+def _closer_sentence(text: str) -> str:
+    sents = _sentences(text)
+    return sents[-1] if sents else ""
+
+
+def _sim_norm(s: str) -> str:
+    return " ".join(re.findall(r"[a-z']+", s.lower()))
+
+
+def check_semantic_novelty(text: str, prior_closers: list[tuple[str, str]],
+                           threshold: float = SEMANTIC_SIM_THRESHOLD) -> CheckResult:
+    """Fail when this comment's CLOSING SENTENCE is too similar to a recent one.
+
+    `prior_closers` is [(identifier, comment_text), ...] from the same rolling
+    window the scaffold census uses. Similarity is difflib's ratio over the
+    normalised closing sentence -- stdlib, deterministic, free, no embedding
+    model and no API call. It measures wording overlap, which is what a reused
+    template actually is; it is NOT semantic understanding, and it will not
+    catch two closers that make the same move in genuinely different words.
+    That residue is the verifier's job, not this module's."""
+    mine = _sim_norm(_closer_sentence(text))
+    if not mine:
+        return CheckResult(ok=True)
+    for ident, prior in prior_closers:
+        other = _sim_norm(_closer_sentence(prior))
+        if not other:
+            continue
+        ratio = difflib.SequenceMatcher(None, mine, other).ratio()
+        if ratio >= threshold:
+            return CheckResult(
+                ok=False,
+                failures=[f"P60 closer template reuse: {ratio:.2f} similar to {ident}"],
+            )
+    return CheckResult(ok=True)
+
+
 def family_share_report(moves: list[tuple[str, int]], texts: list[str]) -> str:
     """PURE [P59]: the REPORTED (never enforced) distribution line for Run_Log.
 
@@ -333,16 +423,30 @@ def family_share_report(moves: list[tuple[str, int]], texts: list[str]) -> str:
             continue
         hist[fam] = hist.get(fam, 0) + 1
     histogram = ", ".join(f"f{fam}x{n}" for fam, n in sorted(hist.items())) or "none declared"
+    unused = [f for f in range(1, 9) if f not in hist]
     statements = sum(1 for t in texts if not ends_with_question(t))
     dashes = sum(count_dash_separators(t) for t in texts)
     expertise = hist.get(1, 0)
+    thesis = sum(1 for t in texts
+                 if re.search(r"visib|invisible|\bsee\b|seeing|watch", t, re.I))
     out = (
         f"closer families [{histogram}]; "
-        f"statement closers {statements}/{len(texts)} "
-        f"({statements / len(texts):.0%}, target 20-25%); "
-        f"expertise-ask proxy f1 {expertise}/{len(moves)} "
-        f"({expertise / len(moves):.0%}, target 15-20%); "
-        f"dash separators {dashes} (reported, no cap)"
+        # [P60] UNUSED families is the actionable number. On 2026-07-26 the
+        # statement share looked alarming and was fine; f7 at 1/34 against
+        # "weight heavily" and f2/f4/f8 at zero were the real misses, and
+        # nothing reported them.
+        f"UNUSED families {unused or 'none'}; "
+        # [P60] Shares are reported with NO target. Both numbers P59 carried
+        # (statement 20-25%, expertise-ask 15-20%) came from the SUPERSEDED
+        # first list in Derek's 2026-07-26 email; his rebuilt final list drops
+        # both and asks for family 3 as "one of your most frequently used
+        # moves" and family 7 "weighted heavily" -- i.e. a statement-heavy
+        # corpus. Reporting a number against a dead target is worse than
+        # reporting it against none.
+        f"statement closers {statements}/{len(texts)} ({statements / len(texts):.0%}); "
+        f"expertise-ask proxy f1 {expertise}/{len(moves)} ({expertise / len(moves):.0%}); "
+        f"thesis words (visible/see) {thesis}/{len(texts)} ({thesis / len(texts):.0%}); "
+        f"dash separators {dashes} (all reported, none gated)"
     )
     if undeclared:
         # Not cosmetic: undeclared comments are exempt from the family budget,
