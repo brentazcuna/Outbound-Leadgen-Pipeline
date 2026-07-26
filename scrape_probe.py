@@ -100,19 +100,36 @@ ARMS = [
 # F1~14 carries n=2 and therefore NO signal -- it is scored at the unmatched
 # rate and flagged in the output rather than pretending 0.0% is a measurement.
 RATES = {
-    "F1~20 district leadership": (0.704, 0.0),
-    "F1~14 regional agency":     (0.339, 0.006),   # n=2, no signal: unmatched fallback
-    "F1~4-7 coach/specialist":   (0.440, 0.200),
-    # Placeholder until Step 0b measures it against the 488 scored rows. Set to
-    # the unmatched rate so arms F/G are neither flattered nor punished before
-    # the real number exists. UPDATE THIS FROM THE STEP 0b RUN before reading
-    # any F/G result as a decision.
-    "F1~4 consultant/PD (02.2)": (0.339, 0.006),
-    "negative (teacher/tutor)":  (0.143, 0.100),
-    "unmatched":                 (0.339, 0.006),
-    "blank":                     (0.339, 0.006),   # n=2, treated as unmatched
+    # (us_rate, non_us_rate) per tier, measured 2026-07-27 by
+    # calibrate_icp_proxy.py against the same 488 scored rows -- workflow run
+    # 30222395403, which supersedes run 30207116045.
+    #
+    # The WHOLE table was remeasured, not just the new row: adding the
+    # consultant tier pulled 218 rows out of `unmatched`, which changed the
+    # rates of the buckets they left. Updating only the consultant line would
+    # have left the others quietly stale.
+    "F1~20 district leadership": (0.704, 0.000),   # 19/27 US, 0/6 non-US
+    "F1~14 regional agency":     (0.337, 0.010),   # n=2, NO SIGNAL: unmatched fallback
+    "F1~4-7 coach/specialist":   (0.440, 0.200),   # 11/25 US, 1/5 non-US
+    "F1~4 consultant/PD (02.2)": (0.338, 0.015),   # 51/151 US, 1/67 non-US
+    "negative (teacher/tutor)":  (0.167, 0.000),   # 1/6 US, 0/6 non-US
+    "unmatched":                 (0.337, 0.010),   # 30/89 US, 1/102 non-US
+    "blank":                     (0.337, 0.010),   # n=2, treated as unmatched
 }
-NO_SIGNAL_TIERS = {"F1~14 regional agency", "blank", "F1~4 consultant/PD (02.2)"}
+# n < 15 in calibration -- report the number but do not let it decide anything.
+NO_SIGNAL_TIERS = {"F1~14 regional agency", "blank"}
+
+# HOW TO READ ARMS F AND G. Splitting the consultant tier out of `unmatched`
+# made the proxy visibly weaker: proxy-positive vs proxy-negative fell from
+# 47.7%/19.9% (2.4x) to 29.3%/15.6% (1.9x), and on US rows only to 39.5% vs
+# 32.6% -- a 1.21x lift, barely better than chance. Gate 1 still passes, but
+# the tiers no longer separate cleanly, because much of what the proxy was
+# "detecting" was US-ness and that is now visible.
+#
+# So for arms F and G, read NOVELTY and US RATE first -- those are counted
+# facts. Treat predicted-eligible as a tiebreaker, not the decider. That is a
+# deliberate reversal of how arm D was read, and it is the honest consequence
+# of a better-calibrated instrument turning out to be a weaker one.
 
 
 def classify(records: list[dict], existing_urls: set, existing_ids: set
