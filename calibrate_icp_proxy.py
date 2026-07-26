@@ -65,6 +65,36 @@ TIER_4_7 = re.compile(
     r"|curriculum coordinator|literacy coordinator)\b",
     re.I,
 )
+# CONSULTANT / PD PROVIDER -- KB ICP 02.2 "Literacy Consultants".
+#
+# Added 2026-07-27 to answer one question before we spend anything on LinkedIn
+# industry code 105 ("Professional Training and Coaching"), which is where this
+# ICP lives and which we have never scraped.
+#
+# 02.2 is a first-class ICP in `02 ICP Playbooks` -- own playbook, discovery
+# questions, desired next step -- and the Signal Intake folder shows Derek
+# meeting them repeatedly (Reading Science Academy, Third Space, EduPaths,
+# ERDI). But the rubric caps them at F1 = 4 via Patch 43 (vendor tier) and
+# Patch 47 (educator-facing PD providers), and Patch 47 additionally sets
+# ICP_Unverified = Yes, which Patch 30 uses to downgrade Engage -> Usually
+# Engage.
+#
+# F1 = 4 is NOT disqualifying: 4 + 20 + 10 + 20 + 10 = 64, so a consultant
+# needs 41 of 60 content points to clear the 45 threshold, and Usually Engage
+# is still eligible. Whether they actually get there is empirical, and the 488
+# already-scored rows can answer it for free.
+#
+# Ordered AFTER the district tiers deliberately: a "Literacy Consultant at
+# Char-Em ISD" is an ISD person first. Only headlines with no district/agency
+# signal fall through to here.
+CONSULTANT = re.compile(
+    r"\b(consultant|consulting|founder|co-founder|owner|president|CEO"
+    r"|trainer|facilitator|keynote|speaker|author"
+    r"|professional (learning|development) (provider|partner|consultant)"
+    r"|educational consultant|literacy consultant"
+    r"|Academy|Institute|Group|Partners|Solutions|Advisors)\b",
+    re.I,
+)
 # Patch 24: a grade-level classroom literacy teacher scores F1=0, not 4.
 NEGATIVE = re.compile(r"\b(\d(st|nd|rd|th)[- ]grade|classroom teacher|tutor)\b", re.I)
 
@@ -79,6 +109,8 @@ def tier_of(headline: str) -> str:
         return "F1~14 regional agency"
     if TIER_4_7.search(h):
         return "F1~4-7 coach/specialist"
+    if CONSULTANT.search(h):
+        return "F1~4 consultant/PD (02.2)"
     if NEGATIVE.search(h):
         return "negative (teacher/tutor)"
     return "unmatched"
@@ -88,6 +120,7 @@ ORDER = [
     "F1~20 district leadership",
     "F1~14 regional agency",
     "F1~4-7 coach/specialist",
+    "F1~4 consultant/PD (02.2)",
     "negative (teacher/tutor)",
     "unmatched",
     "blank",
@@ -152,9 +185,30 @@ def main() -> int:
           f"{_rate(sum(r['eligible'] for r in neg), len(neg)):>22}   "
           f"{_rate(sum(r['eligible'] for r in neg_us), len(neg_us)):>22}")
 
-    print("\nGATE: the probe is only worth running if proxy-positive converts")
-    print("materially better than proxy-negative. Read the DENOMINATORS -- a high")
-    print("rate on a handful of rows is not a finding.")
+    print("\nGATE 1 (proxy validity): the probe is only worth running if")
+    print("proxy-positive converts materially better than proxy-negative. Read the")
+    print("DENOMINATORS -- a high rate on a handful of rows is not a finding.")
+
+    # GATE 2 decides whether we spend anything on LinkedIn industry code 105.
+    con = [r for r in rows if r["tier"] == "F1~4 consultant/PD (02.2)"]
+    con_us = [r for r in con if r["us"]]
+    base = elig / total if total else 0.0
+    print("\nGATE 2 (is code 105 worth scraping?)")
+    print(f"  consultant/PD tier, all rows: "
+          f"{_rate(sum(r['eligible'] for r in con), len(con))}")
+    print(f"  consultant/PD tier, US only:  "
+          f"{_rate(sum(r['eligible'] for r in con_us), len(con_us))}")
+    print(f"  base rate for comparison:     {base:.1%}")
+    if len(con) < 15:
+        print(f"  -> n={len(con)} is too small to conclude from. Treat as NO SIGNAL,")
+        print("     the same call made on the F1~14 tier at n=2. Do not spend on")
+        print("     arms F/G on the strength of this alone.")
+    elif con and sum(r["eligible"] for r in con) / len(con) < base * 0.5:
+        print("  -> converts far below base rate. Code 105 is an F1 problem, not a")
+        print("     sourcing one. STOP; do not spend on arms F/G.")
+    else:
+        print("  -> converts at or near base rate. Code 105 has real upside; arms")
+        print("     F and G are justified.")
     return 0
 
 

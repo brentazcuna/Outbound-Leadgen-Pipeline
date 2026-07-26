@@ -50,12 +50,43 @@ NEW_TOPIC_QUERIES = [
 
 PROD_QUERIES = apify_client.TIER1_QUERIES + apify_client.TIER2_QUERIES
 
+# Arm G's queries. NOT invented -- both halves are lifted from HuddleUp's own
+# documents, so a weak result indicts the documents rather than my guesswork.
+#
+# First seven: the mandate areas named verbatim in the Drive KB's
+# `Post_Quality_Screening_Criteria.md` Section 1, which directs sourcing at
+# "SoR/dyslexia, AI guidance, cell phone policy, chronic absenteeism, school
+# improvement, mental health/MTSS, career pathways". Our 11 production queries
+# cover roughly one of those seven.
+#
+# Last five: the pain points ICP 02.2 states about itself in `02 ICP Playbooks`
+# -- limited implementation visibility, travel demands, sustaining momentum,
+# demonstrating impact, and the quoted common thought "I can't be in every
+# school every week".
+BROAD_QUERIES = [
+    "chronic absenteeism district", "school improvement plan", "AI policy schools",
+    "cell phone policy school district", "MTSS implementation",
+    "career pathways students", "dyslexia screening",
+    "instructional coaching implementation", "professional development follow through",
+    "sustaining implementation schools", "teacher coaching cycles",
+    "district professional learning",
+]
+
 ARMS = [
     ("A", "depth: prod queries, code 69, maxPosts 50", PROD_QUERIES, {"maxPosts": 50}),
     ("B", "breadth: 10 new topics, code 69", NEW_TOPIC_QUERIES, {}),
     ("D", "industry: prod queries, code 67", PROD_QUERIES, {"authorsIndustryId": ["67"]}),
     ("E", "discovery: prod queries, NO industry filter", PROD_QUERIES,
      {"authorsIndustryId": None}),
+    # Code 105 = "Professional Training and Coaching", where KB ICP 02.2
+    # (Literacy Consultants) lives. Never scraped. F isolates industry against
+    # arm D (same queries, one variable); G then isolates topic breadth against
+    # F. Running G alone would confound the two and tell us nothing about which
+    # lever moved.
+    ("F", "industry: prod queries, code 105", PROD_QUERIES,
+     {"authorsIndustryId": ["105"]}),
+    ("G", "industry + breadth: KB mandate/consultant topics, code 105",
+     BROAD_QUERIES, {"authorsIndustryId": ["105"]}),
 ]
 
 # Conversion rates measured by calibrate_icp_proxy.py against 488 already-scored
@@ -72,18 +103,51 @@ RATES = {
     "F1~20 district leadership": (0.704, 0.0),
     "F1~14 regional agency":     (0.339, 0.006),   # n=2, no signal: unmatched fallback
     "F1~4-7 coach/specialist":   (0.440, 0.200),
+    # Placeholder until Step 0b measures it against the 488 scored rows. Set to
+    # the unmatched rate so arms F/G are neither flattered nor punished before
+    # the real number exists. UPDATE THIS FROM THE STEP 0b RUN before reading
+    # any F/G result as a decision.
+    "F1~4 consultant/PD (02.2)": (0.339, 0.006),
     "negative (teacher/tutor)":  (0.143, 0.100),
     "unmatched":                 (0.339, 0.006),
     "blank":                     (0.339, 0.006),   # n=2, treated as unmatched
 }
-NO_SIGNAL_TIERS = {"F1~14 regional agency", "blank"}
+NO_SIGNAL_TIERS = {"F1~14 regional agency", "blank", "F1~4 consultant/PD (02.2)"}
 
 
-def classify(records: list[dict], existing_urls: set, existing_ids: set) -> list[dict]:
-    out = []
+def classify(records: list[dict], existing_urls: set, existing_ids: set
+             ) -> tuple[list[dict], int]:
+    """Both dedup layers, in production's order. Returns (rows, xquery_dupes).
+
+    LAYER 1 (cross-query) was missing until 2026-07-27 and every arm overcounted
+    because of it. A post carrying #scienceofreading #structuredliteracy #phonics
+    matches three of our queries and came back three times; arm D reported 187
+    rows that were only 156 distinct posts, inflating predicted-eligible from 37
+    to 45. Production has always done this -- scoring.dedup() runs Layer 1 then
+    Layer 2, and Run_Log's CrossQuery_Dupes column logs 28-39 of them per cycle.
+    The probe reused production's dedup KEYS and forgot its first LAYER.
+
+    Keyed exactly as production: activity id when parseable (it resolves the
+    /posts/...-activity-NNN/ and /feed/update/urn:li:activity:NNN/ shapes to the
+    same id), normalized URL otherwise.
+    """
+    seen: set[str] = set()
+    unique: list[dict] = []
+    xquery = 0
     for r in records:
-        key = normalize_url(r["POST_URL"])
-        aid = extract_activity_id(r["POST_URL"])
+        url = r.get("POST_URL", "")
+        key = extract_activity_id(url) or normalize_url(url)
+        if key in seen:
+            xquery += 1
+            continue
+        seen.add(key)
+        unique.append(r)
+
+    out = []
+    for r in unique:
+        url = r.get("POST_URL", "")
+        key = normalize_url(url)
+        aid = extract_activity_id(url)
         novel = key not in existing_urls and not (aid is not None and aid in existing_ids)
         out.append({
             "query": r.get("QUERY", ""),
@@ -91,7 +155,7 @@ def classify(records: list[dict], existing_urls: set, existing_ids: set) -> list
             "us": (r.get("AUTHOR_LOCATION") or "").strip().upper() == "US",
             "tier": tier_of(r.get("AUTHOR_HEADLINE", "")),
         })
-    return out
+    return out, xquery
 
 
 def predict_eligible(rows: list[dict]) -> float:
@@ -104,13 +168,14 @@ def predict_eligible(rows: list[dict]) -> float:
     return total
 
 
-def report(arm: str, label: str, rows: list[dict]) -> dict:
+def report(arm: str, label: str, rows: list[dict], xquery: int = 0) -> dict:
     n = len(rows)
     novel = [r for r in rows if r["novel"]]
     novel_us = [r for r in novel if r["us"]]
     pred = predict_eligible(rows)
     print(f"\n=== ARM {arm} -- {label} ===")
-    print(f"  returned          {n}")
+    print(f"  returned          {n + xquery} rows -> {n} DISTINCT "
+          f"({xquery} matched more than one query)")
     print(f"  novel             {len(novel)}" + (f" ({len(novel)/n:.0%})" if n else ""))
     print(f"  novel AND US      {len(novel_us)}"
           + (f" ({len(novel_us)/n:.0%} of returned)" if n else ""))
@@ -229,7 +294,8 @@ def main() -> int:
                       "inconclusive; treat E as an unfiltered-volume comparison only")
 
         records = [apify_client.map_record(i) for i in items]
-        summary.append(report(arm, label, classify(records, existing_urls, existing_ids)))
+        rows, xquery = classify(records, existing_urls, existing_ids)
+        summary.append(report(arm, label, rows, xquery))
 
     print("\n" + "=" * 66)
     print(f"{'arm':4} {'returned':>9} {'novel':>7} {'novel+US':>9} {'predicted eligible':>19}")
