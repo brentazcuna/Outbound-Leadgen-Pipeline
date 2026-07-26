@@ -80,6 +80,25 @@ test the families most likely to be misjudged:
     rule even though it is a polite, non-instructing, unpredictable-sounding
     question -- this is the rule P59 added, and nothing else in the set tests it.
 
+ROW 14 IS THE UNSTABLE ROW, not row 4 (2026-07-26, run 30189251539). The
+--stability 10 sweep, added to hunt row 4, found row 4 stable at 10/10 and
+row 14 flipping 9 Approve / 1 Reject at FIXED configuration. Nothing changed
+between those ten runs, so this is sampling noise, not drift.
+
+Row 14 is Derek's own wording, and the thing it exists to assert is that the
+verifier "must not Reject a comment merely for ending without a question mark."
+One run in ten it does exactly that. Two consequences worth holding on to:
+  - In production roughly 1 in 10 family-3 diagnosis closers is killed by the
+    verifier for the precise reason P59 was written to prevent. P59 was the
+    answer to closer monoculture, so a silent 10% tax on the family meant to
+    break it runs against the patch's whole purpose.
+  - A clean 18/18 is about 90% likely, not certain. A rerun reporting 17/18 with
+    row 14 as the miss is this noise, NOT a regression -- do not open a hunt
+    against a rubric that did not change.
+Row 15 held Reject 10/10, so the 14/15 pair is not collapsing in both
+directions; row 14 alone drifts across the line. This is a P59 boundary-
+sharpening question for Derek, not something a closer patch should absorb.
+
 ROW 4 (Diana P.) -- A BORDERLINE ROW WITH AN UNSTABLE VERDICT. Three runs:
   verifier_v3 / v1.6.5 (run 30061856615)  -> Reject  (P40/P49)
   verifier_v4 / v1.7   (run 30177792867)  -> Reject  (P40/P49, identical)
@@ -103,6 +122,23 @@ A row that flips 2-1 across three runs is a genuine boundary case, and the
 useful signal is the flip rate over future runs, not any one verdict. If it
 Rejects again, that is a P40/P49 sharpening question for Derek -- still not
 something a closer patch should absorb.
+
+CORRECTION 2 (2026-07-26, run 30189251539) -- RESOLVED, AND THE PREVIOUS READ
+WAS WRONG. The paragraph above asked for a flip rate; --stability 10 measured
+one. Row 4 came back Approve 10/10 at fixed configuration (verifier_v5
+unchanged between runs). It does not move under sampling noise.
+
+That refutes "sits close enough to the teacher-uniformity boundary that small
+perturbations anywhere in the prompt move the verdict." The perturbation those
+three data points actually varied was the verifier prompt itself -- v3, v4 and
+v5 are three different prompts, so version change and sampling noise were
+confounded and the 2-1 split was never evidence of a coin flip. Held fixed, the
+row is stable. The v3/v4 Rejects are attributable to those rubric versions.
+
+Row 4 is therefore PROMPT-SENSITIVE BUT SAMPLE-STABLE, which is a different
+property with a different consequence: v5's Approve is reproducible, so there is
+no standing P40/P49 sharpening question here. Re-measure if the verifier prompt
+changes again; do not re-measure for its own sake.
 
 ROW 18 (P60 frame reuse, added 2026-07-26). The 2026-07-26 batch shipped six
 near-identical family-3 closers off one sentence frame. Code now flags frame
