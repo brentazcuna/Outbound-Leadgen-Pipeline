@@ -408,9 +408,8 @@ CALIBRATION_SET = [
 ]
 
 
-def main() -> int:
-    cfg = Config(raw={})
-    pending = [
+def _pending() -> list[dict]:
+    return [
         {
             "Queue_ID": r["Queue_ID"],
             "Generated_Comment": r["Generated_Comment"],
@@ -418,6 +417,116 @@ def main() -> int:
         }
         for r in CALIBRATION_SET
     ]
+
+
+def _run_once(pending: list[dict], cfg: Config) -> dict[str, str] | None:
+    """One verify_batch call -> {Queue_ID: decision}, or None if the call failed.
+
+    Deliberately broad except: this is a measurement harness, and the thing being
+    measured is how often the verifier returns a usable answer. verify_batch
+    raises RuntimeError on a malformed or short reply, and the API client can
+    raise its own transport errors; either way one bad reply must cost one
+    sample, not the whole sweep. main()'s single-run path keeps the old
+    behaviour of letting the exception surface.
+    """
+    try:
+        decisions = verify_batch(pending, cfg)
+    except Exception as exc:  # noqa: BLE001 -- see docstring
+        print(f"    run failed ({type(exc).__name__}: {exc})")
+        return None
+    return {d["row"]["Queue_ID"]: d["decision"] for d in decisions}
+
+
+def stability(k: int) -> int:
+    """Flip-rate sweep at FIXED configuration -- report-only, gates nothing.
+
+    Why this exists: row 4 (Diana P.) is on record flipping 2 Reject /
+    1 Approve, but those three data points come from three DIFFERENT verifier
+    versions (v3/v1.6.5, v4/v1.7, v5/v1.8), so they conflate prompt change with
+    sampling noise. Nobody has yet run the same configuration k times. Until
+    that exists, "18/18" is one joint draw and a borderline row's PASS cannot be
+    distinguished from luck.
+
+    All 18 rows ride a single batched complete_json call, so row 4 cannot be
+    sampled alone without changing batch composition -- which is itself part of
+    the prompt, and would measure a configuration production never runs. The
+    sweep therefore samples all 18 and reports all 18; only row 4 has a declared
+    expectation of instability. Reporting the rest is free, not scope creep.
+
+    Report-only for its first cycle, following the P60 frame-similarity check.
+    """
+    cfg = Config(raw={})
+    pending = _pending()
+    print(f"Stability sweep: {k} runs at fixed configuration (verifier unchanged between runs).")
+    print(f"Each run is one billed batched call (~5.7k input tokens; system prompt is cached).\n")
+
+    runs: list[dict[str, str]] = []
+    for i in range(1, k + 1):
+        print(f"  run {i}/{k} ...")
+        result = _run_once(pending, cfg)
+        if result is not None:
+            runs.append(result)
+
+    ok_runs = len(runs)
+    if ok_runs == 0:
+        print("\nNo usable runs -- every call failed. Nothing to report.")
+        return 1
+
+    print(f"\n{ok_runs}/{k} runs returned usable decisions.\n")
+    print(f"{'Queue_ID':8} {'Author':30} {'Expected':10} {'Approve':8} {'Reject':7} "
+          f"{'Matches':9} Verdict")
+
+    unstable = []
+    for r in CALIBRATION_SET:
+        qid = r["Queue_ID"]
+        got = [run.get(qid, "MISSING") for run in runs]
+        n_app = got.count("Approve")
+        n_rej = got.count("Reject")
+        n_match = sum(1 for g in got if g == r["expected_verifier_decision"])
+        unanimous = (n_app == ok_runs) or (n_rej == ok_runs)
+        verdict = "stable" if unanimous else "FLIPS"
+        if not unanimous:
+            unstable.append((qid, r["Author_Name"], n_app, n_rej))
+        print(
+            f"{qid:8} {r['Author_Name'][:30]:30} {r['expected_verifier_decision']:10} "
+            f"{n_app:<8} {n_rej:<7} {f'{n_match}/{ok_runs}':9} {verdict}"
+        )
+
+    print()
+    if unstable:
+        print(f"{len(unstable)} row(s) flipped across {ok_runs} runs at fixed configuration:")
+        for qid, author, n_app, n_rej in unstable:
+            print(f"  row {qid} ({author}): {n_app} Approve / {n_rej} Reject")
+        print("\nA flip at fixed configuration is sampling noise, not drift -- the prompt did "
+              "not change between these runs. For row 4 this is the flip rate 5154f22 asked "
+              "for. For any OTHER row, a flip is new information: that row was assumed stable.")
+    else:
+        print(f"No row flipped across {ok_runs} runs. Note this does not prove stability at "
+              f"k={ok_runs}; it bounds it.")
+    print("\nReport-only: this sweep does not gate. Take a flipping row to Derek as a "
+          "boundary-sharpening question, not as a patch to absorb it.")
+    return 0
+
+
+def main() -> int:
+    if "--stability" in sys.argv:
+        i = sys.argv.index("--stability")
+        if i + 1 >= len(sys.argv):
+            print("--stability needs a run count, e.g. --stability 10")
+            return 2
+        try:
+            k = int(sys.argv[i + 1])
+        except ValueError:
+            print(f"--stability needs an integer, got {sys.argv[i + 1]!r}")
+            return 2
+        if not 2 <= k <= 25:
+            print(f"--stability takes 2-25 runs (got {k}). Each run is billed; "
+                  f"the cap is deliberate.")
+            return 2
+        return stability(k)
+
+    cfg = Config(raw={})
+    pending = _pending()
     decisions = verify_batch(pending, cfg)
     by_id = {d["row"]["Queue_ID"]: d for d in decisions}
 
