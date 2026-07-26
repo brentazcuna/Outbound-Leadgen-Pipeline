@@ -87,6 +87,19 @@ ARMS = [
      {"authorsIndustryId": ["105"]}),
     ("G", "industry + breadth: KB mandate/consultant topics, code 105",
      BROAD_QUERIES, {"authorsIndustryId": ["105"]}),
+    # Arm H closes a 2x2 that D/F/G left with one empty cell:
+    #
+    #                 literacy queries      KB broad queries
+    #   code 67       D  156 / 103 US       H  <- this arm
+    #   code 105      F  109 /  57 US       G  143 /  69 US
+    #
+    # G beat F, so topic breadth helps inside 105. D beat both, so 67 is the
+    # better population. Nobody has run the winning population against the
+    # winning topics. If breadth carries the same lift inside 67 that it did
+    # inside 105, H is the best sourcing configuration available and every
+    # earlier arm was measuring one variable at a time on the way to it.
+    ("H", "breadth on the good population: KB topics, code 67",
+     BROAD_QUERIES, {"authorsIndustryId": ["67"]}),
 ]
 
 # Conversion rates measured by calibrate_icp_proxy.py against 488 already-scored
