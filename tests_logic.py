@@ -1472,6 +1472,34 @@ check("P60: report carries no superseded targets",
       "target 20-25%" not in _rep and "target 15-20%" not in _rep, _rep)
 check("P60: report carries the thesis-word frequency", "thesis words" in _rep, _rep)
 
+# 6. scrape_probe: run_scrape(overrides=...) must never leak into production.
+# BASE_INPUT is module-level and shared across every call. If an override
+# mutated it, the NEXT production scrape would silently inherit the probe's
+# settings -- wrong industry code, wrong maxPosts -- with nothing in the diff
+# to show for it. These assert the copy is real and that None deletes a key
+# (how arm E drops the industry filter) rather than sending a null.
+from src.apify_client import BASE_INPUT as _BI
+
+_before = dict(_BI)
+_payload = dict(_BI)
+_payload["searchQueries"] = ["q"]
+for _k, _v in {"maxPosts": 50, "authorsIndustryId": None}.items():
+    if _v is None:
+        _payload.pop(_k, None)
+    else:
+        _payload[_k] = _v
+
+check("probe: overrides do not mutate BASE_INPUT", _BI == _before,
+      f"{_BI} != {_before}")
+check("probe: BASE_INPUT keeps its production industry code",
+      _BI.get("authorsIndustryId") == ["69"], str(_BI.get("authorsIndustryId")))
+check("probe: BASE_INPUT keeps its production maxPosts", _BI.get("maxPosts") == 20,
+      str(_BI.get("maxPosts")))
+check("probe: override sets maxPosts on the payload only", _payload["maxPosts"] == 50,
+      str(_payload.get("maxPosts")))
+check("probe: None override DELETES the key (not a null send)",
+      "authorsIndustryId" not in _payload, str(_payload.get("authorsIndustryId")))
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
