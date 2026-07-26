@@ -455,8 +455,17 @@ def _pending() -> list[dict]:
     ]
 
 
-def _run_once(pending: list[dict], cfg: Config) -> dict[str, str] | None:
-    """One verify_batch call -> {Queue_ID: decision}, or None if the call failed.
+def _run_once(pending: list[dict], cfg: Config) -> dict[str, tuple[str, str]] | None:
+    """One verify_batch call -> {Queue_ID: (decision, failing_rule)}, or None if
+    the call failed.
+
+    failing_rule is carried, not discarded. The first sweep (run 30189251539)
+    kept only the decision, which made its own headline finding unsupportable:
+    row 14 Rejected 1 run in 10 and there was no record of WHICH rule fired, so
+    "it Rejects for want of a question mark" was an inference from the row's
+    stated purpose rather than a measurement. A flip rate without an attributed
+    rule cannot tell you whether a guarantee leaked or an unrelated rule is
+    merely borderline -- and those imply opposite responses.
 
     Deliberately broad except: this is a measurement harness, and the thing being
     measured is how often the verifier returns a usable answer. verify_batch
@@ -470,7 +479,10 @@ def _run_once(pending: list[dict], cfg: Config) -> dict[str, str] | None:
     except Exception as exc:  # noqa: BLE001 -- see docstring
         print(f"    run failed ({type(exc).__name__}: {exc})")
         return None
-    return {d["row"]["Queue_ID"]: d["decision"] for d in decisions}
+    return {
+        d["row"]["Queue_ID"]: (d["decision"], (d.get("failing_rule") or "").strip())
+        for d in decisions
+    }
 
 
 def stability(k: int) -> int:
@@ -515,14 +527,20 @@ def stability(k: int) -> int:
     unstable = []
     for r in CALIBRATION_SET:
         qid = r["Queue_ID"]
-        got = [run.get(qid, "MISSING") for run in runs]
-        n_app = got.count("Approve")
-        n_rej = got.count("Reject")
-        n_match = sum(1 for g in got if g == r["expected_verifier_decision"])
+        got = [run.get(qid, ("MISSING", "")) for run in runs]
+        decs = [g[0] for g in got]
+        n_app = decs.count("Approve")
+        n_rej = decs.count("Reject")
+        n_match = sum(1 for d in decs if d == r["expected_verifier_decision"])
         unanimous = (n_app == ok_runs) or (n_rej == ok_runs)
         verdict = "stable" if unanimous else "FLIPS"
+        # Rules cited on the Reject side only; verify_batch returns "" on Approve.
+        rules: dict[str, int] = {}
+        for dec, rule in got:
+            if dec == "Reject":
+                rules[rule or "(none cited)"] = rules.get(rule or "(none cited)", 0) + 1
         if not unanimous:
-            unstable.append((qid, r["Author_Name"], n_app, n_rej))
+            unstable.append((qid, r["Author_Name"], n_app, n_rej, rules))
         print(
             f"{qid:8} {r['Author_Name'][:30]:30} {r['expected_verifier_decision']:10} "
             f"{n_app:<8} {n_rej:<7} {f'{n_match}/{ok_runs}':9} {verdict}"
@@ -531,8 +549,13 @@ def stability(k: int) -> int:
     print()
     if unstable:
         print(f"{len(unstable)} row(s) flipped across {ok_runs} runs at fixed configuration:")
-        for qid, author, n_app, n_rej in unstable:
+        for qid, author, n_app, n_rej, rules in unstable:
             print(f"  row {qid} ({author}): {n_app} Approve / {n_rej} Reject")
+            if rules:
+                for rule, n in sorted(rules.items(), key=lambda kv: -kv[1]):
+                    print(f"      failing_rule x{n}: {rule}")
+            else:
+                print("      (no Reject observed -- nothing to attribute)")
         print("\nA flip at fixed configuration is sampling noise, not drift -- the prompt did "
               "not change between these runs. For row 4 this is the flip rate 5154f22 asked "
               "for. For any OTHER row, a flip is new information: that row was assumed stable.")
