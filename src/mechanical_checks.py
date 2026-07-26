@@ -58,13 +58,20 @@ SYCOPHANT_OPENER_RE = re.compile(r"^\s*(great|awesome|amazing|fantastic|love thi
 
 # [P60] The know-it-all guard, as a construction rather than a phrase list.
 # Derek's banned example is "Worth asking the room what they'll actually track
-# afterward." On 2026-07-26 the pipeline shipped "Worth thinking about what
+# afterward." On 2026-07-26 the generator produced "Worth thinking about what
 # makes implementation visible in the weeks a coach isn't standing in the
-# doorway" (QID 148) and verifier_v4 approved it -- different verb, identical
-# move: it hands the reader a task. "Worth <gerund>" opening the CLOSER is the
-# construction; checked in code because it is unambiguous, which is the P34
-# pattern (a construction test beat a glyph count) rather than spending
-# verifier judgment on something a regex settles.
+# doorway" (QID 148) -- different verb, identical move: it hands the reader a
+# task.
+#
+# THE VERIFIER CAUGHT IT. QID 148 was Rejected with "Closer instructs the
+# reader (know-it-all guard, P59)". This check does NOT fill a verifier hole,
+# and an earlier version of this comment claimed it did -- that was wrong.
+# It earns its place on cost, not coverage: "Worth <gerund>" in the closer slot
+# is unambiguous, so failing it here is free and instant, it frees a
+# regeneration attempt instead of burning one on a verifier round-trip, and it
+# spends no verifier judgment on something a regex settles. That is the P34
+# pattern (a construction test beat a glyph count) applied to a rule the
+# verifier already enforces correctly -- defence in depth, deliberately.
 WORTH_GERUND_CLOSER_RE = re.compile(r"^\s*worth\s+\w+ing\b", re.IGNORECASE)
 
 
