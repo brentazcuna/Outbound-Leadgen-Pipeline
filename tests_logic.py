@@ -590,7 +590,7 @@ try:
     _gen.read_eligible = lambda: [_srow("https://x/a"), _srow("https://x/b", eb="2020-01-01"),
                                   _srow("https://x/gist", text="[Post about stuff]")]
     _gen.read_inflight_keys = lambda: set()
-    _gen.read_prior_closer_counts = lambda: {}
+    _gen.read_prior_closers = lambda: ({}, [])
     w, b = _gen.eligible_funnel()
     check("funnel: breakdown exposes every count a caller reports",
           set(b) == {"candidates", "expired_skipped", "expired_rows", "gist_flagged",
@@ -611,7 +611,7 @@ try:
 
     # FM-1: run() must halt; previews must survive and report
     _gen.read_inflight_keys = lambda: set()
-    _gen.read_prior_closer_counts = lambda: {}
+    _gen.read_prior_closers = lambda: ({}, [])
     # 4 FRESH rows (>= FM1_MIN_FRESH), 3 expired -> 75% of today's scrape: fires.
     _gen.read_eligible = lambda: [_srow("https://x/a", eb="2020-01-01"),
                                   _srow("https://x/b", eb="2020-01-01"),
@@ -655,10 +655,10 @@ try:
     _gen.read_eligible = lambda: [dict(_srow("https://x/live"), _sheet_row=2),
                                   dict(_srow("https://x/dead", eb="2020-01-01"), _sheet_row=9)]
     _gen.read_inflight_keys = lambda: set()
-    _gen.read_prior_closer_counts = lambda: {}
+    _gen.read_prior_closers = lambda: ({}, [])
     sheets.batch_update_values = lambda data, **kw: (_2b_events.append(("mark", data)),
                                                      {"totalUpdatedCells": len(data)})[1]
-    _gen.generate_comments = lambda rows, cfg, prior=None: (_2b_events.append(("gen", [r["Post_URL"] for r in rows])),
+    _gen.generate_comments = lambda rows, cfg, prior=None, ptexts=None: (_2b_events.append(("gen", [r["Post_URL"] for r in rows])),
                                                 ([], [], [], "", ""))[1]
     _gen.write_queue = lambda entries, cfg: 0
     _sum = _gen.run(None)
@@ -934,9 +934,9 @@ _b4_events = []
 try:
     _gen.read_eligible = lambda: [dict(_srow(f"https://x/b4-{i}"), _sheet_row=2 + i) for i in range(4)]
     _gen.read_inflight_keys = lambda: set()
-    _gen.read_prior_closer_counts = lambda: {}
+    _gen.read_prior_closers = lambda: ({}, [])
     sheets.batch_update_values = lambda data, **kw: {"totalUpdatedCells": len(data)}
-    _gen.generate_comments = lambda rows, cfg, prior=None: (
+    _gen.generate_comments = lambda rows, cfg, prior=None, ptexts=None: (
         [{"row": rows[0], "comment": "x", "mirrored": []}],
         ["A: P35.2 sentence over 20 words", "B: P35.2 sentence over 20 words",
          "C: P35 banned vocabulary: leverage"],
@@ -954,7 +954,7 @@ try:
               and "P35 banned vocabulary: leverage x1" in str(exc), str(exc))
 
     # Below the threshold: no raise, summary flows through unchanged.
-    _gen.generate_comments = lambda rows, cfg, prior=None: (
+    _gen.generate_comments = lambda rows, cfg, prior=None, ptexts=None: (
         [{"row": r, "comment": "x", "mirrored": []} for r in rows[:3]],
         ["A: P35.2 sentence over 20 words"], [], "", "")
     _sum_b4 = _gen.run(None)
@@ -1106,8 +1106,8 @@ _o_p36r = (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments, 
 try:
     _gen.read_eligible = lambda: [dict(_srow("https://x/p36run"), _sheet_row=2)]
     _gen.read_inflight_keys = lambda: set()
-    _gen.read_prior_closer_counts = lambda: {}
-    _gen.generate_comments = lambda rows, cfg, prior=None: ([], [], [], "P36 clustering: all 4 comments within 3 words (70-73)", "")
+    _gen.read_prior_closers = lambda: ({}, [])
+    _gen.generate_comments = lambda rows, cfg, prior=None, ptexts=None: ([], [], [], "P36 clustering: all 4 comments within 3 words (70-73)", "")
     _gen.write_queue = lambda entries, cfg: 0
     _sum36 = _gen.run(None)
     check("P36: run() summary exposes p36_note for Run_Log",
@@ -1413,6 +1413,64 @@ check("P59: malformed closer_move -> None, not family 0",
 check("P59: valid declarations parse, including 0",
       _gen._parse_closer_move({"closer_move": 0}) == 0 and
       _gen._parse_closer_move({"closer_move": "5"}) == 5)
+
+# --- P60: template novelty, projected allowance, know-it-all construction ---
+from src.mechanical_checks import (check_semantic_novelty, SEMANTIC_CHECK_ENFORCING,
+                                   WORTH_GERUND_CLOSER_RE)
+
+# 1. The allowance bug that let family 3 reach 50% under a nominal 40% ceiling.
+check("P60: allowance follows REALIZED batch size, not planned",
+      family_allowance(53) == 21 and family_allowance(34) == 13,
+      f"{family_allowance(53)} / {family_allowance(34)}")
+
+# 2. REGRESSION on the real 2026-07-26 collapse. Both pairs are verbatim from
+#    the shipped batch. The first was COPIED from the rubric's own family-3
+#    example; the second the model INVENTED -- it appears in no prompt. The
+#    second is the case deletion cannot reach, and the reason this check exists.
+_copied_a = ("Districts keep buying training. Nobody looks after. "
+             "That feels less like a training problem and more like an implementation-visibility one.")
+_copied_b = ("Coaches land the first week well. The visits then stop. "
+             "That reads less like a coaching problem and more like an implementation-visibility one.")
+_invented_a = ("Design it in August. The binder lands in every room. "
+               "The distance between the architecture on paper and the practice in rooms is where coherence quietly turns back into compliance.")
+_invented_b = ("Adopt the framework in June. Teachers get the slides. "
+               "The space between the framework and the daily practice is where the process quietly turns back into a race.")
+check("P60 REGRESSION: the COPIED family-3 template is caught",
+      not check_semantic_novelty(_copied_b, [("QID 143", _copied_a)]).ok)
+check("P60 REGRESSION: the MODEL-INVENTED template is caught (deletion cannot reach this)",
+      not check_semantic_novelty(_invented_b, [("QID 155", _invented_a)]).ok)
+# Guard the discrimination, not just the detection: a check that flags
+# everything would pass both assertions above and be worthless.
+_distinct = ("Districts keep buying training. Nobody looks after. "
+             "What have you seen hold once the coach stops visiting?")
+check("P60: a genuinely different closer is NOT flagged",
+      check_semantic_novelty(_distinct, [("QID 143", _copied_a), ("QID 155", _invented_a)]).ok)
+check("P60: same family, different move, not flagged",
+      check_semantic_novelty(_copied_a, [("QID 155", _invented_a)]).ok)
+
+# 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
+check("P60: semantic check ships REPORT-ONLY (flip is one constant)",
+      SEMANTIC_CHECK_ENFORCING is False)
+
+# 4. The know-it-all construction that verifier_v4 approved (QID 148).
+_worth = ("The weekly cadence is the part most job posts skip. Data meetings and "
+          "planning every week is real investment in the work. "
+          "Worth thinking about what makes implementation visible between visits.")
+check("P60: 'Worth <gerund>' CLOSER fails (the QID 148 leak)",
+      any("know-it-all" in f for f in check_comment(_worth).failures),
+      str(check_comment(_worth).failures))
+check("P60: 'Worth noting' MID-comment is untouched (position-scoped)",
+      check_comment("Worth noting the scale here. The rollout is real and it landed "
+                    "in every building this year. Most districts stop at the training "
+                    "day and never look again. What holds past October?").ok)
+
+# 5. Reporting: unused families surfaced, dead targets gone.
+_rep = family_share_report([("a", 3), ("b", 3), ("c", 6), ("d", 1)],
+                           ["x. y.", "x. y.", "x. y?", "x. y?"])
+check("P60: report names UNUSED families", "UNUSED families [2, 4, 5, 7, 8]" in _rep, _rep)
+check("P60: report carries no superseded targets",
+      "target 20-25%" not in _rep and "target 15-20%" not in _rep, _rep)
+check("P60: report carries the thesis-word frequency", "thesis words" in _rep, _rep)
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

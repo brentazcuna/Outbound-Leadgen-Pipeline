@@ -31,10 +31,11 @@ from .core import (
 )
 from .mechanical_checks import (check_closer_families, check_closer_novelty,
                                 check_comment, check_family_budget,
-                                check_run_lengths, closer_signature,
-                                family_allowance, family_share_report)
+                                check_run_lengths, check_semantic_novelty,
+                                closer_signature, family_allowance,
+                                family_share_report)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_7.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_8.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 
@@ -178,13 +179,35 @@ def _closer_counts(queue_rows: list[dict], today: date | None = None,
     return counts
 
 
-def read_prior_closer_counts() -> dict[str, int]:
-    """One queue read -> the windowed closer-scaffold census [P57, P59]. A
-    separate read from read_inflight_keys by choice: Sheets GETs are cheap and
-    batched elsewhere, and keeping the two concerns separate avoids reshaping
-    eligible_funnel's signature for every caller (previews, estimator)."""
+def _closer_texts(queue_rows: list[dict], today: date | None = None,
+                  window_days: int = CLOSER_CENSUS_WINDOW_DAYS) -> list[tuple[str, str]]:
+    """PURE [P60]: (Queue_ID, comment) for APPROVED comments inside the window.
+    Same corpus and same window as _closer_counts -- the scaffold census and the
+    template check must agree about what 'recent' means, or one of them silently
+    polices a different history than the other."""
+    cutoff = (today or date.today()) - timedelta(days=window_days)
+    out: list[tuple[str, str]] = []
+    for r in queue_rows:
+        if str(r.get("Reviewer_Decision", "")).strip() != "Approve":
+            continue
+        added = parse_date(str(r.get("Date_Added", "")).strip())
+        if added is not None and added < cutoff:
+            continue
+        text = r.get("Generated_Comment", "")
+        if text:
+            out.append((f"QID {r.get('Queue_ID','?')}", text))
+    return out
+
+
+def read_prior_closers() -> tuple[dict[str, int], list[tuple[str, str]]]:
+    """ONE queue read -> both the windowed scaffold census [P57/P59] and the
+    windowed closer corpus the P60 template check compares against. Read once
+    and derived twice on purpose: two reads of the same range could observe
+    different states if a cycle overlapped, and the two guards disagreeing about
+    the corpus is precisely the class of bug this patch is cleaning up."""
     values = sheets.get_values(f"'{QUEUE_TAB}'!A2:Z")
-    return _closer_counts(rows_to_dicts(values, QUEUE_COLUMNS))
+    rows = rows_to_dicts(values, QUEUE_COLUMNS)
+    return _closer_counts(rows), _closer_texts(rows)
 
 
 def filter_inflight(rows: list[dict], inflight: set[str]) -> tuple[list[dict], list[str]]:
@@ -235,7 +258,8 @@ def _payload(row: dict) -> dict:
 
 
 def generate_comments(rows: list[dict], cfg: Config,
-                      prior_closers: dict[str, int] | None = None
+                      prior_closers: dict[str, int] | None = None,
+                      prior_texts: list[tuple[str, str]] | None = None
                       ) -> tuple[list[dict], list[str], list[str], str, str]:
     """Returns (queue_entries, dropped_reasons, mirror_log, p36_note,
     family_note). Bounded regen on mechanical failures; the verifier (Stage 4)
@@ -249,14 +273,20 @@ def generate_comments(rows: list[dict], cfg: Config,
     # P57: cross-run closer census, updated in-batch so later comments also
     # avoid scaffolds used earlier in THIS run.
     closer_counts = dict(prior_closers or {})
-    # P59: closer-FAMILY budget for this run. The allowance is derived from the
-    # planned batch size up front, so the budget is knowable while comments are
-    # still being generated -- which is what lets an over-used family be
-    # regenerated into a different move instead of rejected at the end.
-    allowance = family_allowance(len(rows))
+    # P59 closer-FAMILY budget, allowance corrected at P60. It is recomputed
+    # every row against the PROJECTED final batch size (accepted so far plus
+    # rows still to come) rather than the planned row count. With the planned
+    # count the ceiling stopped binding as soon as drops arrived: the
+    # 2026-07-26 cycle planned 53, took an allowance of 21, dropped 17, and
+    # family 3 reached 17 of a realized 34 -- 50%, while nominally under a 40%
+    # ceiling computed for a batch that never existed. Projecting makes the
+    # allowance tighten as drops accumulate, which is when it needs to.
     family_counts: dict[int, int] = {}
     recent_families: list[int] = []
-    for row in rows:
+    template_flags: list[str] = []
+    corpus = list(prior_texts or [])
+    for i, row in enumerate(rows):
+        allowance = family_allowance(len(entries) + (len(rows) - i))
         comment, fail_note, mirrored, closer_move = _generate_one(
             system, row, cfg.regen_max_cycles, closer_counts,
             family_counts, allowance, recent_families)
@@ -275,6 +305,15 @@ def generate_comments(rows: list[dict], cfg: Config,
         if closer_move is not None:
             family_counts[closer_move] = family_counts.get(closer_move, 0) + 1
             recent_families.append(closer_move)
+        # P60 template check. REPORT-ONLY on its first live cycle: the 0.60
+        # threshold is calibrated on one 34-comment batch on a single topic, and
+        # a false positive here costs a regeneration, which is how B4 comes
+        # back. Measured first, enforced once its hit rate is known.
+        me = f"{row['Author_Name']}"
+        sem = check_semantic_novelty(comment, corpus)
+        if not sem.ok:
+            template_flags.append(f"{me}: {sem.failures[0]}")
+        corpus.append((me, comment))
         entries.append({"row": row, "comment": comment, "mirrored": mirrored,
                         "closer_move": closer_move})
 
@@ -301,6 +340,9 @@ def generate_comments(rows: list[dict], cfg: Config,
     family_note = family_share_report(moves, [e["comment"] for e in entries])
     if not family_check.ok:
         family_note += " | UNPREVENTED: " + "; ".join(family_check.failures)
+    if template_flags:
+        family_note += (f" | P60 TEMPLATE FLAGS (report-only) {len(template_flags)}: "
+                        + "; ".join(template_flags[:6]))
     return entries, dropped, mirror_log, p36_note, family_note
 
 
@@ -593,8 +635,9 @@ def run(cfg: Config) -> dict:
     workable, funnel = eligible_funnel()
     # #2B: terminal-mark the dead rows BEFORE generation (see mark_expired).
     expired_marked = mark_expired(funnel["expired_rows"])
+    prior_counts, prior_texts = read_prior_closers()
     entries, dropped, mirror_log, p36_note, family_note = generate_comments(
-        workable, cfg, read_prior_closer_counts())
+        workable, cfg, prior_counts, prior_texts)
     written = write_queue(entries, cfg) if entries else 0
     # B4 AFTER the queue write, deliberately [P56]: the survivors passed the
     # same deterministic checks the failures flunked, so discarding them
