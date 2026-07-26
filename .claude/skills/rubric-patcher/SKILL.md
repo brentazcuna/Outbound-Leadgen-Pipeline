@@ -191,16 +191,24 @@ changing the reviewer. After any edit to `prompts/verifier_system.md`:
      recalibration is compared against. It supersedes the 5/5 result of
      2026-07-19 (run `29698423550`), which predates rows 6-18 and three
      verifier versions.
-   - **Read 18/18 with the row-4 caveat.** Row 4 (Diana P.) is a borderline row
-     whose verdict moves under small prompt perturbations: Reject under v3
-     (run `30061856615`) and v4 (run `30177792867`), Approve under v5 — 2
-     Reject / 1 Approve across three runs, with no P40/P49 rule change between
-     them to explain the flip. Its PASS in the current baseline is one draw,
-     not a settled verdict. Note also that all 18 rows are decided in a single
+   - **Read 18/18 with the row-14 caveat.** All 18 rows are decided in a single
      batched `complete_json` call at API-default temperature, so the headline
-     number is one joint sample, not 18 independent trials. Per commit
-     `5154f22`, the signal to track on row 4 is the flip rate over future runs:
-     a recalibration returning 18/18 has not, by itself, shown row 4 stable.
+     number is one joint sample, not 18 independent trials. A stability sweep
+     (`calibrate_verifier.py --stability 10`, run `30189251539`, verifier_v5
+     held fixed) found **row 14** — P59 family 3, the diagnosis closer in
+     Derek's own wording — flipping 9 Approve / 1 Reject with nothing changed
+     between runs. So a clean 18/18 is roughly 90% likely, not certain: **a
+     recalibration returning 17/18 with row 14 as the miss is sampling noise,
+     not a regression.** Do not open a hunt against a rubric that did not
+     change. Row 14 is a P59 boundary-sharpening question for Derek.
+   - **Row 4 (Diana P.) is settled — do not re-litigate it.** It Rejected under
+     v3 (run `30061856615`) and v4 (run `30177792867`) and Approves under v5,
+     which for a while read as a borderline row flipping 2-1. The same sweep
+     returned Approve 10/10 at fixed configuration: the variable across those
+     three historical runs was the verifier prompt itself, not chance. Row 4 is
+     prompt-sensitive but sample-stable, so v5's Approve is reproducible and
+     there is no standing P40/P49 question. Re-measure if the verifier prompt
+     changes; not otherwise.
 3. Any changed verdict vs. the previous verifier version is blast radius:
    report it per Step 3 before the new version decides a live batch.
 4. The calibration set grows: when Derek ever overrides an automated verdict
