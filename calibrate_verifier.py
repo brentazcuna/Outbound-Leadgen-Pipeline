@@ -85,19 +85,36 @@ ROW 14 IS THE UNSTABLE ROW, not row 4 (2026-07-26, run 30189251539). The
 row 14 flipping 9 Approve / 1 Reject at FIXED configuration. Nothing changed
 between those ten runs, so this is sampling noise, not drift.
 
-Row 14 is Derek's own wording, and the thing it exists to assert is that the
-verifier "must not Reject a comment merely for ending without a question mark."
-One run in ten it does exactly that. Two consequences worth holding on to:
-  - In production roughly 1 in 10 family-3 diagnosis closers is killed by the
-    verifier for the precise reason P59 was written to prevent. P59 was the
-    answer to closer monoculture, so a silent 10% tax on the family meant to
-    break it runs against the patch's whole purpose.
-  - A clean 18/18 is about 90% likely, not certain. A rerun reporting 17/18 with
-    row 14 as the miss is this noise, NOT a regression -- do not open a hunt
-    against a rubric that did not change.
-Row 15 held Reject 10/10, so the 14/15 pair is not collapsing in both
-directions; row 14 alone drifts across the line. This is a P59 boundary-
-sharpening question for Derek, not something a closer patch should absorb.
+CORRECTION (2026-07-26, run 30190734724) -- THE RATE ABOVE WAS ONE OBSERVATION
+REPORTED AS A RATE. A confirmatory sweep at K=25, same fixed configuration,
+returned row 14 Approve 25/25. Zero flips, and every one of the 18 rows
+unanimous. The instrument was working: rows 6/7/8/10/11/15/17/18 all returned
+Reject 25/25, so Reject detection is fine; it simply did not recur.
+
+  K=25 result 0/25 -> point 0.0%, 95% CI [0.0%, 13.7%]
+  P(zero in 25) if the true rate were 10% = 7.2%; if 5% = 27.7%; if 3% = 46.7%
+
+This paragraph previously said "roughly 1 in 10 family-3 diagnosis closers is
+killed for the precise reason P59 was written to prevent." Two things were
+wrong with that. First, the rate: a single Reject in 10 has a 95% CI of
+[0.3%, 44.5%], and the follow-up at 2.5x the sample puts the honest estimate in
+the low single digits, bounded below ~14%. Second, and worse, the ATTRIBUTION:
+the K=10 sweep recorded only Approve/Reject and discarded failing_rule, so
+"for the reason P59 was written to prevent" was inferred from the row's stated
+purpose, never measured. The K=25 sweep carries failing_rule (see _run_once) but
+had no Reject to attribute, so that question is now unanswerable at this cost.
+
+WHAT TO DO WITH ROW 14: nothing, for now. The single flip was real and is not
+being explained away, but it does not support a P59 sharpening question and was
+deliberately NOT raised with Derek -- that disposition was pre-registered before
+the confirmatory run, precisely so the result could not be reinterpreted to fit
+the story already written here. Row 15 held Reject in both sweeps, so the 14/15
+pair is not collapsing in either direction.
+
+STILL TRUE, and the operationally useful part: a clean 18/18 is not guaranteed.
+If a future recalibration reports 17/18 with row 14 as the miss, check whether
+the verifier prompt changed before treating it as a regression. Rare is not
+never, and the upper bound is not zero.
 
 ROW 4 (Diana P.) -- A BORDERLINE ROW WITH AN UNSTABLE VERDICT. Three runs:
   verifier_v3 / v1.6.5 (run 30061856615)  -> Reject  (P40/P49)
