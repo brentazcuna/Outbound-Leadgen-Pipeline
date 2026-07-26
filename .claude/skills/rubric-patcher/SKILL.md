@@ -191,21 +191,37 @@ changing the reviewer. After any edit to `prompts/verifier_system.md`:
      recalibration is compared against. It supersedes the 5/5 result of
      2026-07-19 (run `29698423550`), which predates rows 6-18 and three
      verifier versions.
-   - **Read 18/18 with the row-14 caveat.** All 18 rows are decided in a single
-     batched `complete_json` call at API-default temperature, so the headline
-     number is one joint sample, not 18 independent trials. A stability sweep
-     (`calibrate_verifier.py --stability 10`, run `30189251539`, verifier_v5
-     held fixed) found **row 14** — P59 family 3, the diagnosis closer in
-     Derek's own wording — flipping 9 Approve / 1 Reject with nothing changed
-     between runs. So a clean 18/18 is roughly 90% likely, not certain: **a
-     recalibration returning 17/18 with row 14 as the miss is sampling noise,
-     not a regression.** Do not open a hunt against a rubric that did not
-     change. Row 14 is a P59 boundary-sharpening question for Derek.
+   - **18/18 is one joint sample, not 18 independent trials.** All rows are
+     decided in a single batched `complete_json` call at API-default
+     temperature, so the headline number is a single draw. `calibrate_verifier.py
+     --stability K` re-runs the batch K times at fixed configuration and reports
+     per-row flip rates; a flip there is sampling noise, because the prompt did
+     not change between runs.
+   - **Row 14 flipped once, then held.** The K=10 sweep (run `30189251539`)
+     found row 14 — P59 family 3, the diagnosis closer in Derek's own wording —
+     at 9 Approve / 1 Reject. A confirmatory K=25 sweep (run `30190734724`)
+     returned **25/25 Approve**, all 18 rows unanimous. Best estimate is
+     therefore **0/25, 95% CI [0%, 13.7%]** — low single digits, not the "~10%"
+     an earlier version of this section claimed from that single observation.
+     Report the confirmatory run alone; the K=10 result is how the row was
+     found, and pooling the sample that made you look biases the rate upward.
+     **Rare is not never:** a recalibration returning 17/18 with row 14 as the
+     miss is more likely this than a regression, so check whether the verifier
+     prompt actually changed before opening a hunt.
+   - **Two lessons from that episode, worth more than the row itself.** First,
+     a flip rate is close to useless without the rule that fired: the K=10 sweep
+     discarded `failing_rule`, so the claim "row 14 dies for want of a question
+     mark" was inferred from the row's purpose and never measured. The harness
+     now carries `failing_rule`. Second, decide what each outcome will mean
+     *before* the confirmatory run. Row 14's disposition — zero Rejects maps to
+     "record it, raise nothing with Derek" — was fixed in advance precisely so
+     the result could not be bent back toward the conclusion already written.
    - **Row 4 (Diana P.) is settled — do not re-litigate it.** It Rejected under
      v3 (run `30061856615`) and v4 (run `30177792867`) and Approves under v5,
-     which for a while read as a borderline row flipping 2-1. The same sweep
-     returned Approve 10/10 at fixed configuration: the variable across those
-     three historical runs was the verifier prompt itself, not chance. Row 4 is
+     which for a while read as a borderline row flipping 2-1. Held at fixed
+     configuration it returned Approve **10/10 and then 25/25** across both
+     sweeps — 35 consecutive Approves. The variable across those three
+     historical runs was the verifier prompt itself, not chance. Row 4 is
      prompt-sensitive but sample-stable, so v5's Approve is reproducible and
      there is no standing P40/P49 question. Re-measure if the verifier prompt
      changes; not otherwise.
