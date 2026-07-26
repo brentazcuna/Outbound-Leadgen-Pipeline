@@ -159,13 +159,21 @@ changing the reviewer. After any edit to `prompts/verifier_system.md`:
 2. Re-run the new verifier against the calibration set: `calibrate_verifier.py`
    (repo root), a standalone script — separate from `write_decisions()`, never
    writes to the sheet — that calls the real `src.verifier.verify_batch()`
-   against 5 queue rows with known human decisions (Queue_IDs 1-5). Expected
+   against 18 rows with known decisions (Queue_IDs 1-18): rows 1-5 live-sourced
+   from the sheet, 6-9 (P55 closers), 10-13 (P57 closers), 14-17 (P59 families),
+   18 (P60 frame reuse). The set grows with each rubric line it has to cover;
+   read the file's own docstring for per-row provenance and for the two
+   deliberate known exceptions (row 2's P35 mirror, row 7's P60 mechanical
+   death) before treating any row as a clean invariant. Expected
    outcomes match the human record with one deliberate inversion — Christie
    Schutz Vincelli's Reject was a TEST rejection on a comment the reviewer
    called fine, so the correct verifier verdict there is Approve. A verifier
    that rejects it is over-strict, not accurate.
    - **How to run it:** requires `ANTHROPIC_API_KEY` (one live, billed call —
-     single batched request, ~2,000-2,700 input tokens, single-digit cents).
+     single batched request; at 18 rows ~5.7k input tokens — the verifier
+     system prompt alone is ~3.6k, and `_system_blocks()` marks it
+     `cache_control: ephemeral`, so repeat runs read it from cache. Still
+     single-digit cents).
      Two supported paths: (a) a session-scoped local env var
      (`$env:ANTHROPIC_API_KEY = "..."` / `export ANTHROPIC_API_KEY=...`,
      never `setx` — no persistent local credential), or (b) the
@@ -177,10 +185,22 @@ changing the reviewer. After any edit to `prompts/verifier_system.md`:
      and confirm run-count via `gh run list` before assuming success —
      don't re-trigger on a failure without investigating first, since a
      failed run may still have incurred cost.
-   - **Baseline result (2026-07-19, run `29698423550`):** 5/5 PASS, Christie
-     inversion honored (Reject in the sheet → Approve from the verifier, as
-     expected). This is the confirmed-good baseline every future recalibration
-     is compared against.
+   - **Current baseline (2026-07-26, run `30181185754`, verifier_v5 / rubric
+     v1.8):** 18/18 PASS, Christie inversion honored (Reject in the sheet →
+     Approve from the verifier, as expected). This is the baseline every future
+     recalibration is compared against. It supersedes the 5/5 result of
+     2026-07-19 (run `29698423550`), which predates rows 6-18 and three
+     verifier versions.
+   - **Read 18/18 with the row-4 caveat.** Row 4 (Diana P.) is a borderline row
+     whose verdict moves under small prompt perturbations: Reject under v3
+     (run `30061856615`) and v4 (run `30177792867`), Approve under v5 — 2
+     Reject / 1 Approve across three runs, with no P40/P49 rule change between
+     them to explain the flip. Its PASS in the current baseline is one draw,
+     not a settled verdict. Note also that all 18 rows are decided in a single
+     batched `complete_json` call at API-default temperature, so the headline
+     number is one joint sample, not 18 independent trials. Per commit
+     `5154f22`, the signal to track on row 4 is the flip rate over future runs:
+     a recalibration returning 18/18 has not, by itself, shown row 4 stable.
 3. Any changed verdict vs. the previous verifier version is blast radius:
    report it per Step 3 before the new version decides a live batch.
 4. The calibration set grows: when Derek ever overrides an automated verdict
