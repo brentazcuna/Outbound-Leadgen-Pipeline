@@ -52,12 +52,15 @@ def daily() -> None:
             finished_at = datetime.fromisoformat(finished.replace("Z", "+00:00"))
             if finished_at.tzinfo is None:
                 finished_at = finished_at.replace(tzinfo=timezone.utc)
-            # MAX across lanes, not the last one seen. SCRAPE_TIME anchors
-            # Engage_Before (POST_DATE + 21 days is the rubric's window, but
-            # compute_times reads this for the cycle's own clock), so with lanes
-            # on different cadences the final lane's finishedAt is not the
-            # cycle's. Normalising before the comparison keeps max() well defined
-            # whatever shape the API returns.
+            # MAX across lanes, not the last one seen. scrape_time is NOT what
+            # anchors Engage_Before -- Patch 50 anchors that on POST_DATE
+            # (scoring.compute_times) -- but it does set two things that an
+            # understated clock corrupts: Age_Hours, which feeds the 504-hour age
+            # auto-skip, and Scrape_Date, which FM-1's freshness partition uses to
+            # decide which rows are "this cycle's". Taking the earlier of two
+            # lanes would make every post look younger than it is and misdate the
+            # whole batch. Normalising before the comparison keeps max() well
+            # defined whatever shape the API returns.
             scrape_time = finished_at if scrape_time is None else max(scrape_time, finished_at)
             items = apify_client.fetch_items(run["defaultDatasetId"])
             records.extend(apify_client.map_record(i) for i in items)

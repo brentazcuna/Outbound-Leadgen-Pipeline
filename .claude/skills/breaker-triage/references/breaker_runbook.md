@@ -230,8 +230,9 @@ signals).
 **The ceiling is derived, not a fixed number** (changed 2026-07-27, when
 the code-67 lane took the query count from 11 to 22 and 22 x 20 = 440 would
 have tripped the old literal 400). It is `1.35 x` the theoretical maximum —
-every query in every lane saturating `maxPosts` — computed by
-`apify_client.b7_ceiling()`. At 22 queries that is **440 max, 594 ceiling**,
+every query in every lane saturating *that lane's* `maxPosts`, since a lane
+can override it — computed by `apify_client.b7_ceiling()`. At 22 queries on
+the default cap of 20 that is **440 max, 594 ceiling**,
 and it moves on its own whenever a lane or query is added. The alert body
 prints the arithmetic, so read the ceiling off the alert rather than
 assuming a value. Consequence for triage: crossing it can no longer mean

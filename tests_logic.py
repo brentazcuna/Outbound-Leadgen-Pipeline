@@ -1696,6 +1696,31 @@ finally:
 check("B7: lane list restored after the liveness probe", len(_ap.LANES[0][1]) == 22,
       str(len(_ap.LANES[0][1])))
 
+# maxPosts is an OVERRIDABLE key and run_scrape applies each lane's overrides to
+# the payload, so the bound must follow the same precedence run_scrape does. A
+# global BASE_INPUT read computed 440 for a 22-query lane at maxPosts 50 whose
+# true bound is 1100, arming B7 at 595 on a legitimate config -- the exact trap
+# the derivation exists to remove. Caught on review, not by the suite, which is
+# why these cases are here now.
+try:
+    _ap.LANES[:] = [(_lane_label, _lane_q, {"authorsIndustryId": ["67"], "maxPosts": 50})]
+    check("B7: a lane's OWN maxPosts override raises the bound",
+          _ap.theoretical_max_records() == len(_lane_q) * 50,
+          f"{_ap.theoretical_max_records()} != {len(_lane_q) * 50}")
+    check("B7: ceiling still clears the bound at a raised maxPosts",
+          _ap.b7_ceiling() > _ap.theoretical_max_records(),
+          f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
+    # Mixed caps: the sum must be per-lane, not lanes x one global cap.
+    _ap.LANES[:] = [("L1 default", ["a", "b"], {}), ("L2 raised", ["c"], {"maxPosts": 50})]
+    check("B7: mixed lanes sum each lane's own cap",
+          _ap.theoretical_max_records() == 2 * _ap.BASE_INPUT["maxPosts"] + 50,
+          str(_ap.theoretical_max_records()))
+finally:
+    _ap.LANES[:] = _o_lanes
+check("B7: shipped bound is unchanged by the override cases",
+      _ap.theoretical_max_records() == 440 and _ap.b7_ceiling() == 594,
+      f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
+
 # The lane's overrides must reach the ACTOR PAYLOAD, and must not touch
 # BASE_INPUT. Driven through the REAL run_scrape with the fake-requests harness,
 # rather than re-implementing the override loop in the test -- production passes

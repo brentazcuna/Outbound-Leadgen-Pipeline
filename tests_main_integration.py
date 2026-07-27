@@ -82,8 +82,12 @@ def run_daily_capturing(inject, *, b1=False, lanes=None):
     items_by_ds, seen_overrides = {}, []
 
     def fake_run_scrape(queries, overrides=None, timeout_s=1800):
+        # Keyed on CALL ORDER, which is lane order, rather than on matching the
+        # query list: two lanes sharing a query list would silently both resolve
+        # to the first lane's dataset and timestamp, and a scenario built that way
+        # would pass while testing nothing.
+        idx = len(seen_overrides)
         seen_overrides.append(overrides)
-        idx = next(i for i, l in enumerate(lanes) if l[1] == queries)
         ds = f"ds-{idx}"
         items_by_ds[ds] = lanes[idx][4]
         return {"finishedAt": lanes[idx][3], "defaultDatasetId": ds}

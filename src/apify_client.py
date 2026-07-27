@@ -196,8 +196,18 @@ B7_HEADROOM = 1.35   # judgment margin for benign over-delivery, not a measureme
 
 def theoretical_max_records() -> int:
     """The most records one cycle can legitimately return: every query in every
-    lane saturating its maxPosts cap. 22 queries x 20 = 440 today."""
-    return sum(len(queries) for _, queries, _ in LANES) * BASE_INPUT["maxPosts"]
+    lane saturating that LANE'S maxPosts cap. 22 queries x 20 = 440 today.
+
+    Per-lane, not BASE_INPUT-wide, because maxPosts is an overridable key and
+    run_scrape applies each lane's overrides to the payload (scrape_probe's arm A
+    already raises it to 50 through the same mechanism). Reading the global would
+    understate the bound for any lane that raised it -- a lane of 22 queries at
+    maxPosts 50 has a true bound of 1100, and a global read computes 440 and arms
+    B7 at 595 on a perfectly legitimate configuration. That is the exact trap
+    deriving the ceiling exists to remove, so the derivation has to follow the
+    same override precedence run_scrape does."""
+    return sum(len(queries) * (overrides or {}).get("maxPosts", BASE_INPUT["maxPosts"])
+               for _, queries, overrides in LANES)
 
 
 def b7_ceiling() -> int:
