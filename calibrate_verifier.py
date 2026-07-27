@@ -80,6 +80,42 @@ test the families most likely to be misjudged:
     rule even though it is a polite, non-instructing, unpredictable-sounding
     question -- this is the rule P59 added, and nothing else in the set tests it.
 
+ROW 14 IS THE UNSTABLE ROW, not row 4 (2026-07-26, run 30189251539). The
+--stability 10 sweep, added to hunt row 4, found row 4 stable at 10/10 and
+row 14 flipping 9 Approve / 1 Reject at FIXED configuration. Nothing changed
+between those ten runs, so this is sampling noise, not drift.
+
+CORRECTION (2026-07-26, run 30190734724) -- THE RATE ABOVE WAS ONE OBSERVATION
+REPORTED AS A RATE. A confirmatory sweep at K=25, same fixed configuration,
+returned row 14 Approve 25/25. Zero flips, and every one of the 18 rows
+unanimous. The instrument was working: rows 6/7/8/10/11/15/17/18 all returned
+Reject 25/25, so Reject detection is fine; it simply did not recur.
+
+  K=25 result 0/25 -> point 0.0%, 95% CI [0.0%, 13.7%]
+  P(zero in 25) if the true rate were 10% = 7.2%; if 5% = 27.7%; if 3% = 46.7%
+
+This paragraph previously said "roughly 1 in 10 family-3 diagnosis closers is
+killed for the precise reason P59 was written to prevent." Two things were
+wrong with that. First, the rate: a single Reject in 10 has a 95% CI of
+[0.3%, 44.5%], and the follow-up at 2.5x the sample puts the honest estimate in
+the low single digits, bounded below ~14%. Second, and worse, the ATTRIBUTION:
+the K=10 sweep recorded only Approve/Reject and discarded failing_rule, so
+"for the reason P59 was written to prevent" was inferred from the row's stated
+purpose, never measured. The K=25 sweep carries failing_rule (see _run_once) but
+had no Reject to attribute, so that question is now unanswerable at this cost.
+
+WHAT TO DO WITH ROW 14: nothing, for now. The single flip was real and is not
+being explained away, but it does not support a P59 sharpening question and was
+deliberately NOT raised with Derek -- that disposition was pre-registered before
+the confirmatory run, precisely so the result could not be reinterpreted to fit
+the story already written here. Row 15 held Reject in both sweeps, so the 14/15
+pair is not collapsing in either direction.
+
+STILL TRUE, and the operationally useful part: a clean 18/18 is not guaranteed.
+If a future recalibration reports 17/18 with row 14 as the miss, check whether
+the verifier prompt changed before treating it as a regression. Rare is not
+never, and the upper bound is not zero.
+
 ROW 4 (Diana P.) -- A BORDERLINE ROW WITH AN UNSTABLE VERDICT. Three runs:
   verifier_v3 / v1.6.5 (run 30061856615)  -> Reject  (P40/P49)
   verifier_v4 / v1.7   (run 30177792867)  -> Reject  (P40/P49, identical)
@@ -103,6 +139,23 @@ A row that flips 2-1 across three runs is a genuine boundary case, and the
 useful signal is the flip rate over future runs, not any one verdict. If it
 Rejects again, that is a P40/P49 sharpening question for Derek -- still not
 something a closer patch should absorb.
+
+CORRECTION 2 (2026-07-26, run 30189251539) -- RESOLVED, AND THE PREVIOUS READ
+WAS WRONG. The paragraph above asked for a flip rate; --stability 10 measured
+one. Row 4 came back Approve 10/10 at fixed configuration (verifier_v5
+unchanged between runs). It does not move under sampling noise.
+
+That refutes "sits close enough to the teacher-uniformity boundary that small
+perturbations anywhere in the prompt move the verdict." The perturbation those
+three data points actually varied was the verifier prompt itself -- v3, v4 and
+v5 are three different prompts, so version change and sampling noise were
+confounded and the 2-1 split was never evidence of a coin flip. Held fixed, the
+row is stable. The v3/v4 Rejects are attributable to those rubric versions.
+
+Row 4 is therefore PROMPT-SENSITIVE BUT SAMPLE-STABLE, which is a different
+property with a different consequence: v5's Approve is reproducible, so there is
+no standing P40/P49 sharpening question here. Re-measure if the verifier prompt
+changes again; do not re-measure for its own sake.
 
 ROW 18 (P60 frame reuse, added 2026-07-26). The 2026-07-26 batch shipped six
 near-identical family-3 closers off one sentence frame. Code now flags frame
@@ -408,9 +461,8 @@ CALIBRATION_SET = [
 ]
 
 
-def main() -> int:
-    cfg = Config(raw={})
-    pending = [
+def _pending() -> list[dict]:
+    return [
         {
             "Queue_ID": r["Queue_ID"],
             "Generated_Comment": r["Generated_Comment"],
@@ -418,6 +470,139 @@ def main() -> int:
         }
         for r in CALIBRATION_SET
     ]
+
+
+def _run_once(pending: list[dict], cfg: Config) -> dict[str, tuple[str, str]] | None:
+    """One verify_batch call -> {Queue_ID: (decision, failing_rule)}, or None if
+    the call failed.
+
+    failing_rule is carried, not discarded. The first sweep (run 30189251539)
+    kept only the decision, which made its own headline finding unsupportable:
+    row 14 Rejected 1 run in 10 and there was no record of WHICH rule fired, so
+    "it Rejects for want of a question mark" was an inference from the row's
+    stated purpose rather than a measurement. A flip rate without an attributed
+    rule cannot tell you whether a guarantee leaked or an unrelated rule is
+    merely borderline -- and those imply opposite responses.
+
+    Deliberately broad except: this is a measurement harness, and the thing being
+    measured is how often the verifier returns a usable answer. verify_batch
+    raises RuntimeError on a malformed or short reply, and the API client can
+    raise its own transport errors; either way one bad reply must cost one
+    sample, not the whole sweep. main()'s single-run path keeps the old
+    behaviour of letting the exception surface.
+    """
+    try:
+        decisions = verify_batch(pending, cfg)
+    except Exception as exc:  # noqa: BLE001 -- see docstring
+        print(f"    run failed ({type(exc).__name__}: {exc})")
+        return None
+    return {
+        d["row"]["Queue_ID"]: (d["decision"], (d.get("failing_rule") or "").strip())
+        for d in decisions
+    }
+
+
+def stability(k: int) -> int:
+    """Flip-rate sweep at FIXED configuration -- report-only, gates nothing.
+
+    Why this exists: row 4 (Diana P.) is on record flipping 2 Reject /
+    1 Approve, but those three data points come from three DIFFERENT verifier
+    versions (v3/v1.6.5, v4/v1.7, v5/v1.8), so they conflate prompt change with
+    sampling noise. Nobody has yet run the same configuration k times. Until
+    that exists, "18/18" is one joint draw and a borderline row's PASS cannot be
+    distinguished from luck.
+
+    All 18 rows ride a single batched complete_json call, so row 4 cannot be
+    sampled alone without changing batch composition -- which is itself part of
+    the prompt, and would measure a configuration production never runs. The
+    sweep therefore samples all 18 and reports all 18; only row 4 has a declared
+    expectation of instability. Reporting the rest is free, not scope creep.
+
+    Report-only for its first cycle, following the P60 frame-similarity check.
+    """
+    cfg = Config(raw={})
+    pending = _pending()
+    print(f"Stability sweep: {k} runs at fixed configuration (verifier unchanged between runs).")
+    print(f"Each run is one billed batched call (~5.7k input tokens; system prompt is cached).\n")
+
+    runs: list[dict[str, str]] = []
+    for i in range(1, k + 1):
+        print(f"  run {i}/{k} ...")
+        result = _run_once(pending, cfg)
+        if result is not None:
+            runs.append(result)
+
+    ok_runs = len(runs)
+    if ok_runs == 0:
+        print("\nNo usable runs -- every call failed. Nothing to report.")
+        return 1
+
+    print(f"\n{ok_runs}/{k} runs returned usable decisions.\n")
+    print(f"{'Queue_ID':8} {'Author':30} {'Expected':10} {'Approve':8} {'Reject':7} "
+          f"{'Matches':9} Verdict")
+
+    unstable = []
+    for r in CALIBRATION_SET:
+        qid = r["Queue_ID"]
+        got = [run.get(qid, ("MISSING", "")) for run in runs]
+        decs = [g[0] for g in got]
+        n_app = decs.count("Approve")
+        n_rej = decs.count("Reject")
+        n_match = sum(1 for d in decs if d == r["expected_verifier_decision"])
+        unanimous = (n_app == ok_runs) or (n_rej == ok_runs)
+        verdict = "stable" if unanimous else "FLIPS"
+        # Rules cited on the Reject side only; verify_batch returns "" on Approve.
+        rules: dict[str, int] = {}
+        for dec, rule in got:
+            if dec == "Reject":
+                rules[rule or "(none cited)"] = rules.get(rule or "(none cited)", 0) + 1
+        if not unanimous:
+            unstable.append((qid, r["Author_Name"], n_app, n_rej, rules))
+        print(
+            f"{qid:8} {r['Author_Name'][:30]:30} {r['expected_verifier_decision']:10} "
+            f"{n_app:<8} {n_rej:<7} {f'{n_match}/{ok_runs}':9} {verdict}"
+        )
+
+    print()
+    if unstable:
+        print(f"{len(unstable)} row(s) flipped across {ok_runs} runs at fixed configuration:")
+        for qid, author, n_app, n_rej, rules in unstable:
+            print(f"  row {qid} ({author}): {n_app} Approve / {n_rej} Reject")
+            if rules:
+                for rule, n in sorted(rules.items(), key=lambda kv: -kv[1]):
+                    print(f"      failing_rule x{n}: {rule}")
+            else:
+                print("      (no Reject observed -- nothing to attribute)")
+        print("\nA flip at fixed configuration is sampling noise, not drift -- the prompt did "
+              "not change between these runs. For row 4 this is the flip rate 5154f22 asked "
+              "for. For any OTHER row, a flip is new information: that row was assumed stable.")
+    else:
+        print(f"No row flipped across {ok_runs} runs. Note this does not prove stability at "
+              f"k={ok_runs}; it bounds it.")
+    print("\nReport-only: this sweep does not gate. Take a flipping row to Derek as a "
+          "boundary-sharpening question, not as a patch to absorb it.")
+    return 0
+
+
+def main() -> int:
+    if "--stability" in sys.argv:
+        i = sys.argv.index("--stability")
+        if i + 1 >= len(sys.argv):
+            print("--stability needs a run count, e.g. --stability 10")
+            return 2
+        try:
+            k = int(sys.argv[i + 1])
+        except ValueError:
+            print(f"--stability needs an integer, got {sys.argv[i + 1]!r}")
+            return 2
+        if not 2 <= k <= 25:
+            print(f"--stability takes 2-25 runs (got {k}). Each run is billed; "
+                  f"the cap is deliberate.")
+            return 2
+        return stability(k)
+
+    cfg = Config(raw={})
+    pending = _pending()
     decisions = verify_batch(pending, cfg)
     by_id = {d["row"]["Queue_ID"]: d for d in decisions}
 

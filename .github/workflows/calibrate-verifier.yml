@@ -2,17 +2,36 @@ name: Calibrate Verifier (manual, one-off)
 
 on:
   workflow_dispatch:
+    inputs:
+      stability:
+        description: "Flip-rate sweep: runs at fixed configuration (2-25). Blank = one ordinary calibration run."
+        required: false
+        default: ""
 
 jobs:
   calibrate:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 45, not 10: a stability sweep is K sequential verifier calls over 18 rows
+    # at high effort. At K=25 a 10-minute cap would kill the job mid-sweep --
+    # billing every call made and printing no tally. The single-run path is
+    # unaffected and still finishes well inside this.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: python calibrate_verifier.py
+      # STABILITY goes through env, not ${{ }} interpolation into the script:
+      # workflow_dispatch input is attacker-controllable by anyone who can
+      # trigger the workflow, and interpolating it directly would be shell
+      # injection. calibrate_verifier.py validates the value again itself.
+      - run: |
+          if [ -n "$STABILITY" ]; then
+            python calibrate_verifier.py --stability "$STABILITY"
+          else
+            python calibrate_verifier.py
+          fi
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          STABILITY: ${{ inputs.stability }}
