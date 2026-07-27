@@ -14,7 +14,9 @@ Load-bearing quirks kept from the live pipeline:
   Null content is an auto-skip downstream, never the string "null".
 - author.experience.companyName (AUTHOR_CURRENT_COMPANY) is structurally
   absent. Treat missing as blank, apply ICP_Unverified fallback downstream.
-- SCRAPE_TIME = the run's finishedAt, never wall clock.
+- SCRAPE_TIME = the run's finishedAt, never wall clock. With more than one lane
+  it is the MAX finishedAt across the lanes that ran (main.py), because an
+  earlier clock understates Age_Hours and misdates Scrape_Date.
 """
 from __future__ import annotations
 
@@ -109,8 +111,39 @@ TIER2_QUERIES = [
     "literacy coach interventionist",
 ]
 
+# The KB mandate/consultant topics, measured as probe arm H against code 67:
+# 190 distinct posts, 124 US, best of the eight arms. NOT invented -- the first
+# seven are the sourcing areas named verbatim in the Drive KB's
+# `Post_Quality_Screening_Criteria.md` Section 1 (SoR/dyslexia, AI guidance, cell
+# phone policy, chronic absenteeism, school improvement, mental health/MTSS,
+# career pathways), which production covered roughly one of; the last five are
+# the pain points ICP 02.2 states about itself in `02 ICP Playbooks`.
+#
+# `cell phone policy school district` is the eighth mandate area and is
+# DELIBERATELY ABSENT: it returned 0 posts in code 67 and 1 in code 105. Twelve
+# topics minus that one = 11, and 11 + the 11 literacy queries above = 22.
+#
+# DUPLICATION IS INTENTIONAL. scrape_probe.BROAD_QUERIES holds the same 11
+# strings PLUS the dead query, and the two lists must NOT be derived from each
+# other: the probe is a frozen record of an experiment, and arms G and H stay
+# reproducible only while their query list is exactly what they ran with.
+MANDATE_QUERIES = [
+    "chronic absenteeism district", "school improvement plan", "AI policy schools",
+    "MTSS implementation", "career pathways students", "dyslexia screening",
+    "instructional coaching implementation", "professional development follow through",
+    "sustaining implementation schools", "teacher coaching cycles",
+    "district professional learning",
+]
+
 BASE_INPUT = {
-    "authorsIndustryId": ["69"],
+    # Code 67 = "Primary and Secondary Education", where US K-12 district staff
+    # are classified. Was ["69"] until 2026-07-27 -- "Education Administration
+    # Programs", which LinkedIn defines as government bodies coordinating
+    # education policy and funding, and which excluded our ICP by construction.
+    # That single wrong integer is what produced 1 eligible post on 2026-07-26:
+    # probe arm D held every other variable fixed and 156 of 156 returned posts
+    # were novel, against 43 of 292 for the same queries on code 69.
+    "authorsIndustryId": ["67"],
     # Set 2026-07-19 per Derek: 3-week universal window for scraping and
     # response eligibility, may tighten to 2 weeks later as this becomes a
     # recurring automation. The actor's postedLimit only accepts fixed
@@ -127,6 +160,63 @@ BASE_INPUT = {
     # authorsCompanyPublicIdentifiers does not exist on this actor.
 }
 
+# Scrape lanes as DATA, so main.py's control flow does not change when a lane is
+# added. Each entry is (label, queries, overrides): the label goes to Run_Log's
+# lanes column, and the overrides go to run_scrape() per lane.
+#
+# Lane A's override repeats what BASE_INPUT already says. That is deliberate: it
+# makes the lane self-describing about its population, which is the entire point
+# once lane B (code 69, for the F1~14 RESA/ISD tier) or lane C (code 105, for the
+# ICP 02.2 consultants) lands on a different code. Both are measured and pending
+# -- B needs the replenishment measurement, C needs the F1=4 rubric question
+# settled -- so neither is here yet.
+LANES = [
+    ("A: code 67, literacy + mandate",
+     TIER1_QUERIES + TIER2_QUERIES + MANDATE_QUERIES,
+     {"authorsIndustryId": ["67"]}),
+]
+
+# B7 (volume anomaly) ceiling, DERIVED from the configuration it bounds rather
+# than written down. A literal just moves the trap: 22 queries x 20 maxPosts is
+# 440, so the old literal 400 would trip on the first run of this lane, and a
+# literal 600 would trip again the moment someone adds eight queries -- and
+# whoever adds them will not be thinking about B7.
+#
+# Derived, B7 is structurally untrippable by any legitimate config change, while
+# still catching exactly what it was built for: the actor returning far more than
+# we asked for. That is the only case in which len(records) can exceed the
+# theoretical bound at all, and the runbook's stated reason for B7 (a query going
+# viral, or the actor changing its postedLimit semantics) is precisely that case.
+#
+# Empirically: arms D and H together returned 384 raw records (187 + 197) against
+# a 440 bound and a 594 ceiling, so the headroom is proportional rather than
+# borrowed. These are FUNCTIONS, not module constants, so the derivation is live
+# -- a constant computed at import cannot be shown to track the config, and
+# tests_logic.py proves the tracking by appending a query and re-checking.
+B7_HEADROOM = 1.35   # judgment margin for benign over-delivery, not a measurement
+
+
+def theoretical_max_records() -> int:
+    """The most records one cycle can legitimately return: every query in every
+    lane saturating that LANE'S maxPosts cap. 22 queries x 20 = 440 today.
+
+    Per-lane, not BASE_INPUT-wide, because maxPosts is an overridable key and
+    run_scrape applies each lane's overrides to the payload (scrape_probe's arm A
+    already raises it to 50 through the same mechanism). Reading the global would
+    understate the bound for any lane that raised it -- a lane of 22 queries at
+    maxPosts 50 has a true bound of 1100, and a global read computes 440 and arms
+    B7 at 595 on a perfectly legitimate configuration. That is the exact trap
+    deriving the ceiling exists to remove, so the derivation has to follow the
+    same override precedence run_scrape does."""
+    return sum(len(queries) * (overrides or {}).get("maxPosts", BASE_INPUT["maxPosts"])
+               for _, queries, overrides in LANES)
+
+
+def b7_ceiling() -> int:
+    """B7's trip threshold. Above the theoretical max by B7_HEADROOM, so only an
+    actor anomaly can cross it."""
+    return int(theoretical_max_records() * B7_HEADROOM)
+
 
 def _token() -> str:
     return os.environ["APIFY_TOKEN"]
@@ -141,16 +231,18 @@ def run_scrape(queries: list[str], timeout_s: int = 1800,
     (contains defaultDatasetId and finishedAt). Retry policy per the module
     header: bounded retry on start, fault-tolerant ticks on the poll.
 
-    overrides is for measurement harnesses only (scrape_probe.py) and MUST
-    stay None on every production path -- main.py passes queries and nothing
-    else, so production behaviour is unchanged by construction. A key mapped
-    to None is DELETED from the payload rather than sent as null, which is how
-    the probe drops authorsIndustryId to see the unfiltered author population.
+    overrides carries each lane's own actor input. PRODUCTION USES IT as of
+    2026-07-27 (main.py passes LANES[i][2]); before that it was probe-only. A key
+    mapped to None is DELETED from the payload rather than sent as null, which is
+    how scrape_probe's arm E drops authorsIndustryId to see the unfiltered author
+    population.
 
     BASE_INPUT is module-level and shared. dict() copies it shallowly, and the
     loop below only ever rebinds keys -- it never mutates a nested value in
-    place -- so an override cannot leak into the next call. tests_logic.py
-    asserts this; a regression here would silently change live scraping."""
+    place -- so an override cannot leak into the next call. That guarantee is now
+    load-bearing for LIVE SCRAPING, not just for the probe: a leak would carry one
+    lane's industry code into the next lane and into every later cycle, with
+    nothing in the diff to show for it. tests_logic.py asserts it both ways."""
     payload = dict(BASE_INPUT)
     payload["searchQueries"] = queries
     for key, value in (overrides or {}).items():

@@ -33,31 +33,65 @@ def daily() -> None:
     notes, breakers = [], []
     counts: dict = {}
     status = "OK"
+    # Declared out here so the finally block can name the lanes that actually
+    # produced this cycle's numbers even when a lane raised mid-scrape.
+    lanes_run: list[str] = []
     try:
         # Pre-generation sync (v1.7: automatic first step).
         pre_sync = queue_sync.run()
         if pre_sync["unresolved"]:
             notes.append(f"pre-sync unresolved: {pre_sync['unresolved']}")
 
-        # Stage 1: scrape Tier 1 + Tier 2 as separate runs, merged.
+        # Stage 1: one Apify run per lane (apify_client.LANES), merged. Lanes are
+        # data, so adding lane B or C changes no control flow here.
         records = []
         scrape_time = None
-        for queries in (apify_client.TIER1_QUERIES, apify_client.TIER2_QUERIES):
-            run = apify_client.run_scrape(queries)
+        for label, queries, overrides in apify_client.LANES:
+            run = apify_client.run_scrape(queries, overrides=overrides)
             finished = run.get("finishedAt", "")
-            scrape_time = datetime.fromisoformat(finished.replace("Z", "+00:00"))
+            finished_at = datetime.fromisoformat(finished.replace("Z", "+00:00"))
+            if finished_at.tzinfo is None:
+                finished_at = finished_at.replace(tzinfo=timezone.utc)
+            # MAX across lanes, not the last one seen. scrape_time is NOT what
+            # anchors Engage_Before -- Patch 50 anchors that on POST_DATE
+            # (scoring.compute_times) -- but it does set two things that an
+            # understated clock corrupts: Age_Hours, which feeds the 504-hour age
+            # auto-skip, and Scrape_Date, which FM-1's freshness partition uses to
+            # decide which rows are "this cycle's". Taking the earlier of two
+            # lanes would make every post look younger than it is and misdate the
+            # whole batch. Normalising before the comparison keeps max() well
+            # defined whatever shape the API returns.
+            scrape_time = finished_at if scrape_time is None else max(scrape_time, finished_at)
             items = apify_client.fetch_items(run["defaultDatasetId"])
             records.extend(apify_client.map_record(i) for i in items)
+            lanes_run.append(label)
         if scrape_time is None:
             raise RuntimeError("No scrape completed")
-        if scrape_time.tzinfo is None:
-            scrape_time = scrape_time.replace(tzinfo=timezone.utc)
 
-        # B7 volume anomaly: crude trailing check via Run_Log is Phase B work;
-        # v1 guard is an absolute ceiling.
-        if len(records) > 400:
-            config_mod.trip_breaker("B7", f"{len(records)} records scraped (ceiling 400)")
+        # B7 volume anomaly. The ceiling is DERIVED from the lane config
+        # (apify_client.b7_ceiling()), so adding queries cannot silently arm the
+        # breaker -- see the derivation comment in apify_client.
+        #
+        # B7 DELIBERATELY DOES NOT SHORT-CIRCUIT. It reads like a missing return;
+        # it is load-bearing. breaker_runbook.md B7 triages by reading this run's
+        # Scored Posts rows -- "skim ACTION and Auto_Skip_Reason distribution" --
+        # and resolves on "if the batch scored normally (skip rates in the usual
+        # band), it was a legitimate busy day: clear the latch." Halting before
+        # Stage 2 would save one scoring run and destroy the only evidence that
+        # can clear the latch. Posting is already halted by the latch itself.
+        ceiling = apify_client.b7_ceiling()
+        if len(records) > ceiling:
+            detail = (f"{len(records)} records scraped (ceiling {ceiling} = "
+                      f"{apify_client.theoretical_max_records()} theoretical max "
+                      f"x {apify_client.B7_HEADROOM})")
+            config_mod.trip_breaker("B7", detail)
             breakers.append("B7")
+            # B1 alerts on trip (below); B7 did not, so the only signals for a
+            # breaker that halts the NEXT cycle were a Run_Log column and a
+            # non-zero exit.
+            run_log.alert("B7 tripped", detail + ". Scoring and queueing continued "
+                          "(state stays truthful); posting is latched until the "
+                          "breaker_tripped cell is cleared.")
 
         # Stage 2.
         score_summary = scoring.run(records, scrape_time, cfg)
@@ -156,7 +190,10 @@ def daily() -> None:
         run_log.append(
             run_date=datetime.now().date().isoformat(),
             cycle_status=status,
-            lanes="Tier 1 + Tier 2",
+            # Derived from the lanes that actually ran. A literal here ("Tier 1 +
+            # Tier 2" until 2026-07-27) keeps asserting itself long after the
+            # lanes change, and Run_Log is the record of what produced the counts.
+            lanes="; ".join(lanes_run) or "none",
             counts=counts,
             breakers="; ".join(breakers) or "none",
             verifier_version=cfg.verifier_version,
