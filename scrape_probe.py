@@ -10,7 +10,11 @@ WHY. The pipeline produced 1 eligible post on 2026-07-26. Not a volume problem
 postedLimit=month, so each of 11 queries returns its 20 newest posts from a
 30-day window, every day. Run daily, that set barely moves.
 
-Four arms, each changing ONE thing against production:
+Seven arms are DEFINED below, each changing ONE thing against production. Six
+were measured (A, B, D, F, G, H). Arm C was dropped before running -- only n=2 in
+its tier -- and arm E returned HTTP 403 and produced nothing, so the question it
+was built to answer is still open. This line said "Four arms" for as long as
+seven were defined; the count is spelled out here so it cannot drift again.
 
   A  depth      11 topic queries, code 69, maxPosts 50
                 -> is there backlog below the 20-post cutoff?
