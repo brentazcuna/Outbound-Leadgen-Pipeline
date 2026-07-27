@@ -2065,6 +2065,157 @@ try:
 except Exception as _e:  # noqa: BLE001 -- see comment above
     check(f"measure_overlap tests crashed: {type(_e).__name__}: {_e}", False)
 
+# ---- test_stem_ablation: the A/B measurement logic ----
+try:
+    import test_stem_ablation as _ab
+
+    _with = ('#### The eight families\n'
+             '**1 — Move one.** Description.\n'
+             '> "This is the first removed stem sentence, long enough to count." · '
+             '"And here is a second removed stem sentence, also long enough."\n'
+             '**2 — Move two.** Description.\n'
+             '> "A stem that SURVIVES into the new version unchanged entirely."\n'
+             '**Why the examples are gone.** rationale\n')
+    _without = ('#### The eight families\n'
+                '**1 — Move one.** Description.\n'
+                '**2 — Move two.** Description.\n'
+                '> "A stem that SURVIVES into the new version unchanged entirely."\n'
+                '**Why the examples are gone.** rationale\n')
+    _stems = _ab.extract_stems(_with, _without)
+    check("ablation stems: recovers the removed sentences",
+          len(_stems) == 2, str(_stems))
+    check("ablation stems: splits a multi-sentence block on the separator",
+          any("first removed" in s for s in _stems) and any("second removed" in s for s in _stems),
+          str(_stems))
+    # The load-bearing one: a stem still present in the NEW file is not "removed",
+    # and scoring against it would credit the without-arm with reuse it cannot have.
+    check("ablation stems: EXCLUDES stems that survived into the new version",
+          not any("SURVIVES" in s for s in _stems), str(_stems))
+    check("ablation stems: strips the quote/marker punctuation",
+          all(not s.startswith(('"', '>')) for s in _stems), str(_stems))
+    # Added after a mutation test: dropping the length filter survived, because
+    # no fixture had a short fragment. Splitting on the separator produces stubs,
+    # and a 6-char "stem" matches almost any closer, which would manufacture
+    # false stem-reuse in BOTH arms and wreck the control.
+    _withshort = _with.replace('long enough."\n**2', 'long enough." · "Too short."\n**2')
+    check("ablation stems: drops fragments too short to be a real stem",
+          not any(len(s) <= 40 for s in _ab.extract_stems(_withshort, _without)),
+          str(_ab.extract_stems(_withshort, _without)))
+
+    # stem_reuse: verbatim copy scores high, unrelated text scores low.
+    _stem = ["Maybe the problem isn't that people aren't collaborating at all here."]
+    check("ablation reuse: a verbatim closing sentence scores ~1.0",
+          _ab.stem_reuse("Some opener. " + _stem[0], _stem) > 0.95)
+    check("ablation reuse: unrelated closer scores low",
+          _ab.stem_reuse("Some opener. What does your budget cycle look like?", _stem) < 0.60)
+    check("ablation reuse: empty stem list cannot crash (default 0.0)",
+          _ab.stem_reuse("Anything at all here.", []) == 0.0)
+    # Added after a mutation test: with only ONE stem, min and max are the same
+    # number, so a min/max swap survived. A copy of ANY stem must score high even
+    # when most stems are unrelated -- that is the whole point of scoring 23 of
+    # them. Ordered so the matching stem is NOT first, or a "take [0]" bug passes.
+    _many = ["Completely unrelated sentence about budget cycles and staffing.",
+             "Another unrelated one concerning bus routes and bell schedules.",
+             _stem[0]]
+    check("ablation reuse: matches the BEST stem, not the first or worst",
+          _ab.stem_reuse("Opener. " + _stem[0], _many) > 0.95,
+          str(_ab.stem_reuse("Opener. " + _stem[0], _many)))
+
+    # self_similarity: the metric that can REFUTE P61.
+    # The openers are deliberately LONG and totally different while the closing
+    # sentences are identical: added after a mutation test in which comparing the
+    # whole comment instead of the closing sentence survived, because the original
+    # fixture's comments differed by only one word overall.
+    _same = ["Districts keep buying platforms nobody opens after the first month, and "
+             "the procurement cycle never learns. The distance between plan and practice "
+             "is where it dies.",
+             "I spent Tuesday watching a reading block that had nothing to do with the "
+             "coaching plan on paper. The distance between plan and practice is where "
+             "it dies."]
+    _diff = ["Opener one. What would change if nobody met about this?",
+             "Opener two. Most collaboration vanishes once the room empties."]
+    _s, _d = _ab.self_similarity(_same), _ab.self_similarity(_diff)
+    check("ablation self-sim: identical closers score ~1.0", _s["max"] > 0.95, str(_s))
+    check("ablation self-sim: identical closers are FLAGGED", _s["flagged"] == 1, str(_s))
+    check("ablation self-sim: distinct closers score lower than identical ones",
+          _d["max"] < _s["max"], f"{_d} vs {_s}")
+    check("ablation self-sim: pair count is n-choose-2", _s["pairs"] == 1, str(_s))
+    _three = _ab.self_similarity(_same + [_diff[0]])
+    check("ablation self-sim: 3 comments give 3 pairs", _three["pairs"] == 3, str(_three))
+    # Fewer than two comments means no pairs -- must not divide by zero, and must
+    # not report 0.0 as if it were a measured 'perfectly diverse' result.
+    check("ablation self-sim: a single comment yields zero pairs, no crash",
+          _ab.self_similarity(["Only one. Just this."])["pairs"] == 0)
+    check("ablation self-sim: empty input yields zero pairs, no crash",
+          _ab.self_similarity([])["pairs"] == 0)
+    # Contract guards. Both of these defects shipped in the first draft and were
+    # invisible to every test above, because none of them exercise the live path.
+    # A wrong key does not crash -- it makes the family metric read 0-of-8 in BOTH
+    # arms while looking healthy, which is the worst failure mode a measurement
+    # has: it gets reported.
+    _u = _ab.build_user({"Post_Text": "t", "Author_Name": "a", "Author_Headline": "h",
+                         "Post_Date": "d", "Post_URL": "u", "Total_Score": "1",
+                         "ACTION": "Engage", "Engage_Before": "e"})
+    check("ablation contract: asks for closer_move (the key production uses)",
+          '"closer_move"' in _u)
+    check("ablation contract: does NOT ask for the invented closer_family key",
+          "closer_family" not in _u)
+    check("ablation contract: carries every P46-whitelisted field into the prompt",
+          all(f"{k}:" in _u for k in _ab.P46_WHITELIST), _u[:120])
+    # The key must match what src/generation.py actually requests, not merely be
+    # spelled the way this test expects -- pin it to the real source.
+    _gen_src = open("src/generation.py", encoding="utf-8").read()
+    check("ablation contract: the key matches src/generation.py's own request",
+          '"closer_move"' in _gen_src)
+    # The with-stems ref must be a SHA that still carries the stems. A branch name
+    # here breaks twice: `master` is not a local ref in CI, and it stops containing
+    # v1_8.md the moment P61 merges.
+    check("ablation ref: WITH_REF is pinned to a 40-char sha, not a branch name",
+          len(_ab.WITH_REF) == 40 and all(c in "0123456789abcdef" for c in _ab.WITH_REF),
+          _ab.WITH_REF)
+
+    # --- the blind side-by-side review rows ---
+    _rows = [{"Author_Name": f"A{i}", "Post_URL": f"u{i}", "Post_Text": "p" * 400}
+             for i in range(1, 5)]
+    def _arm(tag):
+        return {"by_post": {i: f"{tag}-comment-{i}" for i in range(1, 5)},
+                "moves": {i: 3 for i in range(1, 5)},
+                "mech": {i: "ok" for i in range(1, 5)},
+                "stem": {i: 0.25 for i in range(1, 5)}}
+    _A, _B = _arm("WITH"), _arm("WITHOUT")
+    _rr = _ab.build_review_rows("2026-07-27T15:00Z", _rows, _A, _B)
+    check("ablation rows: one row per post", len(_rr) == 4, str(len(_rr)))
+    check("ablation rows: width matches the header exactly",
+          all(len(r) == len(_ab.RESULTS_HEADER) for r in _rr),
+          f"{[len(r) for r in _rr]} vs {len(_ab.RESULTS_HEADER)}")
+    check("ablation rows: reviewer columns ship EMPTY for the human to fill",
+          all(r[7] == "" and r[8] == "" for r in _rr), str(_rr[0][7:9]))
+    check("ablation rows: post snippet is truncated, not the whole post",
+          all(len(r[4]) <= 300 for r in _rr), str(len(_rr[0][4])))
+    # The blinding invariants. Both must hold or the review is worthless.
+    for _r in _rr:
+        _pair = {_r[5], _r[6]}
+        _ok = any(c.startswith("WITH-") for c in _pair) and any(c.startswith("WITHOUT-") for c in _pair)
+        if not _ok:
+            break
+    check("ablation blinding: every row carries ONE draft from EACH arm", _ok, str(_rr[0][5:7]))
+    check("ablation blinding: the key names the arm actually placed in column A",
+          all((r[15].startswith("WITH stems")) == (r[5].startswith("WITH-")) for r in _rr),
+          str([(r[5][:8], r[15][:12]) for r in _rr]))
+    # If the assignment never flips, the "randomisation" is decorative and the
+    # reviewer can learn the layout from the first row.
+    _many = _ab.build_review_rows(
+        "seed-x", [{"Author_Name": "a", "Post_URL": "u", "Post_Text": "t"} for _ in range(40)],
+        {"by_post": {i: f"WITH-{i}" for i in range(1, 41)}, "moves": {}, "mech": {}, "stem": {}},
+        {"by_post": {i: f"WITHOUT-{i}" for i in range(1, 41)}, "moves": {}, "mech": {}, "stem": {}})
+    _a_is_with = sum(1 for r in _many if r[5].startswith("WITH-"))
+    check("ablation blinding: assignment actually varies across rows",
+          0 < _a_is_with < 40, f"{_a_is_with} of 40 rows put WITH in column A")
+    check("ablation rows: same run_id reproduces the same layout (seeded)",
+          _ab.build_review_rows("2026-07-27T15:00Z", _rows, _A, _B) == _rr)
+except Exception as _e2:  # noqa: BLE001
+    check(f"test_stem_ablation tests crashed: {type(_e2).__name__}: {_e2}", False)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

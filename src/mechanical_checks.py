@@ -1,4 +1,4 @@
-"""Code-checkable comment rules (comment_rubric v1.7). The verifier's
+"""Code-checkable comment rules (comment_rubric v1.9). The verifier's
 capacity is spent on judgment calls only; anything mechanical fails HERE and
 goes back to Stage 3's regeneration budget without an API call.
 
