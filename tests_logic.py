@@ -2065,6 +2065,92 @@ try:
 except Exception as _e:  # noqa: BLE001 -- see comment above
     check(f"measure_overlap tests crashed: {type(_e).__name__}: {_e}", False)
 
+# ---- test_stem_ablation: the A/B measurement logic ----
+try:
+    import test_stem_ablation as _ab
+
+    _with = ('#### The eight families\n'
+             '**1 — Move one.** Description.\n'
+             '> "This is the first removed stem sentence, long enough to count." · '
+             '"And here is a second removed stem sentence, also long enough."\n'
+             '**2 — Move two.** Description.\n'
+             '> "A stem that SURVIVES into the new version unchanged entirely."\n'
+             '**Why the examples are gone.** rationale\n')
+    _without = ('#### The eight families\n'
+                '**1 — Move one.** Description.\n'
+                '**2 — Move two.** Description.\n'
+                '> "A stem that SURVIVES into the new version unchanged entirely."\n'
+                '**Why the examples are gone.** rationale\n')
+    _stems = _ab.extract_stems(_with, _without)
+    check("ablation stems: recovers the removed sentences",
+          len(_stems) == 2, str(_stems))
+    check("ablation stems: splits a multi-sentence block on the separator",
+          any("first removed" in s for s in _stems) and any("second removed" in s for s in _stems),
+          str(_stems))
+    # The load-bearing one: a stem still present in the NEW file is not "removed",
+    # and scoring against it would credit the without-arm with reuse it cannot have.
+    check("ablation stems: EXCLUDES stems that survived into the new version",
+          not any("SURVIVES" in s for s in _stems), str(_stems))
+    check("ablation stems: strips the quote/marker punctuation",
+          all(not s.startswith(('"', '>')) for s in _stems), str(_stems))
+    # Added after a mutation test: dropping the length filter survived, because
+    # no fixture had a short fragment. Splitting on the separator produces stubs,
+    # and a 6-char "stem" matches almost any closer, which would manufacture
+    # false stem-reuse in BOTH arms and wreck the control.
+    _withshort = _with.replace('long enough."\n**2', 'long enough." · "Too short."\n**2')
+    check("ablation stems: drops fragments too short to be a real stem",
+          not any(len(s) <= 40 for s in _ab.extract_stems(_withshort, _without)),
+          str(_ab.extract_stems(_withshort, _without)))
+
+    # stem_reuse: verbatim copy scores high, unrelated text scores low.
+    _stem = ["Maybe the problem isn't that people aren't collaborating at all here."]
+    check("ablation reuse: a verbatim closing sentence scores ~1.0",
+          _ab.stem_reuse("Some opener. " + _stem[0], _stem) > 0.95)
+    check("ablation reuse: unrelated closer scores low",
+          _ab.stem_reuse("Some opener. What does your budget cycle look like?", _stem) < 0.60)
+    check("ablation reuse: empty stem list cannot crash (default 0.0)",
+          _ab.stem_reuse("Anything at all here.", []) == 0.0)
+    # Added after a mutation test: with only ONE stem, min and max are the same
+    # number, so a min/max swap survived. A copy of ANY stem must score high even
+    # when most stems are unrelated -- that is the whole point of scoring 23 of
+    # them. Ordered so the matching stem is NOT first, or a "take [0]" bug passes.
+    _many = ["Completely unrelated sentence about budget cycles and staffing.",
+             "Another unrelated one concerning bus routes and bell schedules.",
+             _stem[0]]
+    check("ablation reuse: matches the BEST stem, not the first or worst",
+          _ab.stem_reuse("Opener. " + _stem[0], _many) > 0.95,
+          str(_ab.stem_reuse("Opener. " + _stem[0], _many)))
+
+    # self_similarity: the metric that can REFUTE P61.
+    # The openers are deliberately LONG and totally different while the closing
+    # sentences are identical: added after a mutation test in which comparing the
+    # whole comment instead of the closing sentence survived, because the original
+    # fixture's comments differed by only one word overall.
+    _same = ["Districts keep buying platforms nobody opens after the first month, and "
+             "the procurement cycle never learns. The distance between plan and practice "
+             "is where it dies.",
+             "I spent Tuesday watching a reading block that had nothing to do with the "
+             "coaching plan on paper. The distance between plan and practice is where "
+             "it dies."]
+    _diff = ["Opener one. What would change if nobody met about this?",
+             "Opener two. Most collaboration vanishes once the room empties."]
+    _s, _d = _ab.self_similarity(_same), _ab.self_similarity(_diff)
+    check("ablation self-sim: identical closers score ~1.0", _s["max"] > 0.95, str(_s))
+    check("ablation self-sim: identical closers are FLAGGED", _s["flagged"] == 1, str(_s))
+    check("ablation self-sim: distinct closers score lower than identical ones",
+          _d["max"] < _s["max"], f"{_d} vs {_s}")
+    check("ablation self-sim: pair count is n-choose-2", _s["pairs"] == 1, str(_s))
+    _three = _ab.self_similarity(_same + [_diff[0]])
+    check("ablation self-sim: 3 comments give 3 pairs", _three["pairs"] == 3, str(_three))
+    # Fewer than two comments means no pairs -- must not divide by zero, and must
+    # not report 0.0 as if it were a measured 'perfectly diverse' result.
+    check("ablation self-sim: a single comment yields zero pairs, no crash",
+          _ab.self_similarity(["Only one. Just this."])["pairs"] == 0)
+    check("ablation self-sim: empty input yields zero pairs, no crash",
+          _ab.self_similarity([])["pairs"] == 0)
+except Exception as _e2:  # noqa: BLE001
+    check(f"test_stem_ablation tests crashed: {type(_e2).__name__}: {_e2}", False)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

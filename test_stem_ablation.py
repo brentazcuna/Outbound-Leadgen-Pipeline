@@ -1,0 +1,266 @@
+"""A/B ablation: generate the SAME posts with and without the closer stems.
+
+P61 removed the eight worked closer examples on Derek's decision, backed by a
+measurement of what got COPIED (good-example text reproduced 15 times, banned
+text ~0). That measurement is about the arm we are leaving. It says nothing
+about the arm we are entering. The specific risk P60's symmetric-examples
+remedy was reaching for is that without exemplars the closers go FLAT, and the
+07-26 finding recorded that "flatness is not visible in any metric currently
+logged." This harness makes the part of it that IS measurable, measurable.
+
+WHAT THIS MEASURES -- diversity and copying:
+  1. STEM REUSE. Does the output reproduce the rubric's own removed examples?
+     The WITH arm should show some; the WITHOUT arm is trivially zero because
+     the text is not in its prompt. That asymmetry is not a finding, it is the
+     control -- if the WITH arm shows ~0 reuse on this batch, the batch is too
+     small or too unlike the 07-26 corpus to speak to P61 at all, and the rest
+     of the numbers should be read with that in mind.
+  2. SELF-SIMILARITY. Pairwise difflib ratio over closing sentences WITHIN each
+     arm. This is the decisive one, and it can refute P61: if removing the
+     examples makes the batch MORE self-similar, the model replaced our
+     template with one of its own (P60's second finding, the "distance between
+     X and Y" frame that appeared in no prompt anywhere) and the removal
+     backfired.
+  3. FAMILY SPREAD. How many of the eight get used, and the top family's share.
+     P60 predicted examples make unused families reachable; measured over 62
+     comments they did not. This is the same question asked in reverse.
+  4. MECHANICAL PASS RATE via the real check_comment().
+
+WHAT THIS CANNOT MEASURE -- quality. "Flat", "reads like Derek", "worth
+posting" are human judgments and this harness does not attempt them. It can
+tell you the closers are more varied; it cannot tell you they are better.
+Derek's eye remains the instrument for that, and a clean result here is
+permission to show him a batch, not a substitute for doing so.
+
+STATISTICAL HONESTY. Generation is single-shot per post at API-default
+temperature, so each arm is ONE draw. n posts averages within a draw but does
+not make the between-arm difference reproducible. Treat a small gap as noise.
+The verifier's --stability harness exists because exactly this assumption bit
+us before; if the result is marginal, re-run rather than reporting it.
+
+COST. Live, billed, Anthropic. 2 arms x N posts = 2N generation calls at
+production settings. The rubric (~24k tokens) is cached per arm after the
+first call, so the marginal call is cheap, but the first call of each arm is
+not. Nothing runs until STEM_AB_CONFIRM=yes -- a dry run prints the plan and
+the estimate and exits.
+
+NEVER writes to the sheet. Reads candidates read-only through the real
+eligible_funnel(); never calls write_queue(), never touches Apify.
+
+Run:  STEM_AB_N=20 STEM_AB_CONFIRM=yes python test_stem_ablation.py
+"""
+from __future__ import annotations
+
+import collections
+import difflib
+import itertools
+import json
+import os
+import re
+import subprocess
+import sys
+
+sys.path.insert(0, ".")
+from src.claude_api import _FENCE_RE, _send
+from src.generation import GEN_SYSTEM_PATH, P46_WHITELIST, RUBRIC_PATH, eligible_funnel
+from src.mechanical_checks import _closer_sentence, _sim_norm, check_comment
+
+# The WITH-stems rubric is read from git rather than kept as a fixture: the
+# stems are the thing P61 deleted, and re-adding a copy to the working tree to
+# test their absence would put them back on disk where a future grep -- or a
+# future careless RUBRIC_PATH -- can find them. One source of truth, in history.
+WITH_REF = os.environ.get("STEM_AB_WITH_REF", "master")
+WITH_PATH = "rubrics/comment_rubric_v1_8.md"
+
+MODEL = os.environ.get("STEM_AB_MODEL", "claude-opus-4-8")
+MAX_TOKENS = 2000
+N_DEFAULT = 12
+SIM_FLAG = 0.60  # same threshold check_semantic_novelty ships with
+
+
+def git_show(ref: str, path: str) -> str:
+    r = subprocess.run(["git", "show", f"{ref}:{path}"],
+                       capture_output=True, text=True, encoding="utf-8")
+    if r.returncode != 0:
+        raise RuntimeError(f"git show {ref}:{path} failed -- {r.stderr.strip()}. "
+                           f"In CI this usually means fetch-depth was not 0.")
+    return r.stdout
+
+
+def extract_stems(with_text: str, without_text: str) -> list[str]:
+    """The removed example sentences = quote lines present in v1.8's family
+    block and absent from v1.9. Derived by diff rather than hardcoded, so the
+    list cannot drift out of sync with what was actually deleted."""
+    def family_quotes(t: str) -> list[str]:
+        lines = t.split("\n")
+        try:
+            s = next(i for i, l in enumerate(lines) if l.startswith("#### The eight families"))
+            e = next(i for i, l in enumerate(lines) if l.startswith("**Why "))
+        except StopIteration:
+            return []
+        return [l for l in lines[s:e] if l.startswith('> "')]
+    gone = [q for q in family_quotes(with_text) if q not in without_text]
+    # Split the "·"-separated blocks into individual sentences to score against.
+    stems: list[str] = []
+    for block in gone:
+        for piece in block.lstrip("> ").split("·"):
+            piece = piece.strip().strip('"').strip()
+            if len(piece) > 40:
+                stems.append(piece)
+    return stems
+
+
+def build_system(rubric_text: str) -> str:
+    return GEN_SYSTEM_PATH.read_text(encoding="utf-8").replace("{{RUBRIC}}", rubric_text)
+
+
+def build_user(row: dict) -> str:
+    payload = {k: row.get(k, "") for k in P46_WHITELIST}
+    return (
+        "Write ONE comment for this post per the rubric. Return JSON: "
+        '{"comment": "...", "closer_family": <1-8>, "mirrored_terms": []}\n\n'
+        + "\n".join(f"{k}: {v}" for k, v in payload.items())
+    )
+
+
+def parse(text: str) -> dict:
+    text = _FENCE_RE.sub("", text.strip()).strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", text, re.S)
+        if not m:
+            raise
+        return json.loads(m.group(0))
+
+
+def stem_reuse(comment: str, stems: list[str]) -> float:
+    """Best difflib ratio between this comment's closing sentence and any
+    removed stem. Ratio, not substring: a copied template rarely survives
+    verbatim, which is the whole reason the frame rule exists."""
+    mine = _sim_norm(_closer_sentence(comment))
+    if not mine:
+        return 0.0
+    return max((difflib.SequenceMatcher(None, mine, _sim_norm(s)).ratio()
+                for s in stems), default=0.0)
+
+
+def self_similarity(comments: list[str]) -> dict:
+    closers = [_sim_norm(_closer_sentence(c)) for c in comments]
+    pairs = [(i, j, difflib.SequenceMatcher(None, a, b).ratio())
+             for (i, a), (j, b) in itertools.combinations(list(enumerate(closers)), 2)
+             if a and b]
+    if not pairs:
+        return {"max": 0.0, "mean": 0.0, "flagged": 0, "pairs": 0, "worst": None}
+    ratios = [r for _, _, r in pairs]
+    worst = max(pairs, key=lambda p: p[2])
+    return {"max": max(ratios), "mean": sum(ratios) / len(ratios),
+            "flagged": sum(1 for r in ratios if r >= SIM_FLAG),
+            "pairs": len(pairs), "worst": worst}
+
+
+def run_arm(label: str, rubric_text: str, rows: list[dict], stems: list[str]) -> dict:
+    system = build_system(rubric_text)
+    print(f"\n--- ARM: {label} (rubric {len(rubric_text):,} chars) ---")
+    comments, families, mech_fail, errors = [], [], 0, 0
+    for i, row in enumerate(rows, 1):
+        try:
+            resp = _send(system=system, user=build_user(row),
+                         model=MODEL, max_tokens=MAX_TOKENS)
+            obj = parse(resp.content[0].text)
+            c = (obj.get("comment") or "").strip()
+        except Exception as exc:  # noqa: BLE001 -- one bad draft must not kill the arm
+            print(f"  {i:>3}. CALL FAILED ({type(exc).__name__}: {exc})")
+            errors += 1
+            continue
+        if not c:
+            errors += 1
+            continue
+        comments.append(c)
+        fam = obj.get("closer_family")
+        families.append(fam)
+        res = check_comment(c)
+        if not res.ok:
+            mech_fail += 1
+        print(f"  {i:>3}. fam={str(fam):>4}  mech={'ok' if res.ok else 'FAIL'}  "
+              f"stem_sim={stem_reuse(c, stems):.2f}  {_closer_sentence(c)[:70]!r}")
+    sims = [stem_reuse(c, stems) for c in comments]
+    fam_counts = collections.Counter(f for f in families if f)
+    return {
+        "label": label, "n": len(comments), "errors": errors,
+        "mech_fail": mech_fail,
+        "stem_max": max(sims, default=0.0),
+        "stem_mean": (sum(sims) / len(sims)) if sims else 0.0,
+        "stem_over": sum(1 for s in sims if s >= SIM_FLAG),
+        "families_used": len(fam_counts),
+        "top_family_share": (max(fam_counts.values()) / len(comments)) if comments else 0.0,
+        "self": self_similarity(comments),
+        "comments": comments,
+    }
+
+
+def main() -> int:
+    n = int(os.environ.get("STEM_AB_N", N_DEFAULT))
+    with_text = git_show(WITH_REF, WITH_PATH)
+    without_text = RUBRIC_PATH.read_text(encoding="utf-8")
+    stems = extract_stems(with_text, without_text)
+    if not stems:
+        print("No removed stems found -- is this branch actually post-P61? Aborting: "
+              "with no stems to score against, arm A's control is meaningless.")
+        return 4
+
+    print("STEM ABLATION -- generation A/B, live billed calls, no sheet writes.")
+    print(f"  WITH stems   : {WITH_REF}:{WITH_PATH} ({len(with_text):,} chars)")
+    print(f"  WITHOUT stems: {RUBRIC_PATH.name} ({len(without_text):,} chars)")
+    print(f"  removed stems recovered for scoring: {len(stems)}")
+    print(f"  model={MODEL}  posts={n}  -> {2 * n} generation calls")
+
+    if os.environ.get("STEM_AB_CONFIRM", "").lower() != "yes":
+        print("\nDRY RUN. Nothing called, nothing billed.")
+        print("Set STEM_AB_CONFIRM=yes to run. Both arms use the SAME posts in the "
+              "SAME order, so the only variable is the rubric.")
+        return 0
+
+    workable, funnel = eligible_funnel()
+    rows = workable[:n]
+    if not rows:
+        print(f"\nNo eligible candidates to generate against (funnel: {funnel}). "
+              f"Nothing billed.")
+        return 4
+    print(f"\nPulled {len(rows)} candidate rows read-only (funnel candidates="
+          f"{funnel.get('candidates')}).")
+
+    arms = [run_arm("WITH stems (v1.8)", with_text, rows, stems),
+            run_arm("WITHOUT stems (v1.9)", without_text, rows, stems)]
+
+    print("\n" + "=" * 78)
+    print(f"{'metric':34} {'WITH stems':>20} {'WITHOUT stems':>20}")
+    print("=" * 78)
+    a, b = arms
+    def line(name, fa, fb):
+        print(f"{name:34} {fa:>20} {fb:>20}")
+    line("comments produced", a["n"], b["n"])
+    line("call errors", a["errors"], b["errors"])
+    line("mechanical failures", a["mech_fail"], b["mech_fail"])
+    line("STEM reuse: max ratio", f"{a['stem_max']:.2f}", f"{b['stem_max']:.2f}")
+    line("STEM reuse: mean ratio", f"{a['stem_mean']:.2f}", f"{b['stem_mean']:.2f}")
+    line(f"STEM reuse: >= {SIM_FLAG}", a["stem_over"], b["stem_over"])
+    line("SELF-sim: max pair", f"{a['self']['max']:.2f}", f"{b['self']['max']:.2f}")
+    line("SELF-sim: mean pair", f"{a['self']['mean']:.2f}", f"{b['self']['mean']:.2f}")
+    line(f"SELF-sim: pairs >= {SIM_FLAG}", a["self"]["flagged"], b["self"]["flagged"])
+    line("families used (of 8)", a["families_used"], b["families_used"])
+    line("top family share", f"{a['top_family_share']:.0%}", f"{b['top_family_share']:.0%}")
+
+    print("\nHow to read this:")
+    print("  STEM reuse is the CONTROL, not the finding. WITHOUT is zero by")
+    print("  construction. If WITH is also ~0, this batch does not reproduce the")
+    print("  copying P61 was built on, and nothing below it is evidence either way.")
+    print("  SELF-sim is the finding that can REFUTE P61: if WITHOUT is higher, the")
+    print("  model replaced our template with its own and removal backfired.")
+    print("  Neither number speaks to whether the comments are GOOD. One draw per")
+    print("  arm at default temperature -- a small gap is noise, not a result.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

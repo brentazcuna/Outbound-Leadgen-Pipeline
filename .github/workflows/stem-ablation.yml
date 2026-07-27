@@ -1,0 +1,56 @@
+name: Stem ablation A/B (manual, billed)
+# Generate the SAME posts with and without the closer stems P61 removed, and
+# compare copying and diversity. Answers the question P61 could not: removing
+# the examples stops them being copied, but does it make the closers flat?
+#
+# BILLED. 2 arms x N posts = 2N Opus generation calls. The rubric (~24k tokens)
+# caches per arm after the first call, so marginal calls are cheap and the first
+# of each arm is not. Nothing runs unless `confirm` is exactly "yes" -- the
+# default is a dry run that prints the plan and the call count and exits 0.
+#
+# SECRETS, and an honest asymmetry with measure-overlap.yml. APIFY_TOKEN is
+# absent, so no scrape can happen by construction. But this job needs
+# ANTHROPIC_API_KEY (it is a generation test) and GOOGLE_SERVICE_ACCOUNT_JSON
+# (it reads real candidate rows through the real eligible_funnel()). The
+# no-sheet-writes guarantee is therefore at the CODE level, not the env level:
+# test_stem_ablation.py never calls write_queue(), never calls sheets write
+# verbs, and imports nothing that posts. That is a weaker guarantee than
+# "the credential is not present" and is called out rather than glossed.
+#
+# fetch-depth: 0 is REQUIRED. The with-stems arm is read out of git history
+# (`git show master:rubrics/comment_rubric_v1_8.md`) rather than kept as a
+# fixture, so that deleting the stems does not quietly put a second copy of
+# them back on disk. A shallow clone cannot see that blob and the script aborts.
+on:
+  workflow_dispatch:
+    inputs:
+      posts:
+        description: "Posts per arm (total calls = 2x this). 12 default; below ~15 a frame collapse is hard to see."
+        required: false
+        default: "12"
+      confirm:
+        description: 'Type "yes" to actually spend. Anything else is a dry run.'
+        required: false
+        default: "no"
+jobs:
+  ablate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      # Inputs go through env, never ${{ }} interpolated into the shell: a
+      # workflow_dispatch input is controllable by anyone who can trigger the
+      # workflow. The script validates them again itself.
+      - name: Stem ablation A/B
+        run: python test_stem_ablation.py
+        env:
+          STEM_AB_N: ${{ inputs.posts }}
+          STEM_AB_CONFIRM: ${{ inputs.confirm }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
