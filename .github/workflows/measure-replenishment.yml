@@ -1,0 +1,33 @@
+name: Measure replenishment (read-only)
+# How many NOVEL posts the scraped population produces per cycle -- the rate that
+# eligible-per-day collapses to once a backlog is absorbed.
+#
+# GOOGLE_SERVICE_ACCOUNT_JSON is the ONLY secret placed in the env. Neither
+# ANTHROPIC_API_KEY nor APIFY_TOKEN is present, so this job cannot spend a cent
+# by construction -- not on scoring, not on scraping. The script reads eight
+# columns of Run_Log and writes nothing, anywhere.
+#
+# No new scraping is needed because Run_Log already logs the inputs every cycle:
+# fresh = scraped - xquery_dupes - xrun_dupes. This is a reader over history.
+#
+# WHEN TO RUN IT. Any time, for the code-69 baseline. For a NEW sourcing config,
+# not until its SECOND cycle: the first cycle after a population change is a
+# backlog skim (xrun_dupes near zero because nothing has been seen), so its
+# `fresh` is the backlog, not the rate. The script excludes each config's first
+# cycle and says so.
+on:
+  workflow_dispatch: {}
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Measure replenishment from Run_Log (read-only; no billable key in env)
+        run: python measure_replenishment.py
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
