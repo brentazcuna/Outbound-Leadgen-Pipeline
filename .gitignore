@@ -10,3 +10,16 @@ credentials.json
 service_account.json
 .DS_Store
 CLAUDE.md
+
+# ECC harness config (vendored third-party, local only).
+# Installed 2026-07-26 from github.com/affaan-m/ECC, profile "core",
+# target claude-project, then pruned to eval-harness only.
+# The project's own skills (breaker-triage, rubric-patcher) stay tracked.
+.claude/rules/ecc/
+.claude/scripts/
+.claude/hooks/
+.claude/mcp-configs/
+.claude/ecc/
+.claude/skills/ecc/
+.claude/AGENTS.md
+.claude/README.md
