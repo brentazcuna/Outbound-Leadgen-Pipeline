@@ -1,0 +1,36 @@
+name: Measure scrape overlap (read-only)
+# How much of one code-67 scrape was ALREADY VISIBLE in an earlier one. The
+# day-over-day delta that Run_Log cannot produce for a config's first cycle.
+#
+# APIFY_TOKEN is the ONLY secret placed in the env. ANTHROPIC_API_KEY is absent,
+# so scoring and generation cannot be billed by construction, and
+# GOOGLE_SERVICE_ACCOUNT_JSON is absent, so the sheet cannot be read or written
+# at all -- this job is incapable of touching pipeline state.
+#
+# APIFY_TOKEN is required and IS a billable credential in general, so the guard
+# here is the script rather than the env: measure_overlap.py touches exactly one
+# Apify entry point, fetch_items(), which is a GET against a dataset id that
+# already exists. It never calls run_scrape(). Dataset GETs are free; the cost of
+# an Apify run is charged when the run happens, and this starts none.
+#
+# WHEN TO RUN IT. After any cycle on a sourcing config whose earlier snapshots
+# are still cached, especially the FIRST cycle -- which is exactly the one
+# measure_replenishment.py must exclude as a backlog skim. The two are
+# complements: this one bounds replenishment from Apify datasets on day one,
+# that one measures it from Run_Log once a config has several cycles.
+on:
+  workflow_dispatch: {}
+jobs:
+  overlap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Overlap between cached code-67 datasets (GETs only; no actor runs)
+        run: python measure_overlap.py
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
