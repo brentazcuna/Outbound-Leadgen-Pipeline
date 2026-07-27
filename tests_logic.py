@@ -1856,6 +1856,53 @@ check("replen: mean over the body also excludes the spike",
 _ss1 = _steady([{"fresh": 346}])
 check("replen: a single-cycle config yields NO steady state (n=0)",
       _ss1["n"] == 0 and _ss1["median"] is None, str(_ss1))
+check("replen: the n=0 result still carries a trend key (no KeyError downstream)",
+      _ss1.get("trend") == [], str(_ss1.get("trend")))
+
+# A negative fresh cannot come from a healthy cycle -- the dedup layers are
+# subsets of scraped -- so a corrupt or hand-edited row must be skipped rather
+# than dragging the median.
+_okn, _skipn = _parse([_rl("2026-07-20", _LIT, 100, 60, 60, 0, 0)])
+check("replen: a negative fresh is skipped as corrupt, not averaged",
+      _okn == [] and len(_skipn) == 1, f"ok={len(_okn)} skipped={len(_skipn)}")
+check("replen: the corrupt row says WHY it was skipped",
+      "negative" in _skipn[0]["skip_reason"], str(_skipn[0].get("skip_reason")))
+
+# scored < scorable means scoring batches failed and deferred their records --
+# the FM-2 signal. `fresh` is still the right replenishment number, but the
+# cycle was not clean and the report must say so.
+_okd, _ = _parse([_rl("2026-07-20", _LIT, 200, 20, 150, 0, 18)])
+check("replen: deferred = scorable - scored surfaces failed batches",
+      _okd[0]["deferred"] == 30 - 18, str(_okd[0]["deferred"]))
+_okc, _ = _parse([_rl("2026-07-20", _LIT, 200, 20, 150, 0, 30)])
+check("replen: a clean cycle reports zero deferred",
+      _okc[0]["deferred"] == 0, str(_okc[0]["deferred"]))
+
+# The posting ceiling is DERIVED from Config, not a literal -- the same lesson as
+# the B7 ceiling. A hardcoded 4-11 would misstate the comparison the whole report
+# rests on the moment the window or spacing changes.
+from measure_replenishment import posting_ceiling as _ceil
+
+class _FakePostCfg:
+    posting_window = ("08:30", "17:30")
+    spacing_minutes = (50, 140)
+    daily_post_cap = 0
+
+_pc = _ceil(_FakePostCfg())
+check("replen: ceiling derives 4-11/day from the shipped 540-min / 50-140 config",
+      (_pc["lo"], _pc["hi"]) == (4, 11), f"{_pc['lo']}-{_pc['hi']}")
+
+class _WiderCfg(_FakePostCfg):
+    posting_window = ("06:00", "20:00")   # 840 min
+    spacing_minutes = (30, 60)
+    daily_post_cap = 40
+
+_pc2 = _ceil(_WiderCfg())
+check("replen: ceiling MOVES with the config (derivation is live)",
+      (_pc2["lo"], _pc2["hi"]) == (15, 29), f"{_pc2['lo']}-{_pc2['hi']}")
+check("replen: ceiling reports daily_post_cap so a paused pipeline is not misread",
+      _pc["daily_post_cap"] == 0 and _pc2["daily_post_cap"] == 40,
+      f"{_pc['daily_post_cap']}/{_pc2['daily_post_cap']}")
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

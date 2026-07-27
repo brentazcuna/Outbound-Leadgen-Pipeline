@@ -50,7 +50,7 @@ import statistics
 import sys
 
 sys.path.insert(0, ".")
-from src import sheets
+from src import config as config_mod, sheets
 from src.core import RUN_LOG_TAB
 
 # Run_Log columns A..H, read off run_log.append's row literal. Note a regex over
@@ -60,9 +60,50 @@ from src.core import RUN_LOG_TAB
 COL_DATE, COL_STATUS, COL_LANES = 0, 1, 2
 COL_SCRAPED, COL_XQUERY, COL_XRUN, COL_NULL, COL_SCORED = 3, 4, 5, 6, 7
 
-# The posting ceiling this is all measured against: a 540-minute window
-# (08:30-17:30) at 50-140 minute spacing allows 4-11 posts/day on one account.
-POSTING_CEILING = (4, 11)
+# The posting ceiling every number here is compared against. DERIVED from the
+# Config tab, not written down: it is a function of posting_window and
+# spacing_minutes, and a literal would go stale the moment Derek widens the
+# window or tightens the spacing -- the same trap the B7 ceiling had. The
+# fallback below is the documented default, used only when the Config read
+# fails, and the report says when it is in play.
+DEFAULT_WINDOW = ("08:30", "17:30")
+DEFAULT_SPACING = (50, 140)
+
+
+def _minutes(hhmm: str) -> int:
+    h, _, m = str(hhmm).strip().partition(":")
+    return int(h) * 60 + int(m or 0)
+
+
+def posting_ceiling(cfg=None) -> dict:
+    """Posts/day the poster can physically place on one account.
+
+    window / spacing gives the mechanical bound; daily_post_cap can bind tighter
+    and currently does -- posting is paused at 0, so the effective ceiling today
+    is zero and the report must not imply otherwise."""
+    src = "Config tab"
+    if cfg is None:
+        try:
+            cfg = config_mod.load()
+        except Exception as exc:  # noqa: BLE001 -- context, not correctness
+            print(f"  (could not read Config for the posting ceiling: "
+                  f"{type(exc).__name__}: {exc}; using documented defaults)")
+            cfg = None
+    if cfg is None:
+        window, spacing, cap, src = DEFAULT_WINDOW, DEFAULT_SPACING, None, "defaults"
+    else:
+        window, spacing, cap = cfg.posting_window, cfg.spacing_minutes, cfg.daily_post_cap
+    span = _minutes(window[1]) - _minutes(window[0])
+    lo_sp, hi_sp = spacing
+    return {
+        "source": src,
+        "window_min": span,
+        "spacing": (lo_sp, hi_sp),
+        "daily_post_cap": cap,
+        # Widest spacing -> fewest posts, and vice versa.
+        "lo": span // hi_sp + 1,
+        "hi": span // lo_sp + 1,
+    }
 
 
 def _int(cell) -> int | None:
@@ -102,10 +143,24 @@ def parse_rows(values: list[list]) -> tuple[list[dict], list[dict]]:
             "scored": _int(cell(COL_SCORED)),
         }
         if rec["scraped"] is None or rec["xquery"] is None or rec["xrun"] is None:
+            rec["skip_reason"] = "blank counts (cycle failed before scoring)"
             skipped.append(rec)
             continue
         rec["fresh"] = rec["scraped"] - rec["xquery"] - rec["xrun"]
         rec["scorable"] = rec["fresh"] - rec["null_content"]
+        if rec["fresh"] < 0 or rec["scorable"] < 0:
+            # Cannot happen from a healthy cycle: dedup layers are subsets of
+            # scraped. A negative means the row is corrupt (hand-edited, or
+            # columns shifted), and averaging it would silently drag the median.
+            rec["skip_reason"] = (f"negative fresh/scorable "
+                                  f"({rec['fresh']}/{rec['scorable']}) -- corrupt row")
+            skipped.append(rec)
+            continue
+        # Cross-check against what scoring actually wrote. scored < scorable means
+        # batches failed and their records deferred (the FM-2 signal), so `fresh`
+        # is still the right replenishment number but the cycle was not clean.
+        rec["deferred"] = (rec["scorable"] - rec["scored"]
+                           if rec["scored"] is not None else None)
         # The success metric from the lane A checklist: dupes must fall as a
         # FRACTION of scraped, not in absolute terms.
         rec["fresh_pct"] = (rec["fresh"] / rec["scraped"]) if rec["scraped"] else 0.0
@@ -131,7 +186,8 @@ def steady_state(group: list[dict]) -> dict:
     all, which is reported rather than papered over with a single data point."""
     body = group[1:]
     if not body:
-        return {"n": 0, "median": None, "mean": None, "first_excluded": group[0]["fresh"]}
+        return {"n": 0, "median": None, "mean": None, "trend": [],
+                "first_excluded": group[0]["fresh"]}
     fresh = [c["fresh"] for c in body]
     return {
         "n": len(body),
@@ -152,7 +208,13 @@ def report(cycles: list[dict], skipped: list[dict]) -> None:
         print(f"  {'date':12} {'scraped':>8} {'xquery':>7} {'xrun':>6} "
               f"{'FRESH':>6} {'scorable':>9} {'fresh%':>7}")
         for i, c in enumerate(group):
-            mark = "  <- first cycle (backlog skim, excluded)" if i == 0 else ""
+            marks = []
+            if i == 0:
+                marks.append("first cycle (backlog skim, excluded)")
+            if c["deferred"]:
+                # scoring wrote fewer rows than were scorable -> failed batches.
+                marks.append(f"{c['deferred']} deferred (batches failed)")
+            mark = ("  <- " + "; ".join(marks)) if marks else ""
             print(f"  {c['date']:12} {c['scraped']:>8} {c['xquery']:>7} {c['xrun']:>6} "
                   f"{c['fresh']:>6} {c['scorable']:>9} {c['fresh_pct']:>6.0%}{mark}")
 
@@ -177,16 +239,27 @@ def report(cycles: list[dict], skipped: list[dict]) -> None:
         print()
 
     if skipped:
-        print("SKIPPED (blank counts -- a cycle that failed before scoring):")
+        print("SKIPPED:")
         for s in skipped:
-            print(f"  {s['date']:12} status={s['status'] or '(blank)':10} lanes={s['lanes']}")
+            print(f"  {s['date']:12} status={s['status'] or '(blank)':10} "
+                  f"lanes={s['lanes']}  -- {s['skip_reason']}")
         print()
 
-    lo, hi = POSTING_CEILING
+    pc = posting_ceiling()
+    lo, hi = pc["lo"], pc["hi"]
+    cap = pc["daily_post_cap"]
     print("=" * 72)
     print("HOW TO READ THIS")
-    print(f"  Posting ceiling is {lo}-{hi}/day on one account (540-min window,")
-    print("  50-140 min spacing). Compare each config's steady-state fresh/cycle to it:")
+    print(f"  Posting ceiling, derived from the {pc['source']}: {lo}-{hi}/day on one account")
+    print(f"  ({pc['window_min']}-min window at {pc['spacing'][0]}-{pc['spacing'][1]} min spacing).")
+    if cap is not None and cap < lo:
+        # The mechanical bound is not the binding one. Saying "compare to 4-11"
+        # while the cap is 0 would misstate the whole comparison.
+        print(f"  BUT daily_post_cap is {cap}, which binds tighter -- the effective ceiling")
+        print(f"  today is {cap}/day"
+              + (" (posting is paused)." if cap == 0 else "."))
+        print(f"  The {lo}-{hi} figure is what it becomes when the cap is raised.")
+    print("  Compare each config's steady-state fresh/cycle to it:")
     print(f"    fresh/cycle near {lo}-{hi}   -> eligible lands near posting capacity on its own;")
     print("                            the generation cap is unnecessary.")
     print("    fresh/cycle >> 30       -> the surplus is structural and permanent;")
