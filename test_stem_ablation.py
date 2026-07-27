@@ -44,8 +44,19 @@ first call, so the marginal call is cheap, but the first call of each arm is
 not. Nothing runs until STEM_AB_CONFIRM=yes -- a dry run prints the plan and
 the estimate and exits.
 
-NEVER writes to the sheet. Reads candidates read-only through the real
-eligible_funnel(); never calls write_queue(), never touches Apify.
+SHEET ACCESS. Reads candidates read-only through the real eligible_funnel().
+WRITES results to one dedicated tab, `Stem_Ablation`, and nowhere else -- never
+to Scored Posts, Comment_Review_Queue, Run_Log or Config, never write_queue(),
+and never to Derek's Data Dashboard, which is a curated metrics layout that
+appended rows would wreck. Nothing under src/ reads Stem_Ablation, so these rows
+carry no Comment_Status, no queue id and no Run_Log semantics: the orchestrator's
+state machine cannot see them. Never touches Apify.
+
+THE REVIEW IS BLIND. Each row assigns one arm to Comment_A and the other to
+Comment_B at random, with the mapping in the last column. A column headed
+"WITHOUT stems" would tell the reviewer which one to prefer before they read a
+word, and a human quality judgment is the only thing this test exists to
+produce. Fill Preference first, read the key after.
 
 Run:  STEM_AB_N=20 STEM_AB_CONFIRM=yes python test_stem_ablation.py
 """
@@ -56,11 +67,14 @@ import difflib
 import itertools
 import json
 import os
+import random
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
 
 sys.path.insert(0, ".")
+from src import sheets
 from src.claude_api import _FENCE_RE, _send
 from src.generation import GEN_SYSTEM_PATH, P46_WHITELIST, RUBRIC_PATH, eligible_funnel
 from src.mechanical_checks import _closer_sentence, _sim_norm, check_comment
@@ -89,6 +103,56 @@ MODEL = os.environ.get("STEM_AB_MODEL", "claude-opus-4-8")
 MAX_TOKENS = 2000
 N_DEFAULT = 12
 SIM_FLAG = 0.60  # same threshold check_semantic_novelty ships with
+
+# Results land in a DEDICATED tab, never in a pipeline tab and never in Derek's
+# Data Dashboard (which is a curated metrics layout -- appending rows to it would
+# clobber the thing it is for). Nothing in src/ reads Stem_Ablation, so the
+# orchestrator's state machine cannot see these rows: no Comment_Status, no queue
+# ids, no Run_Log semantics. That is what makes writing here safe in a way that
+# writing to Scored Posts or Comment_Review_Queue would not be.
+RESULTS_TAB = "Stem_Ablation"
+RESULTS_HEADER = [
+    "Run_ID", "Post_Index", "Author_Name", "Post_URL", "Post_Snippet",
+    "Comment_A", "Comment_B", "Preference (A/B/Tie)", "Reviewer_Notes",
+    "A_Move", "B_Move", "A_Mech", "B_Mech", "A_StemReuse", "B_StemReuse",
+    "KEY_Arm_A (read AFTER judging)",
+]
+
+
+def build_review_rows(run_id: str, rows: list[dict], a: dict, b: dict) -> list[list]:
+    """One row per post, both arms side by side, ARM ASSIGNMENT RANDOMISED.
+
+    The blinding is the point. A column headed "WITHOUT stems" tells the
+    reviewer which answer they are supposed to prefer before they have read a
+    word, and the only question this test exists to answer is a human quality
+    judgment. So each row independently assigns one arm to column A and the
+    other to B, and the mapping goes in the LAST column, to be read after the
+    Preference cell is filled.
+
+    Seeded on run_id so a half-written run can be rebuilt with the same layout;
+    a human cannot infer the assignment from the seed, which is all the
+    blinding needs.
+    """
+    rng = random.Random(run_id)
+    out: list[list] = []
+    for idx in sorted(set(a["by_post"]) | set(b["by_post"])):
+        src = rows[idx - 1] if 0 < idx <= len(rows) else {}
+        a_first = rng.random() < 0.5
+        first, second = (a, b) if a_first else (b, a)
+        key = "WITH stems (v1.8)" if a_first else "WITHOUT stems (v1.9)"
+        out.append([
+            run_id, idx,
+            src.get("Author_Name", ""), src.get("Post_URL", ""),
+            (src.get("Post_Text", "") or "")[:300],
+            first["by_post"].get(idx, "(no draft)"),
+            second["by_post"].get(idx, "(no draft)"),
+            "", "",  # Preference and Notes: the reviewer's columns, left empty
+            first["moves"].get(idx, ""), second["moves"].get(idx, ""),
+            first["mech"].get(idx, ""), second["mech"].get(idx, ""),
+            f"{first['stem'].get(idx, 0.0):.2f}", f"{second['stem'].get(idx, 0.0):.2f}",
+            key,
+        ])
+    return out
 
 
 def git_show(ref: str, path: str) -> str:
@@ -190,6 +254,9 @@ def run_arm(label: str, rubric_text: str, rows: list[dict], stems: list[str]) ->
     # Keyed by POST index, not appended, so the two arms still line up for the
     # side-by-side dump when one arm errors on a post the other handled.
     by_post: dict[int, str] = {}
+    moves: dict[int, object] = {}
+    mech: dict[int, str] = {}
+    stem: dict[int, float] = {}
     for i, row in enumerate(rows, 1):
         try:
             resp = _send(system=system, user=build_user(row),
@@ -216,8 +283,11 @@ def run_arm(label: str, rubric_text: str, rows: list[dict], stems: list[str]) ->
         res = check_comment(c)
         if not res.ok:
             mech_fail += 1
+        moves[i] = "" if fam is None else fam
+        mech[i] = "ok" if res.ok else "FAIL"
+        stem[i] = stem_reuse(c, stems)
         print(f"  {i:>3}. fam={str(fam):>4}  mech={'ok' if res.ok else 'FAIL'}  "
-              f"stem_sim={stem_reuse(c, stems):.2f}  {_closer_sentence(c)[:70]!r}")
+              f"stem_sim={stem[i]:.2f}  {_closer_sentence(c)[:70]!r}")
     sims = [stem_reuse(c, stems) for c in comments]
     # 0 is legal (P59: a closer is optional) and is NOT a family, so it is
     # excluded from the family count but reported, not silently dropped --
@@ -235,6 +305,7 @@ def run_arm(label: str, rubric_text: str, rows: list[dict], stems: list[str]) ->
         "top_family_share": (max(fam_counts.values()) / len(comments)) if comments else 0.0,
         "self": self_similarity(comments),
         "comments": comments, "by_post": by_post,
+        "moves": moves, "mech": mech, "stem": stem,
     }
 
 
@@ -278,6 +349,7 @@ def main() -> int:
     print(f"\nPulled {len(rows)} candidate rows read-only (funnel candidates="
           f"{funnel.get('candidates')}).")
 
+    run_id = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
     arms = [run_arm("WITH stems (v1.8)", with_text, rows, stems),
             run_arm("WITHOUT stems (v1.9)", without_text, rows, stems)]
 
@@ -312,6 +384,21 @@ def main() -> int:
         print(f"\n--- post {idx} ---")
         print(f"  WITH   : {a['by_post'].get(idx, '(no draft)')}")
         print(f"  WITHOUT: {b['by_post'].get(idx, '(no draft)')}")
+
+    # Logged LAST, and non-fatally. The calls are already billed by this point,
+    # so a sheet failure must not be allowed to destroy the result -- everything
+    # written below is also in the console output above.
+    review = build_review_rows(run_id, rows, a, b)
+    try:
+        sheets.verify_header(RESULTS_TAB, RESULTS_HEADER)
+        sheets.append_rows(RESULTS_TAB, review, expected_width=len(RESULTS_HEADER))
+        print(f"\nLogged {len(review)} side-by-side rows to '{RESULTS_TAB}' for review.")
+        print("  Fill 'Preference (A/B/Tie)' and 'Reviewer_Notes' BEFORE reading the")
+        print("  last column -- the arms are randomised per row precisely so the")
+        print("  judgment happens blind.")
+    except Exception as exc:  # noqa: BLE001 -- billed work must survive a sheet failure
+        print(f"\nSHEET LOG FAILED ({type(exc).__name__}: {exc}).")
+        print("  The results are NOT lost -- the full side-by-side is printed above.")
 
     print("\nHow to read this:")
     print("  STEM reuse is the CONTROL, not the finding. WITHOUT is zero by")

@@ -12,10 +12,10 @@ name: Stem ablation A/B (manual, billed)
 # absent, so no scrape can happen by construction. But this job needs
 # ANTHROPIC_API_KEY (it is a generation test) and GOOGLE_SERVICE_ACCOUNT_JSON
 # (it reads real candidate rows through the real eligible_funnel()). The
-# no-sheet-writes guarantee is therefore at the CODE level, not the env level:
-# test_stem_ablation.py never calls write_queue(), never calls sheets write
-# verbs, and imports nothing that posts. That is a weaker guarantee than
-# "the credential is not present" and is called out rather than glossed.
+# sheet-write scope is therefore a CODE-level guarantee, not an env-level one:
+# it writes to ONE dedicated tab (Stem_Ablation) that nothing under src/ reads,
+# and never to Scored Posts, the queue, Run_Log, Config or the Data Dashboard.
+# Weaker than "the credential is not present"; called out rather than glossed.
 #
 # fetch-depth: 0 is REQUIRED. The with-stems arm is read out of git history
 # (from a PINNED SHA, not a branch name) rather than kept as a

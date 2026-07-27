@@ -2173,6 +2173,46 @@ try:
     check("ablation ref: WITH_REF is pinned to a 40-char sha, not a branch name",
           len(_ab.WITH_REF) == 40 and all(c in "0123456789abcdef" for c in _ab.WITH_REF),
           _ab.WITH_REF)
+
+    # --- the blind side-by-side review rows ---
+    _rows = [{"Author_Name": f"A{i}", "Post_URL": f"u{i}", "Post_Text": "p" * 400}
+             for i in range(1, 5)]
+    def _arm(tag):
+        return {"by_post": {i: f"{tag}-comment-{i}" for i in range(1, 5)},
+                "moves": {i: 3 for i in range(1, 5)},
+                "mech": {i: "ok" for i in range(1, 5)},
+                "stem": {i: 0.25 for i in range(1, 5)}}
+    _A, _B = _arm("WITH"), _arm("WITHOUT")
+    _rr = _ab.build_review_rows("2026-07-27T15:00Z", _rows, _A, _B)
+    check("ablation rows: one row per post", len(_rr) == 4, str(len(_rr)))
+    check("ablation rows: width matches the header exactly",
+          all(len(r) == len(_ab.RESULTS_HEADER) for r in _rr),
+          f"{[len(r) for r in _rr]} vs {len(_ab.RESULTS_HEADER)}")
+    check("ablation rows: reviewer columns ship EMPTY for the human to fill",
+          all(r[7] == "" and r[8] == "" for r in _rr), str(_rr[0][7:9]))
+    check("ablation rows: post snippet is truncated, not the whole post",
+          all(len(r[4]) <= 300 for r in _rr), str(len(_rr[0][4])))
+    # The blinding invariants. Both must hold or the review is worthless.
+    for _r in _rr:
+        _pair = {_r[5], _r[6]}
+        _ok = any(c.startswith("WITH-") for c in _pair) and any(c.startswith("WITHOUT-") for c in _pair)
+        if not _ok:
+            break
+    check("ablation blinding: every row carries ONE draft from EACH arm", _ok, str(_rr[0][5:7]))
+    check("ablation blinding: the key names the arm actually placed in column A",
+          all((r[15].startswith("WITH stems")) == (r[5].startswith("WITH-")) for r in _rr),
+          str([(r[5][:8], r[15][:12]) for r in _rr]))
+    # If the assignment never flips, the "randomisation" is decorative and the
+    # reviewer can learn the layout from the first row.
+    _many = _ab.build_review_rows(
+        "seed-x", [{"Author_Name": "a", "Post_URL": "u", "Post_Text": "t"} for _ in range(40)],
+        {"by_post": {i: f"WITH-{i}" for i in range(1, 41)}, "moves": {}, "mech": {}, "stem": {}},
+        {"by_post": {i: f"WITHOUT-{i}" for i in range(1, 41)}, "moves": {}, "mech": {}, "stem": {}})
+    _a_is_with = sum(1 for r in _many if r[5].startswith("WITH-"))
+    check("ablation blinding: assignment actually varies across rows",
+          0 < _a_is_with < 40, f"{_a_is_with} of 40 rows put WITH in column A")
+    check("ablation rows: same run_id reproduces the same layout (seeded)",
+          _ab.build_review_rows("2026-07-27T15:00Z", _rows, _A, _B) == _rr)
 except Exception as _e2:  # noqa: BLE001
     check(f"test_stem_ablation tests crashed: {type(_e2).__name__}: {_e2}", False)
 
