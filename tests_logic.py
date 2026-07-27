@@ -1846,14 +1846,17 @@ check("replen: the excluded first-cycle figure is still reported",
       _ssa["first_excluded"] == 346, str(_ssa["first_excluded"]))
 
 # A four-cycle config: median must ignore the backlog spike, not be dragged by it.
-_ss4 = _steady([{"fresh": 300}, {"fresh": 12}, {"fresh": 14}, {"fresh": 13}])
+# Distinct dates so every cycle is first-of-day -- a real Run_Log row always
+# carries a date, so a fixture without one would not exercise the real path.
+_ss4 = _steady([{"date": "2026-07-01", "fresh": 300}, {"date": "2026-07-02", "fresh": 12},
+                {"date": "2026-07-03", "fresh": 14}, {"date": "2026-07-04", "fresh": 13}])
 check("replen: median over the body ignores the backlog spike",
       _ss4["median"] == 13 and _ss4["n"] == 3, f"{_ss4['median']} n={_ss4['n']}")
 check("replen: mean over the body also excludes the spike",
       abs(_ss4["mean"] - 13.0) < 1e-9, str(_ss4["mean"]))
 
 # One cycle is not a rate -- the reader must say so rather than publish n=1.
-_ss1 = _steady([{"fresh": 346}])
+_ss1 = _steady([{"date": "2026-07-27", "fresh": 346}])
 check("replen: a single-cycle config yields NO steady state (n=0)",
       _ss1["n"] == 0 and _ss1["median"] is None, str(_ss1))
 check("replen: the n=0 result still carries a trend key (no KeyError downstream)",
@@ -1903,6 +1906,58 @@ check("replen: ceiling MOVES with the config (derivation is live)",
 check("replen: ceiling reports daily_post_cap so a paused pipeline is not misread",
       _pc["daily_post_cap"] == 0 and _pc2["daily_post_cap"] == 40,
       f"{_pc['daily_post_cap']}/{_pc2['daily_post_cap']}")
+
+# Same-day re-runs re-scrape a population seen hours earlier, so their `fresh` is
+# re-scrape overlap, not daily replenishment. Pinned against the REAL code-69
+# history from workflow run 30238757313, where mixing them reported a median of
+# 24 against a first-of-day median of 30.
+from measure_replenishment import partition_by_day as _pbd
+
+_REAL69 = [("2026-07-19", 151, 24, 18, 0, 109), ("2026-07-21", 186, 32, 109, 0, 45),
+           ("2026-07-22", 194, 36, 127, 2, 29), ("2026-07-22", 194, 35, 153, 0, 6),
+           ("2026-07-23", 192, 35, 125, 0, 32), ("2026-07-24", 192, 31, 132, 0, 29),
+           ("2026-07-24", 192, 28, 155, 0, 9), ("2026-07-25", 192, 34, 138, 0, 20),
+           ("2026-07-26", 190, 39, 139, 0, 12)]
+_real_rows = [_rl(d, _LIT, s, xq, xr, nl, sc) for d, s, xq, xr, nl, sc in _REAL69]
+_real_ok, _ = _parse(_real_rows)
+_fod, _reps = _pbd(_real_ok)
+
+check("replen: same-day re-runs are partitioned out",
+      [c["fresh"] for c in _reps] == [6, 9], str([c["fresh"] for c in _reps]))
+check("replen: first-of-day keeps one cycle per date, in sheet order",
+      [c["fresh"] for c in _fod] == [109, 45, 31, 32, 29, 20, 12],
+      str([c["fresh"] for c in _fod]))
+
+_ss69 = _steady(_real_ok)
+check("replen: rate is computed from first-of-day only (median 30, not the mixed 24)",
+      _ss69["median"] == 30, str(_ss69["median"]))
+check("replen: n counts first-of-day cycles minus the config's first",
+      _ss69["n"] == 6, str(_ss69["n"]))
+check("replen: excluded re-runs are still reported with their own median",
+      _ss69["repeats_n"] == 2 and _ss69["repeats_median"] == 7.5,
+      f"{_ss69['repeats_n']}/{_ss69['repeats_median']}")
+
+# A median over a decaying series is the midpoint of the decay, not a rate. The
+# real code-69 series runs 45 -> 12, so reporting "steady state 30" would
+# overstate the current number by ~2.5x.
+check("replen: a still-declining series is flagged, not called steady",
+      _ss69["declining"] is not None, str(_ss69["declining"]))
+check("replen: the flag names the latest first-of-day value as the better estimate",
+      _ss69["declining"]["latest"] == 12, str(_ss69["declining"]))
+check("replen: the flag quantifies the drop (first half vs second half)",
+      abs(_ss69["declining"]["drop_pct"] - (1 - (20 + 12 + 29) / 3 / 36.0)) < 0.02,
+      str(_ss69["declining"]["drop_pct"]))
+
+# A genuinely flat series must NOT be flagged -- otherwise the warning fires on
+# every config and stops meaning anything.
+_flat = _steady([{"date": f"d{i}", "fresh": f} for i, f in enumerate([99, 12, 13, 11, 12, 13])])
+check("replen: a flat series is NOT flagged as declining",
+      _flat["declining"] is None and _flat["median"] == 12,   # body [12,13,11,12,13]
+      f"{_flat['declining']} median={_flat['median']}")
+# Too few points for halves to mean anything.
+check("replen: fewer than 4 body cycles yields no decline verdict",
+      _steady([{"date": f"e{i}", "fresh": f} for i, f in enumerate([99, 40, 10])])["declining"]
+      is None)
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
