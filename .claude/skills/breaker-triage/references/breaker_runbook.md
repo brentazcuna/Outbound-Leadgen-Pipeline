@@ -220,14 +220,32 @@ weekly cap, the queue, and every downstream count.
 <a name="b7"></a>
 ## B7 — Volume anomaly (scrape above ceiling)
 
-**Means:** The scrape returned more records than the ceiling (400).
-Scoring and queueing continued (state stays truthful) but posting is
-latched: a flood usually means a query or actor behavior changed, and the
-queue may be full of off-profile posts.
+**Means:** The scrape returned more records than the ceiling. Scoring and
+queueing continued (state stays truthful) but posting is latched: a flood
+usually means a query or actor behavior changed, and the queue may be full
+of off-profile posts. **An alert email fires on the trip** (added
+2026-07-27; before that a Run_Log column and a non-zero exit were the only
+signals).
+
+**The ceiling is derived, not a fixed number** (changed 2026-07-27, when
+the code-67 lane took the query count from 11 to 22 and 22 x 20 = 440 would
+have tripped the old literal 400). It is `1.35 x` the theoretical maximum —
+every query in every lane saturating `maxPosts` — computed by
+`apify_client.b7_ceiling()`. At 22 queries that is **440 max, 594 ceiling**,
+and it moves on its own whenever a lane or query is added. The alert body
+prints the arithmetic, so read the ceiling off the alert rather than
+assuming a value. Consequence for triage: crossing it can no longer mean
+"someone added queries" — only the actor returning more than we asked for.
 
 **Check:** Run_Log counts by lane; the Scored Posts rows from the run
 (skim ACTION and Auto_Skip_Reason distribution). Did the actor change its
 `postedLimit` semantics? Did a query start matching something viral?
+
+*Per-lane attribution is currently degraded:* the code-67 change replaced
+two lanes with one, so Run_Log's lanes column no longer splits the counts.
+Until the probe's per-query novelty instrumentation moves into Run_Log
+notes, use the Scored Posts rows' `Query` column to find which query
+flooded.
 
 **Resolve:** If the batch scored normally (skip rates in the usual band),
 it was a legitimate busy day: clear the latch. If a query flooded garbage,

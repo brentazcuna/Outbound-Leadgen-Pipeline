@@ -1472,12 +1472,15 @@ check("P60: report carries no superseded targets",
       "target 20-25%" not in _rep and "target 15-20%" not in _rep, _rep)
 check("P60: report carries the thesis-word frequency", "thesis words" in _rep, _rep)
 
-# 6. scrape_probe: run_scrape(overrides=...) must never leak into production.
-# BASE_INPUT is module-level and shared across every call. If an override
-# mutated it, the NEXT production scrape would silently inherit the probe's
-# settings -- wrong industry code, wrong maxPosts -- with nothing in the diff
-# to show for it. These assert the copy is real and that None deletes a key
-# (how arm E drops the industry filter) rather than sending a null.
+# 6. run_scrape(overrides=...) must never leak into BASE_INPUT.
+# BASE_INPUT is module-level and shared across every call. If an override mutated
+# it, the next call would silently inherit the previous one's settings -- wrong
+# industry code, wrong maxPosts -- with nothing in the diff to show for it. This
+# went from a probe-only concern to a PRODUCTION one on 2026-07-27: main.py now
+# passes each lane's overrides, so a leak would carry one lane's industry code
+# into the next lane and into every later cycle. These assert the copy is real and
+# that None deletes a key (how arm E drops the industry filter) rather than
+# sending a null.
 from src.apify_client import BASE_INPUT as _BI
 
 _before = dict(_BI)
@@ -1489,11 +1492,13 @@ for _k, _v in {"maxPosts": 50, "authorsIndustryId": None}.items():
     else:
         _payload[_k] = _v
 
-check("probe: overrides do not mutate BASE_INPUT", _BI == _before,
+check("overrides do not mutate BASE_INPUT", _BI == _before,
       f"{_BI} != {_before}")
-check("probe: BASE_INPUT keeps its production industry code",
-      _BI.get("authorsIndustryId") == ["69"], str(_BI.get("authorsIndustryId")))
-check("probe: BASE_INPUT keeps its production maxPosts", _BI.get("maxPosts") == 20,
+# Code 67 = "Primary and Secondary Education". Was ["69"] until 2026-07-27; the
+# wrong integer is what produced 1 eligible post on 2026-07-26.
+check("production industry code is 67 (the arm D/H population)",
+      _BI.get("authorsIndustryId") == ["67"], str(_BI.get("authorsIndustryId")))
+check("BASE_INPUT keeps its production maxPosts", _BI.get("maxPosts") == 20,
       str(_BI.get("maxPosts")))
 check("probe: override sets maxPosts on the payload only", _payload["maxPosts"] == 50,
       str(_payload.get("maxPosts")))
@@ -1636,6 +1641,103 @@ try:
 finally:
     (_sp.apify_client.run_scrape, _sp.apify_client.fetch_items,
      _sp.scoring.read_existing_urls, _sp.print_cached_dataset_ids) = _o_sp
+
+# 9. Lane config (2026-07-27): one lane on code 67 with the combined 22-query set.
+# Assert RELATIONSHIPS, not the numbers they currently produce -- the exceptions
+# are the four values that ARE the decision (22 queries, no duplicates, the dead
+# query gone, maxPosts still 20), which should only ever change deliberately.
+_lane_label, _lane_q, _lane_ov = _ap.LANES[0]
+
+check("lane: exactly one lane ships", len(_ap.LANES) == 1, str([l[0] for l in _ap.LANES]))
+check("lane: override pins code 67", _lane_ov == {"authorsIndustryId": ["67"]}, str(_lane_ov))
+check("lane: 22 queries", len(_lane_q) == 22, str(len(_lane_q)))
+# A duplicated query is not cosmetic: it doubles that query's Apify spend and
+# inflates the raw count B7 measures, for zero extra posts after Layer 1 dedup.
+check("lane: no duplicate queries", len(set(_lane_q)) == 22,
+      str([q for q in set(_lane_q) if _lane_q.count(q) > 1]))
+check("lane: the dead query stays dead (0 posts in code 67, 1 in code 105)",
+      "cell phone policy school district" not in _lane_q)
+check("lane: is literacy + mandate, not one or the other",
+      set(_ap.TIER1_QUERIES + _ap.TIER2_QUERIES + _ap.MANDATE_QUERIES) == set(_lane_q))
+# Pins the "do NOT raise maxPosts" decision: arm D's median post age was 4.9 days
+# but post 21+ per query is progressively older, and Engage_Before kills anything
+# past day 21. A future bump should have to edit this line on purpose.
+check("lane: maxPosts stays 20 (marginal post is worthless past 21 days)",
+      _ap.BASE_INPUT["maxPosts"] == 20, str(_ap.BASE_INPUT["maxPosts"]))
+
+# B7's ceiling must EXCEED the theoretical max, asserted as a relationship. Never
+# against 594: a literal expectation here would have to be hand-edited on every
+# query change, which is the exact trap the derivation exists to remove.
+check("B7: ceiling exceeds the theoretical max",
+      _ap.b7_ceiling() > _ap.theoretical_max_records(),
+      f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
+check("B7: theoretical max is queries x maxPosts",
+      _ap.theoretical_max_records() == len(_lane_q) * _ap.BASE_INPUT["maxPosts"],
+      str(_ap.theoretical_max_records()))
+# The measured raw volume of arms D + H, the configuration this lane ships, must
+# sit under the ceiling -- otherwise B7 trips on the first live run by design.
+check("B7: the arms' measured 384 raw records do not trip the ceiling",
+      384 <= _ap.b7_ceiling(), f"384 vs ceiling {_ap.b7_ceiling()}")
+
+# Prove the derivation is LIVE, not a constant that happens to be large enough
+# today. Add a query and both numbers must move together, keeping the inequality.
+_o_lanes = list(_ap.LANES)
+try:
+    _max0, _ceil0 = _ap.theoretical_max_records(), _ap.b7_ceiling()
+    _ap.LANES[0] = (_lane_label, _lane_q + ["fake 23rd query"], _lane_ov)
+    _max1, _ceil1 = _ap.theoretical_max_records(), _ap.b7_ceiling()
+    check("B7: adding a query raises the theoretical max", _max1 > _max0, f"{_max0}->{_max1}")
+    check("B7: adding a query raises the ceiling with it", _ceil1 > _ceil0,
+          f"{_ceil0}->{_ceil1}")
+    check("B7: the inequality survives a config change (derivation is live)",
+          _ceil1 > _max1, f"ceiling={_ceil1} max={_max1}")
+finally:
+    _ap.LANES[:] = _o_lanes
+check("B7: lane list restored after the liveness probe", len(_ap.LANES[0][1]) == 22,
+      str(len(_ap.LANES[0][1])))
+
+# The lane's overrides must reach the ACTOR PAYLOAD, and must not touch
+# BASE_INPUT. Driven through the REAL run_scrape with the fake-requests harness,
+# rather than re-implementing the override loop in the test -- production passes
+# lane overrides now, so this is the live path, not a probe-only one.
+_captured: dict = {}
+
+def _aq_capturing(queues):
+    def _pop(q):
+        def _call(*a, **kw):
+            if q == "request" and "json" in kw:
+                _captured["payload"] = kw["json"]
+            item = queues[q].pop(0)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+        return _call
+    return _NS(request=_pop("request"), get=_pop("get"), post=_pop("post"),
+               ConnectionError=_rq.ConnectionError, Timeout=_rq.Timeout,
+               HTTPError=_rq.HTTPError, RequestException=_rq.RequestException)
+
+_o_ap2 = (_ap.requests, _ap.time)
+try:
+    _ap.time = _ATime()
+    _ap.requests = _aq_capturing({
+        "request": [_AResp(201, {"data": {"id": "r1", "status": "READY"}})],
+        "get": [_AResp(200, {"data": {"id": "r1", "status": "SUCCEEDED",
+                                      "finishedAt": "2026-07-27T10:00:00Z",
+                                      "defaultDatasetId": "d"}})],
+        "post": []})
+    _bi_before = dict(_ap.BASE_INPUT)
+    _ap.run_scrape(_lane_q, timeout_s=100000, overrides=_lane_ov)
+    _pl = _captured.get("payload", {})
+    check("lane payload: industry code 67 reaches the actor",
+          _pl.get("authorsIndustryId") == ["67"], str(_pl.get("authorsIndustryId")))
+    check("lane payload: all 22 queries reach the actor",
+          _pl.get("searchQueries") == _lane_q, str(len(_pl.get("searchQueries") or [])))
+    check("lane payload: maxPosts is not raised on the wire",
+          _pl.get("maxPosts") == 20, str(_pl.get("maxPosts")))
+    check("lane payload: the live lane path does not mutate BASE_INPUT",
+          _ap.BASE_INPUT == _bi_before, f"{_ap.BASE_INPUT} != {_bi_before}")
+finally:
+    (_ap.requests, _ap.time) = _o_ap2
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
