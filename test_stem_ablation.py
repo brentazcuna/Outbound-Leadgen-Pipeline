@@ -187,6 +187,9 @@ def run_arm(label: str, rubric_text: str, rows: list[dict], stems: list[str]) ->
     system = build_system(rubric_text)
     print(f"\n--- ARM: {label} (rubric {len(rubric_text):,} chars) ---")
     comments, families, mech_fail, errors = [], [], 0, 0
+    # Keyed by POST index, not appended, so the two arms still line up for the
+    # side-by-side dump when one arm errors on a post the other handled.
+    by_post: dict[int, str] = {}
     for i, row in enumerate(rows, 1):
         try:
             resp = _send(system=system, user=build_user(row),
@@ -207,6 +210,7 @@ def run_arm(label: str, rubric_text: str, rows: list[dict], stems: list[str]) ->
             errors += 1
             continue
         comments.append(c)
+        by_post[i] = c
         fam = obj.get("closer_move")
         families.append(fam)
         res = check_comment(c)
@@ -230,7 +234,7 @@ def run_arm(label: str, rubric_text: str, rows: list[dict], stems: list[str]) ->
         "families_used": len(fam_counts), "no_closer": no_closer, "unparsed_move": unparsed,
         "top_family_share": (max(fam_counts.values()) / len(comments)) if comments else 0.0,
         "self": self_similarity(comments),
-        "comments": comments,
+        "comments": comments, "by_post": by_post,
     }
 
 
@@ -256,7 +260,16 @@ def main() -> int:
               "SAME order, so the only variable is the rubric.")
         return 0
 
-    workable, funnel = eligible_funnel()
+    # catch_fm1=True: the PREVIEW/estimator setting, per eligible_funnel's own
+    # docstring. The default (False) is run()'s -- a same-day FM-1 staleness halt
+    # propagates and stops the cycle. That is right for production and wrong
+    # here: FM-1 is an upstream-timing tripwire with nothing to do with the
+    # ablation, and letting it abort a read-only measurement the operator has
+    # already authorised spend for trades a report for a stack trace.
+    workable, funnel = eligible_funnel(catch_fm1=True)
+    if funnel.get("fm1_halted"):
+        print(f"  NOTE: FM-1 staleness flagged ({funnel.get('fm1_detail', '')}). "
+              f"Continuing on fresh rows -- this is a read-only measurement.")
     rows = workable[:n]
     if not rows:
         print(f"\nNo eligible candidates to generate against (funnel: {funnel}). "
@@ -287,6 +300,18 @@ def main() -> int:
     line("closer_move absent/unparsed", a["unparsed_move"], b["unparsed_move"])
     line("deliberate no-closer (move 0)", a["no_closer"], b["no_closer"])
     line("top family share", f"{a['top_family_share']:.0%}", f"{b['top_family_share']:.0%}")
+
+    # The numbers above measure diversity and copying. Neither is quality, and
+    # quality is the thing P61 actually risks. Collecting the drafts and never
+    # printing them would leave the only judgeable artifact inside the process.
+    print("\n" + "=" * 78)
+    print("THE COMMENTS THEMSELVES -- the only place quality can be judged.")
+    print("Same post, both arms, directly comparable. This is what goes to Derek.")
+    print("=" * 78)
+    for idx in sorted(set(a["by_post"]) | set(b["by_post"])):
+        print(f"\n--- post {idx} ---")
+        print(f"  WITH   : {a['by_post'].get(idx, '(no draft)')}")
+        print(f"  WITHOUT: {b['by_post'].get(idx, '(no draft)')}")
 
     print("\nHow to read this:")
     print("  STEM reuse is the CONTROL, not the finding. WITHOUT is zero by")
