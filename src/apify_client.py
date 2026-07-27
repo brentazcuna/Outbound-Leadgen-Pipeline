@@ -14,7 +14,9 @@ Load-bearing quirks kept from the live pipeline:
   Null content is an auto-skip downstream, never the string "null".
 - author.experience.companyName (AUTHOR_CURRENT_COMPANY) is structurally
   absent. Treat missing as blank, apply ICP_Unverified fallback downstream.
-- SCRAPE_TIME = the run's finishedAt, never wall clock.
+- SCRAPE_TIME = the run's finishedAt, never wall clock. With more than one lane
+  it is the MAX finishedAt across the lanes that ran (main.py), because an
+  earlier clock understates Age_Hours and misdates Scrape_Date.
 """
 from __future__ import annotations
 

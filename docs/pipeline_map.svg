@@ -37,13 +37,13 @@
 
   <!-- S1 Scrape -->
   <rect x="60" y="246" width="620" height="163" rx="8" fill="#e8eef7" stroke="#1a3d6e" stroke-width="1.5"/>
-  <text x="76" y="268" font-size="13" font-weight="bold" fill="#1a3d6e">Stage 1 — SCRAPE (Apify harvestapi, Tier 1 + Tier 2 queries)</text>
+  <text x="76" y="268" font-size="13" font-weight="bold" fill="#1a3d6e">Stage 1 — SCRAPE (Apify harvestapi, one run per lane in LANES)</text>
   <text x="76" y="287" font-size="11" fill="#0b6e4f" font-style="italic">Plain English: fetch a month of posts for our 11 search terms (~220/day max). Apify credit, no tokens.</text>
   <text x="76" y="305" font-size="11" fill="#333">Reads: Apify REST. SCRAPE_TIME = actor run finishedAt, never wall clock.</text>
   <text x="76" y="323" font-size="11" fill="#333">Writes: nothing yet — records stay in memory until scoring.</text>
   <text x="76" y="341" font-size="11" fill="#333">Retry: poll tolerates 5 consecutive blips (cadence = backoff); fetch GETs</text>
   <text x="76" y="359" font-size="11" fill="#333">back off; guarded non-idempotent start; orphaned runs get an abort.</text>
-  <text x="76" y="377" font-size="11" fill="#c0392b"><tspan font-weight="bold">■ B7</tspan> volume ceiling: &gt;400 records → latch (cycle continues; red exit at end).</text>
+  <text x="76" y="377" font-size="11" fill="#c0392b"><tspan font-weight="bold">■ B7</tspan> volume ceiling: derived 1.35x lane max → latch (cycle continues; red exit).</text>
   <text x="76" y="395" font-size="11" fill="#c0392b"><tspan font-weight="bold">■ FM-2</tspan> (checked in Stage 2): failed batches defer, majority → loud halt.</text>
   <line x1="330" y1="409" x2="330" y2="431" stroke="#1a3d6e" stroke-width="2" marker-end="url(#arr)"/>
 
