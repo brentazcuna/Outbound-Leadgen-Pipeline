@@ -176,6 +176,15 @@ CONTROL_CLAIMED_DISTINCT = 156
 # so a recompute against a grown sheet would change the numbers for a second
 # reason and silently pass it off as the Layer 1 correction. Assert, do not
 # assume.
+#
+# THIS WILL GO STALE, AND THAT IS THE DESIGN. The first daily cycle on the code-67
+# lane writes a few hundred rows to Scored Posts, after which recompute aborts on
+# every invocation and live mode notes the drift. Nothing is broken when that
+# happens: the arms' novelty simply stops being reproducible, which is a fact
+# about the measurement and not a fault in the code. The durable artifact is the
+# recorded table on CACHED_ARMS above -- do not "fix" an abort by bumping these
+# numbers to today's sheet, because that would silently reinterpret every arm
+# against a baseline it was never measured on.
 EXPECTED_BASELINE = (488, 483)
 
 # Conversion rates measured by calibrate_icp_proxy.py against 488 already-scored
@@ -426,6 +435,10 @@ def recompute(wanted: list[str]) -> int:
               f"was measured against. Novelty computed against a grown sheet would "
               f"move for TWO reasons (Layer 1 and baseline drift) and be published as "
               f"the Layer 1 correction alone. Publishing nothing.")
+        print("  This is EXPECTED once the code-67 lane has run a cycle -- the sheet "
+              "grew, so these arms are no longer reproducible. Nothing is broken. The "
+              "recorded results live on CACHED_ARMS; do not raise EXPECTED_BASELINE to "
+              "make this pass.")
         return 4
 
     summary, failed = [], []
