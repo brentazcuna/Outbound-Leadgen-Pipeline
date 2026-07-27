@@ -284,10 +284,16 @@ def run_arm(label: str, rubric_text: str, rows: list[dict], stems: list[str]) ->
         if not res.ok:
             mech_fail += 1
         moves[i] = "" if fam is None else fam
-        mech[i] = "ok" if res.ok else "FAIL"
+        # Carry the RULE, not just the verdict. The K=10 stability sweep threw
+        # away failing_rule and its own headline finding became unsupportable as
+        # a result; the same mistake here would leave "the WITHOUT arm failed
+        # mechanical checks more often" with nothing to attribute it to, and
+        # "more regeneration attempts" is a real cost of P61 that needs a cause
+        # before it can be weighed.
+        mech[i] = "ok" if res.ok else "FAIL: " + "; ".join(res.failures)
         stem[i] = stem_reuse(c, stems)
-        print(f"  {i:>3}. fam={str(fam):>4}  mech={'ok' if res.ok else 'FAIL'}  "
-              f"stem_sim={stem[i]:.2f}  {_closer_sentence(c)[:70]!r}")
+        print(f"  {i:>3}. fam={str(fam):>4}  mech={mech[i][:44]:<44}  "
+              f"stem_sim={stem[i]:.2f}  {_closer_sentence(c)[:56]!r}")
     sims = [stem_reuse(c, stems) for c in comments]
     # 0 is legal (P59: a closer is optional) and is NOT a family, so it is
     # excluded from the family count but reported, not silently dropped --
@@ -319,7 +325,8 @@ def main() -> int:
               "with no stems to score against, arm A's control is meaningless.")
         return 4
 
-    print("STEM ABLATION -- generation A/B, live billed calls, no sheet writes.")
+    print("STEM ABLATION -- generation A/B, live billed calls. Reads candidates "
+          f"read-only; writes results ONLY to the '{RESULTS_TAB}' tab.")
     print(f"  WITH stems   : {WITH_REF}:{WITH_PATH} ({len(with_text):,} chars)")
     print(f"  WITHOUT stems: {RUBRIC_PATH.name} ({len(without_text):,} chars)")
     print(f"  removed stems recovered for scoring: {len(stems)}")
