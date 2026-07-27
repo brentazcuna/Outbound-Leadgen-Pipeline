@@ -177,24 +177,76 @@ def group_by_config(cycles: list[dict]) -> dict[str, list[dict]]:
     return groups
 
 
-def steady_state(group: list[dict]) -> dict:
-    """Median/mean fresh for a config, EXCLUDING its first cycle.
+def partition_by_day(group: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Split a config's cycles into first-of-day and same-day re-runs.
 
-    The first cycle after a population change is a backlog skim -- nothing has
-    been seen before, so xrun_dupes is near zero and `fresh` is the backlog
-    rather than the rate. One cycle alone therefore yields no steady state at
-    all, which is reported rather than papered over with a single data point."""
-    body = group[1:]
+    A second cycle on the same date scrapes a population it saw hours earlier,
+    so its xrun_dupes is inflated and its `fresh` is not a daily replenishment
+    rate. Measured on real code-69 history: first-of-day cycles run ~30
+    fresh/cycle while same-day repeats run ~7.5, so mixing them pulls the median
+    down by about a fifth and understates the surplus.
+
+    Relies on Run_Log being append-only, which makes sheet order chronological --
+    run_date carries no time component, so position is the only ordering signal
+    within a date."""
+    seen: set[str] = set()
+    first_of_day: list[dict] = []
+    repeats: list[dict] = []
+    for c in group:
+        if c["date"] in seen:
+            repeats.append(c)
+        else:
+            first_of_day.append(c)
+            seen.add(c["date"])
+    return first_of_day, repeats
+
+
+def _declining(fresh: list[int]) -> dict | None:
+    """Is the series still falling rather than sitting at a rate?
+
+    A median over a decaying series is the midpoint of the decay, not a steady
+    state -- it overstates the current rate. Compares the first half's mean to
+    the second half's; needs at least 4 points for the halves to mean anything."""
+    if len(fresh) < 4:
+        return None
+    half = len(fresh) // 2
+    early = sum(fresh[:half]) / half
+    late = sum(fresh[half:]) / len(fresh[half:])
+    if late < early * 0.75:
+        return {"early": early, "late": late, "latest": fresh[-1],
+                "drop_pct": 1 - (late / early) if early else 0.0}
+    return None
+
+
+def steady_state(group: list[dict]) -> dict:
+    """Median/mean fresh for a config, from FIRST-OF-DAY cycles only, and
+    excluding the config's first cycle.
+
+    Two exclusions, for two different reasons. The config's first cycle after a
+    population change is a backlog skim -- nothing has been seen before, so
+    xrun_dupes is near zero and `fresh` is the backlog rather than the rate.
+    Same-day re-runs are excluded because they re-measure a population already
+    scraped that day. One cycle alone therefore yields no steady state at all,
+    which is reported rather than papered over with a single data point."""
+    first_of_day, repeats = partition_by_day(group)
+    body = first_of_day[1:]
+    rep_fresh = [c["fresh"] for c in repeats]
+    base = {
+        "first_excluded": first_of_day[0]["fresh"] if first_of_day else None,
+        "repeats_n": len(repeats),
+        "repeats_median": statistics.median(rep_fresh) if rep_fresh else None,
+    }
     if not body:
-        return {"n": 0, "median": None, "mean": None, "trend": [],
-                "first_excluded": group[0]["fresh"]}
+        return {**base, "n": 0, "median": None, "mean": None, "trend": [],
+                "declining": None}
     fresh = [c["fresh"] for c in body]
     return {
-        "n": len(body),
+        **base,
+        "n": len(fresh),
         "median": statistics.median(fresh),
         "mean": sum(fresh) / len(fresh),
-        "first_excluded": group[0]["fresh"],
         "trend": fresh,
+        "declining": _declining(fresh),
     }
 
 
@@ -207,10 +259,15 @@ def report(cycles: list[dict], skipped: list[dict]) -> None:
         print(f"=== config: {lanes}  ({len(group)} cycles) ===")
         print(f"  {'date':12} {'scraped':>8} {'xquery':>7} {'xrun':>6} "
               f"{'FRESH':>6} {'scorable':>9} {'fresh%':>7}")
-        for i, c in enumerate(group):
+        _fod, _reps = partition_by_day(group)
+        _first = _fod[0] if _fod else None
+        _rep_ids = {id(c) for c in _reps}
+        for c in group:
             marks = []
-            if i == 0:
-                marks.append("first cycle (backlog skim, excluded)")
+            if c is _first:
+                marks.append("config's first cycle (backlog skim, excluded)")
+            if id(c) in _rep_ids:
+                marks.append("same-day re-run (excluded from the rate)")
             if c["deferred"]:
                 # scoring wrote fewer rows than were scorable -> failed batches.
                 marks.append(f"{c['deferred']} deferred (batches failed)")
@@ -234,8 +291,25 @@ def report(cycles: list[dict], skipped: list[dict]) -> None:
             print("  as an order of magnitude and re-run after another cycle or two.")
         else:
             print(f"\n  steady-state fresh/cycle: median {ss['median']:.0f}, "
-                  f"mean {ss['mean']:.1f}  (n={ss['n']}, first cycle excluded)")
+                  f"mean {ss['mean']:.1f}  (n={ss['n']} first-of-day cycles, "
+                  f"config's first excluded)")
             print(f"  trend (oldest to newest): {ss['trend']}")
+            dec = ss["declining"]
+            if dec:
+                # A median over a decaying series is the midpoint of the decay,
+                # not a rate. Saying "steady state 30" while the series runs
+                # 45->12 would overstate the current number by 2.5x.
+                print(f"\n  NOT YET STEADY -- still declining: first half averages "
+                      f"{dec['early']:.1f}, second half {dec['late']:.1f} "
+                      f"({dec['drop_pct']:.0%} lower).")
+                print(f"  The median OVERSTATES the current rate. Best current estimate is the")
+                print(f"  latest first-of-day cycle: {dec['latest']} fresh. Backlog is likely")
+                print("  still being absorbed; re-run once the series flattens.")
+        if ss["repeats_n"]:
+            print(f"\n  same-day re-runs excluded: {ss['repeats_n']} "
+                  f"(median {ss['repeats_median']:.0f} fresh -- they re-scrape a "
+                  f"population seen hours earlier,")
+            print("  so they measure re-scrape overlap rather than daily replenishment)")
         print()
 
     if skipped:
