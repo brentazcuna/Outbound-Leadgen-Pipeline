@@ -1994,6 +1994,77 @@ check("gen gate: independent of pipeline_enabled",
 check("gen gate: does not perturb pipeline_enabled's own FALSE default",
       _Cfg(raw={"generation_enabled": "FALSE"}).pipeline_enabled is False)
 
+# ---- measure_overlap: dataset-to-dataset novelty ----
+# Wrapped: an uncaught raise at module level kills this file before any FAIL
+# prints, so a real regression greps as zero failures. Same discipline as the
+# integration suite's _crash capture.
+try:
+    import measure_overlap as _mo
+
+    # The load-bearing property: the key MUST be production's, or the overlap
+    # numbers cannot be compared to Run_Log's dupe columns. Two urls with the
+    # same activity id but different vanity slugs are ONE post, and the whole
+    # measurement is wrong if they count as two.
+    _u1 = "https://www.linkedin.com/posts/alice-smith_topic-activity-7486012492259721217-HMsr"
+    _u2 = "https://www.linkedin.com/posts/DIFFERENT-slug_other-activity-7486012492259721217-ZZZZ"
+    check("overlap key: same activity id under different slugs collapses to one",
+          _mo.dedup_key(_u1) == _mo.dedup_key(_u2))
+    check("overlap key: distinct activity ids stay distinct",
+          _mo.dedup_key(_u1) != _mo.dedup_key(
+              "https://www.linkedin.com/posts/x_y-activity-7486012492259721218-AAAA"))
+    check("overlap key: matches production's own key exactly",
+          _mo.dedup_key(_u1) == (extract_activity_id(_u1) or normalize_url(_u1)))
+    # No activity id (group posts, bare feed urls) must still key, via the url.
+    _g = "https://www.linkedin.com/feed/update/urn:li:groupPost:2929114-7478699120845697024"
+    check("overlap key: falls back to normalized url when there is no activity id",
+          _mo.dedup_key(_g) is not None)
+    check("overlap key: blank url yields None (counted as blank, never keyed)",
+          _mo.dedup_key("") is None and _mo.dedup_key(None or "") is None)
+
+    # keys_of: blanks are counted, not silently dropped. A blank that vanished
+    # would read as low overlap, i.e. as HIGH replenishment -- a measurement bug
+    # arguing for a generation cap.
+    _items = [{"linkedinUrl": _u1}, {"linkedinUrl": _u2}, {"linkedinUrl": ""}, {}]
+    _k, _usable, _blank = _mo.keys_of(_items)
+    check("overlap keys_of: dedupes to distinct keys", len(_k) == 1, str(_k))
+    check("overlap keys_of: counts usable rows", _usable == 2, str(_usable))
+    check("overlap keys_of: counts blank rows separately, does not drop them",
+          _blank == 2, str(_blank))
+
+    _p = _mo.pairwise({"a", "b", "c"}, {"b", "c", "d", "e"})
+    check("overlap pairwise: intersection size", _p["overlap"] == 2, str(_p))
+    check("overlap pairwise: newer-only counts the NEW side", _p["b_only"] == 2, str(_p))
+    check("overlap pairwise: older-only counts the OLD side", _p["a_only"] == 1, str(_p))
+    check("overlap pairwise: pct is of the NEWER set (2 of 4 = 50%)",
+          abs(_p["b_seen_pct"] - 50.0) < 1e-9, str(_p))
+    check("overlap pairwise: empty newer set does not divide by zero",
+          _mo.pairwise({"a"}, set())["b_seen_pct"] == 0.0)
+
+    _n = _mo.novelty_vs_priors({"a", "b", "c", "d"}, [{"a"}, {"b"}])
+    check("overlap novelty: priors are UNIONED, not intersected",
+          _n["prior_union"] == 2 and _n["already_seen"] == 2, str(_n))
+    check("overlap novelty: novel is the target minus the union",
+          _n["novel"] == 2, str(_n))
+    check("overlap novelty: pct is of the target (2 of 4 = 50%)",
+          abs(_n["novel_pct"] - 50.0) < 1e-9, str(_n))
+    # A prior that overlaps nothing must not change the count -- the failure mode
+    # of intersecting instead of unioning is invisible with only one prior.
+    check("overlap novelty: a disjoint prior adds to the union harmlessly",
+          _mo.novelty_vs_priors({"a", "b"}, [{"a"}, {"zzz"}])["novel"] == 1)
+    check("overlap novelty: no priors means everything is novel",
+          _mo.novelty_vs_priors({"a", "b"}, [])["novel"] == 2)
+
+    # Config sanity: the target must not be listed among its own priors, or the
+    # headline would compare the snapshot to itself and always report 0% novel.
+    check("overlap config: TARGET_KEY is not in PRIOR_KEYS",
+          _mo.TARGET_KEY not in _mo.PRIOR_KEYS)
+    check("overlap config: every configured key is unique",
+          len({s["key"] for s in _mo.SNAPSHOTS}) == len(_mo.SNAPSHOTS))
+    check("overlap config: TARGET_KEY and PRIOR_KEYS all exist in SNAPSHOTS",
+          {_mo.TARGET_KEY, *_mo.PRIOR_KEYS} <= {s["key"] for s in _mo.SNAPSHOTS})
+except Exception as _e:  # noqa: BLE001 -- see comment above
+    check(f"measure_overlap tests crashed: {type(_e).__name__}: {_e}", False)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
