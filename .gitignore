@@ -15,11 +15,31 @@ CLAUDE.md
 # Installed 2026-07-26 from github.com/affaan-m/ECC, profile "core",
 # target claude-project, then pruned to eval-harness only.
 # The project's own skills (breaker-triage, rubric-patcher) stay tracked.
-.claude/rules/ecc/
-.claude/scripts/
-.claude/hooks/
-.claude/mcp-configs/
+
+# ECC-owned paths: the name itself says "not ours".
 .claude/ecc/
 .claude/skills/ecc/
+.claude/rules/ecc/
+
+# These three are generic Claude Code paths, NOT ECC-specific -- ECC merely owns
+# 100% of their current contents (167 files, all vendored; the file names are
+# generic too: hooks.json, mcp-servers.json, README.md). Written as `dir/**`
+# rather than `dir/` on purpose: a bare `dir/` ignore prunes the directory, and
+# git cannot re-include a file whose parent directory is excluded, so a
+# project-owned hook added later -- which is exactly what the update-config
+# skill writes -- would be permanently unreachable, not merely untracked. With
+# `/**` a `!` line next to the entry brings one back.
+.claude/hooks/**
+.claude/scripts/**
+.claude/mcp-configs/**
+# Project-owned re-includes go here, e.g.:
+# !.claude/hooks/our-hook.sh
+
+# Not present today; ignored so a reinstall cannot sweep them into `git add .`.
+# Generic names, so if the project ever wants its own, delete the line first.
 .claude/AGENTS.md
 .claude/README.md
+
+# ECC's cross-harness payload, dropped at repo ROOT rather than under .claude/.
+# Pruned in the same pass as the rest; the original hunk missed it.
+.agents/
