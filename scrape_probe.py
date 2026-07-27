@@ -36,11 +36,11 @@ TWO MODES (PROBE_MODE, default "live"):
              paid for when the arm ran -- and NEVER calls run_scrape().
 
 Recompute exists because arms A and B were reported before the Layer 1
-cross-query dedup fix (2026-07-27) and their numbers are overcounted, while
-arm D's widely-quoted figures (156 distinct / 103 US / 37.0) were never
-produced by running code at all -- they are a hand-correction of its one real
-run, which reported 187 / 127 US / 45.3 under the superseded rate table. See
-CACHED_ARMS.
+cross-query dedup fix (2026-07-27), and because arm D's widely-quoted figures
+(156 distinct / 103 US / 37.0) were a hand-correction of its one real run rather
+than an output of it. Run 30228692372 settled all three: B was overcounted, A's
+decision-relevant numbers did not move, and D's quoted figures are exactly
+right. Results and the arithmetic are recorded on CACHED_ARMS.
 """
 from __future__ import annotations
 
@@ -124,18 +124,32 @@ ARMS = [
 # mapping, since nothing else in the repo can confirm which dataset belongs to
 # which arm.
 #
-# `reported` is what each arm published at the time, and `basis` says how it
-# was arrived at. A, B and D all predate the Layer 1 fix, so their novel counts
-# are inflated by cross-query duplicates. D is worse than inflated: the numbers
-# quoted everywhere downstream (handoff, the merged arm-H commit message,
-# Derek's PDFs) are 156 / 103 US / 37.0, and NONE of those three came out of a
-# run -- run 30208361498 reported 187 / 127 US / 45.3, pre-Layer-1, under the
-# rate table that run 30222395403 later superseded. 127 x 156/187 is ~106, not
-# 103, so the 103 is a scaled estimate presented alongside H's counted 124.
+# `reported` is what each arm published at the time, and `basis` says how it was
+# arrived at. A, B and D all predate the Layer 1 fix, so their novel counts can
+# be inflated by cross-query duplicates.
 #
-# Keep D in every recompute: it is the CONTROL. Its distinct count is already
-# claimed to be 156, so a recompute either confirms that number or invalidates
-# a figure that has been shown to Derek.
+# MEASURED 2026-07-27 by workflow run 30228692372, baseline 488/483:
+#
+#   arm   recorded (rows/novel/US/pred)   recomputed (distinct/novel/US/pred)
+#   A     292 /  43 /  26 / 10.8          266 /  43 /  26 / 10.9
+#   B     136 / 112 /  37 / 14.0          126 / 103 /  32 / 12.5
+#   D     187 / 187 / 127 / 45.3          156 / 156 / 103 / 36.7
+#
+# Arm B was the one genuinely overcounted: 9 of its duplicate rows were novel
+# posts, 5 of them US. Arm A's decision-relevant numbers did not move at all --
+# all 26 of its duplicate rows were posts already in the sheet -- so only its
+# denominator changes, and "do NOT raise maxPosts" is untouched (43 novel of 266).
+#
+# Arm D's quoted 156 / 103 US / 37.0 is now MEASURED AND CONFIRMED, all three
+# figures. An earlier draft of this comment argued the 103 had to be a scaled
+# estimate because 127 x 156/187 is ~106; that reasoning was wrong. It assumed
+# duplicates were distributed like the population, and they were not -- 24 of the
+# 31 excess rows were US (77% against a 66% base rate). Whoever derived the 103
+# ran the real dedup, not a scaling.
+#
+# Keep D in every recompute as the CONTROL: it is the arm with an independently
+# claimed distinct count, so it is the only one that can tell you the recompute
+# itself is right.
 CACHED_ARMS = {
     "A": {"label": "depth: prod queries, code 69, maxPosts 50",
           "dataset": "LYkYrHuLyj248byA2", "raw": 292, "run": 30207622115,
@@ -146,13 +160,14 @@ CACHED_ARMS = {
     "D": {"label": "industry: prod queries, code 67",
           "dataset": "Oj4x5z9CcsFOXd4md", "raw": 187, "run": 30208361498,
           "reported": (187, 127, 45.3), "basis": "measured, no Layer 1, old rates; "
-                                                 "the quoted 156/103/37.0 is hand-derived"},
+                                                 "quoted downstream as 156/103/37.0, "
+                                                 "confirmed by run 30228692372"},
 }
 CONTROL_ARM = "D"
 
-# The hand-derived distinct count that arm D is quoted at everywhere downstream.
-# Data, not a literal buried in a print statement, because confirming or
-# refuting it is the point of running the control.
+# The distinct count arm D is quoted at everywhere downstream, and the reason D
+# is the control. Data rather than a literal buried in a print statement, because
+# confirming or refuting it is the point of running the control at all.
 CONTROL_CLAIMED_DISTINCT = 156
 
 # Every arm -- A, B, D, F, G, H -- was measured against exactly this dedup
@@ -357,20 +372,29 @@ def print_cached_dataset_ids() -> None:
 
     Byproduct of the recompute, and the reason it is here: arms F, G and H have
     cached datasets whose ids are recorded NOWHERE, so re-reporting them later
-    would need a fresh $ scrape. Item counts (F 129, G 148, H 197 raw) are
-    enough to identify them. Prints only -- guessing the arm mapping is exactly
-    the kind of unverified constant this whole exercise is correcting."""
+    would need a fresh $ scrape.
+
+    Identify them by finishedAt against the probe workflow runs, then confirm
+    with the raw counts those arms logged -- F 129 rows, G 148, H 197 -- which is
+    the same check CACHED_ARMS["raw"] performs. Prints only: guessing the arm
+    mapping is exactly the kind of unverified constant this exercise corrects.
+
+    The list endpoint does NOT carry stats.datasetItemCount (the first version of
+    this printed items=None for every run), so the count has to come from a
+    dataset read, not from here."""
     try:
         from pull_recent_runs import list_recent_runs
-        runs = list_recent_runs(limit=20)
+        runs = list_recent_runs(limit=20, desc=True)   # desc: the default is oldest-first
     except Exception as exc:  # noqa: BLE001 -- a byproduct must never fail the run
         print(f"  (could not list runs: {type(exc).__name__}: {exc})")
         return
-    print(f"  {len(runs)} recent SUCCEEDED runs (id / dataset / items):")
+    known = {m["dataset"]: a for a, m in CACHED_ARMS.items()}
+    print(f"  {len(runs)} most recent SUCCEEDED runs (newest first):")
     for run in runs:
-        count = (run.get("stats") or {}).get("datasetItemCount")
-        print(f"    {run['id']}  {run.get('defaultDatasetId')}  items={count}  "
-              f"finishedAt={run.get('finishedAt')}")
+        ds = run.get("defaultDatasetId")
+        tag = f"  <-- arm {known[ds]}, already recorded" if ds in known else ""
+        print(f"    {run['id']}  dataset={ds}  finishedAt={run.get('finishedAt')}"
+              f"  usd={run.get('usageTotalUsd')}{tag}")
 
 
 def recompute(wanted: list[str]) -> int:
