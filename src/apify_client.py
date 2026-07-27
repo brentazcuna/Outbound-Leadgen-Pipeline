@@ -112,7 +112,10 @@ TIER2_QUERIES = [
 ]
 
 # The KB mandate/consultant topics, measured as probe arm H against code 67:
-# 190 distinct posts, 124 US, best of the eight arms. NOT invented -- the first
+# 190 distinct posts, 124 US, the best of the SIX arms actually measured
+# (A, B, D, F, G, H). There were never eight: seven were defined, arm C was
+# dropped before running -- only n=2 in its tier -- and arm E returned HTTP 403
+# and produced no run, no dataset and no data. NOT invented -- the first
 # seven are the sourcing areas named verbatim in the Drive KB's
 # `Post_Quality_Screening_Criteria.md` Section 1 (SoR/dyslexia, AI guidance, cell
 # phone policy, chronic absenteeism, school improvement, mental health/MTSS,
