@@ -1515,22 +1515,127 @@ def _rec(url, q):
     return {"POST_URL": url, "QUERY": q, "AUTHOR_LOCATION": "US",
             "AUTHOR_HEADLINE": "Superintendent, Anytown USD"}
 
-_rows, _xq = _classify([_rec(_A, "q1"), _rec(_A, "q2"), _rec(_B, "q3")], set(), set())
+_rows, _xq, _dp = _classify([_rec(_A, "q1"), _rec(_A, "q2"), _rec(_B, "q3")], set(), set())
 check("probe: Layer 1 collapses one post matched by two queries",
       len(_rows) == 2 and _xq == 1, f"rows={len(_rows)} xquery={_xq}")
 
 # Same post, two URL shapes. normalize_url alone would miss this; the activity
 # id is what closes it, which is exactly why production keys on it first.
-_rows2, _xq2 = _classify([_rec(_A, "q1"), _rec(_A_ALT, "q2")], set(), set())
+_rows2, _xq2, _dp2 = _classify([_rec(_A, "q1"), _rec(_A_ALT, "q2")], set(), set())
 check("probe: Layer 1 matches across URL shapes via activity id",
       len(_rows2) == 1 and _xq2 == 1, f"rows={len(_rows2)} xquery={_xq2}")
 
 # Layer 2 still works, and runs AFTER Layer 1.
-_rows3, _xq3 = _classify([_rec(_A, "q1"), _rec(_B, "q2")],
-                         {normalize_url(_A)}, set())
+_rows3, _xq3, _dp3 = _classify([_rec(_A, "q1"), _rec(_B, "q2")],
+                               {normalize_url(_A)}, set())
 check("probe: Layer 2 still marks sheet-known posts as not novel",
       len(_rows3) == 2 and [r["novel"] for r in _rows3] == [False, True],
       str([r["novel"] for r in _rows3]))
+
+# 8. A2: excess duplicate ROWS and duplicated POSTS are different numbers, and
+# conflating them produced a published subtraction that does not work -- arm D's
+# 187 rows collapsed to 156 distinct, which is 31 excess rows arising from 26
+# posts, yet the execution plan printed "187 - 26 = 156". One post appearing
+# three times is 2 excess rows and 1 duplicated post; asserting both is the only
+# way the distinction can survive a future refactor.
+import io as _io
+import contextlib as _ctx
+from scrape_probe import (CACHED_ARMS as _CA, CONTROL_ARM as _CTRL,
+                          EXPECTED_BASELINE as _BASE, recompute as _recompute,
+                          report as _report)
+import scrape_probe as _sp
+
+_rows4, _xq4, _dp4 = _classify([_rec(_A, "q1"), _rec(_A, "q2"), _rec(_A_ALT, "q3"),
+                                _rec(_B, "q4")], set(), set())
+check("A2: one post three times = 2 excess rows but 1 duplicated post",
+      len(_rows4) == 2 and _xq4 == 2 and _dp4 == 1,
+      f"rows={len(_rows4)} dupe_rows={_xq4} dupe_posts={_dp4}")
+check("A2: no duplicates -> both counts zero",
+      _classify([_rec(_A, "q1"), _rec(_B, "q2")], set(), set())[1:] == (0, 0),
+      str(_classify([_rec(_A, "q1"), _rec(_B, "q2")], set(), set())[1:]))
+
+# The printed line is what a human reads and what caused the confusion, so pin
+# the wording, not just the returned numbers.
+_buf = _io.StringIO()
+with _ctx.redirect_stdout(_buf):
+    _summ = _report("X", "label", _rows4, _xq4, _dp4)
+check("A2: report names excess ROWS and duplicated POSTS separately",
+      "4 rows -> 2 DISTINCT (2 duplicate rows across 1 posts)" in _buf.getvalue(),
+      _buf.getvalue().splitlines()[1] if _buf.getvalue() else "")
+check("A2: report returns both dupe counts for the summary table",
+      _summ["dupe_rows"] == 2 and _summ["dupe_posts"] == 1, str(_summ))
+
+# The cached dataset ids are the one thing here that cannot be verified from
+# inside the repo -- no Apify token, and nothing else records the mapping. A
+# single id pasted into two arms would silently report one dataset twice.
+check("A2: cached dataset ids are all distinct",
+      len({m["dataset"] for m in _CA.values()}) == len(_CA),
+      str([m["dataset"] for m in _CA.values()]))
+check("A2: the control arm is a cached arm", _CTRL in _CA, f"{_CTRL} not in {sorted(_CA)}")
+check("A2: every cached arm carries a recorded raw count to guard against",
+      all(isinstance(m["raw"], int) and m["raw"] > 0 for m in _CA.values()),
+      str({a: m["raw"] for a, m in _CA.items()}))
+
+# recompute() must be $0 BY CONSTRUCTION. run_scrape is the only paid call in
+# this file, so make it explode: if the recompute path ever grows a live scrape,
+# this test is what catches it before a workflow spends real credit.
+_o_sp = (_sp.apify_client.run_scrape, _sp.apify_client.fetch_items,
+         _sp.scoring.read_existing_urls, _sp.print_cached_dataset_ids)
+
+def _no_scrape(*a, **kw):
+    raise AssertionError("recompute() called run_scrape -- that costs money")
+
+def _fake_items(dataset_id, _n=None):
+    """One record per recorded raw row, unique URLs, so the guard passes."""
+    n = _n if _n is not None else next(
+        m["raw"] for m in _CA.values() if m["dataset"] == dataset_id)
+    return [{"linkedinUrl": f"https://www.linkedin.com/posts/x_a-activity-{i}-AAAA",
+             "content": "text", "author": {"location": {"parsed": {"countryCode": "US"}},
+             "headline": "Superintendent"}, "query": {"search": "q"}} for i in range(n)]
+
+try:
+    _sp.apify_client.run_scrape = _no_scrape
+    _sp.apify_client.fetch_items = _fake_items
+    # Baseline sized exactly as the pinned value, with keys that cannot collide
+    # with the fake items' URLs, so every fake post stays novel.
+    _sp.scoring.read_existing_urls = lambda: ({f"seen-u{i}" for i in range(_BASE[0])},
+                                             {f"seen-a{i}" for i in range(_BASE[1])})
+    _sp.print_cached_dataset_ids = lambda: None
+
+    _buf = _io.StringIO()
+    with _ctx.redirect_stdout(_buf):
+        _rc = _recompute([])
+    check("A2: recompute completes without ever calling run_scrape ($0 by construction)",
+          _rc == 0, f"exit={_rc}")
+    check("A2: recompute reports every cached arm",
+          all(f"=== ARM {a} " in _buf.getvalue() for a in _CA), _buf.getvalue()[-400:])
+
+    # The raw-count guard IS the dataset-id verification. If it cannot fail, it
+    # proves nothing -- so prove it fails, and that the arm's numbers are withheld.
+    _sp.apify_client.fetch_items = lambda ds: _fake_items(ds, _CA[_CTRL]["raw"] - 1)
+    _buf = _io.StringIO()
+    with _ctx.redirect_stdout(_buf):
+        _rc = _recompute([_CTRL])
+    check("A2: raw-count guard fails the arm on a one-item mismatch",
+          _rc == 5 and "GUARD FAILED" in _buf.getvalue(), f"exit={_rc}")
+    check("A2: a guard-failed arm publishes NO numbers",
+          f"=== ARM {_CTRL} " not in _buf.getvalue() and "WITHHELD" in _buf.getvalue(),
+          _buf.getvalue()[-300:])
+
+    # Baseline drift must abort before any arm is read: novelty against a grown
+    # sheet moves for two reasons and would be published as the Layer 1 fix alone.
+    _sp.apify_client.fetch_items = _fake_items
+    _sp.scoring.read_existing_urls = lambda: ({f"u{i}" for i in range(_BASE[0] + 1)},
+                                              {f"a{i}" for i in range(_BASE[1] + 1)})
+    _buf = _io.StringIO()
+    with _ctx.redirect_stdout(_buf):
+        _rc = _recompute([])
+    check("A2: baseline guard aborts on a drifted sheet", _rc == 4, f"exit={_rc}")
+    check("A2: baseline abort publishes NO arm numbers",
+          "=== ARM " not in _buf.getvalue(), _buf.getvalue()[-300:])
+finally:
+    (_sp.apify_client.run_scrape, _sp.apify_client.fetch_items,
+     _sp.scoring.read_existing_urls, _sp.print_cached_dataset_ids) = _o_sp
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

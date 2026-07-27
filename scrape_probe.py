@@ -27,6 +27,20 @@ Four arms, each changing ONE thing against production:
 Arm C (role-anchored queries) was dropped: Step 0 calibration found only n=2
 rows in the F1~14 regional-agency tier it targets, so its result would have
 been uninterpretable without extra scoring spend.
+
+TWO MODES (PROBE_MODE, default "live"):
+
+  live       start an actor run per selected arm. Spends Apify credit.
+  recompute  re-report arms whose datasets are already cached, by GETting the
+             dataset instead of starting a run. Costs $0 -- the dataset was
+             paid for when the arm ran -- and NEVER calls run_scrape().
+
+Recompute exists because arms A and B were reported before the Layer 1
+cross-query dedup fix (2026-07-27), and because arm D's widely-quoted figures
+(156 distinct / 103 US / 37.0) were a hand-correction of its one real run rather
+than an output of it. Run 30228692372 settled all three: B was overcounted, A's
+decision-relevant numbers did not move, and D's quoted figures are exactly
+right. Results and the arithmetic are recorded on CACHED_ARMS.
 """
 from __future__ import annotations
 
@@ -102,6 +116,77 @@ ARMS = [
      BROAD_QUERIES, {"authorsIndustryId": ["67"]}),
 ]
 
+# Arms whose Apify dataset still exists, so they can be re-reported for $0.
+#
+# Until now these ids lived ONLY in an untracked plan doc. `raw` is what the
+# arm's own workflow log reported as "returned", and the recompute asserts it
+# against len(fetch_items(dataset)) -- that assertion is what VERIFIES the id
+# mapping, since nothing else in the repo can confirm which dataset belongs to
+# which arm.
+#
+# `reported` is what each arm published at the time, and `basis` says how it was
+# arrived at. A, B and D all predate the Layer 1 fix, so their novel counts can
+# be inflated by cross-query duplicates.
+#
+# MEASURED 2026-07-27 by workflow run 30228692372, baseline 488/483:
+#
+#   arm   recorded (rows/novel/US/pred)   recomputed (distinct/novel/US/pred)
+#   A     292 /  43 /  26 / 10.8          266 /  43 /  26 / 10.9
+#   B     136 / 112 /  37 / 14.0          126 / 103 /  32 / 12.5
+#   D     187 / 187 / 127 / 45.3          156 / 156 / 103 / 36.7
+#
+# Arm B was the one genuinely overcounted: 9 of its duplicate rows were novel
+# posts, 5 of them US. Arm A's decision-relevant numbers did not move at all --
+# all 26 of its duplicate rows were posts already in the sheet -- so only its
+# denominator changes, and "do NOT raise maxPosts" is untouched (43 novel of 266).
+#
+# Arm D's quoted 156 / 103 US / 37.0 is now MEASURED AND CONFIRMED, all three
+# figures. An earlier draft of this comment argued the 103 had to be a scaled
+# estimate because 127 x 156/187 is ~106; that reasoning was wrong. It assumed
+# duplicates were distributed like the population, and they were not -- 24 of the
+# 31 excess rows were US (77% against a 66% base rate). Whoever derived the 103
+# ran the real dedup, not a scaling.
+#
+# Keep D in every recompute as the CONTROL: it is the arm with an independently
+# claimed distinct count, so it is the only one that can tell you the recompute
+# itself is right.
+CACHED_ARMS = {
+    "A": {"label": "depth: prod queries, code 69, maxPosts 50",
+          "dataset": "LYkYrHuLyj248byA2", "raw": 292, "run": 30207622115,
+          "reported": (43, 26, 10.8), "basis": "measured, no Layer 1, old rates"},
+    "B": {"label": "breadth: 10 new topics, code 69",
+          "dataset": "AZzY4XBCHhmGf2II2", "raw": 136, "run": 30207622115,
+          "reported": (112, 37, 14.0), "basis": "measured, no Layer 1, old rates"},
+    "D": {"label": "industry: prod queries, code 67",
+          "dataset": "Oj4x5z9CcsFOXd4md", "raw": 187, "run": 30208361498,
+          "reported": (187, 127, 45.3), "basis": "measured, no Layer 1, old rates; "
+                                                 "quoted downstream as 156/103/37.0, "
+                                                 "confirmed by run 30228692372"},
+}
+CONTROL_ARM = "D"
+
+# The distinct count arm D is quoted at everywhere downstream, and the reason D
+# is the control. Data rather than a literal buried in a print statement, because
+# confirming or refuting it is the point of running the control at all.
+CONTROL_CLAIMED_DISTINCT = 156
+
+# Every arm -- A, B, D, F, G, H -- was measured against exactly this dedup
+# baseline (all four probe workflow runs logged "488 known URLs, 483 known
+# activity ids"). Novelty is only comparable across arms on a FIXED baseline,
+# so a recompute against a grown sheet would change the numbers for a second
+# reason and silently pass it off as the Layer 1 correction. Assert, do not
+# assume.
+#
+# THIS WILL GO STALE, AND THAT IS THE DESIGN. The first daily cycle on the code-67
+# lane writes a few hundred rows to Scored Posts, after which recompute aborts on
+# every invocation and live mode notes the drift. Nothing is broken when that
+# happens: the arms' novelty simply stops being reproducible, which is a fact
+# about the measurement and not a fault in the code. The durable artifact is the
+# recorded table on CACHED_ARMS above -- do not "fix" an abort by bumping these
+# numbers to today's sheet, because that would silently reinterpret every arm
+# against a baseline it was never measured on.
+EXPECTED_BASELINE = (488, 483)
+
 # Conversion rates measured by calibrate_icp_proxy.py against 488 already-scored
 # rows (workflow run 30207116045, 2026-07-26). (us_rate, non_us_rate) per tier.
 #
@@ -146,8 +231,15 @@ NO_SIGNAL_TIERS = {"F1~14 regional agency", "blank"}
 
 
 def classify(records: list[dict], existing_urls: set, existing_ids: set
-             ) -> tuple[list[dict], int]:
-    """Both dedup layers, in production's order. Returns (rows, xquery_dupes).
+             ) -> tuple[list[dict], int, int]:
+    """Both dedup layers, in production's order.
+
+    Returns (rows, xquery_dupe_rows, xquery_dupe_posts). The two dupe counts are
+    DIFFERENT quantities and conflating them has already caused a documented
+    arithmetic error: arm D's 187 rows collapsed to 156 distinct posts, which is
+    31 excess ROWS, arising from 26 POSTS that matched more than one query (some
+    matched three). "187 - 26 = 156" does not work, and an execution plan
+    published exactly that subtraction.
 
     LAYER 1 (cross-query) was missing until 2026-07-27 and every arm overcounted
     because of it. A post carrying #scienceofreading #structuredliteracy #phonics
@@ -164,11 +256,13 @@ def classify(records: list[dict], existing_urls: set, existing_ids: set
     seen: set[str] = set()
     unique: list[dict] = []
     xquery = 0
+    dupe_keys: set[str] = set()
     for r in records:
         url = r.get("POST_URL", "")
         key = extract_activity_id(url) or normalize_url(url)
         if key in seen:
             xquery += 1
+            dupe_keys.add(key)   # counts the POST once however often it repeats
             continue
         seen.add(key)
         unique.append(r)
@@ -185,7 +279,7 @@ def classify(records: list[dict], existing_urls: set, existing_ids: set
             "us": (r.get("AUTHOR_LOCATION") or "").strip().upper() == "US",
             "tier": tier_of(r.get("AUTHOR_HEADLINE", "")),
         })
-    return out, xquery
+    return out, xquery, len(dupe_keys)
 
 
 def predict_eligible(rows: list[dict]) -> float:
@@ -198,14 +292,18 @@ def predict_eligible(rows: list[dict]) -> float:
     return total
 
 
-def report(arm: str, label: str, rows: list[dict], xquery: int = 0) -> dict:
+def report(arm: str, label: str, rows: list[dict], xquery: int = 0,
+           dupe_posts: int = 0) -> dict:
     n = len(rows)
     novel = [r for r in rows if r["novel"]]
     novel_us = [r for r in novel if r["us"]]
     pred = predict_eligible(rows)
     print(f"\n=== ARM {arm} -- {label} ===")
+    # Both dupe quantities, named for what they are. The old wording -- "N
+    # matched more than one query" against a count of excess ROWS -- is what
+    # produced the published "187 - 26 = 156".
     print(f"  returned          {n + xquery} rows -> {n} DISTINCT "
-          f"({xquery} matched more than one query)")
+          f"({xquery} duplicate rows across {dupe_posts} posts)")
     print(f"  novel             {len(novel)}" + (f" ({len(novel)/n:.0%})" if n else ""))
     print(f"  novel AND US      {len(novel_us)}"
           + (f" ({len(novel_us)/n:.0%} of returned)" if n else ""))
@@ -223,7 +321,8 @@ def report(arm: str, label: str, rows: list[dict], xquery: int = 0) -> dict:
     for q, tot in tot_q.most_common():
         print(f"    {q[:44]:44} {per_q.get(q, 0):4}/{tot}")
     return {"arm": arm, "returned": n, "novel": len(novel),
-            "novel_us": len(novel_us), "predicted": round(pred, 1)}
+            "novel_us": len(novel_us), "predicted": round(pred, 1),
+            "dupe_rows": xquery, "dupe_posts": dupe_posts}
 
 
 def budget_ok() -> bool:
@@ -266,11 +365,154 @@ def budget_ok() -> bool:
     return True
 
 
+def read_baseline() -> tuple[set, set, bool]:
+    """Read the dedup baseline and say whether it still matches EXPECTED_BASELINE.
+
+    Read-only, as everywhere in this file. The boolean is the guard, not an
+    exception, so the caller decides what to do with a drifted sheet."""
+    existing_urls, existing_ids = scoring.read_existing_urls()
+    got = (len(existing_urls), len(existing_ids))
+    print(f"  {got[0]} known URLs, {got[1]} known activity ids")
+    return existing_urls, existing_ids, got == EXPECTED_BASELINE
+
+
+def print_cached_dataset_ids() -> None:
+    """Best-effort: print recent runs with their dataset ids and item counts.
+
+    Byproduct of the recompute, and the reason it is here: arms F, G and H have
+    cached datasets whose ids are recorded NOWHERE, so re-reporting them later
+    would need a fresh $ scrape.
+
+    Identify them by finishedAt against the probe workflow runs, then confirm
+    with the raw counts those arms logged -- F 129 rows, G 148, H 197 -- which is
+    the same check CACHED_ARMS["raw"] performs. Prints only: guessing the arm
+    mapping is exactly the kind of unverified constant this exercise corrects.
+
+    The list endpoint does NOT carry stats.datasetItemCount (the first version of
+    this printed items=None for every run), so the count has to come from a
+    dataset read, not from here."""
+    try:
+        from pull_recent_runs import list_recent_runs
+        runs = list_recent_runs(limit=20, desc=True)   # desc: the default is oldest-first
+    except Exception as exc:  # noqa: BLE001 -- a byproduct must never fail the run
+        print(f"  (could not list runs: {type(exc).__name__}: {exc})")
+        return
+    known = {m["dataset"]: a for a, m in CACHED_ARMS.items()}
+    print(f"  {len(runs)} most recent SUCCEEDED runs (newest first):")
+    for run in runs:
+        ds = run.get("defaultDatasetId")
+        tag = f"  <-- arm {known[ds]}, already recorded" if ds in known else ""
+        print(f"    {run['id']}  dataset={ds}  finishedAt={run.get('finishedAt')}"
+              f"  usd={run.get('usageTotalUsd')}{tag}")
+
+
+def recompute(wanted: list[str]) -> int:
+    """Re-report cached arms through the CURRENT classify()/report(), for $0.
+
+    Never calls run_scrape(). Never calls budget_ok(): that guard refuses to
+    start when Apify is at its billing cycle cap, which is the state the
+    2026-07-26 probe left the account in, and blocking a free dataset GET on a
+    spend cap would be a bug.
+
+    Exit codes: 0 all arms reported, 2 nothing selected, 4 baseline drifted
+    (nothing published), 5 one or more arms withheld by a guard."""
+    arms = [a for a in CACHED_ARMS if not wanted or a in wanted]
+    if not arms:
+        print(f"No cached arms matched PROBE_ARMS={os.environ.get('PROBE_ARMS')!r}. "
+              f"Cached: {sorted(CACHED_ARMS)}")
+        return 2
+    print("RECOMPUTE mode -- $0, dataset GETs only, no actor runs.")
+    print(f"Arms selected: {arms}")
+    if CONTROL_ARM not in arms:
+        print(f"  WARNING: control arm {CONTROL_ARM} is NOT selected. Its recomputed "
+              f"distinct count is the check on whether the recompute itself is right; "
+              f"without it these numbers have no anchor.")
+
+    print("\nReading dedup baseline from 'Scored Posts' (read-only)...")
+    existing_urls, existing_ids, baseline_ok = read_baseline()
+    if not baseline_ok:
+        print(f"  ABORT -- baseline is not {EXPECTED_BASELINE}, the value every arm "
+              f"was measured against. Novelty computed against a grown sheet would "
+              f"move for TWO reasons (Layer 1 and baseline drift) and be published as "
+              f"the Layer 1 correction alone. Publishing nothing.")
+        print("  This is EXPECTED once the code-67 lane has run a cycle -- the sheet "
+              "grew, so these arms are no longer reproducible. Nothing is broken. The "
+              "recorded results live on CACHED_ARMS; do not raise EXPECTED_BASELINE to "
+              "make this pass.")
+        return 4
+
+    summary, failed = [], []
+    for arm in arms:
+        meta = CACHED_ARMS[arm]
+        print(f"\n--- recomputing arm {arm} from dataset {meta['dataset']} "
+              f"(run {meta['run']}, no spend) ---")
+        try:
+            items = apify_client.fetch_items(meta["dataset"])
+        except Exception as exc:  # noqa: BLE001 -- one arm must not kill the rest
+            print(f"  ARM {arm} FETCH FAILED ({type(exc).__name__}: {exc}) -- skipping")
+            failed.append(arm)
+            continue
+        if len(items) != meta["raw"]:
+            # This IS the dataset-id verification: nothing else in the repo can
+            # confirm that this id belongs to this arm.
+            print(f"  ARM {arm} GUARD FAILED -- dataset returned {len(items)} items, "
+                  f"but arm {arm} reported {meta['raw']} raw rows. Either the id is "
+                  f"wrong or the dataset changed. Publishing no numbers for {arm}.")
+            failed.append(arm)
+            continue
+        records = [apify_client.map_record(i) for i in items]
+        rows, xquery, dupe_posts = classify(records, existing_urls, existing_ids)
+        summary.append(report(arm, meta["label"], rows, xquery, dupe_posts))
+
+    print("\n" + "=" * 78)
+    # The recorded column's first number is ROWS, not distinct posts: these arms
+    # ran before Layer 1 existed, so a distinct count was never computed for
+    # them. Labelling it "distinct" would repeat the conflation this change is
+    # here to fix.
+    print("RECORDED (rows / novel / novel+US / predicted)  vs  "
+          "RECOMPUTED (DISTINCT / novel / novel+US / predicted)")
+    print(f"{'arm':4} {'recorded':>28}   {'recomputed':>28}")
+    for s in summary:
+        meta = CACHED_ARMS[s["arm"]]
+        novel_r, us_r, pred_r = meta["reported"]
+        rec = f"{meta['raw']:>4} / {novel_r:>4} / {us_r:>4} / {pred_r:>6}"
+        new = (f"{s['returned']:>4} / {s['novel']:>4} / {s['novel_us']:>4} / "
+               f"{s['predicted']:>6}")
+        print(f"{s['arm']:4} {rec:>28}   {new:>28}   [{meta['basis']}]")
+    if failed:
+        print(f"\nARMS WITHHELD (guard or fetch failed): {failed}")
+    print("\nHOW TO READ THIS.")
+    print("  novel and novel+US ARE comparable across the two columns: the baseline is")
+    print(f"  pinned at {EXPECTED_BASELINE[0]}/{EXPECTED_BASELINE[1]}, so the only thing "
+          f"that changed is Layer 1 dedup.")
+    print("  rows -> DISTINCT is the correction itself, not a comparison.")
+    print("  PREDICTED IS NOT COMPARABLE: RATES was remeasured 2026-07-27 (run")
+    print("  30222395403 superseded 30207116045) and gained the consultant tier, so a")
+    print("  predicted delta mixes the dedup fix with a different rate table.")
+    if CONTROL_ARM in [s["arm"] for s in summary]:
+        got = next(s["returned"] for s in summary if s["arm"] == CONTROL_ARM)
+        verdict = "CONFIRMS" if got == CONTROL_CLAIMED_DISTINCT else "CONTRADICTS"
+        print(f"\nCONTROL: arm {CONTROL_ARM} recomputes to {got} distinct. This {verdict} "
+              f"the {CONTROL_CLAIMED_DISTINCT} quoted in the handoff, the merged #30 "
+              f"commit message and Derek's PDFs.")
+
+    print("\nCached dataset ids for arms not yet recorded:")
+    print_cached_dataset_ids()
+    return 5 if failed else 0
+
+
 def main() -> int:
+    mode = os.environ.get("PROBE_MODE", "live").strip().lower() or "live"
+    if mode not in ("live", "recompute"):
+        print(f"Unknown PROBE_MODE={mode!r}. Valid: live, recompute.")
+        return 2
+
     # Which arms to run. Default is every arm; the workflow passes PROBE_ARMS so
     # a single arm can be re-run without re-spending on ones already measured.
     wanted = [a.strip().upper() for a in os.environ.get("PROBE_ARMS", "").split(",")
               if a.strip()]
+    if mode == "recompute":
+        return recompute(wanted)
     arms = [a for a in ARMS if not wanted or a[0] in wanted]
     if not arms:
         print(f"No arms matched PROBE_ARMS={os.environ.get('PROBE_ARMS')!r}. "
@@ -283,8 +525,16 @@ def main() -> int:
         return 3
 
     print("Reading dedup baseline from 'Scored Posts' (read-only)...")
-    existing_urls, existing_ids = scoring.read_existing_urls()
-    print(f"  {len(existing_urls)} known URLs, {len(existing_ids)} known activity ids\n")
+    existing_urls, existing_ids, baseline_ok = read_baseline()
+    if not baseline_ok:
+        # Live mode does NOT abort on drift -- a live arm measures a fresh
+        # population and is allowed to run against a moved baseline. It is only
+        # cross-arm comparison that needs the baseline pinned, so this is a
+        # warning here and a hard stop in recompute().
+        print(f"  NOTE: baseline differs from {EXPECTED_BASELINE}, the value arms "
+              f"A/B/D/F/G/H were measured against. This arm's novelty is not "
+              f"directly comparable to theirs.")
+    print()
 
     summary = []
     industry_dumped = False
@@ -324,8 +574,8 @@ def main() -> int:
                       "inconclusive; treat E as an unfiltered-volume comparison only")
 
         records = [apify_client.map_record(i) for i in items]
-        rows, xquery = classify(records, existing_urls, existing_ids)
-        summary.append(report(arm, label, rows, xquery))
+        rows, xquery, dupe_posts = classify(records, existing_urls, existing_ids)
+        summary.append(report(arm, label, rows, xquery, dupe_posts))
 
     print("\n" + "=" * 66)
     print(f"{'arm':4} {'returned':>9} {'novel':>7} {'novel+US':>9} {'predicted eligible':>19}")

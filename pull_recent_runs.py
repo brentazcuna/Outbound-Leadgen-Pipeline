@@ -37,10 +37,17 @@ WINDOW_START = datetime(2026, 7, 19, 19, 16, tzinfo=timezone.utc)
 WINDOW_END = datetime(2026, 7, 19, 20, 33, tzinfo=timezone.utc)
 
 
-def list_recent_runs(limit: int = 20) -> list[dict]:
+def list_recent_runs(limit: int = 20, desc: bool = False) -> list[dict]:
+    """Apify returns runs OLDEST-first by default, so a bare limit=20 is the
+    twenty oldest runs, not the twenty most recent. This script's date-window
+    filter is order-independent, hence the False default; pass desc=True when
+    "recent" is meant literally (scrape_probe's recompute does)."""
+    params = {"token": _token(), "status": "SUCCEEDED", "limit": limit}
+    if desc:
+        params["desc"] = "1"
     r = requests.get(
         f"{APIFY_BASE}/acts/{ACTOR_ID}/runs",
-        params={"token": _token(), "status": "SUCCEEDED", "limit": limit},
+        params=params,
         timeout=60,
     )
     r.raise_for_status()
