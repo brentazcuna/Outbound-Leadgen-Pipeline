@@ -29,6 +29,9 @@ class _FakeCfg:
     pipeline_enabled = True
     breaker_tripped = ""
     verifier_version = "verifier_v1"
+    # Mirrors the real Config default. Every pre-existing scenario relies on
+    # Stage 3 running, so a wrong default here would silently gut them.
+    generation_enabled = True
 
 
 def _httperr(code):
@@ -52,7 +55,7 @@ _DEFAULT_LANES = [("A: test lane", ["q"], {"authorsIndustryId": ["67"]},
                    "2026-07-20T12:00:00Z", 0)]
 
 
-def run_daily_capturing(inject, *, b1=False, lanes=None):
+def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True):
     """Run main.daily() with all stages mocked. `inject` (or None) is called
     inside a mocked stage to simulate Sheets retry pressure. `b1=True` makes the
     mocked verifier trip B1 (a breaker that latches without crashing).
@@ -72,7 +75,9 @@ def run_daily_capturing(inject, *, b1=False, lanes=None):
     order = []  # records the sequence of append vs exit, to prove log-before-exit
     sheets.time.sleep = lambda s: None  # no real waits
 
-    main.config_mod.load = lambda: _FakeCfg()
+    class _Cfg(_FakeCfg):
+        generation_enabled = gen_enabled
+    main.config_mod.load = lambda: _Cfg()
     main.queue_sync.run = lambda: {"unresolved": [], "consistency_flags": [], "scored_updated": 0}
 
     # Lanes are data now: patch LANES, not TIER1/TIER2. b7_ceiling() derives from
@@ -112,11 +117,28 @@ def run_daily_capturing(inject, *, b1=False, lanes=None):
     # Must mirror generation.run()'s real return contract -- including
     # inflight_skipped and expired_marked (#2B), which main.py surfaces in
     # Run_Log notes.
-    main.generation.run = lambda cfg: {"generated": 0, "dropped": [], "gist_flagged": 0,
-                                       "inflight_skipped": [], "mirror_exceptions": [],
-                                       "expired_marked": 3}
+    # Counted, not just stubbed: the gate's contract is that Stage 3 is not
+    # ENTERED, which a return-value assertion alone cannot distinguish from a
+    # stage that ran and produced nothing. `generated` is deliberately non-zero
+    # so a gated cycle's 0 cannot be mistaken for the mock's own default.
+    gen_calls = []
+
+    def fake_generation_run(cfg):
+        gen_calls.append(cfg)
+        return {"generated": 7, "dropped": [], "gist_flagged": 0,
+                "inflight_skipped": [], "mirror_exceptions": [],
+                "expired_marked": 3}
+
+    main.generation.run = fake_generation_run
+
+    # Counted for the same reason as generation: main.daily() writes Run_Log from
+    # a `finally`, so a bug that abandons the cycle after Stage 3 still produces
+    # a complete, OK-looking Run_Log row. Only "did Stage 4 actually run?"
+    # distinguishes a pause from a silent truncation.
+    ver_calls = []
 
     def fake_verifier_run(cfg):
+        ver_calls.append(cfg)
         if inject:
             inject()
         return {"approved": 0, "rejected": 1 if b1 else 0, "kill_rate": 1.0 if b1 else 0.0,
@@ -147,6 +169,8 @@ def run_daily_capturing(inject, *, b1=False, lanes=None):
         crash = f"{type(e).__name__}: {e}"
     appended["_order"] = order
     appended["_crash"] = crash
+    appended["_gen_calls"] = len(gen_calls)
+    appended["_ver_calls"] = len(ver_calls)
     appended["_spy"] = spy
     appended["_tripped"] = tripped
     appended["_overrides"] = seen_overrides
@@ -288,6 +312,56 @@ check("H scrape_time: takes the MAX across lanes, not the last",
 check("H scrape_time: is timezone-aware (Engage_Before arithmetic depends on it)",
       appended["_spy"]["scrape_time"].tzinfo is not None,
       str(appended["_spy"]["scrape_time"]))
+
+# --- Scenario I: the generation_enabled gate. An operator pause on Stage 3
+#     ONLY -- the cycle must still scrape, still score, still log, and still
+#     exit 0. The failure this guards against is a gate that quietly takes the
+#     rest of the cycle down with it, which would cost the day's sourcing data
+#     as well as the comments, i.e. exactly what setting pipeline_enabled FALSE
+#     would have done and the reason this key exists separately. ---
+appended, alerts, exit_code = run_daily_capturing(inject=None, gen_enabled=False)
+check("I gate OFF: generation.run is never CALLED (not merely zero-returning)",
+      appended["_gen_calls"] == 0, f"gen_calls={appended['_gen_calls']}")
+check("I gate OFF: the cycle did not crash",
+      appended["_crash"] is None, str(appended["_crash"]))
+check("I gate OFF: the cycle still exits normally (a pause is not a breaker)",
+      exit_code is None, f"exit_code={exit_code}")
+check("I gate OFF: Cycle_Status stays OK",
+      appended.get("cycle_status") == "OK", str(appended.get("cycle_status")))
+# main.py serializes an empty breaker list to the literal "none", so `not
+# breakers` would pass on a truthy string and prove nothing.
+check("I gate OFF: no breaker latched",
+      appended.get("breakers") == "none", str(appended.get("breakers")))
+check("I gate OFF: no alert was sent (an operator pause is not news)",
+      alerts == [], str(alerts))
+check("I gate OFF: SCORING still ran -- the day's sourcing data is preserved",
+      appended["_spy"]["called"] is True, str(appended["_spy"]))
+# Added after a mutation test: a gate that `return`ed early survived every other
+# assertion here, because Run_Log is written from a `finally` and so a truncated
+# cycle still logs OK with scoring done. Stage 4 running is what distinguishes an
+# operator pause from a silent abandonment of the rest of the cycle.
+check("I gate OFF: Stage 4 (verifier) still ran -- the cycle was not truncated",
+      appended["_ver_calls"] == 1, f"ver_calls={appended['_ver_calls']}")
+check("I gate OFF: Run_Log still records generated, as 0",
+      appended.get("counts", {}).get("generated") == 0,
+      str(appended.get("counts")))
+check("I gate OFF: the skip is stated in notes, not silent",
+      "Stage 3 SKIPPED" in appended.get("notes", ""), appended.get("notes", ""))
+# The Stage-3-only notes must vanish with the stage. Leaving "expired marked
+# terminal: 3" in a gated cycle's Run_Log would assert bookkeeping that never
+# happened -- the sweep lives inside generation.run.
+check("I gate OFF: Stage-3 notes are absent (no bookkeeping is claimed)",
+      "expired marked terminal" not in appended.get("notes", ""),
+      appended.get("notes", ""))
+
+# The ON case, to prove the gate is what moved and not something ambient.
+appended, alerts, exit_code = run_daily_capturing(inject=None, gen_enabled=True)
+check("I gate ON: generation.run IS called",
+      appended["_gen_calls"] == 1, f"gen_calls={appended['_gen_calls']}")
+check("I gate ON: the real generated count reaches Run_Log",
+      appended.get("counts", {}).get("generated") == 7, str(appended.get("counts")))
+check("I gate ON: no skip note is written",
+      "Stage 3 SKIPPED" not in appended.get("notes", ""), appended.get("notes", ""))
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

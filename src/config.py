@@ -29,6 +29,25 @@ class Config:
         return self.raw.get("pipeline_enabled", "FALSE").strip().upper() == "TRUE"
 
     @property
+    def generation_enabled(self) -> bool:
+        """Stage 3 on/off. Note the default is TRUE, the OPPOSITE of
+        pipeline_enabled's FALSE, and the asymmetry is deliberate.
+
+        pipeline_enabled defaults FALSE because a missing master switch should
+        stop everything loudly -- preflight raises SystemExit and the Actions run
+        is visibly red. This key has no such backstop: a cycle that skips Stage 3
+        still completes, still writes Run_Log, still exits 0. Defaulting FALSE
+        would mean a deleted row or a partial Config read silently stops comment
+        generation, and the only symptom would be `generated: 0`, which is
+        indistinguishable from "no eligible candidates today" -- the pipeline's
+        normal state for most of its life. That failure could run for a week
+        unnoticed.
+
+        So absence means enabled. Pausing generation requires SAYING so.
+        """
+        return self.raw.get("generation_enabled", "TRUE").strip().upper() != "FALSE"
+
+    @property
     def daily_post_cap(self) -> int:
         return int(float(self.raw.get("daily_post_cap", "0")))
 

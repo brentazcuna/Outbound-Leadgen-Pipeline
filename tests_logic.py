@@ -1959,6 +1959,41 @@ check("replen: fewer than 4 body cycles yields no decline verdict",
       _steady([{"date": f"e{i}", "fresh": f} for i, f in enumerate([99, 40, 10])])["declining"]
       is None)
 
+# ---- generation_enabled: the Stage 3 operator pause ----
+# The default direction is the whole point of this accessor, so it is asserted
+# first and from several angles. Defaulting to enabled is the OPPOSITE of
+# pipeline_enabled, because a silently-disabled Stage 3 produces `generated: 0`,
+# which is indistinguishable from "no candidates today" and would go unnoticed.
+from src.config import Config as _Cfg
+
+check("gen gate: MISSING key means ENABLED (fail-safe direction)",
+      _Cfg(raw={}).generation_enabled is True)
+check("gen gate: blank cell means ENABLED (a cleared cell is not a pause)",
+      _Cfg(raw={"generation_enabled": ""}).generation_enabled is True)
+check("gen gate: whitespace-only cell means ENABLED",
+      _Cfg(raw={"generation_enabled": "   "}).generation_enabled is True)
+check("gen gate: 'FALSE' disables",
+      _Cfg(raw={"generation_enabled": "FALSE"}).generation_enabled is False)
+check("gen gate: lowercase 'false' disables (operators type by hand)",
+      _Cfg(raw={"generation_enabled": "false"}).generation_enabled is False)
+check("gen gate: ' False ' with padding disables (Sheets pads)",
+      _Cfg(raw={"generation_enabled": " False "}).generation_enabled is False)
+check("gen gate: 'TRUE' enables",
+      _Cfg(raw={"generation_enabled": "TRUE"}).generation_enabled is True)
+# A typo must not silently pause generation. Only the exact word FALSE pauses;
+# anything else a human might type ("no", "0", "off") leaves Stage 3 RUNNING,
+# which is the loud direction -- comments appear and someone asks why.
+check("gen gate: a typo ('off') does NOT disable -- only FALSE does",
+      _Cfg(raw={"generation_enabled": "off"}).generation_enabled is True)
+check("gen gate: '0' does NOT disable",
+      _Cfg(raw={"generation_enabled": "0"}).generation_enabled is True)
+# The gate must be independent of the master switch in both directions.
+check("gen gate: independent of pipeline_enabled",
+      _Cfg(raw={"pipeline_enabled": "TRUE", "generation_enabled": "FALSE"}).pipeline_enabled is True
+      and _Cfg(raw={"pipeline_enabled": "TRUE", "generation_enabled": "FALSE"}).generation_enabled is False)
+check("gen gate: does not perturb pipeline_enabled's own FALSE default",
+      _Cfg(raw={"generation_enabled": "FALSE"}).pipeline_enabled is False)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

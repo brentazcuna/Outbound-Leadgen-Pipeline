@@ -104,34 +104,61 @@ def daily() -> None:
             notes.append(f"scoring batches failed: {sbf}")
 
         # Stage 3.
-        gen_summary = generation.run(cfg)
-        counts["generated"] = gen_summary["generated"]
-        if gen_summary.get("expired_marked"):
-            # Routine bookkeeping (#2B), noted for the audit trail: these rows
-            # went terminal and will not appear in future candidate counts.
-            notes.append(f"expired marked terminal: {gen_summary['expired_marked']}")
-        if gen_summary["dropped"]:
-            notes.append(f"dropped after regen: {gen_summary['dropped']}")
-        if gen_summary["gist_flagged"]:
-            notes.append(f"gist-flagged rows skipped: {gen_summary['gist_flagged']}")
-        if gen_summary["inflight_skipped"]:
-            # Not routine noise: a guard skip is evidence a previous write_queue
-            # append landed without its Comment_Status write-back.
-            notes.append(f"regen guard skipped: {gen_summary['inflight_skipped']}")
-        if gen_summary.get("mirror_exceptions"):
-            notes.append(f"P35 mirror exceptions: {gen_summary['mirror_exceptions']}")
-        if gen_summary.get("family_note"):
-            # P59: the closer-family histogram plus the REPORTED statement and
-            # expertise-ask shares. Reported every cycle, never gated -- a share
-            # is a property of the batch, not a fault in any one comment, and
-            # the bands are unsatisfiable at small batch sizes. This note is how
-            # a drift back toward monoculture becomes visible the cycle it
-            # starts, instead of two B4 halts later.
-            notes.append(f"P59 closers: {gen_summary['family_note']}")
-        if gen_summary.get("p36_note"):
-            # Reported, never enforced [P36 decision 2026-07-22]: clustering
-            # evidence for the P55 trial review, visible the cycle it happens.
-            notes.append(f"P36 length clustering: {gen_summary['p36_note']}")
+        #
+        # The gate is an operator pause, not a breaker: it does not latch, does
+        # not alert, and does not stop the cycle. Scrape and scoring still run,
+        # so the pool stays current and the day's Run_Log numbers stay
+        # comparable -- which is the whole point of gating HERE rather than
+        # setting pipeline_enabled FALSE, and the reason it is a separate key
+        # from the master switch.
+        #
+        # Two side effects of skipping the whole stage, both accepted and both
+        # self-correcting on the next ungated cycle:
+        #   - the freshness-expiry sweep (generation.mark_expired) does not run,
+        #     so rows that should go terminal today stay eligible one extra day.
+        #     Candidate selection re-evaluates expiry every cycle, so tomorrow
+        #     marks them; nothing is lost, the transition is only deferred.
+        #   - FM-1 (batch-staleness halt) cannot fire, because it is measured
+        #     during candidate selection. FM-1 protects generation quality, and
+        #     nothing is being generated, so there is no quality to protect.
+        #
+        # counts["generated"] is still written, as 0. Leaving the key out would
+        # make a gated cycle indistinguishable from an older Run_Log schema; 0
+        # with the note below says "we chose not to", which is what a reader a
+        # week from now needs to know.
+        if not cfg.generation_enabled:
+            counts["generated"] = 0
+            notes.append("Stage 3 SKIPPED: generation_enabled=FALSE (operator pause, "
+                         "not a breaker). Scrape and scoring ran normally.")
+        else:
+            gen_summary = generation.run(cfg)
+            counts["generated"] = gen_summary["generated"]
+            if gen_summary.get("expired_marked"):
+                # Routine bookkeeping (#2B), noted for the audit trail: these rows
+                # went terminal and will not appear in future candidate counts.
+                notes.append(f"expired marked terminal: {gen_summary['expired_marked']}")
+            if gen_summary["dropped"]:
+                notes.append(f"dropped after regen: {gen_summary['dropped']}")
+            if gen_summary["gist_flagged"]:
+                notes.append(f"gist-flagged rows skipped: {gen_summary['gist_flagged']}")
+            if gen_summary["inflight_skipped"]:
+                # Not routine noise: a guard skip is evidence a previous write_queue
+                # append landed without its Comment_Status write-back.
+                notes.append(f"regen guard skipped: {gen_summary['inflight_skipped']}")
+            if gen_summary.get("mirror_exceptions"):
+                notes.append(f"P35 mirror exceptions: {gen_summary['mirror_exceptions']}")
+            if gen_summary.get("family_note"):
+                # P59: the closer-family histogram plus the REPORTED statement and
+                # expertise-ask shares. Reported every cycle, never gated -- a share
+                # is a property of the batch, not a fault in any one comment, and
+                # the bands are unsatisfiable at small batch sizes. This note is how
+                # a drift back toward monoculture becomes visible the cycle it
+                # starts, instead of two B4 halts later.
+                notes.append(f"P59 closers: {gen_summary['family_note']}")
+            if gen_summary.get("p36_note"):
+                # Reported, never enforced [P36 decision 2026-07-22]: clustering
+                # evidence for the P55 trial review, visible the cycle it happens.
+                notes.append(f"P36 length clustering: {gen_summary['p36_note']}")
 
         # Stage 4.
         ver_summary = verifier.run(cfg)
