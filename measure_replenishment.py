@@ -6,9 +6,20 @@ neither a billed model call nor a scrape is possible by construction. The only
 cost is a free Sheets read.
 
 WHY THIS EXISTS
-Lane A (code 67, 22 queries) took eligible-per-day from ~1 to ~84 on its first
-cycles, against a posting ceiling of 4-11/day. On those numbers 88-96% of
+Lane A (code 67, 22 queries) is PROJECTED to take eligible-per-day from ~1 to
+~84, against a posting ceiling of 4-11/day. If that projection holds, 88-96% of
 generation spend writes comments that expire unposted at day 21.
+
+READ ~84 AS A PROJECTION, NOT A MEASUREMENT -- an earlier version of this
+paragraph said lane A "took" eligible-per-day to ~84 "on its first cycles",
+which was false in two ways at once. It was written 2026-07-27 05:04 UTC and
+lane A's first cycle did not start until 13:15 UTC, eight hours later; and the
+number is the SUM OF TWO ICP-PROXY PREDICTIONS (arm D 36.7 + arm H 47.6 = 84.3),
+not an observed count. No run has ever confirmed an eligible-per-day figure for
+lane A -- src.main prints no such count and Run_Log has no column for it. The
+proxy is also known to be blind to F2/F4, which are 40 of the 80 scoring points.
+This module exists precisely because projections were being quoted as outcomes;
+its own docstring doing it was the sharpest possible illustration.
 
 That may be a one-week artifact rather than a permanent leak. Probe arms D and H
 both returned 100% NOVEL because neither population had ever been scraped, so
