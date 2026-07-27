@@ -2148,6 +2148,31 @@ try:
           _ab.self_similarity(["Only one. Just this."])["pairs"] == 0)
     check("ablation self-sim: empty input yields zero pairs, no crash",
           _ab.self_similarity([])["pairs"] == 0)
+    # Contract guards. Both of these defects shipped in the first draft and were
+    # invisible to every test above, because none of them exercise the live path.
+    # A wrong key does not crash -- it makes the family metric read 0-of-8 in BOTH
+    # arms while looking healthy, which is the worst failure mode a measurement
+    # has: it gets reported.
+    _u = _ab.build_user({"Post_Text": "t", "Author_Name": "a", "Author_Headline": "h",
+                         "Post_Date": "d", "Post_URL": "u", "Total_Score": "1",
+                         "ACTION": "Engage", "Engage_Before": "e"})
+    check("ablation contract: asks for closer_move (the key production uses)",
+          '"closer_move"' in _u)
+    check("ablation contract: does NOT ask for the invented closer_family key",
+          "closer_family" not in _u)
+    check("ablation contract: carries every P46-whitelisted field into the prompt",
+          all(f"{k}:" in _u for k in _ab.P46_WHITELIST), _u[:120])
+    # The key must match what src/generation.py actually requests, not merely be
+    # spelled the way this test expects -- pin it to the real source.
+    _gen_src = open("src/generation.py", encoding="utf-8").read()
+    check("ablation contract: the key matches src/generation.py's own request",
+          '"closer_move"' in _gen_src)
+    # The with-stems ref must be a SHA that still carries the stems. A branch name
+    # here breaks twice: `master` is not a local ref in CI, and it stops containing
+    # v1_8.md the moment P61 merges.
+    check("ablation ref: WITH_REF is pinned to a 40-char sha, not a branch name",
+          len(_ab.WITH_REF) == 40 and all(c in "0123456789abcdef" for c in _ab.WITH_REF),
+          _ab.WITH_REF)
 except Exception as _e2:  # noqa: BLE001
     check(f"test_stem_ablation tests crashed: {type(_e2).__name__}: {_e2}", False)
 

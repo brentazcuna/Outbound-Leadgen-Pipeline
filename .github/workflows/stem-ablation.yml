@@ -18,7 +18,7 @@ name: Stem ablation A/B (manual, billed)
 # "the credential is not present" and is called out rather than glossed.
 #
 # fetch-depth: 0 is REQUIRED. The with-stems arm is read out of git history
-# (`git show master:rubrics/comment_rubric_v1_8.md`) rather than kept as a
+# (from a PINNED SHA, not a branch name) rather than kept as a
 # fixture, so that deleting the stems does not quietly put a second copy of
 # them back on disk. A shallow clone cannot see that blob and the script aborts.
 on:

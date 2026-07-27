@@ -69,7 +69,20 @@ from src.mechanical_checks import _closer_sentence, _sim_norm, check_comment
 # stems are the thing P61 deleted, and re-adding a copy to the working tree to
 # test their absence would put them back on disk where a future grep -- or a
 # future careless RUBRIC_PATH -- can find them. One source of truth, in history.
-WITH_REF = os.environ.get("STEM_AB_WITH_REF", "master")
+#
+# PINNED TO A SHA, not to `master`, for two independent reasons, both verified
+# rather than assumed:
+#   1. `master` is not a local ref in CI. actions/checkout with fetch-depth: 0
+#      creates refs/remotes/origin/*, not local branches, so `git show master:`
+#      resolves fine on a developer box and fails in the workflow.
+#   2. `master` MOVES. The moment P61 merges, master's tree contains
+#      comment_rubric_v1_9.md and no v1_8.md at all, so any branch-name ref
+#      breaks exactly when this harness becomes most useful -- immediately after
+#      the change it exists to evaluate.
+# 891dc7d is master's tip before the P61 rename and is the last commit whose
+# tree carries the stems. Override with STEM_AB_WITH_REF only to test a
+# different baseline, and give a SHA, not a branch name.
+WITH_REF = os.environ.get("STEM_AB_WITH_REF", "891dc7d6569e83de7beda22bb0bf7b0cc1af01e4")
 WITH_PATH = "rubrics/comment_rubric_v1_8.md"
 
 MODEL = os.environ.get("STEM_AB_MODEL", "claude-opus-4-8")
@@ -115,10 +128,21 @@ def build_system(rubric_text: str) -> str:
 
 
 def build_user(row: dict) -> str:
+    """Production's contract VERBATIM. The key is `closer_move`, not
+    `closer_family` -- generation_system.md line 4 names `closer_move`, and an
+    earlier draft of this file invented `closer_family`, which the model would
+    never have emitted. The family metric would have read 0-of-8 in BOTH arms
+    while looking perfectly healthy: a silently empty measurement is worse than
+    a crash, because it gets reported. 0 is a legal value (comment deliberately
+    ends without a closer, per P59) and is counted separately, not dropped."""
     payload = {k: row.get(k, "") for k in P46_WHITELIST}
     return (
         "Write ONE comment for this post per the rubric. Return JSON: "
-        '{"comment": "...", "closer_family": <1-8>, "mirrored_terms": []}\n\n'
+        '{"comment": "...", "mirrored_terms": ["<any technical/banned-list '
+        "word you used ONLY because the post itself uses it (P35 mirror "
+        'exception); empty list if none>"], "closer_move": <the closing '
+        "family 1-8 from the CLOSERS rule that you actually used, or 0 if "
+        'the comment deliberately ends without a closer>}\n\n'
         + "\n".join(f"{k}: {v}" for k, v in payload.items())
     )
 
@@ -167,7 +191,13 @@ def run_arm(label: str, rubric_text: str, rows: list[dict], stems: list[str]) ->
         try:
             resp = _send(system=system, user=build_user(row),
                          model=MODEL, max_tokens=MAX_TOKENS)
-            obj = parse(resp.content[0].text)
+            # Join the TEXT blocks, exactly as claude_api.complete() does.
+            # resp.content[0] is not reliably the answer: effort defaults to
+            # "high" with adaptive thinking on, so the first block can be a
+            # thinking block -- which has no .text and would crash the arm, or
+            # worse, hand back reasoning as the comment.
+            raw = "".join(b.text for b in resp.content if b.type == "text")
+            obj = parse(raw)
             c = (obj.get("comment") or "").strip()
         except Exception as exc:  # noqa: BLE001 -- one bad draft must not kill the arm
             print(f"  {i:>3}. CALL FAILED ({type(exc).__name__}: {exc})")
@@ -177,7 +207,7 @@ def run_arm(label: str, rubric_text: str, rows: list[dict], stems: list[str]) ->
             errors += 1
             continue
         comments.append(c)
-        fam = obj.get("closer_family")
+        fam = obj.get("closer_move")
         families.append(fam)
         res = check_comment(c)
         if not res.ok:
@@ -185,14 +215,19 @@ def run_arm(label: str, rubric_text: str, rows: list[dict], stems: list[str]) ->
         print(f"  {i:>3}. fam={str(fam):>4}  mech={'ok' if res.ok else 'FAIL'}  "
               f"stem_sim={stem_reuse(c, stems):.2f}  {_closer_sentence(c)[:70]!r}")
     sims = [stem_reuse(c, stems) for c in comments]
-    fam_counts = collections.Counter(f for f in families if f)
+    # 0 is legal (P59: a closer is optional) and is NOT a family, so it is
+    # excluded from the family count but reported, not silently dropped --
+    # a batch that is 90% "no closer" is a finding, not an absence of one.
+    fam_counts = collections.Counter(f for f in families if isinstance(f, int) and 1 <= f <= 8)
+    no_closer = sum(1 for f in families if f == 0)
+    unparsed = sum(1 for f in families if f is None)
     return {
         "label": label, "n": len(comments), "errors": errors,
         "mech_fail": mech_fail,
         "stem_max": max(sims, default=0.0),
         "stem_mean": (sum(sims) / len(sims)) if sims else 0.0,
         "stem_over": sum(1 for s in sims if s >= SIM_FLAG),
-        "families_used": len(fam_counts),
+        "families_used": len(fam_counts), "no_closer": no_closer, "unparsed_move": unparsed,
         "top_family_share": (max(fam_counts.values()) / len(comments)) if comments else 0.0,
         "self": self_similarity(comments),
         "comments": comments,
@@ -249,6 +284,8 @@ def main() -> int:
     line("SELF-sim: mean pair", f"{a['self']['mean']:.2f}", f"{b['self']['mean']:.2f}")
     line(f"SELF-sim: pairs >= {SIM_FLAG}", a["self"]["flagged"], b["self"]["flagged"])
     line("families used (of 8)", a["families_used"], b["families_used"])
+    line("closer_move absent/unparsed", a["unparsed_move"], b["unparsed_move"])
+    line("deliberate no-closer (move 0)", a["no_closer"], b["no_closer"])
     line("top family share", f"{a['top_family_share']:.0%}", f"{b['top_family_share']:.0%}")
 
     print("\nHow to read this:")
