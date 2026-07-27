@@ -1764,6 +1764,99 @@ try:
 finally:
     (_ap.requests, _ap.time) = _o_ap2
 
+# 10. Replenishment reader. The arithmetic mirrors scoring.dedup()'s own
+# accounting (fresh = scraped - xquery - xrun), so it is pinned against
+# hand-built Run_Log rows rather than against a live sheet.
+from measure_replenishment import (parse_rows as _parse, group_by_config as _group,
+                                   steady_state as _steady)
+
+# Column order is A..H: date, status, lanes, scraped, xquery, xrun, null, scored.
+def _rl(date, lanes, scraped, xq, xr, null="", scored="", status="OK"):
+    return [date, status, lanes, scraped, xq, xr, null, scored]
+
+_LIT = "Tier 1 + Tier 2"          # the pre-2026-07-27 code-69 literal
+_A = "A: code 67, literacy + mandate"
+
+_ok, _skip = _parse([_rl("2026-07-20", _LIT, 190, 30, 148, 2, 10)])
+check("replen: fresh = scraped - xquery - xrun",
+      _ok[0]["fresh"] == 190 - 30 - 148, str(_ok[0]["fresh"]))
+check("replen: scorable = fresh - null_content",
+      _ok[0]["scorable"] == (190 - 30 - 148) - 2, str(_ok[0]["scorable"]))
+check("replen: fresh% is against SCRAPED, not against distinct",
+      abs(_ok[0]["fresh_pct"] - (12 / 190)) < 1e-9, str(_ok[0]["fresh_pct"]))
+
+# A cycle that failed before scoring writes "" for every count. This row shape
+# exists in the live sheet (2026-07-24, 2026-07-25) -- a bare int() crashes on it.
+# Parsing is wrapped: a regression here RAISES rather than returning a wrong
+# answer, and an uncaught raise at module level kills the file and reports as
+# "no failures" to a grep. Catch it so it lands as a clean FAIL.
+try:
+    _ok2, _skip2 = _parse([
+        _rl("2026-07-24", _LIT, "", "", "", "", "", status="FAILED"),
+        _rl("2026-07-25", _LIT, 188, 29, 147, 1, 11),
+    ])
+    _crash2 = None
+except BaseException as _e:  # noqa: BLE001
+    _ok2, _skip2, _crash2 = [], [], f"{type(_e).__name__}: {_e}"
+
+check("replen: a blank-count row does not raise (bare int() on '' would)",
+      _crash2 is None, str(_crash2))
+check("replen: a FAILED row with blank counts is SKIPPED, not crashed on",
+      len(_ok2) == 1 and len(_skip2) == 1, f"ok={len(_ok2)} skipped={len(_skip2)}")
+check("replen: the skipped row keeps its date and status for the report",
+      _skip2[0]["date"] == "2026-07-24" and _skip2[0]["status"] == "FAILED",
+      str(_skip2[0]))
+check("replen: a blank null_content counts as 0, not as unusable",
+      _parse([_rl("2026-07-20", _LIT, 100, 10, 80)])[0][0]["scorable"] == 10,
+      str(_parse([_rl("2026-07-20", _LIT, 100, 10, 80)])[0][0]))
+
+# Non-numeric junk must degrade to skipped rather than raising -- same wrapping
+# rationale as the blank-count case above.
+try:
+    _junk_skipped = len(_parse([_rl("2026-07-20", _LIT, "n/a", 10, 80)])[1])
+    _crash3 = None
+except BaseException as _e:  # noqa: BLE001
+    _junk_skipped, _crash3 = -1, f"{type(_e).__name__}: {_e}"
+check("replen: unparseable counts do not raise", _crash3 is None, str(_crash3))
+check("replen: unparseable counts are skipped", _junk_skipped == 1, str(_junk_skipped))
+
+# Two sourcing configs must NOT be averaged together -- that is what the derived
+# `lanes` column bought. Before lane A it was the literal "Tier 1 + Tier 2".
+_ok3, _ = _parse([
+    _rl("2026-07-25", _LIT, 190, 30, 148, 0, 12),
+    _rl("2026-07-26", _LIT, 188, 29, 147, 0, 12),
+    _rl("2026-07-27", _A, 384, 38, 0, 0, 346),
+    _rl("2026-07-28", _A, 380, 36, 300, 0, 44),
+])
+_groups = _group(_ok3)
+check("replen: cycles are grouped by the lanes string",
+      sorted(_groups) == sorted([_LIT, _A]), str(sorted(_groups)))
+check("replen: each group keeps only its own cycles",
+      len(_groups[_LIT]) == 2 and len(_groups[_A]) == 2,
+      f"{len(_groups[_LIT])}/{len(_groups[_A])}")
+
+# The load-bearing exclusion: a config's FIRST cycle is a backlog skim (xrun near
+# zero because nothing has been seen), so it must not enter the steady state.
+# Lane A's first cycle above is 346 fresh; its second is 44. Including the first
+# would report ~195/cycle and wrongly conclude the surplus is structural.
+_ssa = _steady(_groups[_A])
+check("replen: first cycle is EXCLUDED from the steady-state median",
+      _ssa["median"] == 44, str(_ssa["median"]))
+check("replen: the excluded first-cycle figure is still reported",
+      _ssa["first_excluded"] == 346, str(_ssa["first_excluded"]))
+
+# A four-cycle config: median must ignore the backlog spike, not be dragged by it.
+_ss4 = _steady([{"fresh": 300}, {"fresh": 12}, {"fresh": 14}, {"fresh": 13}])
+check("replen: median over the body ignores the backlog spike",
+      _ss4["median"] == 13 and _ss4["n"] == 3, f"{_ss4['median']} n={_ss4['n']}")
+check("replen: mean over the body also excludes the spike",
+      abs(_ss4["mean"] - 13.0) < 1e-9, str(_ss4["mean"]))
+
+# One cycle is not a rate -- the reader must say so rather than publish n=1.
+_ss1 = _steady([{"fresh": 346}])
+check("replen: a single-cycle config yields NO steady state (n=0)",
+      _ss1["n"] == 0 and _ss1["median"] is None, str(_ss1))
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
