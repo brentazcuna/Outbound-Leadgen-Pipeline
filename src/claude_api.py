@@ -4,6 +4,7 @@ under lighter reasoning: a wrong scoring patch, a batch that passed every
 individual check while failing as a set)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -11,6 +12,93 @@ import re
 import anthropic
 
 DEFAULT_MODEL = os.environ.get("CLAUDE_MODEL", "claude-opus-4-8")
+
+# Prompt-cache accounting. Same lifecycle as the sheets/apify retry stats: a
+# module-level accumulator, reset by main.py at cycle start, snapshotted into
+# Run_Log notes at cycle end.
+#
+# WHY THIS EXISTS. The cache economics are asymmetric: a read costs 0.1x base
+# input, but a WRITE costs 1.25x -- MORE than not caching at all. So a silent
+# invalidator does not merely fail to save money, it costs more than having no
+# cache, and the two cases are indistinguishable from the outside. _send() has
+# been returning these fields since the breakpoint was added and nothing had
+# ever read them, so which case we were in was simply unknown.
+_cache_stats = {"calls": 0, "read": 0, "write": 0, "uncached": 0, "out": 0,
+                "prefixes": {}}
+
+
+def reset_cache_stats() -> None:
+    _cache_stats.update(calls=0, read=0, write=0, uncached=0, out=0, prefixes={})
+
+
+def snapshot_cache_stats() -> dict:
+    # "prefixes" is copied out rather than aliased, for the same reason
+    # sheets.snapshot_retry_stats() copies by_status: the caller formats it
+    # while later calls may still be mutating ours.
+    return dict(_cache_stats,
+                prefixes={k: dict(v) for k, v in _cache_stats["prefixes"].items()})
+
+
+def _usage_field(usage, name: str) -> int:
+    """Absent or None on some response paths. Crashing a cycle to collect a
+    diagnostic would be strictly worse than the missing diagnostic."""
+    return getattr(usage, name, 0) or 0
+
+
+def _note_usage(system: str, usage) -> None:
+    read = _usage_field(usage, "cache_read_input_tokens")
+    _cache_stats["calls"] += 1
+    _cache_stats["read"] += read
+    _cache_stats["write"] += _usage_field(usage, "cache_creation_input_tokens")
+    # NB: the API's input_tokens is the UNCACHED remainder, not the whole
+    # prompt -- total prompt = input_tokens + cache_creation + cache_read.
+    _cache_stats["uncached"] += _usage_field(usage, "input_tokens")
+    _cache_stats["out"] += _usage_field(usage, "output_tokens")
+    # Keyed by content hash, not by caller: _send() cannot tell whether it is
+    # serving scoring, generation, the P54 repair prompt or the verifier, and
+    # those are four DISTINCT cache prefixes. The per-prefix read count is what
+    # names WHICH prompt is cold when the aggregate hit rate looks bad.
+    key = hashlib.sha256(system.encode("utf-8")).hexdigest()[:6]
+    entry = _cache_stats["prefixes"].setdefault(
+        key, {"chars": len(system), "calls": 0, "read": 0})
+    entry["calls"] += 1
+    entry["read"] += read
+
+
+def _fmt_tokens(n: int) -> str:
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.2f}M"
+    if n >= 1_000:
+        return f"{n / 1_000:.1f}K"
+    return str(n)
+
+
+def format_cache_note(stats: dict) -> str:
+    """PURE: the Run_Log note for one cycle's prompt-cache behavior. No API
+    call, so it is directly testable (same contract as _extract_json below).
+
+    Returns "" when no call was made. That is the honest reading -- a cycle
+    that called nothing has nothing to report -- and it also keeps the offline
+    suites, which monkeypatch complete_json so _send() never fires, from
+    growing a note that asserts on zeros."""
+    calls = stats.get("calls", 0)
+    if not calls:
+        return ""
+    read, write = stats.get("read", 0), stats.get("write", 0)
+    uncached, out = stats.get("uncached", 0), stats.get("out", 0)
+    # Denominator is every input token billed, NOT read+write. A prompt that
+    # never reaches the cache at all lands in `uncached`, and excluding it
+    # would report a healthy hit rate for a cache nothing is using.
+    billed_in = read + write + uncached
+    hit = f"{read / billed_in:.0%}" if billed_in else "n/a"
+    note = (f"cache: {calls} calls, {hit} hit ({_fmt_tokens(read)} read / "
+            f"{_fmt_tokens(write)} write / {_fmt_tokens(uncached)} uncached in, "
+            f"{_fmt_tokens(out)} out)")
+    cold = sorted(f"{p['chars']}ch x{p['calls']}"
+                  for p in stats.get("prefixes", {}).values() if not p["read"])
+    if cold:
+        note += "; cold prefix " + ", ".join(cold) + " never read"
+    return note
 
 
 def _client() -> anthropic.Anthropic:
@@ -44,7 +132,9 @@ def _send(system: str, user: str, max_tokens: int, model: str | None = None, eff
     )
     if effort is not None:
         kwargs["output_config"] = {"effort": effort}
-    return _client().messages.create(**kwargs)
+    resp = _client().messages.create(**kwargs)
+    _note_usage(system, resp.usage)
+    return resp
 
 
 def complete(

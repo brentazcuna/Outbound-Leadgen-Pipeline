@@ -34,8 +34,8 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 417),
-    ("tests_main_integration.py", 54),
+    ("tests_logic.py", 434),
+    ("tests_main_integration.py", 60),
     ("tests_run_stage3_5.py", 11),
 ]
 

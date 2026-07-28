@@ -2328,6 +2328,106 @@ try:
 except Exception as _e3:  # noqa: BLE001
     check(f"refresh_health tests crashed: {type(_e3).__name__}: {_e3}", False)
 
+# ---- prompt-cache accounting (step 1 of the generation cost work) ----------
+# The point of these is that a cache WRITE costs 1.25x base input while a read
+# costs 0.1x, so "cache present but never read" is worse than no cache at all
+# and must be visible in Run_Log rather than inferred.
+try:
+    from src import claude_api as _ca
+
+    class _U:  # stands in for the SDK usage object
+        def __init__(self, read=0, write=0, inp=0, out=0):
+            self.cache_read_input_tokens = read
+            self.cache_creation_input_tokens = write
+            self.input_tokens = inp
+            self.output_tokens = out
+
+    _ca.reset_cache_stats()
+    _ca._note_usage("SYS-A", _U(read=800, write=100, inp=100, out=50))
+    _ca._note_usage("SYS-A", _U(read=900, write=0, inp=0, out=60))
+    _s = _ca.snapshot_cache_stats()
+    check("cache: calls counted", _s["calls"] == 2, str(_s["calls"]))
+    check("cache: read tokens summed", _s["read"] == 1700, str(_s["read"]))
+    check("cache: write tokens summed", _s["write"] == 100, str(_s["write"]))
+    check("cache: uncached input summed", _s["uncached"] == 100, str(_s["uncached"]))
+    check("cache: output summed", _s["out"] == 110, str(_s["out"]))
+
+    # snapshot must not alias the live dict, or a later call mutates a value
+    # the caller already read (the bug sheets.snapshot_retry_stats avoids).
+    _ca._note_usage("SYS-A", _U(read=1, inp=1))
+    check("cache: snapshot is a copy, not a live alias",
+          _s["calls"] == 2 and _s["prefixes"][next(iter(_s["prefixes"]))]["calls"] == 2)
+
+    # Missing / None fields must not crash a cycle.
+    class _Empty: pass
+    _ca.reset_cache_stats()
+    _ca._note_usage("SYS-A", _Empty())
+    _ca._note_usage("SYS-A", _U(read=None, write=None, inp=None, out=None))
+    check("cache: absent usage fields are tolerated",
+          _ca.snapshot_cache_stats()["calls"] == 2)
+
+    check("cache: reset clears every counter",
+          (_ca.reset_cache_stats() or _ca.snapshot_cache_stats()) ==
+          {"calls": 0, "read": 0, "write": 0, "uncached": 0, "out": 0, "prefixes": {}})
+
+    # Distinct system prompts are distinct cache prefixes (scoring / generation
+    # / P54 repair / verifier). Collapsing them would hide WHICH one is cold.
+    _ca.reset_cache_stats()
+    _ca._note_usage("SYS-A", _U(read=500, inp=10))
+    _ca._note_usage("SYS-B-different", _U(read=0, write=400, inp=10))
+    check("cache: distinct prompts are tracked as distinct prefixes",
+          len(_ca.snapshot_cache_stats()["prefixes"]) == 2)
+
+    # The note itself.
+    check("cache note: silent when no call was made",
+          _ca.format_cache_note({"calls": 0}) == "",
+          _ca.format_cache_note({"calls": 0}))
+    _note = _ca.format_cache_note({"calls": 3, "read": 800, "write": 100,
+                                   "uncached": 100, "out": 50, "prefixes": {}})
+    # 800 / (800+100+100) = 80%. Excluding `uncached` from the denominator
+    # would read 89% -- a healthy-looking number for a prompt that partly
+    # bypassed the cache entirely. This assertion is what catches that.
+    check("cache note: hit rate counts ALL billed input, not just read+write",
+          "80% hit" in _note, _note)
+    check("cache note: carries the raw token figures", "800 read" in _note and "100 write" in _note, _note)
+    check("cache note: thousands are abbreviated",
+          "1.7K" in _ca.format_cache_note({"calls": 1, "read": 1700, "write": 0,
+                                           "uncached": 0, "out": 0, "prefixes": {}}))
+    check("cache note: millions are abbreviated",
+          "2.00M" in _ca.format_cache_note({"calls": 1, "read": 2_000_000, "write": 0,
+                                            "uncached": 0, "out": 0, "prefixes": {}}))
+    # A prefix that never recorded a read is the diagnostic that matters most:
+    # it names which prompt is paying 1.25x on every call.
+    _cold = _ca.format_cache_note({"calls": 2, "read": 0, "write": 900, "uncached": 0,
+                                   "out": 10,
+                                   "prefixes": {"aaa": {"chars": 5811, "calls": 3, "read": 0}}})
+    check("cache note: a never-read prefix is named", "cold prefix 5811ch x3" in _cold, _cold)
+    check("cache note: a read prefix is NOT reported as cold",
+          "cold prefix" not in _ca.format_cache_note(
+              {"calls": 1, "read": 9, "write": 0, "uncached": 1, "out": 1,
+               "prefixes": {"aaa": {"chars": 10, "calls": 1, "read": 9}}}))
+
+    # _send() must actually feed the accumulator. Without this, every test
+    # above passes while the wiring is absent and production records nothing.
+    class _FakeResp:
+        usage = _U(read=42, write=7, inp=3, out=2)
+        content = []
+    class _FakeMessages:
+        def create(self, **kw): return _FakeResp()
+    class _FakeClient:
+        messages = _FakeMessages()
+    _orig_client = _ca._client
+    _ca._client = lambda: _FakeClient()
+    _ca.reset_cache_stats()
+    _ca._send("SYS-A", "user", 10)
+    _ca._client = _orig_client
+    check("cache: _send() records usage (wiring, not just the accumulator)",
+          _ca.snapshot_cache_stats()["read"] == 42 and _ca.snapshot_cache_stats()["calls"] == 1,
+          str(_ca.snapshot_cache_stats()))
+    _ca.reset_cache_stats()
+except Exception as _e4:  # noqa: BLE001
+    check(f"cache-accounting tests crashed: {type(_e4).__name__}: {_e4}", False)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

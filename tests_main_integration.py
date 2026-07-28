@@ -363,6 +363,38 @@ check("I gate ON: the real generated count reaches Run_Log",
 check("I gate ON: no skip note is written",
       "Stage 3 SKIPPED" not in appended.get("notes", ""), appended.get("notes", ""))
 
+# --- Scenario J: prompt-cache accounting reaches Run_Log. A cache WRITE costs
+#     1.25x base input against a read's 0.1x, so "cache present but never read"
+#     is more expensive than no cache at all. The whole point of the note is
+#     that this is visible rather than inferred -- which means the wiring in
+#     main.daily(), not just the formatter, has to be proven.
+from src import claude_api as _ca  # noqa: E402
+
+# Every stage is mocked here, so _send() never fires and the accumulator stays
+# at zero. That is the honest silent case: no API call, nothing to report.
+appended, alerts, exit_code = run_daily_capturing(inject=None)
+check("J cache: no note when the cycle made no API calls",
+      "cache:" not in appended.get("notes", ""), appended.get("notes", ""))
+
+# inject() runs inside Stage 4, i.e. after daily()'s reset_cache_stats() and
+# before the note is assembled -- so seeding here proves the reset does not
+# also wipe real in-cycle usage.
+def _seed_cache():
+    class _U:
+        cache_read_input_tokens, cache_creation_input_tokens = 1_700_000, 29_100
+        input_tokens, output_tokens = 4_200, 31_000
+    _ca._note_usage("SEEDED-SYSTEM-PROMPT", _U())
+
+appended, alerts, exit_code = run_daily_capturing(inject=_seed_cache)
+_n = appended.get("notes", "")
+check("J cache: the note reaches Run_Log when calls were made", "cache: 1 calls" in _n, _n)
+check("J cache: the hit rate is reported", "98% hit" in _n, _n)
+check("J cache: token figures are carried", "1.70M read" in _n and "29.1K write" in _n, _n)
+check("J cache: the note survives alongside the other notes",
+      "expired marked terminal: 3" in _n, _n)
+check("J cache: a seeded cycle still exits 0", exit_code is None, str(exit_code))
+_ca.reset_cache_stats()
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

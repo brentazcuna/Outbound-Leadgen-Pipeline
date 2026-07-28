@@ -14,7 +14,7 @@ from __future__ import annotations
 import sys
 from datetime import timezone, datetime
 
-from . import apify_client, config as config_mod, generation, poster, queue_sync, run_log, scoring, sheets, verifier
+from . import apify_client, claude_api, config as config_mod, generation, poster, queue_sync, run_log, scoring, sheets, verifier
 
 
 def preflight(cfg) -> None:
@@ -29,6 +29,7 @@ def daily() -> None:
     cfg = config_mod.load()
     sheets.reset_retry_stats()  # count Sheets backoff pressure for THIS cycle only
     apify_client.reset_retry_stats()  # same lifecycle for Apify retry pressure
+    claude_api.reset_cache_stats()  # prompt-cache hit/miss accounting, same lifecycle
     preflight(cfg)
     notes, breakers = [], []
     counts: dict = {}
@@ -208,6 +209,14 @@ def daily() -> None:
                 f"apify retries: {astats['retries']} "
                 f"({astats['backoff_s']:.0f}s backoff; {astats['by_status']})"
             )
+        # Prompt-cache behavior. Unlike the two retry notes above -- where
+        # silence means green -- this one is UNCONDITIONAL whenever a call was
+        # made, because here the number IS the deliverable: a missing cache
+        # note would be indistinguishable from a broken accumulator. It stays
+        # silent only when no API call happened at all (offline suites).
+        cache_note = claude_api.format_cache_note(claude_api.snapshot_cache_stats())
+        if cache_note:
+            notes.append(cache_note)
         if rstats["max_single_call"] >= sheets.MAX_RETRIES - 1:
             run_log.alert(
                 "Sheets near-miss: a single write nearly exhausted its retry budget",
