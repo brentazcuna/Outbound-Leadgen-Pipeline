@@ -119,7 +119,13 @@ def posting_capacity(cfg) -> tuple[int, int]:
     window = max(0, mins(end) - mins(start))
     if window == 0 or hi_gap <= 0 or lo_gap <= 0:
         return (0, 0)
-    return (window // hi_gap, window // lo_gap)
+    # POSTS, not intervals: n gaps fit n+1 posts. At 540 minutes and 140-minute
+    # spacing the posts land at 0/140/280/420 -- four of them, not three. The
+    # first version of this returned window//gap and shipped 3-10 into Derek's
+    # tab against the 4-11 on record everywhere else. The recorded figure was
+    # right and the derivation was wrong; an off-by-one that reads as plausible
+    # is exactly the kind that survives.
+    return (window // hi_gap + 1, window // lo_gap + 1)
 
 
 def pause_state(cfg) -> dict:

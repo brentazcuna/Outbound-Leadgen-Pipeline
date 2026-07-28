@@ -2259,9 +2259,15 @@ try:
         breaker_tripped = ""
     # Capacity is DERIVED so it stays right if Derek changes the window. 540 min
     # window / 140 = 3, / 50 = 10.
-    check("health: capacity derived from window and spacing, not hardcoded",
-          _rh.posting_capacity(_Cfg()) == (540 // 140, 540 // 50),
-          str(_rh.posting_capacity(_Cfg())))
+    # Pinned to 4-11, the figure independently derived in the session handoff
+    # (item 10) and used everywhere else. The first implementation returned
+    # 3-10 because it counted INTERVALS rather than posts: n gaps hold n+1
+    # posts. Asserting the literal, not the formula, is the point -- a test that
+    # restates the implementation would have passed on the wrong answer.
+    check("health: capacity is 4-11/day at the live window and spacing",
+          _rh.posting_capacity(_Cfg()) == (4, 11), str(_rh.posting_capacity(_Cfg())))
+    check("health: capacity counts POSTS, not intervals (n gaps hold n+1 posts)",
+          _rh.posting_capacity(_Cfg())[0] == 540 // 140 + 1)
 
     class _Wide(_Cfg):
         posting_window = ("06:00", "20:00")
