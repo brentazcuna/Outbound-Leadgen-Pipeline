@@ -43,6 +43,14 @@ from src.core import RUN_LOG_TAB
 
 HEALTH_TAB = "Pipeline Health"
 
+# The write is an OVERWRITE of a fixed range, and the range must be at least as
+# tall as anything previously written or the leftovers survive underneath. The
+# hand-built first version of this tab was 32 rows; build() returns 18, so a
+# naive A1:H18 write would have left 14 rows of superseded narrative sitting
+# below fresh numbers -- stale text that reads as current. Padding to a constant
+# height makes every refresh idempotent regardless of what was there before.
+TAB_HEIGHT = 48
+
 # Run_Log column indices. Named rather than inlined, and the first eight match
 # measure_replenishment.py's constants exactly so the two modules cannot drift
 # into reading different columns for the same quantity.
@@ -202,7 +210,15 @@ def build(cur: dict, prev: dict | None, cfg) -> list[list]:
          "overwritten on the next refresh. Narrative that must survive belongs in the "
          "script.", "", "", "", "", "", "", ""],
     ]
-    return rows
+    if len(rows) > TAB_HEIGHT:
+        raise RuntimeError(
+            f"build() produced {len(rows)} rows but TAB_HEIGHT is {TAB_HEIGHT}. "
+            f"Raise TAB_HEIGHT -- silently truncating would drop the bottom of the "
+            f"tab, and the bottom is where the caveats live.")
+    # Pad to a constant height so the overwrite always covers every row any
+    # previous version wrote. Without this, a shorter run leaves the tail of a
+    # longer one in place and it reads as current.
+    return rows + [[""] * 8 for _ in range(TAB_HEIGHT - len(rows))]
 
 
 def main() -> int:

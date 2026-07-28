@@ -2276,6 +2276,18 @@ try:
     _built = _rh.build(_cur, _rh.derive(_cyc[0]), _Cfg())
     check("health: every row is 8 columns wide",
           all(len(r) == 8 for r in _built), str({len(r) for r in _built}))
+    # The write is an OVERWRITE of a fixed range. If the payload is shorter than
+    # what a previous run wrote, the tail survives and reads as current -- the
+    # hand-built tab was 32 rows against build()'s 18. Constant height makes the
+    # refresh idempotent whatever was there before.
+    check("health: payload is a CONSTANT height, so an overwrite leaves no tail",
+          len(_built) == _rh.TAB_HEIGHT, f"{len(_built)} vs {_rh.TAB_HEIGHT}")
+    check("health: height is constant across different inputs too",
+          len(_rh.build(_cur, None, _Cfg())) == len(_built) ==
+          len(_rh.build(_rh.derive(_cyc[0]), None, _Cfg())),
+          f"{len(_rh.build(_cur, None, _Cfg()))} / {len(_built)}")
+    check("health: padding is blank, not stale content",
+          all(all(c == "" for c in r) for r in _built[19:]), str(_built[19][:2]))
     _flat = " ".join(str(c) for r in _built for c in r)
     check("health: the live numbers reach the tab", "383" in _flat and "72" in _flat)
     check("health: pause state is read from Config, not assumed",
