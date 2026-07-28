@@ -1,0 +1,37 @@
+name: Tests
+# The floor this repo did not have. Before this, NOTHING ran on push or pull
+# request -- all 14 workflows were workflow_dispatch or schedule, so the suites
+# only ever ran when someone remembered to run them locally. Four PRs merged on
+# 2026-07-27 without CI executing a single test.
+#
+# NO SECRETS. The three suites are offline: no ANTHROPIC_API_KEY, no
+# APIFY_TOKEN, no GOOGLE_SERVICE_ACCOUNT_JSON. This job cannot spend a cent and
+# cannot touch the sheet, which is why it is safe to run on every push.
+#
+# run_suites.py enforces a test COUNT as well as the exit code. A suite that
+# stops running most of its checks still exits 0; the floors are what turn that
+# from a silent regression into a red build.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch: {}
+
+# A second push to the same branch cancels the first: the older run's verdict is
+# about code nobody is looking at any more.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Offline suites (exit code AND coverage floors)
+        run: python run_suites.py
