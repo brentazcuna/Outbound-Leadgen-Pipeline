@@ -1,0 +1,40 @@
+name: Refresh Pipeline Health tab (read-only inputs)
+# Regenerates the 'Pipeline Health' tab from Run_Log and Config, so updating
+# Derek is one dispatch rather than a hand rebuild. The hand-built version was
+# stale within 24 hours -- the 07-27 cycle's numbers were superseded by 07-28's
+# the next morning, and every manual rebuild is a chance to retype a figure.
+#
+# GOOGLE_SERVICE_ACCOUNT_JSON is the ONLY secret in the env. Neither
+# ANTHROPIC_API_KEY nor APIFY_TOKEN is present, so this job cannot spend a cent
+# by construction -- the same guarantee measure-replenishment.yml has.
+#
+# It writes ONE tab. Never Scored Posts, the queue, Run_Log or Config, and never
+# the Data Dashboard, which is Derek's curated layout.
+#
+# WHEN TO RUN IT: after any daily cycle you want reflected, or before sending
+# Derek an update. Safe to run repeatedly -- it overwrites the same range rather
+# than appending, so it cannot accumulate duplicate rows.
+on:
+  workflow_dispatch: {}
+  # Runs after the daily cycle has had time to finish. The cycle fires at 10:00
+  # UTC nominally but GitHub's scheduler has been dropping it 75-195 minutes
+  # late on this repo (observed 07-23 through 07-28), so this deliberately waits
+  # until 15:30 rather than assuming punctuality. If it runs before the cycle,
+  # it simply re-publishes yesterday's numbers -- wrong-looking, not harmful,
+  # and fixed by dispatching it again.
+  schedule:
+    - cron: "30 15 * * *"
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Rebuild the health tab from Run_Log (no billable key in env)
+        run: python refresh_health.py
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}

@@ -2216,6 +2216,100 @@ try:
 except Exception as _e2:  # noqa: BLE001
     check(f"test_stem_ablation tests crashed: {type(_e2).__name__}: {_e2}", False)
 
+# ---- refresh_health: the Derek-facing health tab ----
+try:
+    import refresh_health as _rh
+
+    _hdr = ["Run_Date", "Cycle_Status", "Lanes", "Posts_Scraped", "CrossQuery_Dupes",
+            "CrossRun_Dupes", "Null_Content_Skips", "Posts_Scored", "Engage",
+            "Usually_Engage"]
+    _rows = [
+        _hdr,
+        ["2026-07-27", "TRIAGE", "n/a (config edit)"],                       # skip
+        ["2026-07-26", "TRIAGE", "n/a (stages 3-5 only)"],                   # skip
+        ["2026-07-25", "FAILED", "A: x", "192", "34", "138", "0", "20", "1", "2"],  # skip
+        ["2026-07-27", "OK", "A: code 67", "386", "49", "0", "2", "323", "3", "46"],
+        ["2026-07-28", "OK", "A: code 67", "383", "48", "263", "0", "72", "2", "6"],
+    ]
+    _cyc = _rh.parse_cycles(_rows)
+    check("health: skips TRIAGE / n-a / FAILED rows, keeps only real OK cycles",
+          [c["date"] for c in _cyc] == ["2026-07-27", "2026-07-28"], str([c["date"] for c in _cyc]))
+    _cur = _rh.derive(_cyc[-1])
+    # The identity that must match measure_replenishment.py exactly, or the two
+    # modules report different "fresh" for the same cycle.
+    check("health: fresh = scraped - xquery - xrun", _cur["fresh"] == 383 - 48 - 263, str(_cur["fresh"]))
+    check("health: eligible = Engage + Usually Engage", _cur["eligible"] == 8, str(_cur["eligible"]))
+    check("health: eligibility % is of SCORED, not of scraped",
+          abs(_cur["elig_pct"] - 8 / 72 * 100) < 1e-6, str(_cur["elig_pct"]))
+    check("health: fresh % is of SCRAPED",
+          abs(_cur["fresh_pct"] - 72 / 383 * 100) < 1e-6, str(_cur["fresh_pct"]))
+    # Divide-by-zero guards: a cycle that scraped or scored nothing must not crash
+    # the refresh -- it would take the tab down on exactly the day something broke.
+    _z = _rh.derive({"scraped": 0, "xquery": 0, "xrun": 0, "null": 0, "scored": 0,
+                     "engage": 0, "uengage": 0, "date": "d", "lanes": "l",
+                     "generated": 0, "breakers": "none", "rubrics": ""})
+    check("health: zero-scrape cycle does not divide by zero",
+          _z["fresh_pct"] == 0.0 and _z["elig_pct"] == 0.0)
+
+    class _Cfg:
+        posting_window = ("08:30", "17:30")
+        spacing_minutes = (50, 140)
+        generation_enabled = False
+        daily_post_cap = 0
+        breaker_tripped = ""
+    # Capacity is DERIVED so it stays right if Derek changes the window. 540 min
+    # window / 140 = 3, / 50 = 10.
+    check("health: capacity derived from window and spacing, not hardcoded",
+          _rh.posting_capacity(_Cfg()) == (540 // 140, 540 // 50),
+          str(_rh.posting_capacity(_Cfg())))
+
+    class _Wide(_Cfg):
+        posting_window = ("06:00", "20:00")
+    check("health: capacity MOVES when the window changes",
+          _rh.posting_capacity(_Wide()) != _rh.posting_capacity(_Cfg()),
+          str(_rh.posting_capacity(_Wide())))
+    class _Broken(_Cfg):
+        spacing_minutes = (0, 0)
+    check("health: zero spacing cannot divide by zero",
+          _rh.posting_capacity(_Broken()) == (0, 0))
+
+    _built = _rh.build(_cur, _rh.derive(_cyc[0]), _Cfg())
+    check("health: every row is 8 columns wide",
+          all(len(r) == 8 for r in _built), str({len(r) for r in _built}))
+    _flat = " ".join(str(c) for r in _built for c in r)
+    check("health: the live numbers reach the tab", "383" in _flat and "72" in _flat)
+    check("health: pause state is read from Config, not assumed",
+          "PAUSED BY US" in _flat)
+
+    class _Running(_Cfg):
+        generation_enabled = True
+    _run = " ".join(str(c) for r in _rh.build(_cur, None, _Running()) for c in r)
+    check("health: un-pausing generation changes the tab with no code edit",
+          "RUNNING" in _run and "Generating normally" in _run)
+    check("health: a single cycle (no previous) renders without crashing",
+          all(len(r) == 8 for r in _rh.build(_cur, None, _Cfg())))
+    # The first-cycle-after-a-config-change warning is the whole reason 07-27's
+    # numbers misled; it must fire on xrun==0 and NOT on a normal cycle.
+    _first = " ".join(str(c) for r in _rh.build(_rh.derive(_cyc[0]), None, _Cfg()) for c in r)
+    check("health: xrun=0 cycle is flagged as a backlog skim, not a rate",
+          "one-off backlog skim" in _first and "FIRST CYCLE" in _first)
+    check("health: a normal cycle is NOT flagged as a backlog skim",
+          "one-off backlog skim" not in _flat)
+    # Added after a mutation test: asserting the warning is ABSENT on a normal
+    # cycle passes just as happily when the banner is blank. The banner is the
+    # first thing Derek reads; an empty one is a silent failure, so assert it is
+    # populated AND carries this cycle's real numbers.
+    _banner = _built[4][0]
+    check("health: the normal-cycle banner is not empty",
+          len(_banner) > 80, f"{len(_banner)} chars")
+    check("health: the banner carries THIS cycle's seen-before and new counts",
+          "263" in _banner and "72" in _banner and "383" in _banner, _banner[:90])
+    _fbanner = _rh.build(_rh.derive(_cyc[0]), None, _Cfg())[4][0]
+    check("health: the first-cycle banner is not empty either",
+          len(_fbanner) > 80, f"{len(_fbanner)} chars")
+except Exception as _e3:  # noqa: BLE001
+    check(f"refresh_health tests crashed: {type(_e3).__name__}: {_e3}", False)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
