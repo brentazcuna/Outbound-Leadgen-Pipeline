@@ -43,8 +43,21 @@ Recompute exists because arms A and B were reported before the Layer 1
 cross-query dedup fix (2026-07-27), and because arm D's widely-quoted figures
 (156 distinct / 103 US / 37.0) were a hand-correction of its one real run rather
 than an output of it. Run 30228692372 settled all three: B was overcounted, A's
-decision-relevant numbers did not move, and D's quoted figures are exactly
-right. Results and the arithmetic are recorded on CACHED_ARMS.
+decision-relevant numbers did not move, and D's two COUNTS were confirmed
+exactly -- 156 distinct and 103 US.
+
+D's THIRD figure was not. The quoted 37.0 predicted-eligible does not appear in
+that run or any other; the run printed 36.7 and its own output line says "the
+quoted 156/103/37.0 is hand-derived". An earlier version of this paragraph said
+all of D's quoted figures were "exactly right", citing the very run that
+contradicts one of them. Two counts confirmed, one projection not.
+
+Read the 45.3 -> 36.7 move with care as well: the conversion RATES were
+remeasured between those two numbers, so that delta mixes the Layer 1 dedup fix
+with a different rate table and is not a clean before/after. The run says so
+itself ("PREDICTED IS NOT COMPARABLE").
+
+Results and the arithmetic are recorded on CACHED_ARMS.
 """
 from __future__ import annotations
 
@@ -144,8 +157,11 @@ ARMS = [
 # all 26 of its duplicate rows were posts already in the sheet -- so only its
 # denominator changes, and "do NOT raise maxPosts" is untouched (43 novel of 266).
 #
-# Arm D's quoted 156 / 103 US / 37.0 is now MEASURED AND CONFIRMED, all three
-# figures. An earlier draft of this comment argued the 103 had to be a scaled
+# Arm D's quoted 156 distinct and 103 US are MEASURED AND CONFIRMED. The quoted
+# 37.0 is NOT -- the run printed 36.7 and labelled the trio hand-derived. An
+# earlier draft of this comment said "all three figures", which was wrong on the
+# third; corrected 2026-07-28.
+# An earlier draft of this comment argued the 103 had to be a scaled
 # estimate because 127 x 156/187 is ~106; that reasoning was wrong. It assumed
 # duplicates were distributed like the population, and they were not -- 24 of the
 # 31 excess rows were US (77% against a 66% base rate). Whoever derived the 103
@@ -164,8 +180,12 @@ CACHED_ARMS = {
     "D": {"label": "industry: prod queries, code 67",
           "dataset": "Oj4x5z9CcsFOXd4md", "raw": 187, "run": 30208361498,
           "reported": (187, 127, 45.3), "basis": "measured, no Layer 1, old rates; "
-                                                 "quoted downstream as 156/103/37.0, "
-                                                 "confirmed by run 30228692372"},
+                                                 "quoted downstream as 156/103/37.0. Run "
+                                                 "30228692372 confirmed the 156 and the "
+                                                 "103 EXACTLY; it printed 36.7, not 37.0, "
+                                                 "and labelled the quoted trio "
+                                                 "hand-derived. Do not cite that run as "
+                                                 "confirming 37.0 -- it refutes it"},
 }
 CONTROL_ARM = "D"
 
