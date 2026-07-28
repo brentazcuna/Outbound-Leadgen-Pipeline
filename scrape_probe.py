@@ -10,11 +10,10 @@ WHY. The pipeline produced 1 eligible post on 2026-07-26. Not a volume problem
 postedLimit=month, so each of 11 queries returns its 20 newest posts from a
 30-day window, every day. Run daily, that set barely moves.
 
-Seven arms are DEFINED below, each changing ONE thing against production. Six
-were measured (A, B, D, F, G, H). Arm C was dropped before running -- only n=2 in
-its tier -- and arm E returned HTTP 403 and produced nothing, so the question it
-was built to answer is still open. This line said "Four arms" for as long as
-seven were defined; the count is spelled out here so it cannot drift again.
+Seven arms, each changing ONE thing against production. SIX were measured
+(A, B, D, F, G, H): arm C was dropped before running -- only n=2 in its tier --
+and arm E returned HTTP 403 and produced nothing, so the question it was built
+to answer is still open.
 
   A  depth      11 topic queries, code 69, maxPosts 50
                 -> is there backlog below the 20-post cutoff?
@@ -27,6 +26,14 @@ seven were defined; the count is spelled out here so it cannot drift again.
                    69 excludes our ICP by construction, D beats A decisively.
   E  discovery  11 topic queries, NO industry filter, maxPosts 20
                 -> which industry codes do qualified authors actually carry?
+                   NEVER RAN -- HTTP 403. This question is STILL OPEN.
+  F  industry   11 topic queries, code 105, maxPosts 20
+                -> does "Professional Training and Coaching" hold our ICP?
+  G  both       12 KB topic queries, code 105, maxPosts 20
+                -> breadth AND the alternate population together.
+  H  both       12 KB topic queries, code 67, maxPosts 20   <-- what shipped
+                -> the winning population against the winning topics. Best of
+                   the six measured arms; became lane A's mandate half.
 
 Arm C (role-anchored queries) was dropped: Step 0 calibration found only n=2
 rows in the F1~14 regional-agency tier it targets, so its result would have
@@ -42,8 +49,8 @@ TWO MODES (PROBE_MODE, default "live"):
 Recompute exists because arms A and B were reported before the Layer 1
 cross-query dedup fix (2026-07-27), and because arm D's widely-quoted figures
 (156 distinct / 103 US / 37.0) were a hand-correction of its one real run rather
-than an output of it. Run 30228692372 settled all three: B was overcounted, A's
-decision-relevant numbers did not move, and D's two COUNTS were confirmed
+than an output of it. Run 30228692372 settled all three ARMS: B was overcounted,
+A's decision-relevant numbers did not move, and D's two COUNTS were confirmed
 exactly -- 156 distinct and 103 US.
 
 D's THIRD figure was not. The quoted 37.0 predicted-eligible does not appear in
@@ -158,10 +165,14 @@ ARMS = [
 # denominator changes, and "do NOT raise maxPosts" is untouched (43 novel of 266).
 #
 # Arm D's quoted 156 distinct and 103 US are MEASURED AND CONFIRMED. The quoted
-# 37.0 is NOT -- the run printed 36.7 and labelled the trio hand-derived. An
-# earlier draft of this comment said "all three figures", which was wrong on the
-# third; corrected 2026-07-28.
-# An earlier draft of this comment argued the 103 had to be a scaled
+# 37.0 predicted-eligible is NOT: run 30228692372 printed 36.7 and its own output
+# labelled the trio hand-derived, so the run cited as confirming 37.0 refutes it.
+# Treat 45.3 -> 36.7 as NOT a clean before/after either -- the conversion rates
+# were remeasured in between, so it mixes the dedup fix with a rate change.
+# [Both corrected 2026-07-28; an earlier draft of this comment said "all three
+# figures" were confirmed.]
+#
+# On the 103 specifically, an earlier draft argued it had to be a scaled
 # estimate because 127 x 156/187 is ~106; that reasoning was wrong. It assumed
 # duplicates were distributed like the population, and they were not -- 24 of the
 # 31 excess rows were US (77% against a 66% base rate). Whoever derived the 103
@@ -179,13 +190,11 @@ CACHED_ARMS = {
           "reported": (112, 37, 14.0), "basis": "measured, no Layer 1, old rates"},
     "D": {"label": "industry: prod queries, code 67",
           "dataset": "Oj4x5z9CcsFOXd4md", "raw": 187, "run": 30208361498,
+          # basis is PRINTED inside a fixed-width row (see report table below),
+          # so it stays one short clause. The 37.0 correction lives in the
+          # comment block above, not here.
           "reported": (187, 127, 45.3), "basis": "measured, no Layer 1, old rates; "
-                                                 "quoted downstream as 156/103/37.0. Run "
-                                                 "30228692372 confirmed the 156 and the "
-                                                 "103 EXACTLY; it printed 36.7, not 37.0, "
-                                                 "and labelled the quoted trio "
-                                                 "hand-derived. Do not cite that run as "
-                                                 "confirming 37.0 -- it refutes it"},
+                                                 "156+103 confirmed, 37.0 was not"},
 }
 CONTROL_ARM = "D"
 
