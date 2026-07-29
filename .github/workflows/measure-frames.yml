@@ -1,0 +1,34 @@
+name: Measure visibility frames (read-only)
+# How much of the Stem_Ablation A/B corpus shows the daily-vs-periodic-
+# visibility construction (src.mechanical_checks.visibility_frame), and how
+# much cross-comment sentence copying each arm carries
+# (cross_comment_sentence_sim). Both are REPORT-ONLY metrics -- nothing in the
+# enforcement path calls them -- so this is the only thing that reads what
+# they say about a real corpus.
+#
+# GOOGLE_SERVICE_ACCOUNT_JSON is the ONLY secret placed in the env. Neither
+# ANTHROPIC_API_KEY nor APIFY_TOKEN is present, so this job cannot spend a cent
+# by construction -- the same guarantee measure-overlap.yml and
+# refresh-health.yml have. measure_frames.py's only external call is one
+# Sheets read against the 'Stem_Ablation' tab; it never imports src.claude_api
+# or src.generation, never starts a scrape, and never writes to any tab.
+#
+# WHEN TO RUN IT. After test_stem_ablation.py has logged its 20 blind rows to
+# 'Stem_Ablation' and before drawing any conclusion from them -- this un-blinds
+# the KEY column and reports the frame tiers and similarity per arm.
+on:
+  workflow_dispatch: {}
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Measure frame tiers and cross-comment similarity (read-only; no billable key in env)
+        run: python measure_frames.py
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}

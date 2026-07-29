@@ -406,6 +406,110 @@ def check_semantic_novelty(text: str, prior_closers: list[tuple[str, str]],
     return CheckResult(ok=True)
 
 
+VISIBILITY_BELIEF_RE = re.compile(
+    r"\b(we|districts?|schools?|leaders?|most \w+|teams?|partnerships?)\s+"
+    r"(say|want|expect|believe|celebrate|treat|are told)\b", re.IGNORECASE)
+VISIBILITY_CONTRAST_RE = re.compile(r"\b(yet|but|then|while|and still)\b", re.IGNORECASE)
+VISIBILITY_PERIODIC_RE = re.compile(
+    r"\b(periodic\w*|occasional\w*|monthly|quarterly|a (few|handful of) times|"
+    r"next (meeting|observation)|weeks later|after the fact|meeting\w*|"
+    r"walkthrough\w*|report\w*|check.?ins?|launch date|test score cycle|"
+    # `cycles?` was missing from the first draft of this list and cost two of
+    # six live calibration sentences ("years-long cycles", "hard-code a cycle
+    # that ends before the data is trustworthy"). Kept as the standing example
+    # of why this list is a PROXY and not the rule: the construction is
+    # "periodic thing", and any enumeration of periodic things is incomplete
+    # by construction. cross_comment_sentence_sim() is the wordlist-free
+    # counterpart precisely because this failure mode is unfixable in kind.
+    r"cycles?|spring meeting|a year|times a year)\b", re.IGNORECASE)
+VISIBILITY_DAILY_RE = re.compile(
+    r"\b(every day|daily|day after day|continuous\w*|constantly|each day)\b",
+    re.IGNORECASE)
+
+
+def visibility_frame(text: str) -> tuple[int, str]:
+    """PROXY, REPORTED ONLY -- never called from the enforcement path.
+
+    P61 removed the eight worked closer examples from the rubric. Reading the
+    Stem_Ablation A/B corpus (stem_reuse in test_stem_ablation.py measures
+    only the CLOSING sentence against the deleted stem strings, so it cannot
+    see either a mid-comment recurrence or a paraphrase of the stem's
+    rhetorical MOVE) shows a construction that survives stem removal in BOTH
+    arms: assert a shared belief, hit a contrast marker, land on a
+    periodic/occasional-visibility complaint -- e.g. "We say implementation
+    happens every day, yet the structures that let us understand it happen a
+    handful of times a year."
+
+    This function is a PROXY for "the comment's rhetorical pivot is the
+    daily-practice-vs-periodic-visibility contrast." The regexes approximate
+    that construction; they do not understand it. The two-tier split exists
+    so explicit template reuse (tier 2: all three components inside one
+    sentence) is not conflated with a looser paraphrase spread across the
+    whole comment (tier 1: a daily/continuous term and a periodicity term
+    somewhere in the text, with a contrast marker anywhere). Tier 0 is
+    neither. Reported for Stem_Ablation review only -- nothing here gates a
+    comment or feeds check_comment."""
+    sents = _sentences(text)
+    for s in sents:
+        if (VISIBILITY_BELIEF_RE.search(s) and VISIBILITY_CONTRAST_RE.search(s)
+                and VISIBILITY_PERIODIC_RE.search(s)):
+            return (2, s)
+    if (VISIBILITY_DAILY_RE.search(text) and VISIBILITY_PERIODIC_RE.search(text)
+            and VISIBILITY_CONTRAST_RE.search(text)):
+        for s in sents:
+            if VISIBILITY_DAILY_RE.search(s):
+                return (1, s)
+        return (1, "")
+    return (0, "")
+
+
+def cross_comment_sentence_sim(comments: list[str], threshold: float = 0.60) -> dict:
+    """PURE, REPORTED ONLY -- the monoculture measure that does NOT depend on
+    any wordlist, unlike visibility_frame above. Complements it: a wordlist
+    proxy can only ever find constructions someone already named, so this
+    checks for wording overlap directly, the same way check_semantic_novelty
+    does for closing sentences alone, but here over EVERY sentence pair
+    across EVERY comment pair, so it catches a recurring frame anywhere in
+    the comment, not just the tail.
+
+    Short sentences (fewer than 5 words after _sim_norm) are skipped: two
+    unrelated comments both containing "This is key." would otherwise score
+    a spuriously high ratio on a sentence too short to carry a frame."""
+    n = len(comments)
+    sentence_lists = []
+    for c in comments:
+        norm = []
+        for s in _sentences(c):
+            ns = _sim_norm(s)
+            if len(ns.split()) >= 5:
+                norm.append((s, ns))
+        sentence_lists.append(norm)
+
+    pairs = 0
+    flagged = 0
+    best = 0.0
+    top: list[tuple[float, str, str]] = []
+    for i in range(n):
+        for j in range(i + 1, n):
+            pairs += 1
+            pair_max = 0.0
+            pair_a = pair_b = ""
+            for orig_a, na in sentence_lists[i]:
+                for orig_b, nb in sentence_lists[j]:
+                    ratio = difflib.SequenceMatcher(None, na, nb).ratio()
+                    if ratio > pair_max:
+                        pair_max, pair_a, pair_b = ratio, orig_a, orig_b
+            if pair_max >= threshold:
+                flagged += 1
+            if pair_max > best:
+                best = pair_max
+            if pair_a or pair_b:
+                top.append((pair_max, pair_a, pair_b))
+
+    top.sort(key=lambda t: t[0], reverse=True)
+    return {"pairs": pairs, "flagged": flagged, "max": best, "top": top[:5]}
+
+
 def family_share_report(moves: list[tuple[str, int]], texts: list[str]) -> str:
     """PURE [P59]: the REPORTED (never enforced) distribution line for Run_Log.
 

@@ -2428,6 +2428,110 @@ try:
 except Exception as _e4:  # noqa: BLE001
     check(f"cache-accounting tests crashed: {type(_e4).__name__}: {_e4}", False)
 
+# ---- visibility_frame / cross_comment_sentence_sim (measure_frames.py) ----
+# Both functions are REPORT-ONLY (see their docstrings in src/mechanical_checks
+# .py) -- nothing on the enforcement path calls them, so these tests exist
+# purely to keep the proxy honest, not to gate a comment.
+try:
+    from src.mechanical_checks import cross_comment_sentence_sim, visibility_frame
+
+    # Six live calibration positives. Each is a SINGLE sentence, so the text
+    # handed to visibility_frame IS the whole comment; the returned evidence
+    # must equal the input verbatim (case 6 has no trailing period, which is
+    # exactly why it is included -- _sentences() must not require one).
+    #
+    # Cases 3 and 6 exist because "cycles?" was missing from
+    # VISIBILITY_PERIODIC_RE in the first draft of this pattern, and both
+    # sentences silently fell to tier 0 as a result ("years-long cycles",
+    # "hard-code a cycle"). If a future edit drops "cycles?" from the pattern
+    # again, these two are what catch it -- do not let them pass silently.
+    _tier2_sentences = [
+        "We say implementation happens every day, yet the structures that let us understand it happen a handful of times a year.",
+        "We say implementation happens in the classroom every day, yet the only window most leaders get is a report that arrives weeks later, filtered through whoever wrote it.",
+        "We expect instruction to change every day, yet the systems meant to support it move in years-long cycles of purchasing, training, and monitoring.",
+        "We say decoding stabilizes daily, then only look for evidence of it a few times a year.",
+        "Districts want implementation to happen continuously, yet the structures that support it tend to be periodic, and calibration drifts fast once people stop comparing notes.",
+        "districts say they run data-based decisions, then hard-code a cycle that ends before the data is trustworthy",
+    ]
+    for _i, _s in enumerate(_tier2_sentences):
+        _tier, _evidence = visibility_frame(_s)
+        check(f"visibility_frame: calibration positive {_i + 1} is tier 2",
+              _tier == 2, f"got tier {_tier}")
+        check(f"visibility_frame: calibration positive {_i + 1} evidence is verbatim",
+              _evidence == _s, _evidence)
+
+    # Calibration negatives: none of belief+contrast+periodicity together, and
+    # none of daily+periodicity+contrast spread across the (single-sentence)
+    # text either, so each must be tier 0.
+    for _neg in [
+        "491 home visits is a real number, not a slogan.",
+        "The shift you name is the right one.",
+        "Progress monitoring tracks the student.",
+    ]:
+        _tier, _ = visibility_frame(_neg)
+        check(f"visibility_frame: negative is tier 0: {_neg[:40]!r}", _tier == 0, f"got tier {_tier}")
+
+    # Synthetic tier 1: a daily term, a periodicity term, and a contrast
+    # marker are all present in the comment, but never together in one
+    # sentence -- so the tier-2 per-sentence check never fires, and the
+    # looser whole-text fallback must catch it instead. Evidence must be the
+    # sentence that carries the DAILY term specifically (per the function's
+    # own fallback rule), not just any matching sentence.
+    _synthetic_tier1 = "Teachers focus on daily practice. But the review happens quarterly."
+    _tier, _evidence = visibility_frame(_synthetic_tier1)
+    check("visibility_frame: synthetic tier1 (frame spread across sentences)",
+          _tier == 1, f"got tier {_tier}")
+    check("visibility_frame: synthetic tier1 evidence carries the daily term",
+          "daily" in _evidence, _evidence)
+
+    # Precedence: a comment carrying BOTH a full tier-2 sentence and separate
+    # tier-1-shaped material must still report tier 2 -- the per-sentence
+    # check runs first and returns immediately on its first match.
+    _mixed = (_tier2_sentences[0] + " Meanwhile the team still leans on daily "
+              "habits, and the formal review only happens quarterly, but that "
+              "is a separate thread.")
+    _tier, _ = visibility_frame(_mixed)
+    check("visibility_frame: tier 2 takes precedence over co-occurring tier 1 material",
+          _tier == 2, f"got tier {_tier}")
+
+    # cross_comment_sentence_sim: exactly one pair shares a near-identical,
+    # long (>=5-word) MID-comment sentence; the short intro/closer sentences
+    # in every comment are deliberately under 5 words so they cannot produce
+    # a spurious match on generic filler.
+    _c1 = ("Quick note. The distance between practice and proof is where "
+           "confidence quietly erodes over time. Thanks.")
+    _c2 = ("Different note. The gap between practice and proof is where "
+           "confidence slowly erodes over time. Cheers.")
+    _c3 = ("Unrelated opener. Attendance numbers trended upward again this "
+           "quarter for reasons nobody has explained. Unrelated closer.")
+    _sim3 = cross_comment_sentence_sim([_c1, _c2, _c3])
+    check("cross_comment_sentence_sim: exactly one pair flagged",
+          _sim3["flagged"] == 1, str(_sim3))
+    check("cross_comment_sentence_sim: the flagged pair is top[0]",
+          bool(_sim3["top"]) and _sim3["top"][0][0] >= 0.60, str(_sim3["top"][:1]))
+    check("cross_comment_sentence_sim: top[0] carries the shared frame",
+          bool(_sim3["top"]) and "confidence" in _sim3["top"][0][1]
+          and "confidence" in _sim3["top"][0][2], str(_sim3["top"][:1]))
+
+    # Short-sentence skip: the ONLY text two comments share is "This is key.",
+    # three words after normalization -- under the 5-word floor, so it must
+    # not be compared at all, and the unrelated remainder of each comment
+    # must not cross the threshold either.
+    _short_a = ("This is key. Something else entirely follows here about a "
+                "testing procedure nobody asked about.")
+    _short_b = ("This is key. A totally unrelated statement about scheduling "
+                "conflicts follows immediately afterward.")
+    _sim_short = cross_comment_sentence_sim([_short_a, _short_b])
+    check("cross_comment_sentence_sim: short shared sentence is not flagged",
+          _sim_short["flagged"] == 0, str(_sim_short))
+
+    # Empty input must not crash.
+    _sim_empty = cross_comment_sentence_sim([])
+    check("cross_comment_sentence_sim: empty input does not crash",
+          _sim_empty["pairs"] == 0, str(_sim_empty))
+except Exception as _e5:  # noqa: BLE001
+    check(f"visibility_frame/cross_comment_sentence_sim tests crashed: {type(_e5).__name__}: {_e5}", False)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
