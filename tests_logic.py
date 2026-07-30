@@ -2767,9 +2767,9 @@ try:
 
     # --- check_version_pins ---
     check("surface_preflight version_pins: clean",
-          check_version_pins("v1.11", "**Version:** v1.11", "comment_rubric_v1_11.md") == [],
-          str(check_version_pins("v1.11", "**Version:** v1.11", "comment_rubric_v1_11.md")))
-    _r2 = check_version_pins("v1.11", "**Version:** v1.8", "comment_rubric_v1_11.md")
+          check_version_pins("v1.12", "**Version:** v1.12", "comment_rubric_v1_12.md") == [],
+          str(check_version_pins("v1.12", "**Version:** v1.12", "comment_rubric_v1_12.md")))
+    _r2 = check_version_pins("v1.12", "**Version:** v1.8", "comment_rubric_v1_12.md")
     check("surface_preflight version_pins: header mismatch detected",
           bool(_r2) and any("disagrees with rubric header" in p for p in _r2), str(_r2))
 
