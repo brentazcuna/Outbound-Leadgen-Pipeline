@@ -2896,9 +2896,9 @@ try:
 
     # --- check_version_pins ---
     check("surface_preflight version_pins: clean",
-          check_version_pins("v1.12", "**Version:** v1.12", "comment_rubric_v1_12.md") == [],
-          str(check_version_pins("v1.12", "**Version:** v1.12", "comment_rubric_v1_12.md")))
-    _r2 = check_version_pins("v1.12", "**Version:** v1.8", "comment_rubric_v1_12.md")
+          check_version_pins("v1.13", "**Version:** v1.13", "comment_rubric_v1_13.md") == [],
+          str(check_version_pins("v1.13", "**Version:** v1.13", "comment_rubric_v1_13.md")))
+    _r2 = check_version_pins("v1.13", "**Version:** v1.8", "comment_rubric_v1_13.md")
     check("surface_preflight version_pins: header mismatch detected",
           bool(_r2) and any("disagrees with rubric header" in p for p in _r2), str(_r2))
 
@@ -3030,17 +3030,12 @@ try:
     KNOWN_SURFACE_PROBLEMS = frozenset({
         "banned-vocab parity: rubric bans 'edge case' but BANNED_VOCAB does not",
         "threshold parity: closer-family share stated inconsistently in rubric ('~40%' vs '~35-40%')",
-        # [P65 stage 1 INTERIM -- STAGE 2 MUST REMOVE THIS ENTRY.] P65 removed
-        # MAX_SENTENCE_WORDS from mechanical_checks.py (Derek's decision), but
-        # this patch is scoped to NOT touch rubrics/ -- a later stage owns
-        # that edit. Until the rubric's "sentence over **30 words**" prose is
-        # removed, check_threshold_parity correctly reports the resulting
-        # prose-vs-code gap every run. This is real, temporary debt this
-        # patch introduces on purpose, not drift to shrug at -- delete this
-        # entry the same commit that edits the rubric prose in stage 2.
-        "threshold parity [P65 INTERIM]: rubric still states a sentence-word cap "
-        "('sentence over **30 words**') but the code enforces none -- MAX_SENTENCE_WORDS "
-        "was removed (Derek's decision); resolved when a later stage updates the rubric prose",
+        # [P65 stage 2] The stage-1 INTERIM entry ("threshold parity [P65
+        # INTERIM]: rubric still states a sentence-word cap...") is gone: this
+        # patch removed the rubric's "sentence over **30 words**" prose (3i
+        # Check 2, Hard Rule 17), so check_threshold_parity no longer finds
+        # anything to report there. Back to exactly the two long-standing
+        # entries above.
     })
     _actual = set(check_surfaces())
     _new = sorted(_actual - KNOWN_SURFACE_PROBLEMS)
