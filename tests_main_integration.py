@@ -32,6 +32,11 @@ class _FakeCfg:
     # Mirrors the real Config default. Every pre-existing scenario relies on
     # Stage 3 running, so a wrong default here would silently gut them.
     generation_enabled = True
+    # Same reasoning, Stage 4: every pre-existing scenario relies on the
+    # verifier having run (no skip note, counts populated), so this must
+    # default True or every scenario before Scenario K would silently change
+    # meaning the day this gate was added.
+    verifier_enabled = True
 
 
 def _httperr(code):
@@ -55,7 +60,8 @@ _DEFAULT_LANES = [("A: test lane", ["q"], {"authorsIndustryId": ["67"]},
                    "2026-07-20T12:00:00Z", 0)]
 
 
-def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True):
+def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
+                         ver_enabled=True, undecided=0):
     """Run main.daily() with all stages mocked. `inject` (or None) is called
     inside a mocked stage to simulate Sheets retry pressure. `b1=True` makes the
     mocked verifier trip B1 (a breaker that latches without crashing).
@@ -77,8 +83,10 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True):
 
     class _Cfg(_FakeCfg):
         generation_enabled = gen_enabled
+        verifier_enabled = ver_enabled
     main.config_mod.load = lambda: _Cfg()
-    main.queue_sync.run = lambda: {"unresolved": [], "consistency_flags": [], "scored_updated": 0}
+    main.queue_sync.run = lambda: {"unresolved": [], "consistency_flags": [],
+                                   "scored_updated": 0, "undecided": undecided}
 
     # Lanes are data now: patch LANES, not TIER1/TIER2. b7_ceiling() derives from
     # whatever we put here, so a 1-query lane at maxPosts 20 gives a ceiling of
@@ -135,10 +143,37 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True):
     # a `finally`, so a bug that abandons the cycle after Stage 3 still produces
     # a complete, OK-looking Run_Log row. Only "did Stage 4 actually run?"
     # distinguishes a pause from a silent truncation.
+    # Note the asymmetry with fake_generation_run above: THAT fake is called
+    # unconditionally and always does work, because main.py's gate for Stage 3
+    # is a call-site `if cfg.generation_enabled:` around generation.run(). Stage
+    # 4's gate is different -- it lives INSIDE the real verifier.run(), not at
+    # main.py's call site (main.py calls verifier.run(cfg) unconditionally; see
+    # src/verifier.py's run()). So under THIS harness, which replaces
+    # main.verifier.run wholesale, ver_calls is 1 whether the gate is on or off
+    # -- that is correct, not a bug to "fix" by having this fake re-implement
+    # the gate. A prior attempt made the fake check cfg.verifier_enabled itself
+    # and skip appending to ver_calls when off; that made the "verifier was not
+    # called" assertion pass even after the real gate was deleted from
+    # src/verifier.py, because the fake never depended on the real function at
+    # all. The real gate is proven ONLY in tests_logic.py, against the real
+    # src.verifier.run(). This harness proves main.py's wiring only -- it
+    # cannot prove anything about code (verifier.run's body) that it replaces.
+    #
+    # What this fake CAN honestly mirror is verifier.run()'s OBSERVABLE return
+    # contract: when the gate is off, the real function returns the fixed
+    # empty-queue-shaped dict before doing any work. So this fake returns that
+    # same fixed dict when ver_enabled is False, and separately records "did
+    # real work" in ver_work_calls (as opposed to ver_calls, "was invoked at
+    # all") so a test can tell the two apart.
     ver_calls = []
+    ver_work_calls = []
 
     def fake_verifier_run(cfg):
         ver_calls.append(cfg)
+        if not cfg.verifier_enabled:
+            return {"pending": 0, "approved": 0, "rejected": 0, "kill_rate": 0.0,
+                     "b1_tripped": False}
+        ver_work_calls.append(cfg)
         if inject:
             inject()
         return {"approved": 0, "rejected": 1 if b1 else 0, "kill_rate": 1.0 if b1 else 0.0,
@@ -171,6 +206,7 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True):
     appended["_crash"] = crash
     appended["_gen_calls"] = len(gen_calls)
     appended["_ver_calls"] = len(ver_calls)
+    appended["_ver_work_calls"] = len(ver_work_calls)
     appended["_spy"] = spy
     appended["_tripped"] = tripped
     appended["_overrides"] = seen_overrides
@@ -394,6 +430,64 @@ check("J cache: the note survives alongside the other notes",
       "expired marked terminal: 3" in _n, _n)
 check("J cache: a seeded cycle still exits 0", exit_code is None, str(exit_code))
 _ca.reset_cache_stats()
+
+# --- Scenario K: the verifier_enabled gate. An operator pause on Stage 4
+#     ONLY -- the cycle must still scrape, still score, still generate, still
+#     sync, still log, and still exit 0. The failure this guards against is a
+#     gate that quietly takes the rest of the cycle down with it, which would
+#     cost the day's queue sync as well as the verifier decisions, i.e.
+#     exactly what setting pipeline_enabled FALSE would have done and the
+#     reason this key exists separately. ---
+appended, alerts, exit_code = run_daily_capturing(inject=None, ver_enabled=False)
+check("K gate OFF: the cycle did not crash",
+      appended["_crash"] is None, str(appended["_crash"]))
+check("K gate OFF: the cycle still exits normally (a pause is not a breaker)",
+      exit_code is None, f"exit_code={exit_code}")
+check("K gate OFF: Cycle_Status stays OK",
+      appended.get("cycle_status") == "OK", str(appended.get("cycle_status")))
+# main.py serializes an empty breaker list to the literal "none", so `not
+# breakers` would pass on a truthy string and prove nothing.
+check("K gate OFF: no breaker latched",
+      appended.get("breakers") == "none", str(appended.get("breakers")))
+check("K gate OFF: no alert was sent (an operator pause is not news)",
+      alerts == [], str(alerts))
+# Guards against the empty-queue-shaped return dict drifting -- these keys must
+# exist with no KeyError even though the verifier did no work this cycle.
+check("K gate OFF: counts still carry verifier_approved/rejected/kill_rate, no KeyError",
+      appended.get("counts", {}).get("verifier_approved") == 0
+      and appended.get("counts", {}).get("verifier_rejected") == 0
+      and appended.get("counts", {}).get("kill_rate") == 0.0,
+      str(appended.get("counts")))
+check("K gate OFF: the skip is stated in notes, not silent",
+      "Stage 4 SKIPPED" in appended.get("notes", ""), appended.get("notes", ""))
+# Added after a mutation test on the Stage 3 gate: a gate that `return`ed
+# early survived every other assertion here, because Run_Log is written from
+# a `finally` and so a truncated cycle still logs OK with sync done. Stage 5
+# running is what distinguishes an operator pause from a silent abandonment
+# of the rest of the cycle.
+check("K gate OFF: Stage 5 (sync) still ran -- the cycle was not truncated",
+      "synced" in appended.get("counts", {}), str(appended.get("counts")))
+check("K gate OFF: Stage 3 (generation) still ran -- the pause is Stage-4-only",
+      appended["_gen_calls"] == 1, f"gen_calls={appended['_gen_calls']}")
+check("K gate OFF: the verifier fake did NO real work",
+      appended["_ver_work_calls"] == 0, f"ver_work_calls={appended['_ver_work_calls']}")
+
+# The ON case, to prove the gate is what moved and not something ambient.
+appended, alerts, exit_code = run_daily_capturing(inject=None, ver_enabled=True)
+check("K gate ON: no skip note is written",
+      "Stage 4 SKIPPED" not in appended.get("notes", ""), appended.get("notes", ""))
+check("K gate ON: the verifier fake DID real work",
+      appended["_ver_work_calls"] == 1, f"ver_work_calls={appended['_ver_work_calls']}")
+
+# --- Scenario K (undecided note): queue_sync's undecided count is reported in
+#     notes only when non-zero -- 0 is the common healthy case and would
+#     otherwise clutter every clean Run_Log row. ---
+appended, alerts, exit_code = run_daily_capturing(inject=None, undecided=5)
+check("K undecided: non-zero undecided count is reported in notes",
+      "queue undecided: 5" in appended.get("notes", ""), appended.get("notes", ""))
+appended, alerts, exit_code = run_daily_capturing(inject=None, undecided=0)
+check("K undecided: zero undecided is NOT reported (reported only when non-zero)",
+      "queue undecided" not in appended.get("notes", ""), appended.get("notes", ""))
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

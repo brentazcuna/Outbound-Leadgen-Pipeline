@@ -162,10 +162,24 @@ def daily() -> None:
                 notes.append(f"P36 length clustering: {gen_summary['p36_note']}")
 
         # Stage 4.
+        #
+        # The gate lives inside verifier.run() itself, not here, because it
+        # must cover BOTH callers of that function -- this call and
+        # run_stage3_5.py's live phase -- and a check placed only in main.py
+        # would leave the standalone script verifying a live queue during a
+        # pause. kill_rate 0.0 from a paused verifier is indistinguishable
+        # from a healthy batch it approved in full, so the pause has to say
+        # so explicitly here rather than trusting the number to read as absence.
         ver_summary = verifier.run(cfg)
         counts["verifier_approved"] = ver_summary["approved"]
         counts["verifier_rejected"] = ver_summary["rejected"]
         counts["kill_rate"] = ver_summary["kill_rate"]
+        if not cfg.verifier_enabled:
+            notes.append(
+                "Stage 4 SKIPPED: verifier_enabled=FALSE (operator pause for manual "
+                "review, not a breaker). Comments were generated and queued; every "
+                "row awaits a hand-written Reviewer_Decision."
+            )
         if ver_summary.get("b1_tripped"):
             breakers.append("B1")
             run_log.alert("B1 tripped", "\n".join(ver_summary.get("reject_detail", [])))
@@ -180,6 +194,14 @@ def daily() -> None:
             run_log.alert("Unresolved queue syncs", str(sync_summary["unresolved"]))
         if sync_summary["consistency_flags"]:
             notes.append(f"consistency: {sync_summary['consistency_flags']}")
+        # queue_sync already computed "decided" with nothing reading it; the
+        # same silence applied to "undecided", so nothing anywhere signaled a
+        # growing backlog of rows awaiting a decision. Reported only when
+        # non-zero -- a paused verifier or a reviewer falling behind both show
+        # up here the cycle it starts, not discovered later by someone
+        # scrolling the sheet.
+        if sync_summary.get("undecided"):
+            notes.append(f"queue undecided: {sync_summary['undecided']}")
     except SystemExit:
         raise
     except Exception as exc:  # noqa: BLE001

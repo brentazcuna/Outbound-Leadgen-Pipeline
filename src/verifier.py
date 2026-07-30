@@ -91,6 +91,15 @@ def write_decisions(decisions: list[dict], cfg: Config) -> None:
 
 
 def run(cfg: Config) -> dict:
+    # The gate lives HERE, not in main.py, because it must cover BOTH callers
+    # of this function -- main.py:165 and run_stage3_5.py's live phase -- and a
+    # check placed at only one call site would leave the other reading and
+    # deciding the live queue during a pause. Returns the exact same shape as
+    # the empty-queue path below: to every consumer of this dict, a paused
+    # verifier and an empty queue are the same "nothing to report" case, so
+    # main.py needs no new counts[...] keys and cannot KeyError on either path.
+    if not cfg.verifier_enabled:
+        return {"pending": 0, "approved": 0, "rejected": 0, "kill_rate": 0.0, "b1_tripped": False}
     pending = read_pending()
     if not pending:
         return {"pending": 0, "approved": 0, "rejected": 0, "kill_rate": 0.0, "b1_tripped": False}

@@ -142,6 +142,11 @@ def run() -> dict:
     summary = {
         "queue_rows": len(queue),
         "decided": sum(1 for r in queue if r["Reviewer_Decision"].strip()),
+        # Nothing reads this today, and that is the gap: a paused verifier (or
+        # a human reviewer falling behind) accumulates undecided rows with no
+        # visible signal anywhere. main.py surfaces this in Run_Log so the
+        # backlog is seen the cycle it starts, not discovered later.
+        "undecided": sum(1 for r in queue if not r["Reviewer_Decision"].strip()),
         "already_synced": sum(1 for r in queue if r["Sync_Status"].strip() == "Synced"),
         "approved": 0,
         "rejected": 0,

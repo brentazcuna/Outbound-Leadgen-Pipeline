@@ -529,8 +529,35 @@ try:
     check("qsync executor: summary counts confirmed rows only",
           s["scored_updated"] == 2 and s["queue_marked"] == 2 and s["approved"] == 1 and s["rejected"] == 1, str(s))
     check("qsync executor: unresolved row still reported", len(s["unresolved"]) == 1, str(s["unresolved"]))
+    check("qsync executor: undecided is 0 when every row already carries a decision",
+          s["undecided"] == 0, str(s["undecided"]))
 finally:
     sheets.batch_get_values, sheets.batch_update_values, _qs._read_queue, _qs._scored_index = _oqs
+
+# ---- undecided count: the signal nothing previously surfaced ----
+# "decided" (line ~144 of queue_sync.py) has had zero consumers since it was
+# added; main.py now reads its sibling "undecided" to report a growing queue
+# backlog in Run_Log. summary["decided"] and summary["undecided"] are both
+# computed BEFORE run()'s `if not decided: return summary` early return, so
+# this row set is built to hit that early return (the one already-decided row
+# is already Synced, so it is excluded from the `decided`-to-replan list) --
+# that keeps the test from needing to mock _scored_index / batch_get_values /
+# batch_update_values just to prove a count.
+_mixed_rows = [
+    dict(_qrow(1, 2, "https://x/a", "Approve"), Sync_Status="Synced"),
+    dict(_qrow(2, 3, "https://x/b", ""), Sync_Status=""),
+    dict(_qrow(3, 4, "https://x/c", ""), Sync_Status=""),
+]
+_orig_rq = _qs._read_queue
+_qs._read_queue = lambda: _mixed_rows
+try:
+    _s_mixed = _qs.run()
+    check("qsync: undecided counts rows with a blank Reviewer_Decision",
+          _s_mixed["undecided"] == 2, str(_s_mixed["undecided"]))
+    check("qsync: undecided is independent of decided (both counted, not exclusive)",
+          _s_mixed["decided"] == 1 and _s_mixed["undecided"] == 2, str(_s_mixed))
+finally:
+    _qs._read_queue = _orig_rq
 
 # --- Regen guard + Layer 1 dual-keying (URL divergence).
 # normalize_url is string-level only, so two URL shapes for the SAME post do not
@@ -1993,6 +2020,73 @@ check("gen gate: independent of pipeline_enabled",
       and _Cfg(raw={"pipeline_enabled": "TRUE", "generation_enabled": "FALSE"}).generation_enabled is False)
 check("gen gate: does not perturb pipeline_enabled's own FALSE default",
       _Cfg(raw={"generation_enabled": "FALSE"}).pipeline_enabled is False)
+
+# ---- verifier_enabled: the Stage 4 operator pause ----
+# Same default-direction argument as generation_enabled, tested the same way
+# from the same angles -- the parsing rules must be identical, since the
+# whole point is that neither gate surprises an operator who already knows
+# the other one.
+check("verifier gate: MISSING key means ENABLED (fail-safe direction)",
+      _Cfg(raw={}).verifier_enabled is True)
+check("verifier gate: blank cell means ENABLED",
+      _Cfg(raw={"verifier_enabled": ""}).verifier_enabled is True)
+check("verifier gate: whitespace-only cell means ENABLED",
+      _Cfg(raw={"verifier_enabled": "   "}).verifier_enabled is True)
+check("verifier gate: 'FALSE' disables",
+      _Cfg(raw={"verifier_enabled": "FALSE"}).verifier_enabled is False)
+check("verifier gate: lowercase 'false' disables (operators type by hand)",
+      _Cfg(raw={"verifier_enabled": "false"}).verifier_enabled is False)
+check("verifier gate: ' False ' with padding disables (Sheets pads)",
+      _Cfg(raw={"verifier_enabled": " False "}).verifier_enabled is False)
+check("verifier gate: 'TRUE' enables",
+      _Cfg(raw={"verifier_enabled": "TRUE"}).verifier_enabled is True)
+check("verifier gate: a typo ('off') does NOT disable -- only FALSE does",
+      _Cfg(raw={"verifier_enabled": "off"}).verifier_enabled is True)
+check("verifier gate: '0' does NOT disable",
+      _Cfg(raw={"verifier_enabled": "0"}).verifier_enabled is True)
+# Independent of BOTH other switches, in both directions.
+check("verifier gate: independent of pipeline_enabled",
+      _Cfg(raw={"pipeline_enabled": "TRUE", "verifier_enabled": "FALSE"}).pipeline_enabled is True
+      and _Cfg(raw={"pipeline_enabled": "TRUE", "verifier_enabled": "FALSE"}).verifier_enabled is False)
+check("verifier gate: independent of generation_enabled",
+      _Cfg(raw={"generation_enabled": "FALSE", "verifier_enabled": "TRUE"}).generation_enabled is False
+      and _Cfg(raw={"generation_enabled": "FALSE", "verifier_enabled": "TRUE"}).verifier_enabled is True)
+check("verifier gate: does not perturb generation_enabled's own default",
+      _Cfg(raw={"verifier_enabled": "FALSE"}).generation_enabled is True)
+
+# ---- verifier_enabled gate, tested against the REAL verifier.run() ----
+# Deliberately NOT going through tests_main_integration.py's mocked daily()
+# harness: that harness replaces verifier.run() wholesale with a fake, so it
+# can prove main.py calls (or doesn't call) verifier.run, but it cannot prove
+# anything about what's INSIDE the real function. A mutation test on this
+# exact gate confirmed the danger: deleting the real early-return from
+# src/verifier.py left every suite green, because the integration harness's
+# fake mirrored the gate's behavior independently rather than exercising it.
+# Calling the real src.verifier.run() here, with only sheets.get_values
+# stubbed, means a deleted gate is caught: the disabled case would fall
+# through to read_pending() and actually hit the (stubbed) sheet.
+class _VerifierGateCfg:
+    def __init__(self, enabled: bool):
+        self.verifier_enabled = enabled
+        self.verifier_kill_rate_breaker = 0.40
+
+_gv_calls = {"n": 0}
+_orig_get_values = sheets.get_values
+sheets.get_values = lambda rng: (_gv_calls.__setitem__("n", _gv_calls["n"] + 1), [])[1]
+try:
+    _r_off = _ver.run(_VerifierGateCfg(False))
+    check("verifier gate: disabled -> read_pending never touches the sheet",
+          _gv_calls["n"] == 0, str(_gv_calls["n"]))
+    check("verifier gate: disabled -> return shape matches the empty-queue path exactly "
+          "(so main.py needs no new counts[...] keys)",
+          _r_off == {"pending": 0, "approved": 0, "rejected": 0, "kill_rate": 0.0, "b1_tripped": False},
+          str(_r_off))
+    _r_on = _ver.run(_VerifierGateCfg(True))
+    check("verifier gate: enabled -> read_pending DOES read the sheet (proves the "
+          "disabled case above is the gate, not an unrelated no-op)",
+          _gv_calls["n"] == 1, str(_gv_calls["n"]))
+finally:
+    sheets.get_values = _orig_get_values
 
 # ---- measure_overlap: dataset-to-dataset novelty ----
 # Wrapped: an uncaught raise at module level kills this file before any FAIL
