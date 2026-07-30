@@ -1546,6 +1546,77 @@ check("P60: report carries no superseded targets",
       "target 20-25%" not in _rep and "target 15-20%" not in _rep, _rep)
 check("P60: report carries the thesis-word frequency", "thesis words" in _rep, _rep)
 
+# --- P62: imagined-scene imperative as closer scaffold ("Walk into..." /
+# "Picture..." / "Imagine...") -- the single most-copied scaffold in the
+# v1.6.4 corpus (17/45 comments, 11 approved, 1 posted; rubric:24, rubric:66).
+# prompts/generation_system.md:21 currently (wrongly) tells the generator this
+# is "rejected in code" -- it was not, until now. check_closer_novelty is a
+# REUSE CAP (CLOSER_MAX_REUSE = 2), not a ban, and its census is built only
+# from Reviewer_Decision == "Approve" rows on a 30-day window, so while the
+# verifier is paused it has nothing to count and the scaffold passes
+# unbounded. This is a construction test, mirroring WORTH_GERUND_CLOSER_RE.
+from src.mechanical_checks import IMAGINED_SCENE_CLOSER_RE
+
+# 1. The real corpus form: "Walk into..." sits in the PENULTIMATE sentence,
+# not the final one ("Walk into any third-grade classroom in October. The
+# schedule tells you what the district actually values."). closer_signature()
+# already looks at both the final and penultimate sentence for exactly this
+# reason (the scaffold historically sat in the penultimate slot), so this
+# check uses the SAME two-sentence window -- a one-sentence (final-only)
+# window would miss the actual 17/45 construction entirely.
+_walk_into = ("The rollout looked complete on paper by August, and every "
+              "principal signed off without question. Nobody followed up "
+              "after that. Walk into any third-grade classroom in October. "
+              "The schedule tells you what the district actually values.")
+check("P62: 'Walk into' scaffold in the PENULTIMATE sentence fails",
+      any("imagined-scene" in f for f in check_comment(_walk_into).failures),
+      str(check_comment(_walk_into).failures))
+
+# 2. "Picture..." as the closing (final) sentence.
+_picture = ("The rollout looked strong on paper and every principal signed "
+            "off on the plan in August. Coaches showed up twice and then "
+            "the calendar filled with testing. Picture the first week back.")
+check("P62: 'Picture...' scaffold in the FINAL sentence fails",
+      any("imagined-scene" in f for f in check_comment(_picture).failures),
+      str(check_comment(_picture).failures))
+
+# 3. "Imagine..." as the closing (final) sentence.
+_imagine = ("Training day got the whole staff in one room back in August "
+            "and the slides looked complete. Nobody circled back after the "
+            "first week. Imagine the same meeting in March.")
+check("P62: 'Imagine...' scaffold in the FINAL sentence fails",
+      any("imagined-scene" in f for f in check_comment(_imagine).failures),
+      str(check_comment(_imagine).failures))
+
+# 4. Guard against over-firing: "imagine" mid-comment, non-imperative, must
+# still pass -- "I can imagine how long that took to build" is not the
+# banned scaffold, it is ordinary first-person commentary.
+_imagine_mid = ("I can imagine how long that took to build, and the effort "
+                "shows in the pacing guide every teacher got in August. "
+                "The real test is whether anyone opens it again by spring. "
+                "What made it stick past the first month?")
+check("P62: 'I can imagine...' mid-comment is NOT flagged",
+      not any("imagined-scene" in f for f in check_comment(_imagine_mid).failures),
+      str(check_comment(_imagine_mid).failures))
+
+# 5. Guard against over-firing: "picture" as a noun must still pass.
+_picture_noun = ("The picture that data paints is uncomfortable once you "
+                  "line up attendance against the training calendar. Most "
+                  "of the gap opens in the six weeks after the kickoff. "
+                  "Nobody reviews it again until spring testing.")
+check("P62: 'picture' used as a NOUN is NOT flagged",
+      not any("imagined-scene" in f for f in check_comment(_picture_noun).failures),
+      str(check_comment(_picture_noun).failures))
+
+# 6. A normal comment with no scene imperative, confirming the rest of
+# check_comment's behavior is unchanged.
+_normal_p62 = ("The district rolled out a new pacing guide in August and "
+               "every teacher got a copy in the first staff meeting. Nobody "
+               "opened it again. The spring test scores came back flat "
+               "regardless. What changes when a coach is actually in the room?")
+check("P62: ordinary comment passes cleanly (no false positive)",
+      check_comment(_normal_p62).ok, str(check_comment(_normal_p62).failures))
+
 # 6. run_scrape(overrides=...) must never leak into BASE_INPUT.
 # BASE_INPUT is module-level and shared across every call. If an override mutated
 # it, the next call would silently inherit the previous one's settings -- wrong

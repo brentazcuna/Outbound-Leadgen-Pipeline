@@ -89,6 +89,32 @@ SYCOPHANT_OPENER_RE = re.compile(r"^\s*(great|awesome|amazing|fantastic|love thi
 # verifier already enforces correctly -- defence in depth, deliberately.
 WORTH_GERUND_CLOSER_RE = re.compile(r"^\s*worth\s+\w+ing\b", re.IGNORECASE)
 
+# [P62] The imagined-scene imperative as closer scaffold, per
+# rubrics/comment_rubric_v1_9.md:310-311: "Walk into...", "Picture...",
+# "Imagine..." opening a sentence, instructing the reader. It was the single
+# most-copied scaffold in the v1.6.4 corpus -- it ate 17 of 45 comments
+# ("Walk into [place] in [month]. Are you watching X, or trusting Y?"), 11
+# approved, 1 posted (rubric:24, rubric:66).
+#
+# prompts/generation_system.md:21 currently tells the generator this scaffold
+# is "rejected in code" -- it was not. The only adjacent coverage is
+# check_closer_novelty, and that is a REUSE CAP (CLOSER_MAX_REUSE = 2), not a
+# ban, built from a census of Reviewer_Decision == "Approve" rows on a
+# 30-day window (generation.py:172, :191) -- so while the verifier is paused
+# that census has nothing to count and the scaffold passes without limit.
+# This check closes that gap directly, the same way WORTH_GERUND_CLOSER_RE
+# closes the know-it-all gap: a construction test on the closer slot, cheap
+# and unambiguous, so it costs nothing and frees a regeneration attempt
+# instead of a verifier round-trip.
+#
+# Three verbs only, per the rubric's own citation -- "walk into", "picture",
+# "imagine". Matched as a sentence-OPENING imperative only ("^" anchor on the
+# sentence), so "I can picture the room" and "The picture that data paints"
+# both keep passing; only the bare instruction at the top of the sentence is
+# the banned move.
+IMAGINED_SCENE_CLOSER_RE = re.compile(
+    r"^\s*(walk\s+into|picture|imagine)\b", re.IGNORECASE)
+
 
 @dataclass
 class CheckResult:
@@ -145,6 +171,17 @@ def check_comment(text: str, mirrored_terms: set[str] | None = None) -> CheckRes
     sents = _sentences(text)
     if sents and WORTH_GERUND_CLOSER_RE.match(sents[-1]):
         fails.append('P55 know-it-all closer: "Worth <verb>ing..." hands the reader a task')
+    # [P62] Scoped to the closer SLOT, not the whole comment -- "Imagine" mid-
+    # comment is not the banned scaffold. Checked over the FINAL sentence and
+    # the PENULTIMATE sentence, the same two-sentence window closer_signature()
+    # uses, because the real 17/45 corpus form put the imperative in the
+    # penultimate slot ("Walk into X in [month]. Are you watching..."), not
+    # the final one. A final-sentence-only check would miss the construction
+    # this rule exists to catch.
+    if sents and (IMAGINED_SCENE_CLOSER_RE.match(sents[-1])
+                  or (len(sents) >= 2 and IMAGINED_SCENE_CLOSER_RE.match(sents[-2]))):
+        fails.append('P62 imagined-scene closer: "Walk into.../Picture.../Imagine..." '
+                      'instructs the reader (STILL BANNED in any closer)')
     if any(len(s.split()) > MAX_SENTENCE_WORDS for s in sents):
         fails.append(f"P35.2 sentence over {MAX_SENTENCE_WORDS} words")
     if sents and not any(len(s.split()) <= 8 for s in sents):
