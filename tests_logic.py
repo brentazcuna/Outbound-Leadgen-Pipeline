@@ -1617,6 +1617,80 @@ _normal_p62 = ("The district rolled out a new pacing guide in August and "
 check("P62: ordinary comment passes cleanly (no false positive)",
       check_comment(_normal_p62).ok, str(check_comment(_normal_p62).failures))
 
+# --- P64: closer family 8 must stay MECHANICALLY REACHABLE.
+#
+# Family 8 ("Paint the alternative, then ask what's missing") was used ZERO
+# times across 62 comments. One candidate explanation is that the move is hard
+# to land inside the mechanics, so the generator quietly avoids it. These two
+# closers are Derek's own illustrations of the move, supplied 2026-07-30. They
+# live HERE and in no model-facing surface on purpose: P61 measured
+# good-example text reproduced 15 times across 62 comments against ~0 for
+# banned text, so an illustration inside the rubric or a prompt becomes a
+# template. tests_logic.py is never sent to any model, so the text is safe as a
+# fixture and unsafe as an instruction.
+#
+# What these lock in, and why each matters:
+#   1. The move produces NO short sentence of its own. That is a property of
+#      Derek's prose, not of our rules, so asserting it does not freeze the
+#      8-word floor -- it records WHY the floor has to be satisfied earlier.
+#   2. A full comment carrying one of these closers PASSES every mechanical
+#      check. This is the regression guard: if a future rule change makes
+#      family 8 unbuildable, this goes red instead of the family silently
+#      going unused for another 62 comments.
+#   3. An opener-position "Imagine if..." must NOT fire the scene-imperative
+#      check. That check is deliberately scoped to the closer slot (rubric 3e,
+#      where the rule lives; 3f explicitly lists imperatives as legal
+#      openers). Widening it to the whole comment is a plausible-looking
+#      "fix" that would reject Derek's own illustration of the family.
+_P64_CLOSER_Q = (
+    "Since there's never enough time, I'm increasingly interested in how teams can "
+    "share practices, evidence, ideas, and feedback between meetings. If we could do "
+    "that well, perhaps we'd need fewer meetings and the ones we kept could focus on "
+    "decisions that actually require synchronous discussion. "
+    "What gets in the way of working that way today?"
+)
+_P64_CLOSER_STMT = (
+    "Imagine if teams didn't have to wait until the next PLC or staff meeting to see "
+    "what colleagues were trying. Practices and feedback could accumulate between "
+    "meetings, and meeting time could be reserved for the decisions that actually "
+    "need discussion. I'm curious what would have to change for that to become "
+    "normal practice."
+)
+# Synthetic setup: scaffolding to exercise the gates, NOT a proposed comment.
+# Its only job is to supply the <=8-word sentence the family-8 move does not.
+_P64_SETUP = ("The summit energy is real and worth naming. Most schools can tell you who "
+              "attended. Far fewer can say what changed in a room by November. ")
+
+from src.mechanical_checks import _sentences as _p64_sentences
+
+for _lbl, _closer in (("question-closing", _P64_CLOSER_Q),
+                      ("statement-closing", _P64_CLOSER_STMT)):
+    _sents_c = _p64_sentences(_closer)
+    check(f"P64 family 8 ({_lbl}): the move supplies no sentence of 8 words or fewer "
+          f"-- which is why the floor must land in the setup",
+          min(len(s.split()) for s in _sents_c) > 8,
+          str(sorted(len(s.split()) for s in _sents_c)))
+    _full = _P64_SETUP + _closer
+    _res = check_comment(_full)
+    check(f"P64 family 8 ({_lbl}): reachable -- a full comment carrying this closer "
+          f"passes every mechanical check",
+          _res.ok, str(_res.failures))
+
+# The scope decision, asserted against Derek's own text rather than a synthetic
+# case: "Imagine if..." opening the COMMENT is legal (3f lists imperatives as
+# fine); the ban is on the imagined-scene imperative in the CLOSER slot.
+check("P64: opener-position 'Imagine if...' does NOT fire the closer-scoped "
+      "scene-imperative check (3f permits imperative openers)",
+      not any("P62 imagined-scene" in f
+              for f in check_comment(_P64_SETUP + _P64_CLOSER_STMT).failures),
+      str(check_comment(_P64_SETUP + _P64_CLOSER_STMT).failures))
+# ...and the check still fires when the SAME verb opens the closer slot, so the
+# test above is proving scope, not proving the check is dead.
+check("P64 control: the same verb IN the closer slot still fires",
+      any("P62 imagined-scene" in f for f in
+          check_comment(_P64_SETUP + "Imagine the same meeting in March.").failures),
+      str(check_comment(_P64_SETUP + "Imagine the same meeting in March.").failures))
+
 # 6. run_scrape(overrides=...) must never leak into BASE_INPUT.
 # BASE_INPUT is module-level and shared across every call. If an override mutated
 # it, the next call would silently inherit the previous one's settings -- wrong

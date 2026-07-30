@@ -34,7 +34,7 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 505),  # 500 -> 505: closer-family name parity check (7th surface_preflight check)
+    ("tests_logic.py", 511),  # 505 -> 511: P64 family-8 mechanical-reachability regression tests
     ("tests_main_integration.py", 74),
     ("tests_run_stage3_5.py", 11),
 ]
