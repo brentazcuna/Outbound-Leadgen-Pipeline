@@ -89,8 +89,8 @@ from src.mechanical_checks import _closer_sentence, _sim_norm, check_comment
 #   1. `master` is not a local ref in CI. actions/checkout with fetch-depth: 0
 #      creates refs/remotes/origin/*, not local branches, so `git show master:`
 #      resolves fine on a developer box and fails in the workflow.
-#   2. `master` MOVES. The moment P61 merges, master's tree contains
-#      comment_rubric_v1_9.md and no v1_8.md at all, so any branch-name ref
+#   2. `master` MOVES. The moment P61 merges, master's tree contains the
+#      v1.9-named rubric file and no v1_8.md at all, so any branch-name ref
 #      breaks exactly when this harness becomes most useful -- immediately after
 #      the change it exists to evaluate.
 # 891dc7d is master's tip before the P61 rename and is the last commit whose

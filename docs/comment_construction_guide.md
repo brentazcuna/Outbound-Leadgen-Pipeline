@@ -18,7 +18,7 @@ Six things shape a generated comment. They are not equally visible, and two of t
 
 | Surface | Read by | Reaches the model? |
 |---|---|---|
-| `rubrics/comment_rubric_v1_9.md` | `src/generation.py:38`, injected at `:268` | **Yes — the whole file, verbatim** |
+| `rubrics/comment_rubric_v1_10.md` | `src/generation.py:38`, injected at `:268` | **Yes — the whole file, verbatim** |
 | `prompts/generation_system.md` | `src/generation.py:39`, used at `:267` | **Yes** — the host prompt; carries the `{{RUBRIC}}` placeholder |
 | `prompts/repair_system.md` | `src/generation.py:40`, used at `:411` | **Yes**, on the repair attempt only — deliberately **no rubric embed** |
 | `prompts/verifier_system.md` | `src/verifier.py:42` | **Yes** — the verifier pass |
@@ -34,7 +34,7 @@ Two facts worth stating plainly because neither is obvious from reading the file
 
 ## 2. Canonical source
 
-**The rubric file's own header is the version of record.** `comment_rubric_v1_9.md:543` already says so; this document makes it a rule rather than an aside.
+**The rubric file's own header is the version of record.** `comment_rubric_v1_10.md`'s header already says so; this document makes it a rule rather than an aside.
 
 Everything else is a replica and must be synced to it:
 
@@ -55,7 +55,7 @@ This is the rule the current rubric breaks, and it is the direct analogue of Con
 
 **A model-facing file carries instructions the model must follow. Nothing else.**
 
-Of `comment_rubric_v1_9.md`'s 98,803 characters, roughly **42% is not an instruction**:
+Of `comment_rubric_v1_10.md`'s 106,825 characters, roughly **42% is not an instruction**:
 
 | Content | Size |
 |---|---|
