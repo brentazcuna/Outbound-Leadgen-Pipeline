@@ -17,10 +17,14 @@ name: Stem ablation A/B (manual, billed)
 # and never to Scored Posts, the queue, Run_Log, Config or the Data Dashboard.
 # Weaker than "the credential is not present"; called out rather than glossed.
 #
-# fetch-depth: 0 is REQUIRED. The with-stems arm is read out of git history
-# (from a PINNED SHA, not a branch name) rather than kept as a
-# fixture, so that deleting the stems does not quietly put a second copy of
-# them back on disk. A shallow clone cannot see that blob and the script aborts.
+# fetch-depth: 0 is REQUIRED. Both the stem-reuse control's with-stems rubric
+# AND the baseline arm's (generation prompt, rubric) pair are read out of git
+# history (from PINNED SHAs, not branch names) rather than kept as fixtures --
+# for the stems, so deleting them does not quietly put a second copy back on
+# disk; for the baseline pair, so an ablation spanning a patch that changed
+# the prompt and the rubric together (P62-64) does not silently hold the
+# prompt constant. A shallow clone cannot see those blobs and the script
+# aborts with `git show` failures pointing at fetch-depth.
 on:
   workflow_dispatch:
     inputs:
@@ -32,6 +36,18 @@ on:
         description: 'Type "yes" to actually spend. Anything else is a dry run.'
         required: false
         default: "no"
+      base_ref:
+        description: "Baseline commit SHA (not a branch name -- see script docstring). Default is the last commit before the P62/P63/P64 prompt+rubric work began."
+        required: false
+        default: "707d009"
+      base_gen_path:
+        description: "Path to the baseline generation-prompt file, as it existed at base_ref."
+        required: false
+        default: "prompts/generation_system.md"
+      base_rubric_path:
+        description: "Path to the baseline rubric file, as it existed at base_ref. NOTE: the rubric file has been renamed across patches (v1_9 -> v1_10 -> v1_11 -> v1_12) -- this is base_ref's filename, not today's."
+        required: false
+        default: "rubrics/comment_rubric_v1_9.md"
 jobs:
   ablate:
     runs-on: ubuntu-latest
@@ -52,5 +68,8 @@ jobs:
         env:
           STEM_AB_N: ${{ inputs.posts }}
           STEM_AB_CONFIRM: ${{ inputs.confirm }}
+          STEM_AB_BASE_REF: ${{ inputs.base_ref }}
+          STEM_AB_BASE_GEN: ${{ inputs.base_gen_path }}
+          STEM_AB_BASE_RUBRIC: ${{ inputs.base_rubric_path }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}

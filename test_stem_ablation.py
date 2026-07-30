@@ -8,13 +8,31 @@ remedy was reaching for is that without exemplars the closers go FLAT, and the
 07-26 finding recorded that "flatness is not visible in any metric currently
 logged." This harness makes the part of it that IS measurable, measurable.
 
+GENERALIZED BEYOND P61 (see STEM_AB_BASE_REF etc. below): an arm is a
+(generation prompt, rubric) PAIR, both resolvable from a git ref or the
+working tree, not a rubric alone. P61 was a rubric-only change; P62, P63 and
+P64 changed prompts/generation_system.md AND the rubric together, so a
+baseline arm for THOSE patches must pin both files at the same ref or it
+silently holds the prompt constant and measures only the rubric's share of
+the change. The P61-era default refs (WITH_REF/WITH_PATH) still exist
+unchanged below so re-running the ORIGINAL P61 comparison keeps working.
+
 WHAT THIS MEASURES -- diversity and copying:
   1. STEM REUSE. Does the output reproduce the rubric's own removed examples?
-     The WITH arm should show some; the WITHOUT arm is trivially zero because
-     the text is not in its prompt. That asymmetry is not a finding, it is the
-     control -- if the WITH arm shows ~0 reuse on this batch, the batch is too
-     small or too unlike the 07-26 corpus to speak to P61 at all, and the rest
-     of the numbers should be read with that in mind.
+     THIS METRIC IS P61-SPECIFIC. It scores reuse of the eight worked closer
+     examples P61 deleted, and only speaks to that question. The WITH arm
+     (v1.8, STEM_AB_WITH_REF) should show some reuse; the WITHOUT arm is
+     trivially zero because the text is not in its prompt. That asymmetry is
+     not a finding, it is the control -- if the WITH arm shows ~0 reuse on
+     this batch, the batch is too small or too unlike the 07-26 corpus to
+     speak to P61 at all, and the rest of the numbers should be read with
+     that in mind. THIS WARNING APPLIES ONLY WHEN THE BASELINE ARM IS THE
+     P61 PIN. For any other baseline (e.g. the P62-64 comparison this harness
+     was generalized for), BOTH arms are expected to score ~0 on stem reuse
+     by construction -- neither arm's rubric carries v1.8's examples -- and
+     that near-zero result is not evidence about anything; the harness prints
+     an explicit note to that effect at runtime rather than leaving a future
+     reader to misapply this paragraph to a run it was never written for.
   2. SELF-SIMILARITY. Pairwise difflib ratio over closing sentences WITHIN each
      arm. This is the decisive one, and it can refute P61: if removing the
      examples makes the batch MORE self-similar, the model replaced our
@@ -54,9 +72,19 @@ state machine cannot see them. Never touches Apify.
 
 THE REVIEW IS BLIND. Each row assigns one arm to Comment_A and the other to
 Comment_B at random, with the mapping in the last column. A column headed
-"WITHOUT stems" would tell the reviewer which one to prefer before they read a
-word, and a human quality judgment is the only thing this test exists to
-produce. Fill Preference first, read the key after.
+with either arm's label (e.g. "WITHOUT stems", or a P62-64 run's baseline/head
+label) would tell the reviewer which one to prefer before they read a word,
+and a human quality judgment is the only thing this test exists to produce.
+Fill Preference first, read the key after. This holds regardless of which
+labels STEM_AB_BASE_LABEL/STEM_AB_HEAD_LABEL resolve to -- the randomisation
+in build_review_rows is what does the blinding, not the label text.
+
+CONFIG. STEM_AB_WITH_REF/STEM_AB_MODEL/STEM_AB_N/STEM_AB_CONFIRM are the
+original P61 knobs. STEM_AB_BASE_REF, STEM_AB_BASE_GEN and STEM_AB_BASE_RUBRIC
+pin the baseline arm's (generation prompt, rubric) pair to one commit; the
+head arm is always the working tree. STEM_AB_BASE_LABEL/STEM_AB_HEAD_LABEL
+override the console/sheet labels -- set them whenever the refs being
+compared are not self-evident from the defaults.
 
 Run:  STEM_AB_N=20 STEM_AB_CONFIRM=yes python test_stem_ablation.py
 """
@@ -99,6 +127,40 @@ from src.mechanical_checks import _closer_sentence, _sim_norm, check_comment
 WITH_REF = os.environ.get("STEM_AB_WITH_REF", "891dc7d6569e83de7beda22bb0bf7b0cc1af01e4")
 WITH_PATH = "rubrics/comment_rubric_v1_8.md"
 
+# GENERALIZED BASELINE, for P62-64 (and beyond): an arm is a (generation
+# prompt, rubric) PAIR, not a rubric alone. P61 was a rubric-only change, so
+# holding generation_system.md constant across both arms was correct FOR THAT
+# COMPARISON. P62, P63 and P64 hand-edited generation_system.md and the
+# rubric TOGETHER (see check_closer_family_names's docstring in
+# src/surface_preflight.py for one drift those patches produced); a run that
+# still pins the current-tree prompt into the "baseline" arm would silently
+# hold half the actual change constant and measure only the rubric's share of
+# it. STEM_AB_BASE_REF/_GEN/_RUBRIC below let the baseline arm pull BOTH
+# files from one commit, same mechanism as WITH_REF/WITH_PATH above.
+#
+# 707d009 is the last commit before the P62/P63/P64 prompt+rubric work began.
+# Verify before trusting it: `git show 707d009:prompts/generation_system.md |
+# head -5` and `git show 707d009:rubrics/comment_rubric_v1_9.md | head -5`
+# both resolve as of this writing.
+#
+# THE RUBRIC FILE WAS RENAMED across these patches -- v1_9 -> v1_10 -> v1_11
+# -> v1_12 -- so the baseline rubric path is NOT RUBRIC_PATH's current name.
+# Getting this wrong does not silently pass: `git show <ref>:<wrong path>`
+# fails loudly (see git_show's own error message below), but get the SHA
+# right and the WRONG PATH and you will not know until that failure -- there
+# is no path here that succeeds silently on a bad guess.
+BASE_REF = os.environ.get("STEM_AB_BASE_REF", "707d009")
+BASE_GEN_PATH = os.environ.get("STEM_AB_BASE_GEN", "prompts/generation_system.md")
+BASE_RUBRIC_PATH = os.environ.get("STEM_AB_BASE_RUBRIC", "rubrics/comment_rubric_v1_9.md")
+
+# Labels are P61-specific by default (matching the historical WITH/WITHOUT
+# framing above) but MUST be overridden for a P62-64-style run, or the sheet
+# columns and console output lie about what is being compared. Derived from
+# config rather than hardcoded so a future ref change cannot leave a stale
+# label describing a comparison that is no longer the one running.
+BASE_LABEL = os.environ.get("STEM_AB_BASE_LABEL", f"baseline @ {BASE_REF}")
+HEAD_LABEL = os.environ.get("STEM_AB_HEAD_LABEL", "working tree (current)")
+
 MODEL = os.environ.get("STEM_AB_MODEL", "claude-opus-4-8")
 MAX_TOKENS = 2000
 N_DEFAULT = 12
@@ -139,7 +201,7 @@ def build_review_rows(run_id: str, rows: list[dict], a: dict, b: dict) -> list[l
         src = rows[idx - 1] if 0 < idx <= len(rows) else {}
         a_first = rng.random() < 0.5
         first, second = (a, b) if a_first else (b, a)
-        key = "WITH stems (v1.8)" if a_first else "WITHOUT stems (v1.9)"
+        key = a["label"] if a_first else b["label"]
         out.append([
             run_id, idx,
             src.get("Author_Name", ""), src.get("Post_URL", ""),
@@ -187,8 +249,39 @@ def extract_stems(with_text: str, without_text: str) -> list[str]:
     return stems
 
 
-def build_system(rubric_text: str) -> str:
-    return GEN_SYSTEM_PATH.read_text(encoding="utf-8").replace("{{RUBRIC}}", rubric_text)
+def build_system(rubric_text: str, gen_system_text: str | None = None) -> str:
+    """Build one arm's system prompt from a (generation prompt, rubric) PAIR.
+
+    `gen_system_text=None` keeps the original P61-era behavior: read
+    GEN_SYSTEM_PATH off disk. Pass an explicit string (e.g. fetched from git
+    at a baseline ref) to hold the PROMPT fixed at a specific point too --
+    required as soon as an ablation crosses a patch that changed the prompt
+    and the rubric together (P62-64), where holding the current-tree prompt
+    constant would silently measure only half the change.
+
+    The substitution is asserted, not just performed: a baseline prompt
+    pulled from git could have `{{RUBRIC}}` renamed, retyped, or duplicated
+    relative to today's template, and `.replace()` would silently no-op --
+    the exact drift src.surface_preflight.check_rubric_substitution exists to
+    catch for the on-disk pair. That check only ever sees GEN_SYSTEM_PATH /
+    RUBRIC_PATH as they are today; it cannot see a git-fetched arm, so this
+    function re-asserts the same invariant locally for whichever text is
+    actually going out."""
+    template = (GEN_SYSTEM_PATH.read_text(encoding="utf-8")
+                if gen_system_text is None else gen_system_text)
+    substituted = template.replace("{{RUBRIC}}", rubric_text)
+    if "{{RUBRIC}}" in substituted or len(substituted) <= len(template):
+        raise ValueError(
+            "build_system: '{{RUBRIC}}' substitution did not happen -- the "
+            "generation prompt text has no (single) '{{RUBRIC}}' placeholder "
+            "to replace, or replacing it produced no growth. This is exactly "
+            "the failure src.surface_preflight.check_rubric_substitution "
+            "exists to catch for the on-disk files; here it most likely means "
+            "a git-fetched baseline prompt uses a differently-named "
+            "placeholder, which would otherwise ship an arm with NO rubric "
+            "at all."
+        )
+    return substituted
 
 
 def build_user(row: dict) -> str:
@@ -247,9 +340,11 @@ def self_similarity(comments: list[str]) -> dict:
             "pairs": len(pairs), "worst": worst}
 
 
-def run_arm(label: str, rubric_text: str, rows: list[dict], stems: list[str]) -> dict:
-    system = build_system(rubric_text)
-    print(f"\n--- ARM: {label} (rubric {len(rubric_text):,} chars) ---")
+def run_arm(label: str, rubric_text: str, rows: list[dict], stems: list[str],
+            gen_system_text: str | None = None) -> dict:
+    system = build_system(rubric_text, gen_system_text)
+    print(f"\n--- ARM: {label} (rubric {len(rubric_text):,} chars, "
+          f"system {len(system):,} chars) ---")
     comments, families, mech_fail, errors = [], [], 0, 0
     # Keyed by POST index, not appended, so the two arms still line up for the
     # side-by-side dump when one arm errors on a post the other handled.
@@ -315,27 +410,67 @@ def run_arm(label: str, rubric_text: str, rows: list[dict], stems: list[str]) ->
     }
 
 
+def _resolve_sha(ref: str) -> str:
+    """Full SHA for `ref`, so a short-hash pin and a long-hash pin that name
+    the same commit compare equal below instead of failing string equality
+    by accident of formatting."""
+    r = subprocess.run(["git", "rev-parse", ref], capture_output=True, text=True,
+                       encoding="utf-8")
+    return r.stdout.strip() if r.returncode == 0 else ref
+
+
 def main() -> int:
     n = int(os.environ.get("STEM_AB_N", N_DEFAULT))
+
+    # STEM-REUSE CONTROL. Always v1.8 (WITH_REF/WITH_PATH) vs whatever rubric
+    # is on disk right now -- this is P61-specific by construction (it scores
+    # reproduction of the EIGHT WORKED EXAMPLES P61 deleted) and is
+    # deliberately independent of BASE_REF/BASE_GEN/BASE_RUBRIC below: a
+    # P62-64 comparison still wants to know whether either arm reproduces
+    # v1.8's stems, it just should not expect either one to.
     with_text = git_show(WITH_REF, WITH_PATH)
     without_text = RUBRIC_PATH.read_text(encoding="utf-8")
     stems = extract_stems(with_text, without_text)
     if not stems:
         print("No removed stems found -- is this branch actually post-P61? Aborting: "
-              "with no stems to score against, arm A's control is meaningless.")
+              "with no stems to score against, the stem-reuse control is meaningless.")
         return 4
+
+    # THE ARMS. Baseline = BOTH files (generation prompt AND rubric) at one
+    # pinned commit; head = BOTH files off the working tree. This is what
+    # generalizes the harness beyond P61: an arm is a (prompt, rubric) PAIR,
+    # not a rubric alone, so a comparison spanning P62-64 (which changed both
+    # files together) does not silently hold the prompt constant and measure
+    # only the rubric's share of the change.
+    base_gen_text = git_show(BASE_REF, BASE_GEN_PATH)
+    base_rubric_text = git_show(BASE_REF, BASE_RUBRIC_PATH)
+    head_gen_text = None  # None => build_system reads GEN_SYSTEM_PATH from disk
+    head_gen_disk_text = GEN_SYSTEM_PATH.read_text(encoding="utf-8")  # for the print below only
+    head_rubric_text = without_text  # already read above; same file, no need to re-read
+
+    is_p61_stem_run = _resolve_sha(BASE_REF) == _resolve_sha(WITH_REF)
 
     print("STEM ABLATION -- generation A/B, live billed calls. Reads candidates "
           f"read-only; writes results ONLY to the '{RESULTS_TAB}' tab.")
-    print(f"  WITH stems   : {WITH_REF}:{WITH_PATH} ({len(with_text):,} chars)")
-    print(f"  WITHOUT stems: {RUBRIC_PATH.name} ({len(without_text):,} chars)")
-    print(f"  removed stems recovered for scoring: {len(stems)}")
+    print(f"  {BASE_LABEL:34}: {BASE_REF}:{BASE_GEN_PATH} + {BASE_REF}:{BASE_RUBRIC_PATH}")
+    print(f"                                      ({len(base_gen_text):,} + "
+          f"{len(base_rubric_text):,} chars)")
+    print(f"  {HEAD_LABEL:34}: {GEN_SYSTEM_PATH.name} + {RUBRIC_PATH.name} (working tree)")
+    print(f"                                      ({len(head_gen_disk_text):,} + "
+          f"{len(head_rubric_text):,} chars)")
+    print(f"  removed stems recovered for scoring (v1.8 vs on-disk rubric): {len(stems)}")
+    if not is_p61_stem_run:
+        print("  NOTE: STEM_AB_BASE_REF is not the P61 pin (STEM_AB_WITH_REF). Stem")
+        print("  reuse is NOT the question for this run -- both arms are expected to")
+        print("  score ~0 on it (neither arm's rubric carries v1.8's worked examples).")
+        print("  That is not a finding; it is this control confirming it has nothing")
+        print("  to say about a comparison it was not built to measure.")
     print(f"  model={MODEL}  posts={n}  -> {2 * n} generation calls")
 
     if os.environ.get("STEM_AB_CONFIRM", "").lower() != "yes":
         print("\nDRY RUN. Nothing called, nothing billed.")
         print("Set STEM_AB_CONFIRM=yes to run. Both arms use the SAME posts in the "
-              "SAME order, so the only variable is the rubric.")
+              "SAME order, so the only variables are the generation prompt and rubric.")
         return 0
 
     # catch_fm1=True: the PREVIEW/estimator setting, per eligible_funnel's own
@@ -357,11 +492,11 @@ def main() -> int:
           f"{funnel.get('candidates')}).")
 
     run_id = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
-    arms = [run_arm("WITH stems (v1.8)", with_text, rows, stems),
-            run_arm("WITHOUT stems (v1.9)", without_text, rows, stems)]
+    arms = [run_arm(BASE_LABEL, base_rubric_text, rows, stems, gen_system_text=base_gen_text),
+            run_arm(HEAD_LABEL, head_rubric_text, rows, stems, gen_system_text=head_gen_text)]
 
     print("\n" + "=" * 78)
-    print(f"{'metric':34} {'WITH stems':>20} {'WITHOUT stems':>20}")
+    print(f"{'metric':34} {BASE_LABEL[:20]:>20} {HEAD_LABEL[:20]:>20}")
     print("=" * 78)
     a, b = arms
     def line(name, fa, fb):
@@ -389,8 +524,8 @@ def main() -> int:
     print("=" * 78)
     for idx in sorted(set(a["by_post"]) | set(b["by_post"])):
         print(f"\n--- post {idx} ---")
-        print(f"  WITH   : {a['by_post'].get(idx, '(no draft)')}")
-        print(f"  WITHOUT: {b['by_post'].get(idx, '(no draft)')}")
+        print(f"  {a['label']}: {a['by_post'].get(idx, '(no draft)')}")
+        print(f"  {b['label']}: {b['by_post'].get(idx, '(no draft)')}")
 
     # Logged LAST, and non-fatally. The calls are already billed by this point,
     # so a sheet failure must not be allowed to destroy the result -- everything
@@ -408,11 +543,19 @@ def main() -> int:
         print("  The results are NOT lost -- the full side-by-side is printed above.")
 
     print("\nHow to read this:")
-    print("  STEM reuse is the CONTROL, not the finding. WITHOUT is zero by")
-    print("  construction. If WITH is also ~0, this batch does not reproduce the")
-    print("  copying P61 was built on, and nothing below it is evidence either way.")
-    print("  SELF-sim is the finding that can REFUTE P61: if WITHOUT is higher, the")
-    print("  model replaced our template with its own and removal backfired.")
+    if is_p61_stem_run:
+        print("  STEM reuse is the CONTROL, not the finding. WITHOUT is zero by")
+        print("  construction. If WITH is also ~0, this batch does not reproduce the")
+        print("  copying P61 was built on, and nothing below it is evidence either way.")
+        print("  SELF-sim is the finding that can REFUTE P61: if WITHOUT is higher, the")
+        print("  model replaced our template with its own and removal backfired.")
+    else:
+        print("  STEM reuse is NOT the question for this run -- this baseline is not")
+        print("  the P61 pin, so near-zero in BOTH arms is expected and is not a")
+        print("  finding one way or the other; do not read it as a repeat of P61's")
+        print("  result. SELF-sim is the metric that can still say something here: a")
+        print(f"  higher self-similarity in {HEAD_LABEL!r} than in {BASE_LABEL!r} means the")
+        print("  head prompt+rubric pair narrowed the model onto one template.")
     print("  Neither number speaks to whether the comments are GOOD. One draw per")
     print("  arm at default temperature -- a small gap is noise, not a result.")
     return 0

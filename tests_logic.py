@@ -2464,7 +2464,8 @@ try:
     _rows = [{"Author_Name": f"A{i}", "Post_URL": f"u{i}", "Post_Text": "p" * 400}
              for i in range(1, 5)]
     def _arm(tag):
-        return {"by_post": {i: f"{tag}-comment-{i}" for i in range(1, 5)},
+        return {"label": tag,
+                "by_post": {i: f"{tag}-comment-{i}" for i in range(1, 5)},
                 "moves": {i: 3 for i in range(1, 5)},
                 "mech": {i: "ok" for i in range(1, 5)},
                 "stem": {i: 0.25 for i in range(1, 5)}}
@@ -2485,15 +2486,22 @@ try:
         if not _ok:
             break
     check("ablation blinding: every row carries ONE draft from EACH arm", _ok, str(_rr[0][5:7]))
+    # The arm label is per-arm config now (build_review_rows reads a["label"]),
+    # because the harness A/Bs arbitrary (prompt, rubric) PAIRS rather than only
+    # P61's two rubrics. The old literal "WITH stems" could only ever match the
+    # P61 run, so it is replaced -- but the INVARIANT is unchanged, and it is the
+    # one that makes a blind review trustworthy: the reveal column must name the
+    # arm whose draft actually sits in column A. Get this backwards and every
+    # number inverts while looking entirely plausible.
     check("ablation blinding: the key names the arm actually placed in column A",
-          all((r[15].startswith("WITH stems")) == (r[5].startswith("WITH-")) for r in _rr),
+          all(r[15] == ("WITH" if r[5].startswith("WITH-") else "WITHOUT") for r in _rr),
           str([(r[5][:8], r[15][:12]) for r in _rr]))
     # If the assignment never flips, the "randomisation" is decorative and the
     # reviewer can learn the layout from the first row.
     _many = _ab.build_review_rows(
         "seed-x", [{"Author_Name": "a", "Post_URL": "u", "Post_Text": "t"} for _ in range(40)],
-        {"by_post": {i: f"WITH-{i}" for i in range(1, 41)}, "moves": {}, "mech": {}, "stem": {}},
-        {"by_post": {i: f"WITHOUT-{i}" for i in range(1, 41)}, "moves": {}, "mech": {}, "stem": {}})
+        {"label": "BASE", "by_post": {i: f"WITH-{i}" for i in range(1, 41)}, "moves": {}, "mech": {}, "stem": {}},
+        {"label": "HEAD", "by_post": {i: f"WITHOUT-{i}" for i in range(1, 41)}, "moves": {}, "mech": {}, "stem": {}})
     _a_is_with = sum(1 for r in _many if r[5].startswith("WITH-"))
     check("ablation blinding: assignment actually varies across rows",
           0 < _a_is_with < 40, f"{_a_is_with} of 40 rows put WITH in column A")
