@@ -1,0 +1,336 @@
+# Comment-generation defect register
+
+**Opened:** 2026-07-30 · **Rubric:** v1.9 · **Verifier:** verifier_v5
+
+Every entry carries an **ID**, a **classification**, a **triggering case** (or an
+explicit *none found*), and a **fix**. Entries are tiered by whether the fix can
+be **verified before it is proposed** — the constraint this register was built
+under. Nothing is written up as *proposed* until its evidence exists.
+
+## The organizing principle
+
+> **The model enforces the rules. The verifier double-checks that it got it right.**
+
+That is the test this register applies, and applying it reorders most of what
+follows. A rule the verifier tests but the generator was never clearly told is
+not being double-checked — the verifier is the *first* place it is stated, which
+makes it the primary enforcement by default. That inversion is the defect, not
+the rules themselves.
+
+---
+
+## The central finding — generator/verifier parity
+
+The verifier applies **eight tests** (`prompts/verifier_system.md:20-84`). The
+generation prompt's salient hard-rules block (`generation_system.md:3-25`) is
+where a rule reliably lands; everything else reaches the model only through the
+97,606-char rubric embed, of which **~42% is provenance** rather than
+instruction.
+
+| # | Verifier test | In the generator's hard-rules block? |
+|---|---|---|
+| 1 | Pitch guard (P51) | **Yes** — `:6` |
+| 2 | P52 Hormozi five-part | **Yes** — `:8` |
+| 3 | Teacher-uniformity (P40/P49) | **No** |
+| 4 | Say-it-out-loud anchors (P35.4) | **No** |
+| 5 | Milestone (P30/P53) | **Partial** — `:7` names the P42/P48 register scan, but not the warm open, the arguable forward line, or the banned filler closers |
+| 6 | Opener structure (P39/P47) | **No** |
+| 7 | Run-level reads (P55) | **Not applicable — see below** |
+| 8 | Closers, eight families | **Yes** — `:9-23`, extensively |
+
+The rubric diagnoses the mechanism against itself at `:25`: a rule that "stayed
+buried in the ~400-line rubric embed, where **instruction dilution** loses it."
+
+**The asymmetry is the tell.** The rules that *were* promoted into the salient
+block — closers, frame reuse, sentence mechanics — are exactly the ones with
+recent production failures. The promotion mechanism works. It has only ever been
+applied **reactively, one incident at a time**, never systematically against the
+verifier's own test set.
+
+### Correction to the first draft of this finding: test 7 does not belong to the generator
+
+An earlier framing counted test 7 among the rules to promote. That is wrong, and
+the reason is structural rather than editorial.
+
+Test 7 is a **run-level** test: *"you see the whole batch … reject only
+near-identical wording across comments."* The generator physically cannot apply
+it. `generation_system.md:5` (the P46 whitelist) gives it **one post at a time**
+and nothing else; it never sees its siblings. Promoting the rule into its prompt
+would produce an instruction it has no information to satisfy.
+
+Test 7's correct enforcement locus is **code + verifier**:
+`check_closer_novelty` (enforcing, scaffold census) and `check_semantic_novelty`
+(report-only, frame check) run across the batch, and the verifier judges what
+they cannot.
+
+So the accurate shape of the gap is **three tests absent (3, 4, 6), one partial
+(5), one correctly verifier-side (7)** — not "four and a half missing." The
+target state is *nothing is verifier-only that the generator could have owned*,
+which is narrower and more defensible than *nothing is verifier-only*.
+
+### Three contradictions that make parity worse
+
+| ID | Contradiction |
+|---|---|
+| **B3** | The generator is told **both things about closers**. `generation_system.md:20` — "Many comments should end with NO question at all." `rubric:166` (P55 starter pattern) — "close with a question." `rubric:485` — "Every closer is a genuine Alex question." The verifier judges by the P59 side (`verifier_system.md:54`). The generator is set up to fail. |
+| **B8** | **Generator and verifier work from different rule sets.** `rubric:457` (P50) states the verification pass receives "the finished comments, **the Step 4 checklists**, and the P35.4 anchors." `src/verifier.py:41-48` sends `verifier_system.md` and numbered comments only — the Step 4 checklist (`rubric:459-492`) is **never transmitted**. Under "model enforces, verifier double-checks," they must be checking the same list. |
+| **B1** | **The verifier contradicts itself.** `verifier_system.md:78` uses a frame as a **PASS anchor** that `:84`, six lines later, calls a template to **Reject on repetition grounds**. |
+
+---
+
+## Tier 1 — Generator/verifier parity
+
+**Classification:** rule-surface defect, Class 3 (can change output).
+**Status: PROPOSED, NOT VERIFIED.** No Tier 1 item may ship on this basis alone.
+
+**Fix:** promote tests 3, 4 and 6 — and the missing half of 5 — into the
+generation prompt's hard-rules block, and resolve B3 so the generator is told
+one thing about closers.
+
+**How it becomes verifiable.** `test_stem_ablation.py` calls `_send()` directly,
+writes only to the `Stem_Ablation` tab, and never touches the queue,
+`Scored Posts`, or `generation_enabled`. It is the harness that validated P61. A
+generation-prompt change can be A/B'd against the same 20 posts for **~$1.40**
+with no production impact and nothing un-paused.
+
+Measured on metrics already built: `check_comment` pass rate, `visibility_frame`
+tiers, `cross_comment_sentence_sim`, closer-family spread.
+
+**Prediction, stated before running:** promoting the three tests raises
+first-pass mechanical pass rate and does **not** reduce family spread. If spread
+collapses, the promotion is over-constraining and gets reverted.
+
+> **Not runnable in the current environment.** No `ANTHROPIC_API_KEY` is present.
+> This must run through the existing `stem-ablation.yml` Actions workflow, which
+> holds the secret — a real spend requiring explicit sign-off.
+
+### B1 — the verifier's self-contradicting anchor
+
+- **Classification:** verifier-prompt defect. Treat as a rubric change.
+- **Triggering case:** six near-identical family-3 closers shipped in one batch,
+  2026-07-26 — *"That feels less like a TRAINING problem and more like an
+  IMPLEMENTATION one"* / *"That reads less like a COACHING problem and more like
+  a VISIBILITY one"* (`rubric:28`, `:291`). That frame is `verifier_system.md:78`'s
+  PASS anchor and `calibrate_verifier.py:375` (row 14) expects Approve on it.
+- **Secondary evidence:** `rubric-patcher/SKILL.md` records row 14 flipping
+  **9 Approve / 1 Reject** in a K=10 stability sweep, attributed to sampling
+  noise. A prompt that holds one frame up as both PASS anchor and Reject
+  template is a better explanation than noise, and it is testable for cents.
+- **Fix:** resolve the anchor so the frame is not simultaneously exemplary and
+  banned. Ship together with the `:11` correction below as **one v5 → v6 bump,
+  one recalibration** — two bumps would mean two billed calibration runs and two
+  baselines.
+- **Sequencing:** do it while Stage 4 is paused, when a bad verifier cannot
+  reach production.
+- **Status:** PROPOSED, NOT VERIFIED. Needs `calibrate_verifier.py --stability 10`
+  before and after against the 18/18 baseline (run `30181185754`).
+
+### C2b — "already checked before you" is false for eight terms
+
+- **Classification:** verifier-prompt defect (false claim about code).
+- **Triggering case:** none found as a shipped comment — but the claim is
+  verifiable as false by inspection, which is a different evidentiary standard
+  than a speculative rule. `verifier_system.md:11` tells the verifier that
+  "listed banned vocabulary" was "enforced in code … do not re-litigate those."
+  `BANNED_VOCAB` holds **11 words**; the rubric table (`:404-419`) has ~20
+  entries. Not enforced anywhere: `automaticity`, `fidelity`, `diagnostic`,
+  `variable`, `construct`, `assumptions`, `edge case`, `framework`.
+- **Why it matters:** the instruction actively discourages the only surface that
+  *does* judge them.
+- **Fix:** correct the claim to name what code actually enforces. Bundle into the
+  v5 → v6 bump.
+
+---
+
+## Tier 2 — Code narrowness · **VERIFIED, SHIPPED**
+
+Each fixed red-first: the test was written and shown failing before the regex
+moved. Reverting either regex fails its own test. These are the *deterministic
+floor* under the generator, not a replacement for it.
+
+### C7a — `\bmodel\b` fired on "role model" · **FIXED** (commit `11e5e90`)
+
+- **Classification:** code false positive.
+- **Triggering case:** *none found in production.* Found by reading
+  `mechanical_checks.py:108` against Hard Rule 3. Recorded as inspection-sourced,
+  not incident-sourced.
+- **Red:** `FAIL role model praise is not the banned word 'model' [banned word "model" (use "approach")]`
+- **Green:** `PASS role model praise is not the banned word 'model'`
+- **Fix:** exclude the `role model` / `role-model` and `model classroom` /
+  `model school` compounds. Strictly **fewer** fires; no new construction banned.
+- **Verified:** "That model of instruction…" and "An MTSS model…" still fail.
+
+### C7b — repair prompt grants a mirror exception the rubric does not
+
+- **Classification:** prompt-vs-rubric drift. **NOT a code defect** — this
+  corrects the original diagnosis.
+- **Detail:** "model" is **absent** from the rubric's banned-vocabulary table
+  (`:404-419`). It lives in Hard Rule 3 (`:514`) and the Step 4 checklist
+  (`:465`). The mirror exception at `:421` is a footnote scoped to *that table*,
+  so "model" sits outside it **by structural position** — and the code having no
+  mirror escape for it is therefore *correct*.
+  `repair_system.md:12` disagrees: *"Banned vocabulary unless it mirrors the
+  post's own wording: … and 'model' (use 'approach')"* extends the exception to a
+  term the rubric never granted it to.
+- **Triggering case:** none found.
+- **Fix:** tighten the prompt sentence, not the code. Route through
+  `rubric-patcher`. **Not done here.**
+
+### C8 — `WE_OUR_PITCH_RE` missed "our work" · **FIXED** (commit `11e5e90`)
+
+- **Classification:** prompt-vs-code drift; code behind its own repair prompt.
+- **Triggering case:** `repair_system.md:10` states the guard as *"we help, our
+  work, we partner, …"* — naming **our work**, which the regex never matched.
+  Prompt and gate disagreed about the constraint set. (The 2026-07-28 ablation's
+  two pitch-guard breaches are evidence the regex *fires*, not that it missed
+  this; the gap is structural.)
+- **Red:** `FAIL pitch guard: 'our work' (the repair-prompt-named construction) fails`
+- **Green:** `PASS pitch guard: 'our work' (the repair-prompt-named construction) fails`
+- **Fix and the trap in it:** adding `work` to the shared alternation would make
+  bare **"we work"** match, and inclusive first-person-plural about the
+  profession is legitimate — *"We work in a system that rewards visible effort
+  over durable change"* is not vendor framing. The alternation is therefore
+  **split**: the `we`-branch verb list is untouched and `work` is added to the
+  `our`-branch alone. A test pins the inclusive case as **passing** so a future
+  widening cannot quietly take it.
+- **Rejected:** adding `our approach` — the rubric tells the generator to use
+  "approach" as the replacement for "model", so banning the possessive form
+  invites the two rules to fight.
+- **Transcript note:** the phrasing *"our work with districts"* does **not**
+  demonstrate this bug. It already failed, because `our` followed by the existing
+  `work with` alternative matches coincidentally. The red test uses *"Our work in
+  this space…"*, which isolates the real gap. Recorded because an earlier spec
+  proposed the wrong sentence and a less careful pass would have reported a false
+  red.
+
+### C9 — sycophant opener: **NOT a free offline fix.** Deliberately not shipped.
+
+- **Classification:** rubric-vs-implementation scope, not drift.
+- **Detail:** the rubric says "any variant" (`:515`) and "any sycophantic phrase"
+  (`:466`). But `SYCOPHANT_OPENER_RE` and `repair_system.md:11` **agree with each
+  other** on exactly five openers. Widening the regex alone would put code ahead
+  of the repair prompt and manufacture the very drift C8 exists to fix.
+- **Triggering case:** none found — no sycophantic opener is on record slipping
+  past it.
+- **Fix:** a four-surface decision (rubric + code + repair prompt + verifier), not
+  a regex edit. **Deferred.** `"Excellent post."` currently passes.
+
+### C2a — `framework`: half a table cell is enforced
+
+- **Classification:** code/rubric parity gap, **plus a blind spot in the checker**.
+- **Detail:** the rubric cell is `paradigm, framework (filler)`. **`paradigm` is in
+  `BANNED_VOCAB`; `framework` is not.** The code took half a cell.
+  Worse, `surface_preflight._extract_banned_words` excludes any
+  parenthetical-qualified cell **wholesale**, so the preflight *structurally
+  cannot* detect a split like this. This is not an oversight in the frozen
+  baseline — it is a gap in the checker's design.
+- **Triggering case:** none found.
+- **Fix:** two candidates, both deferred pending a decision — (a) add `framework`
+  so the cell is enforced consistently, or (b) teach the preflight to flag
+  *partially* enforced cells. (b) is the more valuable, since it makes the whole
+  class visible rather than this one instance. **Not shipped.**
+
+### A4/B5 · A5/B6 · A9/B9 — surface residue
+
+- **A4/B5:** `rubric:499` instructs the run summary to print "the rubric version
+  used (**currently v1.6.2**)" against a v1.9 header. *Triggering case:* found
+  live in a shipped surface (commit `71de56c`); the Project Dashboard was
+  separately observed at v1.7/verifier_v4. **Live instruction, not annotation.**
+- **A5/B6:** `rubric:78` describes Engage_Before as `SCRAPE_TIME + 48h`;
+  `field_map.md:99` says `POST_DATE + 21 calendar days` (v1.2, 2026-07-19).
+  *Triggering case:* none found — no comment defect traces to it. Rationale text
+  that misdescribes the field its own check operates on.
+- **A9/B9:** closer-family share stated as `~40%` (`rubric:352`) and `~35–40%`
+  (`rubric:470`). Frozen in `KNOWN_SURFACE_PROBLEMS`.
+- **Fix:** all three are rubric edits routed through `rubric-patcher`. **Not
+  shipped here** — this register deliberately touched no rubric or prompt file.
+
+---
+
+## Tier 3 — Do not build
+
+| ID | Rule | Enforced where |
+|---|---|---|
+| D9 | P35.3 nominalization-subject test (`rubric:432`) | nowhere |
+| D10 | One-comma rule (`rubric:428`) | nowhere |
+| D11 | P38 texture caps — fragments ≤30%, reader address ≤25%, binary framing ≤20% | nowhere |
+| D12 | P47 run-level 60% rhythm (`rubric:378`) | nowhere |
+| D13 | No-hook-in-1-of-5 (`rubric:161`) | nowhere |
+| C11/C12 | The run-level halves of the above | nowhere |
+
+**No triggering case exists for any of them**, after searching the patch log,
+`docs/`, git history and every QID reference. These are real prose/code
+asymmetries, verified by reading — but no observed failure attaches to any.
+
+`rubric-patcher` Step 1 is explicit: a rule without a triggering case is
+speculative, and *speculative rules are how the v1.5 territory ban happened* — it
+took a full version reversal (P51) to undo. `rubric:551` already concedes the
+texture caps "are proposals."
+
+**Recommendation: do not add enforcement.** The correct fix is to stop the rubric
+describing them as enforced — a documentation defect *with* evidence, rather than
+a behavioural defect *without*. Mark `[unenforced]` and leave as guidance.
+
+One qualifier, for honesty: D12's underlying rule is **not** speculative. The
+2026-07-13 batch measured ~84% subject-first openers against a 60% cap
+(`rubric:21`), which is why P47 and P54 were written. What is speculative is that
+the *missing code check* has caused a shipped defect since. The rule stays; the
+enforcement does not get built on this evidence.
+
+---
+
+## Enforcement-locus annotation
+
+**Status: designed, not applied.** Requires rubric edits via `rubric-patcher`.
+
+Mark every rule site with exactly one of:
+
+| Marker | Meaning |
+|---|---|
+| `[code]` | A real check in `src/mechanical_checks.py` fails the comment |
+| `[generator]` | Stated in the generation prompt's hard-rules block |
+| `[verifier-doublecheck]` | The verifier judges it |
+| `[unenforced]` | Stated nowhere that acts on it |
+
+Under the organizing principle, the target state is that **no rule is
+`[verifier-doublecheck]` without a matching `[generator]`** — unless it is
+structurally run-level like test 7, which the generator cannot see. Any other
+verifier-only rule is a parity gap by definition, which makes the annotation a
+**standing detector for Tier 1 regressions** rather than documentation.
+
+It is also the claims-to-checks registry `surface_preflight` explicitly cannot
+build today, so it closes **B10/C1** — `generation_system.md:21` tells the model
+the scene imperative and the leading binary "are rejected in code" when **no such
+check exists** (`WORTH_GERUND_CLOSER_RE` is the only closer-construction gate).
+The verifier does cover them (`verifier_system.md:64-65`), so the claim is false,
+not the coverage.
+
+**Report-only checks must be marked as such, not as `[code]`:**
+`check_semantic_novelty` (`SEMANTIC_CHECK_ENFORCING = False`),
+`check_run_lengths` (P36), and the post-batch `check_closer_families` audit all
+produce notes and block nothing.
+
+---
+
+## Deferred, with reasons
+
+| Item | Why not now |
+|---|---|
+| Patch-log relocation out of the rubric | Class 3; needs its own A/B (`comment_construction_guide.md:79-81`) |
+| D15 — ICP Playbooks unreachable | `P46_WHITELIST` carries no KB field and `generation_system.md:5` says "nothing else"; needs a design decision, not a patch |
+| F4 — do families 2/4/8 ever get used | Needs a live batch under v1.9 |
+| D8/D16 — the run summary P54 depends on | Mostly unproduced; P54's gate is unchecked by construction |
+| The verifier's single-call backlog | `verifier.py:52-54` sends every pending comment in one call at `max_tokens=4000` and hard-requires an exact-length array. **Not a risk today** — the queue tail (Queue_IDs 169-199) is fully decided and nothing is pending. Becomes one if the pause runs long with generation on. |
+
+---
+
+## Evidence-quality note
+
+Two batches carry most of this register's weight: **2026-07-13** (B4/C3/C6/D12/D16)
+and **2026-07-26** (A10/A11/B1/B11/C5). If either is later found to have been
+mischaracterised, a large fraction loses its footing.
+
+This repo has already corrected two such claims in flight — `62e7832` (the
+verifier *did* catch QID 148) and `fc00ccc` ("my own C6 commit replaced a true
+statement with a false one"). Treat a triggering case cited from a patch-log
+entry as a claim with a source, not as a measurement.
