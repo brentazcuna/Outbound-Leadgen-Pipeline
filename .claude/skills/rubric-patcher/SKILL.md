@@ -143,6 +143,23 @@ checklist, the P35.4 anchors, or any meaning-level test →
 `prompts/verifier_system.md` must change (the checklist is inlined there, not
 loaded from the rubric), and that makes it a verifier version bump.
 
+**Run the surface preflight before claiming deployment.**
+
+```
+python -c "from src.surface_preflight import check_surfaces; print(check_surfaces())"
+```
+
+It mechanically checks what this step asks you to sync by hand: version pins
+agreeing across `src/core.py`, the rubric header and the filename; the
+`{{RUBRIC}}` substitution actually happening; `verifier_version` matching the
+identity in `prompts/verifier_system.md`; banned-vocabulary parity; and
+numeric thresholds in prose matching the constants that enforce them. The
+output should match `KNOWN_SURFACE_PROBLEMS` in `tests_logic.py` — a new entry
+means this patch forked a surface. It does NOT check the spreadsheet, and it
+cannot tell you whether a rule the rubric claims is "rejected in code" really
+is; both remain yours. See `docs/comment_construction_guide.md` for the full
+surface map, the canonical-source rule, and what the preflight does not cover.
+
 **Deployment status line, always.** End the patch entry with either
 "Deployed: live-verified <date>, <what was checked>" or "Documentation only —
 NOT deployed". The v1.6/v1.6.1 incident (a specified schema migration that

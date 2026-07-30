@@ -2532,6 +2532,91 @@ try:
 except Exception as _e5:  # noqa: BLE001
     check(f"visibility_frame/cross_comment_sentence_sim tests crashed: {type(_e5).__name__}: {_e5}", False)
 
+# surface_preflight: CI-only integrity checks over the files that define how
+# comments are generated and scored. Per-check unit tests on synthetic
+# inputs, then the frozen baseline against the real tree.
+try:
+    from src.surface_preflight import (
+        check_banned_vocab_parity, check_rubric_substitution,
+        check_scoring_calibration_heading, check_surfaces,
+        check_threshold_parity, check_verifier_identity, check_version_pins,
+    )
+
+    # --- check_rubric_substitution ---
+    check("surface_preflight rubric_substitution: clean",
+          check_rubric_substitution("hello {{RUBRIC}} world", "the rubric body") == [],
+          str(check_rubric_substitution("hello {{RUBRIC}} world", "the rubric body")))
+    _r1 = check_rubric_substitution("hello world, no placeholder here", "the rubric body")
+    check("surface_preflight rubric_substitution: missing placeholder detected",
+          bool(_r1) and "expected exactly one" in _r1[0], str(_r1))
+
+    # --- check_version_pins ---
+    check("surface_preflight version_pins: clean",
+          check_version_pins("v1.9", "**Version:** v1.9", "comment_rubric_v1_9.md") == [],
+          str(check_version_pins("v1.9", "**Version:** v1.9", "comment_rubric_v1_9.md")))
+    _r2 = check_version_pins("v1.9", "**Version:** v1.8", "comment_rubric_v1_9.md")
+    check("surface_preflight version_pins: header mismatch detected",
+          bool(_r2) and any("disagrees with rubric header" in p for p in _r2), str(_r2))
+
+    # --- check_verifier_identity ---
+    check("surface_preflight verifier_identity: clean",
+          check_verifier_identity("verifier_v5", "You are verifier_v5: the verification pass.") == [],
+          str(check_verifier_identity("verifier_v5", "You are verifier_v5: the verification pass.")))
+    _r3 = check_verifier_identity("verifier_v5", "You are verifier_v3: the verification pass.")
+    check("surface_preflight verifier_identity: mismatch detected",
+          bool(_r3) and "disagrees with verifier_system.md" in _r3[0], str(_r3))
+
+    # --- check_banned_vocab_parity ---
+    _clean_table = "| Banned | Use instead |\n|---|---|\n| mechanism | the how |\n"
+    check("surface_preflight banned_vocab_parity: clean",
+          check_banned_vocab_parity(_clean_table, ["mechanism"]) == [],
+          str(check_banned_vocab_parity(_clean_table, ["mechanism"])))
+    _broken_table = "| Banned | Use instead |\n|---|---|\n| newword | something else |\n"
+    _r4 = check_banned_vocab_parity(_broken_table, ["mechanism"])
+    check("surface_preflight banned_vocab_parity: missing word detected",
+          bool(_r4) and "rubric bans 'newword'" in _r4[0], str(_r4))
+
+    # --- check_scoring_calibration_heading ---
+    check("surface_preflight scoring_calibration_heading: clean",
+          check_scoring_calibration_heading("foo\n### Calibration Reference\nbar\n---\nbaz") == [],
+          str(check_scoring_calibration_heading("foo\n### Calibration Reference\nbar\n---\nbaz")))
+    _r5 = check_scoring_calibration_heading("foo bar baz, no heading at all")
+    check("surface_preflight scoring_calibration_heading: missing heading detected",
+          bool(_r5) and "not found" in _r5[0], str(_r5))
+
+    # --- check_threshold_parity ---
+    _clean_thresholds = (
+        "No sentence over **30 words** (hard rule).\n"
+        "Up to **two** questions are allowed when genuinely connected.\n"
+        "no single family exceeds ~40% of a run\n"
+        "no closer family over ~40-40% of the batch\n"
+    )
+    check("surface_preflight threshold_parity: clean",
+          check_threshold_parity(_clean_thresholds, 30, 2, 0.40) == [],
+          str(check_threshold_parity(_clean_thresholds, 30, 2, 0.40)))
+    _broken_thresholds = _clean_thresholds.replace("**30 words**", "**20 words**")
+    _r6 = check_threshold_parity(_broken_thresholds, 30, 2, 0.40)
+    check("surface_preflight threshold_parity: sentence-cap mismatch detected",
+          bool(_r6) and any("disagrees with MAX_SENTENCE_WORDS" in p for p in _r6), str(_r6))
+
+    # --- frozen baseline: problems known to exist in the tree as of this
+    # commit. This set is DEBT, not a pass mark: shrink it as each is fixed.
+    # The assertion is equality, not subset, so it fails BOTH ways -- a NEW
+    # drift fails the build, and a problem that has been fixed but left
+    # listed here also fails, so the list cannot rot.
+    KNOWN_SURFACE_PROBLEMS = frozenset({
+        "banned-vocab parity: rubric bans 'edge case' but BANNED_VOCAB does not",
+        "threshold parity: closer-family share stated inconsistently in rubric ('~40%' vs '~35-40%')",
+    })
+    _actual = set(check_surfaces())
+    _new = sorted(_actual - KNOWN_SURFACE_PROBLEMS)
+    _stale = sorted(KNOWN_SURFACE_PROBLEMS - _actual)
+    check("surface_preflight: check_surfaces() matches the frozen baseline exactly",
+          _actual == KNOWN_SURFACE_PROBLEMS,
+          f"new/unexpected: {_new}  |  stale/no-longer-present: {_stale}")
+except Exception as _e6:  # noqa: BLE001
+    check(f"surface_preflight tests crashed: {type(_e6).__name__}: {_e6}", False)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
