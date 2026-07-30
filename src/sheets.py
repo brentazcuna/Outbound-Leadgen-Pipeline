@@ -201,6 +201,53 @@ def verify_header(tab: str, expected: list[str]) -> None:
         )
 
 
+def ensure_tab(tab: str, header: list[str]) -> bool:
+    """Create `tab` with `header` if it does not exist; verify it if it does.
+    Returns True when it created the tab, False when it already existed.
+
+    Why this exists rather than "just add the tab by hand": a probe/report tab
+    whose header a human has to transcribe is a silent-corruption risk. Every
+    writer in this codebase appends BY POSITION (see append_rows's
+    expected_width and verify_header's "never write blindly by position"), so a
+    single mistyped or transposed column name does not fail loudly -- it shifts
+    every value one column left and produces a table that looks plausible and
+    is wrong. That failure mode is worse for a provenance tab than for most,
+    because the whole point of one is to be trusted later about what produced
+    what.
+
+    Deliberately NOT used by any pipeline stage. The daily stages write to tabs
+    that must already exist with a reviewed schema, and auto-creating one there
+    would paper over a misconfigured sheet -- exactly the class of thing
+    verify_header is there to catch. This is for offline probe/report scripts
+    that own their own tab outright.
+
+    Idempotent: safe to call every run. When the tab exists it delegates to
+    verify_header, so a drifted header still aborts before any write."""
+    meta = _execute(
+        _service().spreadsheets().get(
+            spreadsheetId=SPREADSHEET_ID, fields="sheets.properties.title"
+        ),
+        idempotent=True,
+    )
+    titles = {s["properties"]["title"] for s in meta.get("sheets", [])}
+    if tab in titles:
+        verify_header(tab, header)
+        return False
+    # addSheet is NOT idempotent -- a retried request that already succeeded
+    # returns 400 "already exists" rather than a duplicate tab, but we do not
+    # rely on that: idempotent=False keeps _execute from retrying it at all.
+    _execute(
+        _service().spreadsheets().batchUpdate(
+            spreadsheetId=SPREADSHEET_ID,
+            body={"requests": [{"addSheet": {"properties": {"title": tab}}}]},
+        ),
+        idempotent=False,
+    )
+    update_values(f"'{tab}'!A1", [header])
+    verify_header(tab, header)  # read back: never trust the write
+    return True
+
+
 def row_count(tab: str) -> int:
     return len(get_values(f"'{tab}'!A:A"))
 
