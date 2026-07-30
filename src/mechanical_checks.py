@@ -19,7 +19,8 @@ What P59 changed here, and why [2026-07-26, Derek's decision]:
   reported instead. Derek writes with dashes; the ban meant the pipeline could
   not reproduce his own approved text. No numeric cap is imposed because he
   did not set one -- the count is reported so a runaway is visible.
-- Sentence cap raised 20 -> 30 words. The 8-word floor is UNCHANGED.
+- Sentence cap raised 20 -> 30 words (REMOVED ENTIRELY at P65; see below).
+  The 8-word floor was UNCHANGED at P59 (also REMOVED at P65).
 - Question limit raised 1 -> 2. Three or more still fails. Whether a second
   question genuinely follows from the first is a judgment call, so the count
   is enforced here and the connectedness is left to the verifier.
@@ -28,6 +29,29 @@ What P59 changed here, and why [2026-07-26, Derek's decision]:
   closers were the same rhetorical move, which is exactly how the v1.6.5
   corpus collapsed onto "what have you seen work" while passing every
   string check that existed.
+
+What P65 changed here, and why [2026-07-30, Derek's decision, same basis as
+P59 -- the account owner's call about his own voice, reviewed with real
+output in front of him]:
+- The P35.2 sentence-word CAP (30 words) is REMOVED, not raised. The
+  MAX_SENTENCE_WORDS constant is gone; check_comment no longer fails a
+  long sentence at all. `check_threshold_parity` in surface_preflight.py
+  now reports the resulting rubric-vs-code gap as an INTERIM problem
+  (KNOWN_SURFACE_PROBLEMS in tests_logic.py) until a later stage edits the
+  rubric prose that still states the old cap.
+- The P35.2 8-word rhythm FLOOR (at least one sentence <= 8 words) is
+  REMOVED outright. check_comment no longer requires a short sentence
+  anywhere in the comment.
+- "paradigm" is REMOVED from BANNED_VOCAB. Unlike the two removals above,
+  this one is a genuine code-vs-rubric disagreement, not a preference: the
+  rubric's banned-vocab table lists the cell as "paradigm, framework
+  (filler)" -- sense-qualified, banned only as filler -- and
+  surface_preflight._extract_banned_words already excludes parenthetical-
+  qualified cells from parity checking for exactly this reason (P43: this
+  list is deliberately non-exhaustive so sense-qualified terms are left to
+  the verifier's judgment). "paradigm" should never have been a blind
+  substring ban here. "framework" was checked and was never in this list
+  either -- correctly, by the same reasoning.
 """
 from __future__ import annotations
 
@@ -40,17 +64,24 @@ DASH_INTERRUPTION_RE = re.compile(r"\s[-\u2010-\u2015\u2212]\s|\s[-\u2010-\u2015
 # Bound on both sides (drop-off, K-3, 26-27) is spelling and fine.
 # [P59] Retained as a MEASUREMENT, not a ban -- see count_dash_separators().
 
-MAX_SENTENCE_WORDS = 30   # [P59] raised from 20 on Derek's decision; a ceiling,
-                          # not a target. If drops merely migrate to 30, that is
-                          # a generation-prompt problem, not a reason to raise it.
 MAX_QUESTIONS = 2         # [P59] raised from 1. Whether the second question
                           # genuinely follows from the first is the verifier's call.
+# MAX_SENTENCE_WORDS removed at P65 (Derek's decision): the P35.2 sentence-word
+# cap is no longer enforced in code at all. See the module docstring's "What
+# P65 changed" note and surface_preflight.check_threshold_parity, which now
+# reports the resulting rubric-prose-vs-code gap until a later stage edits
+# the rubric.
 
 BANNED_VOCAB = [
-    "mechanism", "cohere", "coherence", "byproduct", "efficacy", "paradigm",
+    "mechanism", "cohere", "coherence", "byproduct", "efficacy",
     "leverage", "utilize", "modality", "pedagogy", "pedagogical",
 ]  # non-exhaustive by design (P43); mirror exception is verifier's call, so
    # the code check only hard-fails words that are never author-mirrorable.
+   # "paradigm" removed at P65: the rubric's own banned-vocab table lists it
+   # as "paradigm, framework (filler)" -- sense-qualified, filler-only -- so
+   # it was never a legal blind substring ban per _extract_banned_words'
+   # own exclusion rule (P43). "framework" was checked and was never on
+   # this list either, for the identical reason.
 
 HU_NAME_RE = re.compile(r"huddle\s*up|huddleup", re.IGNORECASE)
 # [C8] prompts/repair_system.md line 10 names "our work" explicitly as
@@ -182,10 +213,9 @@ def check_comment(text: str, mirrored_terms: set[str] | None = None) -> CheckRes
                   or (len(sents) >= 2 and IMAGINED_SCENE_CLOSER_RE.match(sents[-2]))):
         fails.append('P62 imagined-scene closer: "Walk into.../Picture.../Imagine..." '
                       'instructs the reader (STILL BANNED in any closer)')
-    if any(len(s.split()) > MAX_SENTENCE_WORDS for s in sents):
-        fails.append(f"P35.2 sentence over {MAX_SENTENCE_WORDS} words")
-    if sents and not any(len(s.split()) <= 8 for s in sents):
-        fails.append("P35.2 no sentence of 8 words or fewer")
+    # [P65] The P35.2 sentence-word CAP and 8-word FLOOR are both REMOVED
+    # (Derek's decision, same basis as P59): no check on sentence length
+    # remains here at all. See the module docstring's "What P65 changed" note.
     return CheckResult(ok=not fails, failures=fails)
 
 

@@ -34,7 +34,13 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 511),  # 505 -> 511: P64 family-8 mechanical-reachability regression tests
+    ("tests_logic.py", 512),  # 505 -> 511: P64 family-8 mechanical-reachability regression tests
+                              # 511 -> 512: P65 removed the sentence-word cap and 8-word floor
+                              # (net +1 test: three replaced P59-era sentence/floor assertions
+                              # with three P65 equivalents, plus one new positive test for
+                              # "paradigm" now passing check_comment; check_threshold_parity's
+                              # two synthetic tests stayed at two, just re-pointed at the new
+                              # interim-problem-reporting behavior).
     ("tests_main_integration.py", 74),
     ("tests_run_stage3_5.py", 11),
 ]

@@ -33,8 +33,12 @@ from .config import Config
 from .core import RUBRIC_VERSION, SCORING_RUBRIC_VERSION
 from .generation import GEN_SYSTEM_PATH, RUBRIC_PATH
 from .mechanical_checks import (
-    BANNED_VOCAB, CLOSER_FAMILY_MAX_SHARE, MAX_QUESTIONS, MAX_SENTENCE_WORDS,
+    BANNED_VOCAB, CLOSER_FAMILY_MAX_SHARE, MAX_QUESTIONS,
 )
+# MAX_SENTENCE_WORDS removed at P65 (Derek's decision): check_comment no
+# longer enforces a sentence-word cap at all. check_threshold_parity below
+# no longer imports or asserts on it -- see that function's docstring for
+# how it now reports the resulting interim rubric-vs-code gap instead.
 
 VERIFIER_PROMPT_PATH = Path(__file__).parent.parent / "prompts" / "verifier_system.md"
 SCORING_PROMPT_PATH = (
@@ -311,7 +315,6 @@ _QUESTION_WORD_TO_INT = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4}
 
 
 def check_threshold_parity(rubric_text: str | None = None,
-                            max_sentence_words: int | None = None,
                             max_questions: int | None = None,
                             closer_family_max_share: float | None = None) -> list[str]:
     """Several numeric thresholds are enforced twice: once as a code
@@ -326,28 +329,45 @@ def check_threshold_parity(rubric_text: str | None = None,
     been machine-checked against CLOSER_FAMILY_MAX_SHARE. A silent regex-miss
     here is worse than a false positive, so every threshold that cannot be
     located in the prose is itself reported as a problem rather than
-    skipped."""
+    skipped.
+
+    [P65] MAX_SENTENCE_WORDS no longer exists -- the sentence-word cap was
+    removed from check_comment entirely (Derek's decision), not just moved.
+    There is nothing left to compare a rubric number against, so this no
+    longer takes a max_sentence_words argument. But this is stage 1 of a
+    two-stage patch: the rubric prose that states the old cap is owned by a
+    LATER stage and has deliberately NOT been touched here, so it still says
+    "sentence over **30 words**" while the code enforces no cap at all. That
+    is a real, temporary drift this check must not silently swallow -- so
+    instead of comparing against a constant, it reports the rubric still
+    stating a cap as its own interim problem, unconditionally. This resolves
+    itself (the problem stops firing) the moment stage 2 removes that prose;
+    until then it is expected to appear, and is recorded as such in
+    tests_logic.py's KNOWN_SURFACE_PROBLEMS."""
     problems: list[str] = []
     if rubric_text is None:
         rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")
-    if max_sentence_words is None:
-        max_sentence_words = MAX_SENTENCE_WORDS
     if max_questions is None:
         max_questions = MAX_QUESTIONS
     if closer_family_max_share is None:
         closer_family_max_share = CLOSER_FAMILY_MAX_SHARE
 
-    # --- sentence word cap ---
+    # --- sentence word cap [P65 INTERIM] ---
+    # MAX_SENTENCE_WORDS is gone from mechanical_checks.py -- code enforces no
+    # sentence-word cap at all. If the rubric's prose still states one, that
+    # is a real prose-vs-code gap (not drift to auto-resolve, and not
+    # something this stage may fix -- the rubric belongs to a later stage),
+    # so it is reported plainly rather than compared against a constant that
+    # no longer exists.
     m = re.search(r"sentence over \*\*(\d+) words\*\*", rubric_text)
-    if m is None:
-        problems.append("threshold parity: could not locate sentence-word-cap in the rubric")
-    else:
-        rubric_cap = int(m.group(1))
-        if rubric_cap != max_sentence_words:
-            problems.append(
-                f"threshold parity: rubric sentence-word-cap ({rubric_cap}) "
-                f"disagrees with MAX_SENTENCE_WORDS ({max_sentence_words})"
-            )
+    if m is not None:
+        problems.append(
+            f"threshold parity [P65 INTERIM]: rubric still states a "
+            f"sentence-word cap ('sentence over **{m.group(1)} words**') but "
+            f"the code enforces none -- MAX_SENTENCE_WORDS was removed "
+            f"(Derek's decision); resolved when a later stage updates the "
+            f"rubric prose"
+        )
 
     # --- connected-question cap ---
     m = re.search(r"Up to \*\*(\w+)\*\* questions", rubric_text)

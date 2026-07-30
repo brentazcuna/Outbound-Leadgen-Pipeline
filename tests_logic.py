@@ -921,22 +921,31 @@ finally:
 # queued, and its message carries the rule histogram. No API call anywhere:
 # complete_json is monkeypatched.
 
-# One sentence of 25 words (over the cap), then a compliant short sentence.
-# [P59] Re-lengthened: the cap moved 20 -> 30, and this fixture existed to be
-# OVER it. At 24 words it silently started passing, which made the repair-ladder
-# tests below assert nothing -- they went green because the draft never failed.
-# A fixture pinned to a threshold has to move when the threshold does.
-_P56_BAD = ("This is a very long single sentence that goes on and on and keeps "
-            "adding words until it is well past the thirty word cap that the "
-            "rubric sets for any one sentence in a comment. Short one here.")
-# Same shape, first sentence 16 words: passes every mechanical check.
-_P56_GOOD = ("This is a long sentence that stays under the twenty word cap for "
-             "sure right now. It keeps within limits. Short one here.")
-_P56_BAD_M = ("Their pedagogy framing goes on and on and keeps adding words until "
-              "it is well past the thirty word cap that the rubric now sets for "
-              "any one sentence in a comment. Short one here.")
-_P56_GOOD_M = ("Their pedagogy framing stays under the twenty word cap for sure "
-               "right now. It keeps within limits. Short one here.")
+# [P65] These fixtures used to fail on the P35.2 sentence-word cap (a
+# deliberately-over-30-word sentence). P65 removed that check AND the 8-word
+# floor entirely (Derek's decision), so a fixture pinned to either threshold
+# would now silently pass -- exactly the trap the P59-era comment above this
+# one warned about ("a fixture pinned to a threshold has to move when the
+# threshold does"; here the threshold is gone, not moved, so the fixture must
+# fail on a DIFFERENT, still-enforced check instead). _P56_BAD now fails on
+# banned vocabulary ("leverage"); _P56_GOOD is the same length with a clean
+# word swap. Both are otherwise unremarkable so this suite still tests the
+# repair LADDER mechanics, not sentence length.
+_P56_BAD = ("Districts always try to leverage the same training day playbook "
+            "every year without asking why the follow-through fails. Short one here.")
+# Same shape, "leverage" replaced: passes every mechanical check.
+_P56_GOOD = ("Districts always repeat the same training day playbook every year "
+             "without asking why the follow-through fails to stick. Short one here.")
+# _M variants: "pedagogy" is DECLARED MIRRORED, so the banned-vocab hit on
+# that word is exempted by design -- the failure forcing repair must come
+# from something the mirror declaration cannot excuse. Uses an exclamation
+# point (P27), unaffected by anything this patch removes.
+_P56_BAD_M = ("Their pedagogy framing keeps repeating across every district "
+              "training cycle in this same predictable way every single year! "
+              "Short one here.")
+_P56_GOOD_M = ("Their pedagogy framing keeps repeating across every district "
+               "training cycle in this same predictable way every single year. "
+               "Short one here.")
 
 _p56_calls = []
 def _p56_cj(script):
@@ -964,7 +973,7 @@ try:
           "mechanical-repair" in _p56_calls[1][0] and _p56_calls[1][0] != "GENSYS",
           _p56_calls[1][0][:60])
     check("P56 repair: user turn carries the failing draft and the named failure",
-          _P56_BAD in _p56_calls[1][1] and "P35.2 sentence over 30 words" in _p56_calls[1][1],
+          _P56_BAD in _p56_calls[1][1] and "P35 banned vocabulary: leverage" in _p56_calls[1][1],
           _p56_calls[1][1][:120])
 
     # 2. Repair fails -> falls through to a FULL regen with feedback (budget respected).
@@ -989,7 +998,8 @@ try:
     _gen.complete_json = _p56_cj([{"comment": _P56_BAD}] * 3)
     _c, _note, _m, _mv = _gen._generate_one("GENSYS", row56, 2)
     check("P56 ladder: budget unchanged (3 calls max), drop carries the rule",
-          _c is None and len(_p56_calls) == 3 and "P35.2" in _note, f"{_note} calls={len(_p56_calls)}")
+          _c is None and len(_p56_calls) == 3 and "P35 banned vocabulary: leverage" in _note,
+          f"{_note} calls={len(_p56_calls)}")
 
     # 5. Repair inherits the draft's mirror declarations when the edit omits them.
     _p56_calls.clear()
@@ -1391,13 +1401,31 @@ check("P59: two connected questions pass",
       check_comment(_p59_base + " What holds past the first month? Is there a pattern?").ok)
 check("P59: three questions still fail",
       not check_comment(_p59_base + " What holds? Why? How so?").ok)
-check("P59: 30-word sentence passes",
+# [P65, 2026-07-30] The two checks below were REMOVED, not loosened again --
+# same authorization basis as P59 (the account owner's call about his own
+# voice, reviewed against real output). These three assertions replace the
+# P59-era "30 passes / 31 fails / floor kept" trio; the 31-word and floor
+# cases are now POSITIVE (they pass), which is the red-green pair for this
+# removal -- red against pre-P65 mechanical_checks.py, green against this one.
+check("P65: 30-word sentence passes (unaffected either way)",
       check_comment("Short line here. " + " ".join(["word"] * 30) + ".").ok)
-check("P59: 31-word sentence still fails",
-      "P35.2 sentence over 30 words" in check_comment("Short line. " + " ".join(["word"] * 31) + ".").failures)
-check("P59: 8-word floor KEPT (Derek did not move it)",
-      "P35.2 no sentence of 8 words or fewer" in
-      check_comment(" ".join(["word"] * 25) + ". " + " ".join(["word"] * 25) + ".").failures)
+check("P65: a 40-word sentence now PASSES (P35.2 cap removed entirely)",
+      check_comment("Short line here. " + " ".join(["word"] * 40) + ".").ok,
+      str(check_comment("Short line here. " + " ".join(["word"] * 40) + ".").failures))
+check("P65: a comment whose SHORTEST sentence is 12 words now PASSES (8-word floor removed)",
+      check_comment(" ".join(["word"] * 12) + ". " + " ".join(["word"] * 13) + ".").ok,
+      str(check_comment(" ".join(["word"] * 12) + ". " + " ".join(["word"] * 13) + ".").failures))
+# Third P65 removal: "paradigm" is no longer BANNED_VOCAB. The rubric's own
+# table lists it as "paradigm, framework (filler)" -- sense-qualified, banned
+# only as filler -- so a substantive use (Derek's own preferred comment uses
+# it this way) was always a false hard-fail, not a real rule. Red against
+# pre-P65 code (fails "P35 banned vocabulary: paradigm"), green here.
+_paradigm_txt = ("Most districts are still answering from inside the same paradigm "
+                 "the post itself describes. The real test is whether anyone "
+                 "questions the paradigm at all. What would it take to operate "
+                 "outside it?")
+check("P65: 'paradigm' used substantively now PASSES ('paradigm' removed from BANNED_VOCAB)",
+      check_comment(_paradigm_txt).ok, str(check_comment(_paradigm_txt).failures))
 check("P59: statement closer (no question) passes mechanically",
       check_comment(_p59_base + " That feels less like a training problem and more like an "
                     "implementation problem.").ok)
@@ -1631,12 +1659,20 @@ check("P62: ordinary comment passes cleanly (no false positive)",
 #
 # What these lock in, and why each matters:
 #   1. The move produces NO short sentence of its own. That is a property of
-#      Derek's prose, not of our rules, so asserting it does not freeze the
-#      8-word floor -- it records WHY the floor has to be satisfied earlier.
+#      Derek's prose, not of our rules. [P65, 2026-07-30: the 8-word floor
+#      this fact was originally recorded against has since been REMOVED from
+#      check_comment entirely -- Derek's decision, same basis as P59 -- so
+#      this assertion is no longer load-bearing for "where the floor must be
+#      satisfied." It stays purely DESCRIPTIVE: a true, still-worth-recording
+#      fact about the shape of family 8's prose (it supplies no short
+#      sentence of its own), independent of whether any rule currently reads
+#      that fact.]
 #   2. A full comment carrying one of these closers PASSES every mechanical
 #      check. This is the regression guard: if a future rule change makes
 #      family 8 unbuildable, this goes red instead of the family silently
-#      going unused for another 62 comments.
+#      going unused for another 62 comments. [P65: this is now easier to
+#      satisfy than before, since neither the sentence cap nor the 8-word
+#      floor can fail it -- still worth keeping exactly as-is.]
 #   3. An opener-position "Imagine if..." must NOT fire the scene-imperative
 #      check. That check is deliberately scoped to the closer slot (rubric 3e,
 #      where the rule lives; 3f explicitly lists imperatives as legal
@@ -1657,7 +1693,13 @@ _P64_CLOSER_STMT = (
     "normal practice."
 )
 # Synthetic setup: scaffolding to exercise the gates, NOT a proposed comment.
-# Its only job is to supply the <=8-word sentence the family-8 move does not.
+# Originally its only job was to supply the <=8-word sentence the family-8
+# move does not (the 8-word floor was still enforced when this was written).
+# [P65: that floor is now removed from check_comment entirely, so the setup
+# is no longer mechanically required for the closer to pass -- it is kept
+# unchanged anyway, both because a family-8 comment needs SOME setup before
+# its closer either way, and because "The summit energy is real and worth
+# naming." (5 words) still incidentally satisfies fact #1 below.]
 _P64_SETUP = ("The summit energy is real and worth naming. Most schools can tell you who "
               "attended. Far fewer can say what changed in a room by November. ")
 
@@ -1666,8 +1708,13 @@ from src.mechanical_checks import _sentences as _p64_sentences
 for _lbl, _closer in (("question-closing", _P64_CLOSER_Q),
                       ("statement-closing", _P64_CLOSER_STMT)):
     _sents_c = _p64_sentences(_closer)
+    # [P65] Purely DESCRIPTIVE now -- the 8-word floor this was originally
+    # recorded against no longer exists in check_comment, so "the floor must
+    # land in the setup" is no longer the reason this matters. The fact
+    # itself (the move supplies no short sentence of its own) is still true
+    # of Derek's prose and still worth recording, so the assertion stays.
     check(f"P64 family 8 ({_lbl}): the move supplies no sentence of 8 words or fewer "
-          f"-- which is why the floor must land in the setup",
+          f"(a fact about the prose; the 8-word floor it once motivated is removed at P65)",
           min(len(s.split()) for s in _sents_c) > 8,
           str(sorted(len(s.split()) for s in _sents_c)))
     _full = _P64_SETUP + _closer
@@ -2882,19 +2929,27 @@ try:
           bool(_r5) and "not found" in _r5[0], str(_r5))
 
     # --- check_threshold_parity ---
-    _clean_thresholds = (
-        "No sentence over **30 words** (hard rule).\n"
+    # [P65] MAX_SENTENCE_WORDS is gone, so check_threshold_parity no longer
+    # takes a max_sentence_words argument and no longer compares the rubric's
+    # sentence-cap prose against a constant -- it reports the rubric STILL
+    # STATING a cap as its own interim problem, unconditionally, since code
+    # enforces none. "Clean" is therefore the ABSENCE of that prose now, not
+    # its agreement with a number.
+    _no_cap_thresholds = (
         "Up to **two** questions are allowed when genuinely connected.\n"
         "no single family exceeds ~40% of a run\n"
         "no closer family over ~40-40% of the batch\n"
     )
-    check("surface_preflight threshold_parity: clean",
-          check_threshold_parity(_clean_thresholds, 30, 2, 0.40) == [],
-          str(check_threshold_parity(_clean_thresholds, 30, 2, 0.40)))
-    _broken_thresholds = _clean_thresholds.replace("**30 words**", "**20 words**")
-    _r6 = check_threshold_parity(_broken_thresholds, 30, 2, 0.40)
-    check("surface_preflight threshold_parity: sentence-cap mismatch detected",
-          bool(_r6) and any("disagrees with MAX_SENTENCE_WORDS" in p for p in _r6), str(_r6))
+    check("surface_preflight threshold_parity: clean (no sentence-cap prose at all -- the fully-resolved state)",
+          check_threshold_parity(_no_cap_thresholds, 2, 0.40) == [],
+          str(check_threshold_parity(_no_cap_thresholds, 2, 0.40)))
+    _capped_thresholds = (
+        "No sentence over **30 words** (hard rule).\n" + _no_cap_thresholds
+    )
+    _r6 = check_threshold_parity(_capped_thresholds, 2, 0.40)
+    check("surface_preflight threshold_parity [P65 INTERIM]: rubric still stating a sentence-cap "
+          "is reported even though code enforces none",
+          bool(_r6) and any("P65 INTERIM" in p and "30" in p for p in _r6), str(_r6))
 
     # --- check_closer_family_names ---
     # Synthetic three-surface fixtures in each surface's real format, so
@@ -2975,6 +3030,17 @@ try:
     KNOWN_SURFACE_PROBLEMS = frozenset({
         "banned-vocab parity: rubric bans 'edge case' but BANNED_VOCAB does not",
         "threshold parity: closer-family share stated inconsistently in rubric ('~40%' vs '~35-40%')",
+        # [P65 stage 1 INTERIM -- STAGE 2 MUST REMOVE THIS ENTRY.] P65 removed
+        # MAX_SENTENCE_WORDS from mechanical_checks.py (Derek's decision), but
+        # this patch is scoped to NOT touch rubrics/ -- a later stage owns
+        # that edit. Until the rubric's "sentence over **30 words**" prose is
+        # removed, check_threshold_parity correctly reports the resulting
+        # prose-vs-code gap every run. This is real, temporary debt this
+        # patch introduces on purpose, not drift to shrug at -- delete this
+        # entry the same commit that edits the rubric prose in stage 2.
+        "threshold parity [P65 INTERIM]: rubric still states a sentence-word cap "
+        "('sentence over **30 words**') but the code enforces none -- MAX_SENTENCE_WORDS "
+        "was removed (Derek's decision); resolved when a later stage updates the rubric prose",
     })
     _actual = set(check_surfaces())
     _new = sorted(_actual - KNOWN_SURFACE_PROBLEMS)
