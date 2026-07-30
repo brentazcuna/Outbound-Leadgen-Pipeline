@@ -8,7 +8,9 @@ drifting out of sync with the code that assumes it: the rubric text, the
 placeholder it gets substituted into, the version strings stamped on both,
 the verifier's declared identity vs its configured default, the banned-
 vocabulary table vs the code list that enforces it, the scoring prompt's
-calibration-anchor heading, and the numeric thresholds restated in prose.
+calibration-anchor heading, the numeric thresholds restated in prose, and
+the eight closer-family NAMES restated in prose in three places (the code
+only ever knows them as integers 1-8).
 None of these kinds of drift raise an exception when they happen -- each
 one just quietly changes what ships. This file exists to catch the drift
 itself, in CI, before a cycle runs on it.
@@ -17,7 +19,7 @@ Each check is a pure function, argument-free in production (it reads the
 real repo files via `Path(__file__).parent.parent / ...`), and returns
 `list[str]` of stable, human-readable problem strings -- no timestamps, no
 absolute paths, no dict/set-ordering dependence. Empty list = clean.
-`check_surfaces()` runs all six and concatenates the results.
+`check_surfaces()` runs all seven and concatenates the results.
 
 Nothing under src/ may import this module on the runtime path. Verify with
 `grep -rn "surface_preflight" src/` -- it must return only this file.
@@ -414,9 +416,203 @@ def check_threshold_parity(rubric_text: str | None = None,
     return problems
 
 
+_CLOSER_FAMILY_NUMBERS = tuple(range(1, 9))
+
+# generation_system.md's CLOSERS list (P59): each of the eight lines reads
+# "N. <name> -- <purpose clause>", indented under the CLOSERS bullet. The
+# " -- " is what separates the name Derek reads as the family's identity
+# from the purpose clause that only paraphrases it -- requiring it in the
+# match (rather than just "^\s*([1-8])\.") is what keeps this from also
+# matching some unrelated future numbered list in the same file.
+_GEN_CLOSER_LINE_RE = re.compile(
+    r"^\s*([1-8])\.\s+(.+?)\s(?:--|—)\s.+$", re.MULTILINE
+)
+
+# verifier_system.md's closer-families paragraph (P59 3e/8): all eight
+# names live on ONE line, "1. <name>. 2. <name>. ... 8. <name>.", which is
+# also why a plain per-line "^\s*([1-8])\." scan (as used for
+# generation_system.md) cannot be reused here -- the SAME file also numbers
+# its eight "tests you own" 1-8, one per line, earlier in the prompt, and a
+# line-oriented scan would collide with that unrelated list. Anchoring on
+# all eight markers appearing in sequence on a single unbroken line (`.`
+# does not cross `\n`) is what makes this pattern select the closer-family
+# sentence and nothing else.
+_VERIFIER_CLOSER_LINE_RE = re.compile(
+    r"1\.\s+(.+?)\s+2\.\s+(.+?)\s+3\.\s+(.+?)\s+4\.\s+(.+?)\s+"
+    r"5\.\s+(.+?)\s+6\.\s+(.+?)\s+7\.\s+(.+?)\s+8\.\s+(.+?)(?:\n|$)"
+)
+
+_RUBRIC_TABLE_HEADER = "| # | Family |"
+
+
+def _extract_generation_closer_families(gen_system_text: str) -> dict[int, str]:
+    """Returns {family number: raw name text (unnormalized)} for however
+    many of the eight the CLOSERS list in generation_system.md actually
+    yields -- deliberately not asserting ==8 here, since a short/garbled
+    result must be reported by the caller, not silently absorbed."""
+    families: dict[int, str] = {}
+    for m in _GEN_CLOSER_LINE_RE.finditer(gen_system_text):
+        num = int(m.group(1))
+        if num in _CLOSER_FAMILY_NUMBERS and num not in families:
+            families[num] = m.group(2)
+    return families
+
+
+def _extract_rubric_closer_families(rubric_text: str) -> dict[int, str]:
+    """Same contract as `_extract_generation_closer_families`, read out of
+    the 3e table's `| N | **name** | ... |` rows. Located by the header
+    row's literal text, exactly like `_extract_banned_words` locates the
+    banned-vocabulary table -- never by line number, which moves every
+    version bump."""
+    header_idx = rubric_text.find(_RUBRIC_TABLE_HEADER)
+    if header_idx < 0:
+        return {}
+
+    families: dict[int, str] = {}
+    for line in rubric_text[header_idx:].splitlines()[1:]:
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            break  # table ended
+        if set(stripped.replace("|", "").strip()) <= {"-", " ", ":"}:
+            continue  # header separator row (e.g. |---|---|---|---|)
+        cells = [c.strip() for c in stripped.strip("|").split("|")]
+        if len(cells) < 2:
+            continue
+        num_match = re.fullmatch(r"[1-8]", cells[0])
+        if num_match is None:
+            continue  # not a family row (e.g. a row whose left cell isn't a bare 1-8)
+        num = int(cells[0])
+        name_match = re.search(r"\*\*(.+?)\*\*", cells[1])
+        families[num] = name_match.group(1) if name_match else cells[1]
+    return families
+
+
+def _extract_verifier_closer_families(verifier_prompt_text: str) -> dict[int, str]:
+    """Same contract again, read out of the single run-on sentence in
+    verifier_system.md's 3e/8 section."""
+    match = _VERIFIER_CLOSER_LINE_RE.search(verifier_prompt_text)
+    if match is None:
+        return {}
+    return {i: match.group(i) for i in _CLOSER_FAMILY_NUMBERS}
+
+
+def _normalize_closer_family_name(raw_name: str) -> str:
+    """Reduce a raw, surface-specific family-name capture to the form
+    that's actually comparable across all three surfaces:
+      - strip markdown `**` bold markers (the rubric table and the
+        verifier's family 3 both wrap the name in them);
+      - keep only the text BEFORE the first ` -- ` or ` — ` -- this is
+        what strips generation's trailing purpose clause ("-- name the
+        conventional solution...") and the verifier's family-3 "— no
+        question at all" annotation, without touching any of the other
+        seven names, none of which contain either separator (checked by
+        hand against all three surfaces when this function was written;
+        if a future family name legitimately needs an em-dash or double
+        hyphen inside it, this split silently truncates it -- that is a
+        known sharp edge, not an oversight);
+      - collapse internal whitespace, lowercase, and drop a trailing
+        period.
+    Deliberately NOT normalized: contractions. "what is missing" and
+    "what's missing" are left exactly as different as they are typed --
+    collapsing that difference away would make this check pass on the
+    exact drift it exists to catch (P62/P63, family 8)."""
+    name = raw_name.replace("**", "")
+    cut_candidates = [i for i in (name.find(" -- "), name.find(" — ")) if i != -1]
+    if cut_candidates:
+        name = name[: min(cut_candidates)]
+    name = re.sub(r"\s+", " ", name).strip()
+    name = name.rstrip(".").strip()
+    return name.lower()
+
+
+def check_closer_family_names(gen_system_text: str | None = None,
+                               rubric_text: str | None = None,
+                               verifier_prompt_text: str | None = None) -> list[str]:
+    """The eight closer families (P59) are enforced in code by integer
+    only -- check_closer_families, family_allowance and
+    _parse_closer_move (mechanical_checks.py) all key on 1-8 and know
+    nothing about what any of those numbers mean. The number-to-name
+    mapping exists ONLY as hand-typed prose, independently duplicated in
+    three places: the CLOSERS list in generation_system.md (what the
+    generator is told to choose from), the 3e table in the comment
+    rubric (what Derek reads), and the one-line restatement in
+    verifier_system.md (what the verifier judges against). Nothing before
+    this check compared those three copies to each other -- surface_preflight
+    checked version pins, banned-vocab parity, and numeric thresholds, but
+    never whether the eight families READ THE SAME across the surfaces
+    that state them. Two consecutive patches (P62, P63) hand-edited all
+    three; a slip in any one of them would have shipped green. One did:
+    generation_system.md's family 8 reads "ask what is missing" where the
+    rubric and the verifier both read "ask what's missing" -- three
+    surfaces stating the same rule, one of them silently disagreeing on
+    its wording, with no exception raised anywhere.
+
+    Two distinct failure modes are reported, both load-bearing:
+      - a surface that does not yield exactly eight parseable families --
+        a missing or unparseable entry is exactly as bad as a renamed
+        one, since either way the surface no longer says what the other
+        two say. Per check_threshold_parity's precedent, a regex miss is
+        reported rather than silently skipped: a false negative here (a
+        surface silently excluded from comparison) is worse than a false
+        positive.
+      - a family number whose normalized name disagrees between two or
+        more surfaces that did yield it.
+    """
+    problems: list[str] = []
+    if gen_system_text is None:
+        gen_system_text = GEN_SYSTEM_PATH.read_text(encoding="utf-8")
+    if rubric_text is None:
+        rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")
+    if verifier_prompt_text is None:
+        verifier_prompt_text = VERIFIER_PROMPT_PATH.read_text(encoding="utf-8")
+
+    # Fixed iteration order (not a set, not a dict comprehension over
+    # something ordering-dependent) so problem strings never shuffle
+    # between runs.
+    raw_by_surface = [
+        ("generation_system.md CLOSERS list",
+         _extract_generation_closer_families(gen_system_text)),
+        ("comment rubric 3e table",
+         _extract_rubric_closer_families(rubric_text)),
+        ("verifier_system.md closer-families line",
+         _extract_verifier_closer_families(verifier_prompt_text)),
+    ]
+
+    for surface_name, families in raw_by_surface:
+        found = sorted(families)
+        if found != list(_CLOSER_FAMILY_NUMBERS):
+            missing = sorted(set(_CLOSER_FAMILY_NUMBERS) - set(families))
+            problems.append(
+                f"closer-family names: {surface_name} yielded "
+                f"{len(families)}/8 parseable closer families "
+                f"(missing {missing}) -- a missing or unparseable family "
+                "entry is as bad as a silently renamed one"
+            )
+
+    normalized_by_surface = [
+        (surface_name, {n: _normalize_closer_family_name(raw) for n, raw in families.items()})
+        for surface_name, families in raw_by_surface
+    ]
+
+    for n in _CLOSER_FAMILY_NUMBERS:
+        readings = [
+            (surface_name, families[n])
+            for surface_name, families in normalized_by_surface
+            if n in families
+        ]
+        distinct_names = {name for _, name in readings}
+        if len(distinct_names) > 1:
+            quoted = "; ".join(f"{surface_name} reads '{name}'" for surface_name, name in readings)
+            problems.append(
+                f"closer-family names: family {n} disagrees across surfaces -- {quoted}"
+            )
+
+    return problems
+
+
 def check_surfaces() -> list[str]:
-    """Run all six surface-integrity checks against the real repo files and
-    concatenate their findings. CI-only: never called from the runtime
+    """Run all seven surface-integrity checks against the real repo files
+    and concatenate their findings. CI-only: never called from the runtime
     pipeline path."""
     problems: list[str] = []
     problems += check_rubric_substitution()
@@ -425,4 +621,5 @@ def check_surfaces() -> list[str]:
     problems += check_banned_vocab_parity()
     problems += check_scoring_calibration_heading()
     problems += check_threshold_parity()
+    problems += check_closer_family_names()
     return problems

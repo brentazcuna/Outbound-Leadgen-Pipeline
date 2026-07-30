@@ -2749,7 +2749,10 @@ except Exception as _e5:  # noqa: BLE001
 # inputs, then the frozen baseline against the real tree.
 try:
     from src.surface_preflight import (
-        check_banned_vocab_parity, check_rubric_substitution,
+        _extract_generation_closer_families, _extract_verifier_closer_families,
+        _normalize_closer_family_name,
+        check_banned_vocab_parity, check_closer_family_names,
+        check_rubric_substitution,
         check_scoring_calibration_heading, check_surfaces,
         check_threshold_parity, check_verifier_identity, check_version_pins,
     )
@@ -2810,6 +2813,77 @@ try:
     _r6 = check_threshold_parity(_broken_thresholds, 30, 2, 0.40)
     check("surface_preflight threshold_parity: sentence-cap mismatch detected",
           bool(_r6) and any("disagrees with MAX_SENTENCE_WORDS" in p for p in _r6), str(_r6))
+
+    # --- check_closer_family_names ---
+    # Synthetic three-surface fixtures in each surface's real format, so
+    # these tests never depend on live file contents (and keep passing
+    # after the family-8 "what's missing" fix lands).
+    _BASE_CLOSER_FAMILIES = [
+        "Expose the constraint, then ask beyond it",
+        "Name the default behavior and challenge it",
+        "Land a sharper diagnosis",
+        "Challenge the meeting dependency",
+        "Surface the evidence gap",
+        "Challenge the measurement",
+        "Expose the implementation contradiction",
+        "Paint the alternative, then ask what's missing",
+    ]
+
+    def _mk_gen_closer_text(names):
+        lines = [f"    {i + 1}. {name} -- purpose clause here." for i, name in enumerate(names)]
+        return "CLOSERS [P59]:\n" + "\n".join(lines) + "\n"
+
+    def _mk_rubric_closer_text(names):
+        rows = [f"| {i + 1} | **{name}** | what it does | reach for it when |" for i, name in enumerate(names)]
+        return ("| # | Family | What it does | Reach for it when |\n|---|---|---|---|\n"
+                + "\n".join(rows) + "\n")
+
+    def _mk_verifier_closer_text(names):
+        sentence = " ".join(f"{i + 1}. {name}." for i, name in enumerate(names))
+        return "preamble line\n" + sentence + "\n"
+
+    _cg = _mk_gen_closer_text(_BASE_CLOSER_FAMILIES)
+    _cr = _mk_rubric_closer_text(_BASE_CLOSER_FAMILIES)
+    _cv = _mk_verifier_closer_text(_BASE_CLOSER_FAMILIES)
+
+    # All three surfaces agree -> no problems.
+    check("surface_preflight closer_family_names: agreeing surfaces are clean",
+          check_closer_family_names(_cg, _cr, _cv) == [],
+          str(check_closer_family_names(_cg, _cr, _cv)))
+
+    # One surface renames a family -> exactly one problem, naming that family.
+    _renamed = list(_BASE_CLOSER_FAMILIES)
+    _renamed[2] = "Land a totally different diagnosis"
+    _r7 = check_closer_family_names(_cg, _mk_rubric_closer_text(_renamed), _cv)
+    check("surface_preflight closer_family_names: renamed family detected, exactly one problem",
+          len(_r7) == 1 and "family 3" in _r7[0], str(_r7))
+
+    # A surface with only 7 parseable families is reported, not silently passed.
+    _seven = "\n".join(
+        f"    {i + 1}. {name} -- purpose." for i, name in enumerate(_BASE_CLOSER_FAMILIES[:7])
+    ) + "\n"
+    _r8 = check_closer_family_names(_seven, _cr, _cv)
+    check("surface_preflight closer_family_names: 7/8 surface reported, not skipped",
+          any("7/8" in p and "missing [8]" in p for p in _r8), str(_r8))
+
+    # Verifier-style formatting (one line, "N. " separators, family 3's
+    # em-dash annotation) parses to the same normalized name as
+    # generation-style formatting.
+    _verifier_family3_only = "1. x. 2. x. 3. **Land a sharper diagnosis — no question at all.** 4. x. 5. x. 6. x. 7. x. 8. x.\n"
+    _gen_family3_only = "    3. Land a sharper diagnosis -- ends on a reframe.\n"
+    check("surface_preflight closer_family_names: verifier em-dash annotation normalizes like generation's purpose clause",
+          (_normalize_closer_family_name(_extract_verifier_closer_families(_verifier_family3_only)[3])
+           == _normalize_closer_family_name(_extract_generation_closer_families(_gen_family3_only)[3])),
+          str(_extract_verifier_closer_families(_verifier_family3_only)))
+
+    # The contraction case this check exists for: "what's missing" vs
+    # "what is missing" must compare UNEQUAL and be reported.
+    _contraction = list(_BASE_CLOSER_FAMILIES)
+    _contraction[7] = "Paint the alternative, then ask what is missing"
+    _r9 = check_closer_family_names(_mk_gen_closer_text(_contraction), _cr, _cv)
+    check("surface_preflight closer_family_names: contraction mismatch ('what is' vs 'what's') is reported",
+          len(_r9) == 1 and "family 8" in _r9[0]
+          and "what is missing" in _r9[0] and "what's missing" in _r9[0], str(_r9))
 
     # --- frozen baseline: problems known to exist in the tree as of this
     # commit. This set is DEBT, not a pass mark: shrink it as each is fixed.
