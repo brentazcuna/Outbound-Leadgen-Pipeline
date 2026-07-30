@@ -1,4 +1,4 @@
-"""Code-checkable comment rules (comment_rubric v1.10). The verifier's
+"""Code-checkable comment rules (comment_rubric v1.11). The verifier's
 capacity is spent on judgment calls only; anything mechanical fails HERE and
 goes back to Stage 3's regeneration budget without an API call.
 
@@ -90,7 +90,7 @@ SYCOPHANT_OPENER_RE = re.compile(r"^\s*(great|awesome|amazing|fantastic|love thi
 WORTH_GERUND_CLOSER_RE = re.compile(r"^\s*worth\s+\w+ing\b", re.IGNORECASE)
 
 # [P62] The imagined-scene imperative as closer scaffold, per
-# rubrics/comment_rubric_v1_10.md:310-311: "Walk into...", "Picture...",
+# rubrics/comment_rubric_v1_11.md:313: "Walk into...", "Picture...",
 # "Imagine..." opening a sentence, instructing the reader. It was the single
 # most-copied scaffold in the v1.6.4 corpus -- it ate 17 of 45 comments
 # ("Walk into [place] in [month]. Are you watching X, or trusting Y?"), 11

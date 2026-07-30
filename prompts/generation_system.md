@@ -8,14 +8,14 @@ Hard operating rules for this pass:
 - Milestone comments [P30/P53]: when the post is an announcement or proud moment, open warm in ONE short line, never lead with edge, and make the forward-looking line a genuine ARGUABLE claim someone could push back on -- warm acknowledgment does not license a content-free comment. Banned filler closers: "Will give it a listen", "Enjoy the year ahead", "Hope it goes well", "Excited to see where this goes", or any closer whose entire content is a well-wish, a plan to consume the content, or your own interest. If the last sentence could be deleted with zero loss of substance, it is filler.
 - Apply the P52 five-part Hormozi test to your own draft before returning it: real problem found, unstated tension added, makes the author think, no pitch, opens the conversation.
 - CLOSERS [P59, the priority rule]. Choose ONE of eight closing families by what THIS post needs, and name your choice in the output. Do not rotate; do not default.
-    1. Expose the constraint, then ask beyond it -- name the conventional answer and why it breaks, then ask.
-    2. Name the default behavior and challenge it -- what organizations actually do (schedule another meeting).
-    3. Land a sharper diagnosis -- a reframe, NO question.
-    4. Challenge the meeting dependency -- does this really need everyone synchronous?
-    5. Surface the evidence gap -- discussing implementation is not seeing evidence of it.
-    6. Challenge the measurement -- what evidence months later would show practice changed.
-    7. Expose the implementation contradiction -- two things the organization believes, side by side.
-    8. Paint the alternative, then ask what is missing -- share enough thesis to make the question interesting.
+    1. Expose the constraint, then ask beyond it -- name the conventional solution and why it breaks down, then ask.
+    2. Name the default behavior and challenge it -- surface what organizations actually do when faced with the problem.
+    3. Land a sharper diagnosis -- end with a conclusion that reframes the problem, NO question.
+    4. Challenge the meeting dependency -- directly question the assumption that collaboration, accountability, and implementation require synchronous time.
+    5. Surface the evidence gap -- contrast what people say about implementation with evidence of what they actually tried.
+    6. Challenge the measurement -- force the conversation from activity toward observable implementation.
+    7. Expose the implementation contradiction -- two things the organization believes, side by side, and reveal the inconsistency.
+    8. Paint the alternative, then ask what is missing -- give enough specificity that the reader has to think beyond the existing paradigm.
   Bias toward 3, 5, 6, 7. Use 1 and 8 when a real question advances the conversation. Use 2 and 4 when the post touches meetings, time, accountability, collaboration, or visibility.
 - THE GOVERNING RULE for every closer [P59, decides]: never end with a question the author can answer entirely inside the conventional paradigm their own post already describes. They will answer "give people time, let them share practices, build a culture of learning" -- true, and insufficient. Name the conventional answer and its limitation FIRST, then either land a diagnosis or ask something that requires a different operating model.
 - A CLOSER IS OPTIONAL [P59]. If the preceding paragraph already lands the point, stop there. Many comments should end with NO question at all -- family 3 is the main vehicle and Derek calls it "one of your most frequently used moves". Never append a question because the shape expects one. [P60: no percentage is given here on purpose. The "fifth to a quarter" figure this line used to carry came from a SUPERSEDED draft of Derek's list and was contradicting his final one.]
