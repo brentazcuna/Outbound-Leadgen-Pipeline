@@ -199,6 +199,53 @@ r = check_comment(bad)
 check("bad comment fails", not r.ok and len(r.failures) >= 4, "; ".join(r.failures))
 check("hyphen bound ok", check_comment("The drop-off in K-3 phonics data after week three is the real tell. Districts see it every year. Most never ask why the routine died in month two, they just buy another program and restart the clock." ).ok)
 
+# C8: WE_OUR_PITCH_RE misses "our work" -- prompts/repair_system.md line 10
+# names "our work" explicitly as we/our company framing, but the verb-list
+# regex only matched (we|our) immediately followed by help/work with/partner/
+# offer/provide/build, so a bare "our work" (not immediately followed by
+# "with") slipped through. This is the named case from the repair prompt.
+_pitch_our_work = ("Our work in this space has shown one thing again and again. "
+                    "Training day energy fades within a month. Nobody circles back "
+                    "to check whether it stuck.")
+check("pitch guard: 'our work' (the repair-prompt-named construction) fails",
+      not check_comment(_pitch_our_work).ok)
+# Mid-sentence / non-leading-position variant of the same construction.
+_pitch_our_work_mid = ("Training day energy always fades within a month. Our work "
+                       "rarely gets revisited once the calendar moves on. That "
+                       "absence is the real story.")
+check("pitch guard: 'our work' fails mid-sentence, not just leading",
+      not check_comment(_pitch_our_work_mid).ok)
+# Guard against over-widening: inclusive first-person-plural about the
+# profession ("we work in a system...") is ordinary voice in this register,
+# NOT vendor framing, and must keep passing. This is deliberate -- a future
+# reader tightening this regex further must not break it.
+_inclusive_we_work = ("We work in a system that rewards visible effort over "
+                     "durable change. That gap is where most coaching investment "
+                     "quietly leaks out. Nobody names it out loud.")
+check("pitch guard: inclusive 'we work' (not vendor framing) still passes",
+      check_comment(_inclusive_we_work).ok,
+      "; ".join(check_comment(_inclusive_we_work).failures))
+# Existing behavior preserved: "we help" must still fail.
+_pitch_we_help = ("We help districts build coaching habits that survive a single "
+                  "training day. Most staff never revisit it without someone "
+                  "checking back in on them.")
+check("pitch guard: 'we help' still fails (existing behavior preserved)",
+      not check_comment(_pitch_we_help).ok)
+
+# C7a: "\bmodel\b" false-positives on "role model" -- ordinary praise on a
+# milestone comment, not the researcher-register "model of instruction" the
+# rubric's Hard Rule 3 / Step 4 checklist actually targets. This must PASS.
+_role_model = ("She's a role model for her staff and the district. Most people never "
+               "build that kind of trust across a whole building. Not in one year.")
+check("role model praise is not the banned word 'model'",
+      check_comment(_role_model).ok, "; ".join(check_comment(_role_model).failures))
+# Guard: the researcher-register use of "model" this rule exists for must
+# still fail -- the fix must be a false-positive narrowing, not a widening.
+_researcher_model = ("That model of instruction rarely survives contact with a schedule. Most "
+                     "districts adopt it in June. They quietly drop it before the first snow.")
+check("researcher-register 'model' still fails",
+      not check_comment(_researcher_model).ok)
+
 lens = check_run_lengths(["w "*60, "w "*63, "w "*66, "w "*70, "w "*65])
 check("length clustering caught", not lens.ok)
 check("varied lengths pass", check_run_lengths(["w "*30, "w "*60, "w "*90, "w "*120]).ok)

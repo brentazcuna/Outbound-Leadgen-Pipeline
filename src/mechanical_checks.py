@@ -53,7 +53,22 @@ BANNED_VOCAB = [
    # the code check only hard-fails words that are never author-mirrorable.
 
 HU_NAME_RE = re.compile(r"huddle\s*up|huddleup", re.IGNORECASE)
-WE_OUR_PITCH_RE = re.compile(r"\b(we|our)\s+(help|work with|partner|offer|provide|build)\b", re.IGNORECASE)
+# [C8] prompts/repair_system.md line 10 names "our work" explicitly as
+# we/our company framing; the shared verb list did not, so "our work" (not
+# immediately followed by "with") slipped through. Split into two branches:
+#   - "we" keeps the existing verb list unchanged.
+#   - "our" gets its own possessive-noun branch for "our work" ONLY. This is
+#     deliberately NOT folded into the "we" verb list -- "we work" alone is
+#     ordinary inclusive first-person-plural about the profession ("we work
+#     in a system that rewards visible effort..."), not vendor framing, and
+#     must keep passing. Do not add "our approach": the rubric tells the
+#     generator to use "approach" as the model->approach replacement, so
+#     banning it here would fight that rule. No other nouns are added
+#     without the same repair-prompt citation "our work" has.
+WE_OUR_PITCH_RE = re.compile(
+    r"\bwe\s+(help|work with|partner|offer|provide|build)\b"
+    r"|\bour\s+(help|work with|partner|offer|provide|build|work)\b",
+    re.IGNORECASE)
 SYCOPHANT_OPENER_RE = re.compile(r"^\s*(great|awesome|amazing|fantastic|love this)\b", re.IGNORECASE)
 
 # [P60] The know-it-all guard, as a construction rather than a phrase list.
@@ -105,7 +120,18 @@ def check_comment(text: str, mirrored_terms: set[str] | None = None) -> CheckRes
         fails.append(f"more than {MAX_QUESTIONS} questions")
     if SYCOPHANT_OPENER_RE.match(text):
         fails.append("sycophantic opener")
-    if re.search(r"\bmodel\b", text, re.IGNORECASE):
+    # [C7a] Hard Rule 3 / Step 4 targets researcher-register "model" ("the
+    # model of instruction", "an MTSS model"), not ordinary praise. Excluded
+    # compounds, each a plain-English use of "model" that is not the register
+    # this rule polices -- kept short and specific, not invented broadly:
+    #   role model / role-model -- praise for a PERSON, the false positive on
+    #                              record (leading word, so a fixed-width
+    #                              lookbehind; hyphen and space both covered)
+    #   model classroom / model school -- praise for a place/practice, same
+    #                              register as "role model" (trailing word,
+    #                              so a lookahead)
+    if re.search(r"(?<!\brole[\s-])\bmodel\b(?!\s+(?:classroom|school)\b)",
+                 text, re.IGNORECASE):
         fails.append('banned word "model" (use "approach")')
     if HU_NAME_RE.search(text):
         fails.append("HARD RULE 1: names HuddleUp")
