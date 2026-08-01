@@ -231,7 +231,29 @@ def ensure_tab(tab: str, header: list[str]) -> bool:
     )
     titles = {s["properties"]["title"] for s in meta.get("sheets", [])}
     if tab in titles:
-        verify_header(tab, header)
+        actual = [c.strip() for c in ((get_values(f"'{tab}'!1:1") or [[]])[0])]
+        if actual == header:
+            return False
+        # SAFE WIDENING, and only this one shape. When the existing header is an
+        # exact PREFIX of the new one, the schema grew to the right: every
+        # existing column keeps its index, and older rows simply carry blanks in
+        # the added columns. Nothing shifts, so the append-by-position contract
+        # every writer here depends on still holds.
+        #
+        # Any OTHER mismatch -- a rename, a reorder, a removal -- would move data
+        # underneath rows already written, which is the exact silent corruption
+        # verify_header exists to prevent. Those still raise.
+        #
+        # Concretely: Generation_Probe went 23 -> 28 columns at P67 when the
+        # value-proposition columns landed. Without this the next probe run
+        # aborts against a tab written by the previous one, and the fix a hurried
+        # operator reaches for -- deleting the tab -- throws away the only
+        # provenance rows we have.
+        if header[: len(actual)] == actual:
+            update_values(f"'{tab}'!A1", [header])
+            verify_header(tab, header)  # read back; never trust the write
+            return False
+        verify_header(tab, header)  # not a prefix -> raises, with its own diff
         return False
     # addSheet is NOT idempotent -- a retried request that already succeeded
     # returns 400 "already exists" rather than a duplicate tab, but we do not

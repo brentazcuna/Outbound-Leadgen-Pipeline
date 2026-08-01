@@ -428,6 +428,66 @@ try:
 finally:
     sheets._service, sheets._execute = _orig_service, _orig_execute
 
+# --- ensure_tab: schema growth must be safe, everything else must refuse.
+# Generation_Probe went 23 -> 28 columns at P67. Widening a tab is only safe in
+# ONE shape: the old header is an exact PREFIX of the new one, so every existing
+# column keeps its index and older rows just carry blanks on the right. A rename,
+# a reorder or a removal moves data underneath rows already written -- the silent
+# corruption verify_header exists to stop. The load-bearing assertion here is not
+# just that those raise, but that they raise WITHOUT having written anything.
+def _fake_sheets(existing_header, tab_exists=True):
+    ops = []
+    class _Req:
+        def __init__(self, r): self.r = r
+        def execute(self):
+            ops.append(self.r["op"]); return self.r.get("_ret", {})
+    class _SS:
+        def get(self, **k):
+            sheets_meta = [{"properties": {"title": "T"}}] if tab_exists else []
+            return _Req({"op": "get", "_ret": {"sheets": sheets_meta}})
+        def batchUpdate(self, **k): return _Req({"op": "addSheet"})
+        def values(self): return self
+        def update(self, **k): return _Req({"op": "update"})
+    class _Svc:
+        def spreadsheets(self): return _SS()
+    sheets._service = lambda: _Svc()
+    sheets.get_values = lambda rng: [list(existing_header)]
+    return ops
+
+_es = (sheets._service, sheets.get_values, sheets.verify_header)
+try:
+    sheets.verify_header = lambda t, h: None
+    _ops = _fake_sheets(["A", "B", "C"])
+    check("ensure_tab: identical header -> no write at all",
+          sheets.ensure_tab("T", ["A", "B", "C"]) is False and _ops == ["get"], str(_ops))
+
+    _ops = _fake_sheets(["A", "B", "C"])
+    check("ensure_tab: PREFIX growth (3->5 cols) rewrites the header row",
+          sheets.ensure_tab("T", ["A", "B", "C", "D", "E"]) is False
+          and _ops == ["get", "update"], str(_ops))
+
+    def _boom(t, h): raise RuntimeError("header mismatch")
+    sheets.verify_header = _boom
+    _ops = _fake_sheets(["A", "B", "X"])
+    _raised = False
+    try:
+        sheets.ensure_tab("T", ["A", "B", "C", "D", "E"])
+    except RuntimeError:
+        _raised = True
+    check("ensure_tab: a RENAMED column raises and writes NOTHING",
+          _raised and _ops == ["get"], f"raised={_raised} ops={_ops}")
+
+    _ops = _fake_sheets(["B", "A", "C"])
+    _raised = False
+    try:
+        sheets.ensure_tab("T", ["A", "B", "C"])
+    except RuntimeError:
+        _raised = True
+    check("ensure_tab: a REORDERED header raises and writes NOTHING",
+          _raised and _ops == ["get"], f"raised={_raised} ops={_ops}")
+finally:
+    sheets._service, sheets.get_values, sheets.verify_header = _es
+
 # --- #3 batching, brick 2: verifier.write_decisions -> pure plan + ONE batchUpdate.
 # The plan function is pure (stamp injected, no clock), so the row->range mapping
 # is verified as data-in/data-out; the executor is asserted to issue exactly one
