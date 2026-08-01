@@ -1,4 +1,4 @@
-"""Code-checkable comment rules (comment_rubric v1.17). The verifier's
+"""Code-checkable comment rules (comment_rubric v1.18). The verifier's
 capacity is spent on judgment calls only; anything mechanical fails HERE and
 goes back to Stage 3's regeneration budget without an API call.
 
@@ -75,8 +75,10 @@ MAX_QUESTIONS = 2         # [P59] raised from 1. Whether the second question
 BANNED_VOCAB = [
     "mechanism", "cohere", "coherence", "byproduct", "efficacy",
     "leverage", "utilize", "modality", "pedagogy", "pedagogical",
-]  # non-exhaustive by design (P43); mirror exception is verifier's call, so
-   # the code check only hard-fails words that are never author-mirrorable.
+]  # non-exhaustive by design (P43). The mirror exception is the GENERATOR's
+   # call to declare and, as of P70, the code's to verify against the post --
+   # see _mirror_honored(). Judgment stays upstream; the checkable half is
+   # checked.
    # "paradigm" removed at P65: the rubric's own banned-vocab table lists it
    # as "paradigm, framework (filler)" -- sense-qualified, filler-only -- so
    # it was never a legal blind substring ban per _extract_banned_words'
@@ -121,7 +123,7 @@ SYCOPHANT_OPENER_RE = re.compile(r"^\s*(great|awesome|amazing|fantastic|love thi
 WORTH_GERUND_CLOSER_RE = re.compile(r"^\s*worth\s+\w+ing\b", re.IGNORECASE)
 
 # [P62] The imagined-scene imperative as closer scaffold, per
-# rubrics/comment_rubric_v1_17.md (Carried forward from P57 section): "Walk into...", "Picture...",
+# rubrics/comment_rubric_v1_18.md (Carried forward from P57 section): "Walk into...", "Picture...",
 # "Imagine..." opening a sentence, instructing the reader. It was the single
 # most-copied scaffold in the v1.6.4 corpus -- it ate 17 of 45 comments
 # ("Walk into [place] in [month]. Are you watching X, or trusting Y?"), 11
@@ -150,19 +152,20 @@ IMAGINED_SCENE_CLOSER_RE = re.compile(
 # measured live (mechanical pass rate 6/6 -> 4/6, both failures legitimate
 # uses), catalogued as C7 in docs/comment_defect_register.md:
 #
-# (1) WITHDRAWN, 2026-08-01. The original diagnosis said "model" was wrongly
-#     excluded from the shared `mirrored_terms` loop. It is not: MEASURED in
-#     rubrics/comment_rubric_v1_17.md, "model" appears at :548 (Step 4
-#     checklist) and :600 (Hard Rule 3, "Never use 'model'") and is NOT one
-#     of the 14 rows of the banned-vocabulary table at :404-419. The mirror
-#     exception is a footnote scoped to THAT TABLE, so by structural position
-#     it does not reach Hard Rule 3, whose own wording is unconditional.
-#     C7b in docs/comment_defect_register.md had this right and this module
-#     briefly overrode it. Code with no mirror escape for "model" MATCHES the
-#     rubric. Whether Hard Rule 3 SHOULD carry a mirror exception is a rubric
-#     decision for the account owner, not something code may grant; the live
-#     case is on record (a post about the 5E model, where mirroring the
-#     author's own term was killed by the ban).
+# (1) Mirror exception. HISTORY, because this flipped twice and the reasoning
+#     matters more than the outcome. First diagnosis: "model" was wrongly
+#     excluded from the shared `mirrored_terms` loop -- WRONG, and withdrawn.
+#     MEASURED in rubrics/comment_rubric_v1_18.md: "model" is NOT one of the
+#     14 rows of the banned-vocabulary table, it is Hard Rule 3, and the
+#     mirror footnote is scoped to that table, so by structural position it
+#     never reached Hard Rule 3. Code with no escape MATCHED the rubric, and
+#     C7b in docs/comment_defect_register.md had said so first.
+#     RESOLVED at P70: the account owner granted Hard Rule 3 an explicit
+#     mirror exception, so the rubric now says what the code briefly assumed.
+#     The escape below is licensed by that rubric text, not by this module.
+#     It is NOT the old unverified escape: see _mirror_honored() -- a
+#     declaration is now evidence-bound for EVERY mirrored term, not just
+#     "model".
 #
 # (2) No verb/noun distinction. The rubric bans "model" as a NOUN meaning
 #     framework/paradigm ("use 'approach' if needed") -- Hard Rule 3. "A
@@ -194,12 +197,64 @@ MODEL_VERB_PRECEDER_RE = re.compile(
 # _model_banned() below.
 
 
-def _model_banned(text: str) -> bool:
-    """True if "model" fires the ban. Deliberately takes NO mirrored_terms:
-    Hard Rule 3 is unconditional and sits outside the banned-vocab table the
-    mirror footnote is scoped to (see the withdrawn defect 1 above). The only
-    escape is the verb sense (defect 2) -- see MODEL_VERB_PRECEDER_RE above
-    for the documented miss."""
+# [P70] The mirror exception becomes EVIDENCE-BOUND, for every term.
+#
+# Until now a mirror declaration was taken entirely on trust: the generator
+# said "I used this word only because the post uses it" and the check believed
+# it. That was tolerable while the exception covered the banned-vocab table
+# only. It stops being tolerable the moment Hard Rule 3 joins it, because
+# "model" is the researcher-register word the generator reaches for ANYWAY --
+# an unverified declaration would convert a hard rule into a permission slip
+# the generator issues to itself. So the declaration is now checked against
+# the post.
+#
+# MIRROR_EVIDENCE_SUFFIXES is a PROXY for "the author uses this word",
+# stated as a proxy per this repo's rule. What it actually checks: the term
+# appears in the post as a whole word, optionally with one of four common
+# inflections. It deliberately does NOT stem further. A looser prefix match
+# ("effic") would let a post saying "efficient" license a comment saying
+# "efficacy", and a post saying "pedagogical" license "pedagogy" -- different
+# words, and licensing them is the exact import the ban exists to stop.
+# KNOWN MISS, stated plainly: irregular inflections (a post saying "modelling"
+# with two l's, or an author's plural the four suffixes do not cover) will not
+# license the term, and the comment fails. That is the closed side of the
+# default, and it is where this proxy is meant to err.
+MIRROR_EVIDENCE_SUFFIXES = r"(?:s|es|ing|ed)?"
+
+
+def _post_uses(term: str, post_text: str) -> bool:
+    """PROXY -- see MIRROR_EVIDENCE_SUFFIXES above for what it approximates
+    and what it knowingly misses."""
+    term = term.strip()
+    if not term:
+        return False
+    return bool(re.search(rf"\b{re.escape(term)}{MIRROR_EVIDENCE_SUFFIXES}\b",
+                          post_text, re.IGNORECASE))
+
+
+def _mirror_honored(term: str, mirrored: set[str], post_text: str | None) -> bool:
+    """Is a declared mirror exception granted for `term`?
+
+    post_text=None means "no post was supplied to check against". The
+    declaration is then taken on trust, which is the pre-P70 behavior and is
+    what the offline test corpus and any caller without a row relies on.
+    PRODUCTION MUST PASS THE POST -- src/generation.py has `row` in scope at
+    the call site and passes row["Post_Text"]; tests_logic.py asserts that
+    call site still does, because dropping the argument would silently return
+    the whole mirror mechanism to trust-me without failing anything else."""
+    if term not in mirrored:
+        return False
+    if post_text is None:
+        return True
+    return _post_uses(term, post_text)
+
+
+def _model_banned(text: str, mirrored: set[str], post_text: str | None) -> bool:
+    """True if "model" fires the ban. Two escapes, both narrow:
+    the P70 evidence-bound mirror exception (defect 1), and the verb sense
+    (defect 2) -- see MODEL_VERB_PRECEDER_RE above for the documented miss."""
+    if _mirror_honored("model", mirrored, post_text):
+        return False
     for m in BANNED_MODEL_RE.finditer(text):
         if MODEL_VERB_PRECEDER_RE.search(text[:m.start()]):
             continue
@@ -218,12 +273,18 @@ def _sentences(text: str) -> list[str]:
     return [p for p in parts if p]
 
 
-def check_comment(text: str, mirrored_terms: set[str] | None = None) -> CheckResult:
+def check_comment(text: str, mirrored_terms: set[str] | None = None,
+                  post_text: str | None = None) -> CheckResult:
     """mirrored_terms: banned/technical words the GENERATOR declared as
     mirroring the post's own vocabulary (P35 mirror exception). Only the
-    generator sees the post, so only it can make that call; declarations are
-    logged to the run summary per the rubric's own requirement. Undeclared
-    banned words remain hard failures."""
+    generator judges whether the word is the author's own working term, so
+    only it can make that call; declarations are logged to the run summary per
+    the rubric's own requirement. Undeclared banned words remain hard failures.
+
+    post_text: the post the comment answers. [P70] A declaration is honored
+    only if the post demonstrably uses the term -- the claim is checkable even
+    though the judgment is not, so it is checked. Omitting it takes
+    declarations on trust (pre-P70 behavior); see _mirror_honored()."""
     mirrored = {t.strip().lower() for t in (mirrored_terms or set())}
     fails: list[str] = []
     words = text.split()
@@ -247,20 +308,20 @@ def check_comment(text: str, mirrored_terms: set[str] | None = None) -> CheckRes
     #   model classroom / model school -- praise for a place/practice, same
     #                              register as "role model" (trailing word,
     #                              so a lookahead)
-    # [2026-08-01] NO mirror escape here, deliberately -- unlike every word in
-    # BANNED_VOCAB below. Hard Rule 3 bans "model" unconditionally and lives
-    # outside the rubric table the mirror footnote annotates (withdrawn defect
-    # 1 above). Verb escape added (defect 2 above): MODEL_VERB_PRECEDER_RE is
-    # a PROXY, documented at its definition, for "the verb, not the noun."
-    if _model_banned(text):
+    # [P70] Mirror escape now applies here too, on the same evidence-bound
+    # terms as BANNED_VOCAB below -- Hard Rule 3 carries an explicit mirror
+    # exception as of rubric v1.18. Verb escape (defect 2 above):
+    # MODEL_VERB_PRECEDER_RE is a PROXY, documented at its definition, for
+    # "the verb, not the noun."
+    if _model_banned(text, mirrored, post_text):
         fails.append('banned word "model" (use "approach")')
     if HU_NAME_RE.search(text):
         fails.append("HARD RULE 1: names HuddleUp")
     if WE_OUR_PITCH_RE.search(text):
         fails.append("P51 pitch guard: we/our company framing")
     for w in BANNED_VOCAB:
-        if w in mirrored:
-            continue  # declared mirror exception; logged upstream, not a fail
+        if _mirror_honored(w, mirrored, post_text):
+            continue  # declared mirror exception, evidenced in the post [P70]
         if re.search(rf"\b{w}\b", text, re.IGNORECASE):
             fails.append(f"P35 banned vocabulary: {w}")
     sents = _sentences(text)

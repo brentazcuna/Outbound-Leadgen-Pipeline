@@ -203,14 +203,35 @@ floor* under the generator, not a replacement for it.
 - **Process note.** The original C7 diagnosis overrode C7b's documented,
   correct position without re-checking it. The register was the artifact that
   caught it. Read the register entry before contradicting one.
-- **Open — Derek's call, not code's.** *Should Hard Rule 3 carry a mirror
-  exception?* Code cannot grant one the rubric withholds, so it now enforces the
-  rule as written. If the answer is yes, the change belongs in the rubric via
-  `rubric-patcher` and the code follows. Evidence for: the 5E case above.
-  Evidence against: "model" is the single most common vector for the researcher
-  register the rule exists to keep out, and a post using the word is exactly the
-  situation where mirroring it is most tempting and least distinguishable from
-  drift.
+- **ANSWERED YES, 2026-08-01 — shipped as rubric P70 (v1.17 → v1.18).** The open
+  question was *should Hard Rule 3 carry a mirror exception?* The account owner
+  said yes, so the change went into the rubric first and the code followed, in
+  that order. Hard Rule 3 now carries the exception in the rubric's own words,
+  and `_model_banned()` takes `mirrored` again — this time licensed by rubric
+  text rather than by an assumption in a module comment.
+- **The objection was not waved through; it was built into the design.** The
+  argument against was that "model" is the researcher-register word the
+  generator reaches for anyway, so it is the one whose false mirror declaration
+  is both most tempting and least detectable. P70's answer: **the mirror
+  exception is now evidence-bound for every term.** A declaration is honored
+  only where the post demonstrably uses the word — checked in code against
+  `Post_Text`, which `src/generation.py` has in scope and now passes. That
+  closes a hole that pre-dates this entry: until P70 *every* mirror
+  declaration, for every banned word, was taken purely on trust.
+- **The triggering case was never verified, and P70 is built so it does not
+  need to be.** Run `30705011872` logged neither the declarations nor the post
+  text, and the post is behind LinkedIn's login wall, so whether Katelyn
+  Leitner's post actually contains "model" **cannot be established from the
+  record**. Under P70 that comment is honored if and only if it really does —
+  decided at run time from the post, not assumed now. The audit gap is closed
+  separately: `probe_generation.py` gained `Mirrored_Terms_Declared`,
+  `Mirror_Terms_Evidenced` and `Mirror_Terms_Unevidenced`, so the next
+  investigation of this class has the fact this one lacked.
+- **Second process note, from the mutation pass.** The proxy boundary the
+  rubric asserts — a post saying *efficient* must not license *efficacy* —
+  was written into the patch entry before anything tested it, and a
+  stem-matching mutant survived the entire suite. Asserting a boundary in
+  prose is not testing it.
 
 ### C8 — `WE_OUR_PITCH_RE` missed "our work" · **FIXED** (commit `11e5e90`)
 

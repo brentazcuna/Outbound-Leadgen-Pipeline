@@ -259,22 +259,91 @@ _mirrored_model = ("The parallel you draw is sharp. Reflection and application i
                     "model are supposed to be continuous, and periodic sessions are the "
                     "opposite of continuous. Most rollouts skip that part. What would let "
                     "a leader see it happening across buildings?")
-check("C7 defect 1 WITHDRAWN: noun 'model' fails even undeclared (baseline)",
+check("C7 defect 1: noun 'model' fails when nothing is declared (baseline)",
       not check_comment(_mirrored_model, mirrored_terms=set()).ok,
       "; ".join(check_comment(_mirrored_model, mirrored_terms=set()).failures))
-check("C7 defect 1 WITHDRAWN: noun 'model' STILL fails when declared as a "
-      "mirror -- Hard Rule 3 is unconditional and sits outside the "
-      "banned-vocab table the mirror footnote annotates",
-      not check_comment(_mirrored_model, mirrored_terms={"model"}).ok)
-# Contrast pin: a word that IS in the table does get the mirror escape, so the
-# assertion above is about Hard Rule 3's scope, not a broken mirror mechanism.
+
+# [P70] Hard Rule 3 now carries the mirror exception -- the account owner's
+# decision, 2026-08-01, after C7b established that it did NOT carry one and
+# that code refusing an escape was correct until the rubric changed. The
+# exception is EVIDENCE-BOUND: the post must actually use the word.
+_post_with_model = ("Been thinking about the 5E model this week. Explore, explain, "
+                    "elaborate -- we build it for students and abandon it for adults.")
+_post_without_model = ("Been thinking about the 5E cycle this week. Explore, explain, "
+                       "elaborate -- we build it for students and abandon it for adults.")
+check("P70: declared 'model' PASSES when the post uses the word",
+      check_comment(_mirrored_model, {"model"}, post_text=_post_with_model).ok,
+      "; ".join(check_comment(_mirrored_model, {"model"}, post_text=_post_with_model).failures))
+check("P70: declared 'model' FAILS when the post does NOT use the word -- an "
+      "unevidenced declaration is not a mirror, it is the generator licensing "
+      "a word it wanted anyway",
+      not check_comment(_mirrored_model, {"model"}, post_text=_post_without_model).ok)
+check("P70: mirror evidence tolerates inflection ('models' in the post)",
+      check_comment(_mirrored_model, {"model"},
+                    post_text="We keep buying models and abandoning them.").ok)
+check("P70: mirror evidence does NOT stem past the four suffixes -- a post "
+      "saying 'modality' must not license 'model'",
+      not check_comment(_mirrored_model, {"model"},
+                        post_text="The modality was the whole problem here.").ok)
+# The exception licenses the TERM, not the register. A declared, evidenced
+# mirror does not rescue researcher-register prose built around the word.
+check("P70: evidenced mirror does NOT license the register around it "
+      "(other rules still fire on the same comment)",
+      not check_comment(_researcher_model + " Utilize the pedagogy here.",
+                        {"model"}, post_text=_post_with_model).ok)
+
+# The same evidence rule now governs every banned-vocab term, not just
+# "model" -- one mirror mechanism, one evidence standard.
 _mirrored_table_word = ("The parallel you draw is sharp. Reflection and application are "
                         "supposed to be continuous, and the mechanism you describe is the "
                         "opposite of continuous. Most rollouts skip that part. What would "
                         "let a leader see it happening across buildings?")
-check("mirror escape still works for a word that IS in the banned-vocab table",
-      check_comment(_mirrored_table_word, mirrored_terms={"mechanism"}).ok,
-      "; ".join(check_comment(_mirrored_table_word, mirrored_terms={"mechanism"}).failures))
+check("P70: table word 'mechanism' passes when the post uses it",
+      check_comment(_mirrored_table_word, {"mechanism"},
+                    post_text="The mechanism matters more than the mandate.").ok,
+      "; ".join(check_comment(_mirrored_table_word, {"mechanism"},
+                              post_text="The mechanism matters more than the mandate.").failures))
+check("P70: table word 'mechanism' FAILS when the post does not use it -- the "
+      "pre-P70 free pass for every table term is closed",
+      not check_comment(_mirrored_table_word, {"mechanism"},
+                        post_text="The mandate was the whole problem here.").ok)
+check("P70: post_text=None keeps the pre-P70 take-it-on-trust behavior, so "
+      "offline callers are unchanged",
+      check_comment(_mirrored_table_word, {"mechanism"}).ok)
+
+# [P70] The proxy's boundary, and the ONLY tests that discriminate it from a
+# looser prefix/stem match. A 5-character stem would let "efficient" license
+# "efficacy" ("effic") and "pedagogical" license "pedagogy" ("pedag") -- both
+# are DIFFERENT WORDS, and licensing them is exactly the import the ban
+# exists to stop. Found by mutation: a stem-matching mutant survived the
+# whole suite until these two existed.
+_efficacy_txt = ("The efficacy question is the one nobody asks out loud here. Most "
+                 "districts buy the program and never revisit it. That is the part "
+                 "worth sitting with, because the answer changes what you do next.")
+check("P70 PROXY BOUNDARY: a post saying 'efficient' does NOT license 'efficacy'",
+      not check_comment(_efficacy_txt, {"efficacy"},
+                        post_text="We need a more efficient way to run this.").ok)
+check("P70 PROXY BOUNDARY: 'efficacy' IS licensed when the post says it",
+      check_comment(_efficacy_txt, {"efficacy"},
+                    post_text="Nobody asks about efficacy after the purchase.").ok,
+      "; ".join(check_comment(_efficacy_txt, {"efficacy"},
+                              post_text="Nobody asks about efficacy after the purchase.").failures))
+_pedagogy_txt = ("The pedagogy question is the one nobody asks out loud here. Most "
+                 "districts buy the program and never revisit it. That is the part "
+                 "worth sitting with, because the answer changes what you do next.")
+check("P70 PROXY BOUNDARY: a post saying 'pedagogical' does NOT license 'pedagogy'",
+      not check_comment(_pedagogy_txt, {"pedagogy"},
+                        post_text="The pedagogical shift is the real story here.").ok)
+
+# [P70] SOURCE-LEVEL: production must pass the post. Dropping the argument
+# returns the whole mirror mechanism to trust-me and every behavioral test
+# above still passes, because they call check_comment directly. This is the
+# only thing standing between that edit and a silent regression.
+import pathlib as _pl70
+import re as _re70
+_gen_src = (_pl70.Path(__file__).parent / "src" / "generation.py").read_text(encoding="utf-8")
+check("P70: src/generation.py passes post_text to check_comment",
+      _re70.search(r"check_comment\(.*post_text\s*=", _gen_src) is not None)
 
 _verb_model = ("Real coaching capacity is the right lever here. A coach can model an "
                "intervention beautifully on Tuesday, but the practice has to survive "
@@ -1147,7 +1216,11 @@ check("P56 histogram: counts rules across drops, most frequent first",
 
 _o_p56 = _gen.complete_json
 try:
-    row56 = _srow("https://x/p56")
+    # [P70] The post must actually use "pedagogy" for case 5's mirror
+    # declaration to be honored -- an unevidenced declaration is no longer a
+    # mirror. This fixture change IS the blast radius of P70, surfacing in a
+    # test that pre-dates it: before, the declaration alone was enough.
+    row56 = _srow("https://x/p56", text="Their pedagogy is the part nobody names. " + "x" * 400)
     # 1. Failing draft -> REPAIR call (small prompt, carries draft + failures)
     #    -> success in exactly 2 calls.
     _p56_calls.clear()
@@ -3115,9 +3188,9 @@ try:
 
     # --- check_version_pins ---
     check("surface_preflight version_pins: clean",
-          check_version_pins("v1.17", "**Version:** v1.17", "comment_rubric_v1_17.md") == [],
-          str(check_version_pins("v1.17", "**Version:** v1.17", "comment_rubric_v1_17.md")))
-    _r2 = check_version_pins("v1.17", "**Version:** v1.8", "comment_rubric_v1_17.md")
+          check_version_pins("v1.18", "**Version:** v1.18", "comment_rubric_v1_18.md") == [],
+          str(check_version_pins("v1.18", "**Version:** v1.18", "comment_rubric_v1_18.md")))
+    _r2 = check_version_pins("v1.18", "**Version:** v1.8", "comment_rubric_v1_18.md")
     check("surface_preflight version_pins: header mismatch detected",
           bool(_r2) and any("disagrees with rubric header" in p for p in _r2), str(_r2))
 

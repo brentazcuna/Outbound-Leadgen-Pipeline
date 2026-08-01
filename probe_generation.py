@@ -82,7 +82,7 @@ from src import sheets
 from src.claude_api import _FENCE_RE, _send
 from src.core import RUBRIC_VERSION
 from src.generation import GEN_SYSTEM_PATH, P46_WHITELIST, RUBRIC_PATH, eligible_funnel
-from src.mechanical_checks import _sentences, check_comment
+from src.mechanical_checks import _post_uses, _sentences, check_comment
 
 MODEL = os.environ.get("PROBE_MODEL", "claude-opus-4-8")
 MAX_TOKENS = 2000
@@ -134,7 +134,15 @@ RESULTS_HEADER = [
     "Longest_Sentence_Words", "Shortest_Sentence_Words",
     "Post_Has_Meeting_Language", "Comment_Has_Meeting_Language",
     "Meeting_Vocab_IMPORTED", "Register_Opens_Declarative",
-    "Register_Tentative_Markers", "Active_Rule_Labels",
+    "Register_Tentative_Markers",
+    # --- P70: the mirror exception, made auditable. APPENDED, never inserted
+    # (see build_probe_row's docstring for what a mid-schema insert cost).
+    # These exist because the C7/C7b investigation could not answer "did the
+    # generator declare 'model' as a mirror, and did the post actually use the
+    # word?" from run 30705011872 -- the probe recorded neither, so a rule
+    # decision had to be made without the one fact that would have settled it.
+    "Mirrored_Terms_Declared", "Mirror_Terms_Evidenced", "Mirror_Terms_Unevidenced",
+    "Active_Rule_Labels",
     "Hidden_System_Named", "Hits_The_Mark", "Reviewer_Notes",
 ]
 # Row-width assertion lives at the append call site (expected_width=len(...)),
@@ -398,12 +406,13 @@ def tentative_marker_count(text: str) -> tuple[int, list[str]]:
 # surfaces() or any other automated pin on purpose, because those pins catch
 # DRIFT BETWEEN SURFACES, not staleness of this description of what is live.
 #
-# Last hand-verified: 2026-08-01, against rubric v1.17 / RUBRIC_VERSION and
+# Last hand-verified: 2026-08-01, against rubric v1.18 / RUBRIC_VERSION and
 # prompts/generation_system.md as they stand at this commit (P65 stage 2 of
 # 3, P66 stage 3 of 3, P67 the value-proposition layer, P68 the meeting-
 # vocabulary illustration removed from the closer families, P69 the twelve
 # value propositions enriched to fix the VP1-share collapse P68's own probe
-# run surfaced; see rubrics/comment_rubric_v1_17.md's changelog row for the
+# run surfaced, P70 the mirror exception extended to "model" and made
+# evidence-bound; see rubrics/comment_rubric_v1_18.md's changelog row for the
 # full text each phrase below compresses).
 ACTIVE_RULE_LABELS_ASOF = "2026-08-01"
 ACTIVE_RULE_LABELS = [
@@ -419,6 +428,8 @@ ACTIVE_RULE_LABELS = [
     ("P67", "THE PURCHASE CHECK (value_prop 0 = perspective comment)"),
     ("P68", "meeting-vocabulary illustration removed from governing principle + families 2/4"),
     ("P69", "twelve value propositions enriched (situation/dynamic/cost, VP1 no longer the thick one)"),
+    ("P70", "Hard Rule 3 'model' gains the mirror exception (owner's decision)"),
+    ("P70", "mirror exception EVIDENCE-BOUND for every term -- post must use the word"),
 ]
 
 
@@ -446,17 +457,20 @@ def sentence_stats(text: str) -> dict:
     }
 
 
-def mech_result_string(text: str, mirrored_terms=None) -> tuple[bool, str]:
+def mech_result_string(text: str, mirrored_terms=None,
+                       post_text: str | None = None) -> tuple[bool, str]:
     """Runs the real check_comment() and returns (ok, result_string).
     result_string is "PASS" or "FAIL: <rule>; <rule>...", NEVER a bare
     boolean -- test_stem_ablation.py shipped exactly this defect (kept
     res.ok, discarded res.failures), and the whole point of this column is
     attributing a mechanical failure to the rule that caused it, not just
-    recording that one fired. mirrored_terms is passed through to
-    check_comment because production (src/generation.py) does the same --
-    without it, a legitimately author-mirrored technical word (P35 exception)
-    would misattribute a FAIL to a rule the comment did not actually break."""
-    res = check_comment(text, mirrored_terms=mirrored_terms)
+    recording that one fired. mirrored_terms AND post_text are both passed
+    through because production (src/generation.py) passes both -- without
+    mirrored_terms a legitimately author-mirrored technical word (P35
+    exception) would misattribute a FAIL to a rule the comment did not break;
+    without post_text [P70] the probe would honor declarations this pipeline
+    no longer honors, and report a PASS production would have failed."""
+    res = check_comment(text, mirrored_terms=mirrored_terms, post_text=post_text)
     if res.ok:
         return True, "PASS"
     return False, "FAIL: " + "; ".join(res.failures)
@@ -539,9 +553,17 @@ def build_probe_row(probe_id: int, run_at: str, commit_sha: str, post_row: dict,
     icp = infer_icp(post_row.get("Author_Headline", ""))
     is_perspective = "Yes" if vp_declared == 0 else "No"
     vp2 = vp2_branch(vp_declared, comment)
-    mech_ok, mech_str = mech_result_string(comment, mirrored_terms)
-    stats = sentence_stats(comment)
     post_text = post_row.get("Post_Text", "") or ""
+    mech_ok, mech_str = mech_result_string(comment, mirrored_terms, post_text)
+    # [P70] Split the declarations by whether the post backs them up. This is
+    # the audit the C7 investigation needed and did not have: an unevidenced
+    # declaration is the generator claiming a mirror the post does not
+    # support, and it now shows up as its own column rather than as an
+    # unexplained mechanical FAIL.
+    declared = sorted({str(t).strip() for t in (mirrored_terms or set()) if str(t).strip()})
+    evidenced = [t for t in declared if _post_uses(t, post_text)]
+    unevidenced = [t for t in declared if t not in evidenced]
+    stats = sentence_stats(comment)
     post_meet = has_meeting_language(post_text)
     comment_meet = has_meeting_language(comment)
     imported = meeting_vocab_imported(post_meet, comment_meet)
@@ -573,6 +595,9 @@ def build_probe_row(probe_id: int, run_at: str, commit_sha: str, post_row: dict,
         "Meeting_Vocab_IMPORTED": "Yes" if imported else "No",
         "Register_Opens_Declarative": "Yes" if declarative else "No",
         "Register_Tentative_Markers": f"{tmarks} ({', '.join(tphrases)})" if tphrases else "0",
+        "Mirrored_Terms_Declared": ", ".join(declared) if declared else "none",
+        "Mirror_Terms_Evidenced": ", ".join(evidenced) if evidenced else "none",
+        "Mirror_Terms_Unevidenced": ", ".join(unevidenced) if unevidenced else "none",
         "Active_Rule_Labels": active_rule_labels_string(),
         # Human-judgement columns: deliberately blank, same posture as
         # test_stem_ablation.py's quality columns. If the live tab ever

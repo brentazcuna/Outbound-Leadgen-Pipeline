@@ -35,7 +35,7 @@ from .mechanical_checks import (check_closer_families, check_closer_novelty,
                                 closer_signature, family_allowance,
                                 family_share_report)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_17.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_18.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 
@@ -535,7 +535,11 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             feedback = "empty output"
             draft = ""               # nothing to repair
             continue
-        check = check_comment(comment, set(mirrored))
+        # [P70] post_text is REQUIRED here: a mirror declaration is honored
+        # only where the post demonstrably uses the term. Dropping this
+        # argument returns the whole mirror mechanism to trust-me and nothing
+        # else would fail, so tests_logic.py asserts this call site by source.
+        check = check_comment(comment, set(mirrored), post_text=row.get("Post_Text") or "")
         novelty = check_closer_novelty(comment, closer_counts or {})
         budget = check_family_budget(closer_move, family_counts or {}, allowance,
                                      recent_families or [])

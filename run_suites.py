@@ -34,7 +34,7 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 538),  # 505 -> 511: P64 family-8 mechanical-reachability regression tests
+    ("tests_logic.py", 549),  # 505 -> 511: P64 family-8 mechanical-reachability regression tests
                               # 511 -> 512: P65 removed the sentence-word cap and 8-word floor
                               # (net +1 test: three replaced P59-era sentence/floor assertions
                               # with three P65 equivalents, plus one new positive test for
@@ -60,6 +60,17 @@ SUITES = [
                               # escapes were mutation-verified (reverting either fails its own
                               # test) outside this suite; see the mechanical_checks.py fix and
                               # its docstring for the transcripts.
+                              # -> 549: [2026-08-01] P70. Hard Rule 3 gains the mirror
+                              # exception (owner's decision) and the mirror exception gains
+                              # an evidence check: a declared term is honored only where the
+                              # POST uses it, for every term, not just "model". +11 tests.
+                              # Mutation-verified with three mutants: neutering the evidence
+                              # check fails 3, dropping post_text at the production call site
+                              # fails the source-level pin, and loosening the inflection proxy
+                              # to a 5-char prefix stem SURVIVED the whole suite until the two
+                              # PROXY BOUNDARY tests were added for it (efficient/efficacy,
+                              # pedagogical/pedagogy) -- the rubric asserted that boundary
+                              # before anything tested it.
     ("tests_main_integration.py", 74),
     ("tests_run_stage3_5.py", 11),
 ]

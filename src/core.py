@@ -81,7 +81,7 @@ PS_SKIPPED_EXPIRED = "Skipped: expired before posting"  # Phase B guard
                                       # "Failed:" value so it never counts
                                       # toward B2's consecutive-failure streak.
 
-RUBRIC_VERSION = "v1.17"
+RUBRIC_VERSION = "v1.18"
 SCORING_RUBRIC_VERSION = "v7_patched51"
 
 def normalize_url(url: str) -> str:
