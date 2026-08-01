@@ -246,6 +246,37 @@ _researcher_model = ("That model of instruction rarely survives contact with a s
 check("researcher-register 'model' still fails",
       not check_comment(_researcher_model).ok)
 
+# [2026-08-01] C7 remeasured live -- probe run 30705011872, mechanical pass
+# rate 6/6 -> 4/6, both failures legitimate uses. Two defects, fixed together:
+# no mirror escape for "model" (defect 1) and no verb/noun distinction
+# (defect 2). Fixtures below are the ACTUAL failing comments from that run,
+# verbatim -- not invented text.
+_mirrored_model = ("The parallel you draw is sharp. Reflection and application in your "
+                    "model are supposed to be continuous, and periodic sessions are the "
+                    "opposite of continuous. Most rollouts skip that part. What would let "
+                    "a leader see it happening across buildings?")
+check("C7 defect 1 RED: mirrored 'model' fails without the mirror escape "
+      "(pin: the un-mirrored call must still fail)",
+      not check_comment(_mirrored_model, mirrored_terms=set()).ok,
+      "; ".join(check_comment(_mirrored_model, mirrored_terms=set()).failures))
+check("C7 defect 1 GREEN: mirrored 'model' passes when declared in mirrored_terms",
+      check_comment(_mirrored_model, mirrored_terms={"model"}).ok,
+      "; ".join(check_comment(_mirrored_model, mirrored_terms={"model"}).failures))
+
+_verb_model = ("Real coaching capacity is the right lever here. A coach can model an "
+               "intervention beautifully on Tuesday, but the practice has to survive "
+               "until she is back. Nobody outside that room can tell. What would let "
+               "coaches see it moving between visits?")
+check("C7 defect 2 GREEN: 'can model' (the verb, demonstrate) passes, unmirrored",
+      check_comment(_verb_model, mirrored_terms=set()).ok,
+      "; ".join(check_comment(_verb_model, mirrored_terms=set()).failures))
+
+# Ban must survive: unmirrored noun uses still fail.
+check("C7 noun 'model' (unmirrored) still fails: 'That model is the wrong lens'",
+      not check_comment("That model is the wrong lens for this problem.").ok)
+check("C7 noun 'model' (unmirrored) still fails: 'Their operating model never changed'",
+      not check_comment("Their operating model never changed.").ok)
+
 lens = check_run_lengths(["w "*60, "w "*63, "w "*66, "w "*70, "w "*65])
 check("length clustering caught", not lens.ok)
 check("varied lengths pass", check_run_lengths(["w "*30, "w "*60, "w "*90, "w "*120]).ok)

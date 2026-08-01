@@ -88,6 +88,34 @@ MODEL = os.environ.get("PROBE_MODEL", "claude-opus-4-8")
 MAX_TOKENS = 2000
 N_DEFAULT = 3
 
+# [2026-08-01] Post_Text column: Generation_Probe logged Post_URL and
+# Author_Name but never the post body, so nobody reviewing the tab could
+# judge whether a comment actually fits its post -- the entire question the
+# tab exists to answer. Post_Text is already in the P46 whitelist the
+# generator receives (src/generation.py:P46_WHITELIST), so this is a read of
+# data already in hand, not a new input-contract change.
+#
+# Cap chosen well under the sheet's own ceiling: src/scoring.py's
+# POST_TEXT_SHEET_CAP = 5000 is the cap applied when the FULL post text is
+# written to Scored Posts. 2000 is chosen here, not 5000, because this cell
+# sits next to Generated_Comment (20-150 words) in a tab meant for a human
+# to scan quickly -- a near-5000-char cell would dwarf the comment it is
+# supposed to contextualize. 2000 chars covers the vast majority of a
+# LinkedIn post body in full; anything longer is truncated with an ellipsis
+# so the reviewer knows it was cut, not that the post was actually short.
+POST_TEXT_PROBE_CAP = 2000
+
+
+def truncate_post_text(text: str, limit: int = POST_TEXT_PROBE_CAP) -> str:
+    """PURE. Truncates to `limit` chars, appending an ellipsis ONLY when
+    truncation actually happened -- a post exactly at or under the limit is
+    left untouched, so the presence of "..." is itself a signal to the
+    reviewer that the cell is not the full post."""
+    text = text or ""
+    if len(text) <= limit:
+        return text
+    return text[:limit] + "..."
+
 # Results land in a DEDICATED tab, never in a pipeline tab and never in
 # Derek's Data Dashboard. Nothing in src/ reads Generation_Probe, so the
 # orchestrator's state machine cannot see these rows: no Comment_Status, no
@@ -96,7 +124,7 @@ N_DEFAULT = 3
 RESULTS_TAB = "Generation_Probe"
 RESULTS_HEADER = [
     "Probe_ID", "Run_At", "Rubric_Version", "Commit_SHA", "Post_URL",
-    "Author_Name", "Generated_Comment", "Closer_Family_Declared",
+    "Author_Name", "Post_Text", "Generated_Comment", "Closer_Family_Declared",
     "Closer_Family_Name",
     # --- P67 additions: the value proposition alongside the closer family it
     # was declared with, plus the ICP-selector and VP2 branch audit columns.
@@ -526,6 +554,7 @@ def build_probe_row(probe_id: int, run_at: str, commit_sha: str, post_row: dict,
         "Commit_SHA": commit_sha,
         "Post_URL": post_row.get("Post_URL", ""),
         "Author_Name": post_row.get("Author_Name", ""),
+        "Post_Text": truncate_post_text(post_text),
         "Generated_Comment": comment,
         "Closer_Family_Declared": fam_declared,
         "Closer_Family_Name": fam_name,
@@ -664,6 +693,9 @@ def main() -> int:
 
         print(f"\n--- post {i} ({row.get('Author_Name', '')} -- "
               f"{row.get('Post_URL', '')}) ---")
+        post_preview = (row.get("Post_Text", "") or "")[:200]
+        print(f"  POST: {post_preview}"
+              f"{'...' if len(row.get('Post_Text', '') or '') > 200 else ''}")
         print(f"  {comment}")
         print(f"  closer_family: {fam_declared} ({fam_name})")
         print(f"  value_prop: {vp_declared} ({vp_name})  icp_inferred={icp}  "

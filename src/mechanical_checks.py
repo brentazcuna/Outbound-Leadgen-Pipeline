@@ -146,6 +146,64 @@ WORTH_GERUND_CLOSER_RE = re.compile(r"^\s*worth\s+\w+ing\b", re.IGNORECASE)
 IMAGINED_SCENE_CLOSER_RE = re.compile(
     r"^\s*(walk\s+into|picture|imagine)\b", re.IGNORECASE)
 
+# [2026-08-01, probe run 30705011872] Two defects in the "model" ban, both
+# measured live (mechanical pass rate 6/6 -> 4/6, both failures legitimate
+# uses), catalogued as C7 in docs/comment_defect_register.md:
+#
+# (1) No mirror escape. "model" was structurally excluded from the shared
+#     `mirrored_terms` loop that every other BANNED_VOCAB word goes through
+#     (see the loop below check_comment's BANNED_VOCAB pass). The rubric's
+#     mirror exception ("mirror exception applied only to the post's own
+#     terms", P35.1) and P43 (this module's own docstring: the banned list is
+#     "deliberately non-exhaustive... mirror exception is verifier's call")
+#     both license mirroring ANY technical term the post itself uses, and
+#     "model" is not carved out of that principle anywhere the exception is
+#     actually stated. A post about the 5E model, mirrored by the generator's
+#     own declared mirrored_terms, must not fail here.
+#
+# (2) No verb/noun distinction. The rubric bans "model" as a NOUN meaning
+#     framework/paradigm ("use 'approach' if needed") -- Hard Rule 3. "A
+#     coach can model an intervention" is the VERB, meaning demonstrate, a
+#     different word entirely, never named by the rule.
+#
+# MODEL_VERB_PRECEDER_RE is a PROXY for "model is being used as a verb," not
+# a parser -- it is stated as a proxy per this repo's own rule (see the
+# private-school keyword-list precedent cited in rubric-patcher). What it
+# actually checks: "model" preceded by a modal/auxiliary or infinitive "to"
+# (can/could/will/would/should/must/may/might/to/help(s|ed)/let), which is
+# the shape every real verb use takes ("A coach CAN MODEL...", "this HELPS
+# MODEL...", "we WILL MODEL..."). KNOWN MISS, stated plainly: a bare-subject
+# verb use with no preceding modal -- "Coaches model this daily." -- will
+# still fire and fail, because nothing distinguishes it structurally from
+# the banned noun ("That model is the wrong lens"). That is a false positive
+# this proxy accepts, not a case it claims to catch; it is not addressed
+# here.
+BANNED_MODEL_RE = re.compile(
+    r"(?<!\brole[\s-])\bmodel\b(?!\s+(?:classroom|school)\b)", re.IGNORECASE)
+MODEL_VERB_PRECEDER_RE = re.compile(
+    r"\b(?:can|could|will|would|should|must|may|might|to|helps?|helped|let)"
+    r"\s+$", re.IGNORECASE)
+# Python's re module requires FIXED-WIDTH lookbehind, and the modal
+# alternation above is variable-width ("to" vs "helped"), so the verb escape
+# cannot be a lookbehind on the main pattern the way role/model-classroom
+# are. Checked instead as a forward search anchored to end-of-string ($)
+# against the text slice immediately BEFORE each "model" match -- see
+# _model_banned() below.
+
+
+def _model_banned(text: str, mirrored: set[str]) -> bool:
+    """True if "model" fires the ban: not a declared mirror (defect 1), and
+    not immediately preceded by a modal/auxiliary/infinitive-"to" (defect 2,
+    proxy for the verb sense -- see MODEL_VERB_PRECEDER_RE above for the
+    documented miss)."""
+    if "model" in mirrored:
+        return False
+    for m in BANNED_MODEL_RE.finditer(text):
+        if MODEL_VERB_PRECEDER_RE.search(text[:m.start()]):
+            continue
+        return True
+    return False
+
 
 @dataclass
 class CheckResult:
@@ -187,8 +245,11 @@ def check_comment(text: str, mirrored_terms: set[str] | None = None) -> CheckRes
     #   model classroom / model school -- praise for a place/practice, same
     #                              register as "role model" (trailing word,
     #                              so a lookahead)
-    if re.search(r"(?<!\brole[\s-])\bmodel\b(?!\s+(?:classroom|school)\b)",
-                 text, re.IGNORECASE):
+    # [2026-08-01] Mirror escape restored (defect 1 above): "model" now goes
+    # through the same declared-mirror check every other banned word gets.
+    # Verb escape added (defect 2 above): MODEL_VERB_PRECEDER_RE is a PROXY,
+    # documented at its definition, for "this is the verb, not the noun."
+    if _model_banned(text, mirrored):
         fails.append('banned word "model" (use "approach")')
     if HU_NAME_RE.search(text):
         fails.append("HARD RULE 1: names HuddleUp")

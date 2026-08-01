@@ -34,7 +34,7 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 533),  # 505 -> 511: P64 family-8 mechanical-reachability regression tests
+    ("tests_logic.py", 538),  # 505 -> 511: P64 family-8 mechanical-reachability regression tests
                               # 511 -> 512: P65 removed the sentence-word cap and 8-word floor
                               # (net +1 test: three replaced P59-era sentence/floor assertions
                               # with three P65 equivalents, plus one new positive test for
@@ -52,6 +52,14 @@ SUITES = [
                               # required column not relocated, absent tab created). Mutation-
                               # verified: reverting the missing-column filter or the
                               # actual+missing append order each fail multiple of these.
+                              # -> 538: [2026-08-01] C7 remeasured live (probe run 30705011872,
+                              # mechanical pass rate 6/6 -> 4/6). Five new tests for the "model"
+                              # ban fix: mirror-escape RED/GREEN using the run's actual failing
+                              # comment, verb-escape GREEN using the run's other actual failing
+                              # comment, and two still-fails pins (unmirrored noun uses). Both
+                              # escapes were mutation-verified (reverting either fails its own
+                              # test) outside this suite; see the mechanical_checks.py fix and
+                              # its docstring for the transcripts.
     ("tests_main_integration.py", 74),
     ("tests_run_stage3_5.py", 11),
 ]
