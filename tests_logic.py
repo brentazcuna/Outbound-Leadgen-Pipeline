@@ -247,21 +247,34 @@ check("researcher-register 'model' still fails",
       not check_comment(_researcher_model).ok)
 
 # [2026-08-01] C7 remeasured live -- probe run 30705011872, mechanical pass
-# rate 6/6 -> 4/6, both failures legitimate uses. Two defects, fixed together:
-# no mirror escape for "model" (defect 1) and no verb/noun distinction
-# (defect 2). Fixtures below are the ACTUAL failing comments from that run,
+# rate 6/6 -> 4/6. Two candidate defects were diagnosed; only ONE was real.
+# Defect 2 (no verb/noun distinction) was genuine and is fixed. Defect 1 (no
+# mirror escape) was WITHDRAWN the same day: "model" is not one of the 14 rows
+# of the rubric's banned-vocabulary table, so the mirror footnote scoped to
+# that table never reached it. It is Hard Rule 3, stated unconditionally.
+# Code refusing a mirror escape MATCHES the rubric; C7b in the defect register
+# said so first. Both fixtures below are ACTUAL comments from that run,
 # verbatim -- not invented text.
 _mirrored_model = ("The parallel you draw is sharp. Reflection and application in your "
                     "model are supposed to be continuous, and periodic sessions are the "
                     "opposite of continuous. Most rollouts skip that part. What would let "
                     "a leader see it happening across buildings?")
-check("C7 defect 1 RED: mirrored 'model' fails without the mirror escape "
-      "(pin: the un-mirrored call must still fail)",
+check("C7 defect 1 WITHDRAWN: noun 'model' fails even undeclared (baseline)",
       not check_comment(_mirrored_model, mirrored_terms=set()).ok,
       "; ".join(check_comment(_mirrored_model, mirrored_terms=set()).failures))
-check("C7 defect 1 GREEN: mirrored 'model' passes when declared in mirrored_terms",
-      check_comment(_mirrored_model, mirrored_terms={"model"}).ok,
-      "; ".join(check_comment(_mirrored_model, mirrored_terms={"model"}).failures))
+check("C7 defect 1 WITHDRAWN: noun 'model' STILL fails when declared as a "
+      "mirror -- Hard Rule 3 is unconditional and sits outside the "
+      "banned-vocab table the mirror footnote annotates",
+      not check_comment(_mirrored_model, mirrored_terms={"model"}).ok)
+# Contrast pin: a word that IS in the table does get the mirror escape, so the
+# assertion above is about Hard Rule 3's scope, not a broken mirror mechanism.
+_mirrored_table_word = ("The parallel you draw is sharp. Reflection and application are "
+                        "supposed to be continuous, and the mechanism you describe is the "
+                        "opposite of continuous. Most rollouts skip that part. What would "
+                        "let a leader see it happening across buildings?")
+check("mirror escape still works for a word that IS in the banned-vocab table",
+      check_comment(_mirrored_table_word, mirrored_terms={"mechanism"}).ok,
+      "; ".join(check_comment(_mirrored_table_word, mirrored_terms={"mechanism"}).failures))
 
 _verb_model = ("Real coaching capacity is the right lever here. A coach can model an "
                "intervention beautifully on Tuesday, but the practice has to survive "

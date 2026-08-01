@@ -160,21 +160,57 @@ floor* under the generator, not a replacement for it.
   `model school` compounds. Strictly **fewer** fires; no new construction banned.
 - **Verified:** "That model of instruction…" and "An MTSS model…" still fail.
 
-### C7b — repair prompt grants a mirror exception the rubric does not
+### C7b — repair prompt grants a mirror exception the rubric does not · **FIXED**
 
 - **Classification:** prompt-vs-rubric drift. **NOT a code defect** — this
   corrects the original diagnosis.
 - **Detail:** "model" is **absent** from the rubric's banned-vocabulary table
-  (`:404-419`). It lives in Hard Rule 3 (`:514`) and the Step 4 checklist
-  (`:465`). The mirror exception at `:421` is a footnote scoped to *that table*,
-  so "model" sits outside it **by structural position** — and the code having no
-  mirror escape for it is therefore *correct*.
-  `repair_system.md:12` disagrees: *"Banned vocabulary unless it mirrors the
-  post's own wording: … and 'model' (use 'approach')"* extends the exception to a
-  term the rubric never granted it to.
-- **Triggering case:** none found.
-- **Fix:** tighten the prompt sentence, not the code. Route through
-  `rubric-patcher`. **Not done here.**
+  (`:404-419`). It lives in Hard Rule 3 (`:600`, "Never use 'model' — use
+  'approach' if needed") and the Step 4 checklist (`:548`). The mirror exception
+  is a footnote scoped to *that table*, so "model" sits outside it **by
+  structural position** — and the code having no mirror escape for it is
+  therefore *correct*.
+  `repair_system.md:10` disagreed: *"Banned vocabulary unless it mirrors the
+  post's own wording: … and 'model' (use 'approach')"* — the trailing `and`
+  pulled "model" inside the exception clause, extending it to a term the rubric
+  never granted it to.
+- **Re-measured 2026-08-01.** Structural claim verified mechanically against
+  `rubrics/comment_rubric_v1_17.md`: the banned-vocab table has **14 rows** and
+  `"model" as a table row: False`. C7b was right.
+- **Triggering case:** probe run `30705011872`. A comment on Katelyn Leitner's
+  post about the 5E **model** mirrored the author's own term and was killed by
+  the ban. This is what the exception *would* have permitted — it is a real
+  cost, not a hypothetical one, and it is why the question below goes to Derek
+  rather than being settled in code.
+- **Fix, applied:**
+  1. `prompts/repair_system.md:10` split into two bullets — the mirror-exception
+     list no longer contains "model", which now has its own unconditional line
+     citing Hard Rule 3 and stating explicitly that the exception does not reach
+     it.
+  2. `src/mechanical_checks.py` — the mirror escape briefly added to
+     `_model_banned()` on 2026-08-01 (commit `26d9765`, "C7 defect 1") is
+     **reverted**. `_model_banned()` now takes no `mirrored` argument at all, so
+     the absence of an escape is structural rather than an omission a future
+     edit can quietly restore. The *verb* escape (`MODEL_VERB_PRECEDER_RE`,
+     "C7 defect 2") **stands** — Hard Rule 3 bans a noun, and firing on "a coach
+     can model an intervention" is over-application of the rule, not the rule.
+  3. `tests_logic.py` — the C7 defect-1 GREEN assertion is **inverted**:
+     mirrored "model" is now asserted to still FAIL. A contrast pin was added
+     showing the mirror escape still works for "mechanism", a word that *is* in
+     the table, so the assertion is about Hard Rule 3's scope and not a broken
+     mirror mechanism. Mutation-verified: reinstating the escape fails three
+     tests.
+- **Process note.** The original C7 diagnosis overrode C7b's documented,
+  correct position without re-checking it. The register was the artifact that
+  caught it. Read the register entry before contradicting one.
+- **Open — Derek's call, not code's.** *Should Hard Rule 3 carry a mirror
+  exception?* Code cannot grant one the rubric withholds, so it now enforces the
+  rule as written. If the answer is yes, the change belongs in the rubric via
+  `rubric-patcher` and the code follows. Evidence for: the 5E case above.
+  Evidence against: "model" is the single most common vector for the researcher
+  register the rule exists to keep out, and a post using the word is exactly the
+  situation where mirroring it is most tempting and least distinguishable from
+  drift.
 
 ### C8 — `WE_OUR_PITCH_RE` missed "our work" · **FIXED** (commit `11e5e90`)
 

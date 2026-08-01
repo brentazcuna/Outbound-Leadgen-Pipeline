@@ -150,16 +150,19 @@ IMAGINED_SCENE_CLOSER_RE = re.compile(
 # measured live (mechanical pass rate 6/6 -> 4/6, both failures legitimate
 # uses), catalogued as C7 in docs/comment_defect_register.md:
 #
-# (1) No mirror escape. "model" was structurally excluded from the shared
-#     `mirrored_terms` loop that every other BANNED_VOCAB word goes through
-#     (see the loop below check_comment's BANNED_VOCAB pass). The rubric's
-#     mirror exception ("mirror exception applied only to the post's own
-#     terms", P35.1) and P43 (this module's own docstring: the banned list is
-#     "deliberately non-exhaustive... mirror exception is verifier's call")
-#     both license mirroring ANY technical term the post itself uses, and
-#     "model" is not carved out of that principle anywhere the exception is
-#     actually stated. A post about the 5E model, mirrored by the generator's
-#     own declared mirrored_terms, must not fail here.
+# (1) WITHDRAWN, 2026-08-01. The original diagnosis said "model" was wrongly
+#     excluded from the shared `mirrored_terms` loop. It is not: MEASURED in
+#     rubrics/comment_rubric_v1_17.md, "model" appears at :548 (Step 4
+#     checklist) and :600 (Hard Rule 3, "Never use 'model'") and is NOT one
+#     of the 14 rows of the banned-vocabulary table at :404-419. The mirror
+#     exception is a footnote scoped to THAT TABLE, so by structural position
+#     it does not reach Hard Rule 3, whose own wording is unconditional.
+#     C7b in docs/comment_defect_register.md had this right and this module
+#     briefly overrode it. Code with no mirror escape for "model" MATCHES the
+#     rubric. Whether Hard Rule 3 SHOULD carry a mirror exception is a rubric
+#     decision for the account owner, not something code may grant; the live
+#     case is on record (a post about the 5E model, where mirroring the
+#     author's own term was killed by the ban).
 #
 # (2) No verb/noun distinction. The rubric bans "model" as a NOUN meaning
 #     framework/paradigm ("use 'approach' if needed") -- Hard Rule 3. "A
@@ -191,13 +194,12 @@ MODEL_VERB_PRECEDER_RE = re.compile(
 # _model_banned() below.
 
 
-def _model_banned(text: str, mirrored: set[str]) -> bool:
-    """True if "model" fires the ban: not a declared mirror (defect 1), and
-    not immediately preceded by a modal/auxiliary/infinitive-"to" (defect 2,
-    proxy for the verb sense -- see MODEL_VERB_PRECEDER_RE above for the
-    documented miss)."""
-    if "model" in mirrored:
-        return False
+def _model_banned(text: str) -> bool:
+    """True if "model" fires the ban. Deliberately takes NO mirrored_terms:
+    Hard Rule 3 is unconditional and sits outside the banned-vocab table the
+    mirror footnote is scoped to (see the withdrawn defect 1 above). The only
+    escape is the verb sense (defect 2) -- see MODEL_VERB_PRECEDER_RE above
+    for the documented miss."""
     for m in BANNED_MODEL_RE.finditer(text):
         if MODEL_VERB_PRECEDER_RE.search(text[:m.start()]):
             continue
@@ -245,11 +247,12 @@ def check_comment(text: str, mirrored_terms: set[str] | None = None) -> CheckRes
     #   model classroom / model school -- praise for a place/practice, same
     #                              register as "role model" (trailing word,
     #                              so a lookahead)
-    # [2026-08-01] Mirror escape restored (defect 1 above): "model" now goes
-    # through the same declared-mirror check every other banned word gets.
-    # Verb escape added (defect 2 above): MODEL_VERB_PRECEDER_RE is a PROXY,
-    # documented at its definition, for "this is the verb, not the noun."
-    if _model_banned(text, mirrored):
+    # [2026-08-01] NO mirror escape here, deliberately -- unlike every word in
+    # BANNED_VOCAB below. Hard Rule 3 bans "model" unconditionally and lives
+    # outside the rubric table the mirror footnote annotates (withdrawn defect
+    # 1 above). Verb escape added (defect 2 above): MODEL_VERB_PRECEDER_RE is
+    # a PROXY, documented at its definition, for "the verb, not the noun."
+    if _model_banned(text):
         fails.append('banned word "model" (use "approach")')
     if HU_NAME_RE.search(text):
         fails.append("HARD RULE 1: names HuddleUp")
