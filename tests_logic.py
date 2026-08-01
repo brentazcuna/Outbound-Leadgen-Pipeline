@@ -488,6 +488,88 @@ try:
 finally:
     sheets._service, sheets.get_values, sheets.verify_header = _es
 
+# --- ensure_columns: append missing required columns at the END, by name,
+# never touching a human-added column that isn't in `required`. P68: the
+# probe's Header mismatch on 'Generation_Probe' traced to two causes --
+# ensure_tab's prefix-widening cannot fire once a schema INSERTS columns
+# mid-header instead of appending (P67 put the value-prop columns after
+# Closer_Family_Name), and a human (Derek/the owner) had separately added a
+# `Revised comment` column that must survive untouched. ensure_columns fixes
+# both by never comparing to a fixed target header at all -- it only asks
+# which of `required` is missing from whatever is actually there.
+def _fake_sheets_cols(existing_header, tab_exists=True):
+    state = {"header": list(existing_header)}
+    ops = []
+    class _Req:
+        def __init__(self, ret): self._ret = ret
+        def execute(self): return self._ret
+    class _SS:
+        def get(self, **k):
+            ops.append("get")
+            sheets_meta = [{"properties": {"title": "T"}}] if tab_exists else []
+            return _Req({"sheets": sheets_meta})
+        def batchUpdate(self, **k):
+            ops.append("addSheet")
+            return _Req({})
+    class _Svc:
+        def spreadsheets(self): return _SS()
+    def _get_values(rng):
+        ops.append(("get_values", rng))
+        return [list(state["header"])] if state["header"] else []
+    def _update_values(rng, values, raw=True):
+        ops.append(("update_values", rng, [list(v) for v in values]))
+        state["header"] = list(values[0])
+    sheets._service = lambda: _Svc()
+    sheets.get_values = _get_values
+    sheets.update_values = _update_values
+    return ops, state
+
+_ecs = (sheets._service, sheets.get_values, sheets.update_values)
+try:
+    # all required present -> no write at all (order and human columns untouched)
+    _ops, _state = _fake_sheets_cols(["A", "B", "Revised comment", "C"])
+    _result = sheets.ensure_columns("T", ["A", "B", "C"])
+    check("ensure_columns: all present -> returns actual header unchanged",
+          _result == ["A", "B", "Revised comment", "C"], str(_result))
+    check("ensure_columns: all present -> no update_values call",
+          not any(op[0] == "update_values" for op in _ops if isinstance(op, tuple)), str(_ops))
+
+    # some missing -> appended at END, in the order given in `required`
+    _ops, _state = _fake_sheets_cols(["A", "B"])
+    _result = sheets.ensure_columns("T", ["A", "D", "B", "C"])
+    check("ensure_columns: missing columns appended at end, in required's order",
+          _result == ["A", "B", "D", "C"], str(_result))
+    _writes = [op for op in _ops if isinstance(op, tuple) and op[0] == "update_values"]
+    check("ensure_columns: exactly one write, carrying the appended header",
+          len(_writes) == 1 and _writes[0][2] == [["A", "B", "D", "C"]], str(_writes))
+
+    # a human column present and NOT in `required` -> stays, and is NOT moved
+    _ops, _state = _fake_sheets_cols(["A", "Revised comment", "B"])
+    _result = sheets.ensure_columns("T", ["A", "B", "C"])
+    check("ensure_columns: human column keeps its own position, C appended after it",
+          _result == ["A", "Revised comment", "B", "C"], str(_result))
+    check("ensure_columns: human column count unchanged (not duplicated, not dropped)",
+          _result.count("Revised comment") == 1, str(_result))
+
+    # a required column already present mid-header is left exactly where it is,
+    # never moved to the end just because it also appears in `required`
+    _ops, _state = _fake_sheets_cols(["A", "B", "C"])
+    _result = sheets.ensure_columns("T", ["C", "A", "D"])
+    check("ensure_columns: a present required column is not relocated",
+          _result == ["A", "B", "C", "D"], str(_result))
+
+    # tab absent -> created via ensure_tab's path, header becomes `required`
+    sheets.verify_header = lambda t, h: None
+    _ops, _state = _fake_sheets_cols([], tab_exists=False)
+    _result = sheets.ensure_columns("T", ["A", "B", "C"])
+    check("ensure_columns: absent tab created with required as its header",
+          _result == ["A", "B", "C"], str(_result))
+    check("ensure_columns: tab creation used addSheet, not a bare column append",
+          "addSheet" in _ops, str(_ops))
+finally:
+    sheets._service, sheets.get_values, sheets.update_values = _ecs
+    sheets.verify_header = _es[2]
+
 # --- #3 batching, brick 2: verifier.write_decisions -> pure plan + ONE batchUpdate.
 # The plan function is pure (stamp injected, no clock), so the row->range mapping
 # is verified as data-in/data-out; the executor is asserted to issue exactly one
@@ -2989,9 +3071,9 @@ try:
 
     # --- check_version_pins ---
     check("surface_preflight version_pins: clean",
-          check_version_pins("v1.15", "**Version:** v1.15", "comment_rubric_v1_15.md") == [],
-          str(check_version_pins("v1.15", "**Version:** v1.15", "comment_rubric_v1_15.md")))
-    _r2 = check_version_pins("v1.15", "**Version:** v1.8", "comment_rubric_v1_15.md")
+          check_version_pins("v1.16", "**Version:** v1.16", "comment_rubric_v1_16.md") == [],
+          str(check_version_pins("v1.16", "**Version:** v1.16", "comment_rubric_v1_16.md")))
+    _r2 = check_version_pins("v1.16", "**Version:** v1.8", "comment_rubric_v1_16.md")
     check("surface_preflight version_pins: header mismatch detected",
           bool(_r2) and any("disagrees with rubric header" in p for p in _r2), str(_r2))
 

@@ -370,12 +370,13 @@ def tentative_marker_count(text: str) -> tuple[int, list[str]]:
 # surfaces() or any other automated pin on purpose, because those pins catch
 # DRIFT BETWEEN SURFACES, not staleness of this description of what is live.
 #
-# Last hand-verified: 2026-07-31, against rubric v1.15 / RUBRIC_VERSION and
+# Last hand-verified: 2026-08-01, against rubric v1.16 / RUBRIC_VERSION and
 # prompts/generation_system.md as they stand at this commit (P65 stage 2 of
-# 3, P66 stage 3 of 3, P67 the value-proposition layer; see
-# rubrics/comment_rubric_v1_15.md's changelog row for the full text each
+# 3, P66 stage 3 of 3, P67 the value-proposition layer, P68 the meeting-
+# vocabulary illustration removed from the closer families; see
+# rubrics/comment_rubric_v1_16.md's changelog row for the full text each
 # phrase below compresses).
-ACTIVE_RULE_LABELS_ASOF = "2026-07-31"
+ACTIVE_RULE_LABELS_ASOF = "2026-08-01"
 ACTIVE_RULE_LABELS = [
     ("P62", "four verifier tests promoted"),
     ("P63", "Derek's family purposes"),
@@ -387,6 +388,7 @@ ACTIVE_RULE_LABELS = [
     ("P66", "verifier v5 -> v6, un-recalibrated"),
     ("P67", "twelve value propositions + ICP selector (choose WHAT before HOW)"),
     ("P67", "THE PURCHASE CHECK (value_prop 0 = perspective comment)"),
+    ("P68", "meeting-vocabulary illustration removed from governing principle + families 2/4"),
 ]
 
 
@@ -485,10 +487,20 @@ def _resolve_sha() -> str:
 
 def build_probe_row(probe_id: int, run_at: str, commit_sha: str, post_row: dict,
                     comment: str, fam_raw: object, vp_raw: object = "undeclared",
-                    mirrored_terms=None) -> list:
-    """Assembles ONE Generation_Probe row, in RESULTS_HEADER order. Kept as
-    its own function (rather than inlined in main's loop) so the row-width
-    assertion in main() has one call site to check against len(RESULTS_HEADER).
+                    mirrored_terms=None) -> dict:
+    """Assembles ONE Generation_Probe row as a dict KEYED BY COLUMN NAME
+    (RESULTS_HEADER's names), not by position. [P68] The row used to be a
+    positional list built to RESULTS_HEADER's own order and wired straight
+    into sheets.ensure_tab's exact-header contract; that broke the moment a
+    human added a `Revised comment` column to the live tab (legitimate --
+    Derek and the owner use it) because RESULTS_HEADER stopped being what the
+    tab's actual header said, and it had already broken once before that,
+    silently, when P67 INSERTED five columns mid-schema instead of appending.
+    A dict has no position to get wrong. main() projects this dict onto
+    whatever sheets.ensure_columns() reports as the tab's ACTUAL header --
+    any column this function does not populate (a human column, or one of
+    the three human-judgement columns below) comes back blank in that
+    projection rather than shifting a later value into the wrong column.
     vp_raw defaults to "undeclared" rather than None so an existing caller
     that has not been updated to pass it still produces a valid, honestly-
     labeled row instead of silently mis-resolving via resolve_value_prop."""
@@ -505,20 +517,54 @@ def build_probe_row(probe_id: int, run_at: str, commit_sha: str, post_row: dict,
     imported = meeting_vocab_imported(post_meet, comment_meet)
     declarative = opens_declarative(comment)
     tmarks, tphrases = tentative_marker_count(comment)
-    return [
-        probe_id, run_at, RUBRIC_VERSION, commit_sha,
-        post_row.get("Post_URL", ""), post_row.get("Author_Name", ""),
-        comment, fam_declared, fam_name,
-        vp_declared, vp_name, icp, is_perspective, vp2,
-        mech_str,
-        stats["words"], stats["sentences"], stats["longest"], stats["shortest"],
-        "Yes" if post_meet else "No", "Yes" if comment_meet else "No",
-        "Yes" if imported else "No",
-        "Yes" if declarative else "No",
-        f"{tmarks} ({', '.join(tphrases)})" if tphrases else "0",
-        active_rule_labels_string(),
-        "", "", "",  # Hidden_System_Named, Hits_The_Mark, Reviewer_Notes: human
-    ]
+    return {
+        "Probe_ID": probe_id,
+        "Run_At": run_at,
+        "Rubric_Version": RUBRIC_VERSION,
+        "Commit_SHA": commit_sha,
+        "Post_URL": post_row.get("Post_URL", ""),
+        "Author_Name": post_row.get("Author_Name", ""),
+        "Generated_Comment": comment,
+        "Closer_Family_Declared": fam_declared,
+        "Closer_Family_Name": fam_name,
+        "Value_Prop_Declared": vp_declared,
+        "Value_Prop_Name": vp_name,
+        "ICP_Inferred": icp,
+        "Is_Perspective_Comment": is_perspective,
+        "VP2_Branch": vp2,
+        "Mech_Result": mech_str,
+        "Words": stats["words"],
+        "Sentences": stats["sentences"],
+        "Longest_Sentence_Words": stats["longest"],
+        "Shortest_Sentence_Words": stats["shortest"],
+        "Post_Has_Meeting_Language": "Yes" if post_meet else "No",
+        "Comment_Has_Meeting_Language": "Yes" if comment_meet else "No",
+        "Meeting_Vocab_IMPORTED": "Yes" if imported else "No",
+        "Register_Opens_Declarative": "Yes" if declarative else "No",
+        "Register_Tentative_Markers": f"{tmarks} ({', '.join(tphrases)})" if tphrases else "0",
+        "Active_Rule_Labels": active_rule_labels_string(),
+        # Human-judgement columns: deliberately blank, same posture as
+        # test_stem_ablation.py's quality columns. If the live tab ever
+        # renames one of these, the dict key below simply stops matching
+        # anything in the actual header and that cell is left blank by
+        # project_row -- it does not shift any other value.
+        "Hidden_System_Named": "",
+        "Hits_The_Mark": "",
+        "Reviewer_Notes": "",
+    }
+
+
+def project_row(row: dict, header: list[str]) -> list:
+    """[P68] Projects a by-name probe row onto the tab's ACTUAL header, in
+    that header's own order -- never RESULTS_HEADER's order, which may no
+    longer match what the live tab says (a human column, a future schema
+    change RESULTS_HEADER has not caught up to yet). Any header column this
+    probe does not populate -- `Revised comment`, the three human-judgement
+    columns above if the human renamed them, or any other column a person
+    adds later -- comes back blank rather than pulling in a neighboring
+    value. This is what removes the positional coupling that produced the
+    'Header mismatch on Generation_Probe' failure on run `30693210475`."""
+    return [row.get(col, "") for col in header]
 
 
 def main() -> int:
@@ -556,7 +602,7 @@ def main() -> int:
 
     system = build_system()
     run_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    probe_rows: list[list] = []
+    probe_rows: list[dict] = []
     mech_pass = 0
     mech_fail_rules: collections.Counter = collections.Counter()
     imported_count = 0
@@ -590,12 +636,15 @@ def main() -> int:
                                fam_raw, vp_raw, mirrored)
         probe_rows.append(prow)
 
-        fam_declared, fam_name = prow[7], prow[8]
-        vp_declared, vp_name, icp, is_perspective, vp2 = prow[9], prow[10], prow[11], prow[12], prow[13]
-        mech_str = prow[14]
-        post_meet, comment_meet, imported = prow[19], prow[20], prow[21]
-        declarative = prow[22]
-        tentative = prow[23]
+        fam_declared, fam_name = prow["Closer_Family_Declared"], prow["Closer_Family_Name"]
+        vp_declared, vp_name = prow["Value_Prop_Declared"], prow["Value_Prop_Name"]
+        icp, is_perspective, vp2 = prow["ICP_Inferred"], prow["Is_Perspective_Comment"], prow["VP2_Branch"]
+        mech_str = prow["Mech_Result"]
+        post_meet = prow["Post_Has_Meeting_Language"]
+        comment_meet = prow["Comment_Has_Meeting_Language"]
+        imported = prow["Meeting_Vocab_IMPORTED"]
+        declarative = prow["Register_Opens_Declarative"]
+        tentative = prow["Register_Tentative_Markers"]
 
         fam_counts[fam_declared] += 1
         vp_counts[vp_declared] += 1
@@ -618,8 +667,8 @@ def main() -> int:
         print(f"  value_prop: {vp_declared} ({vp_name})  icp_inferred={icp}  "
               f"is_perspective={is_perspective}  vp2_branch={vp2}")
         print(f"  mech: {mech_str}")
-        print(f"  words={prow[15]} sentences={prow[16]} "
-              f"longest={prow[17]} shortest={prow[18]}")
+        print(f"  words={prow['Words']} sentences={prow['Sentences']} "
+              f"longest={prow['Longest_Sentence_Words']} shortest={prow['Shortest_Sentence_Words']}")
         print(f"  post_meeting_language={post_meet}  "
               f"comment_meeting_language={comment_meet}  "
               f"meeting_vocab_IMPORTED={imported}")
@@ -652,22 +701,31 @@ def main() -> int:
     print("-" * 78)
 
     try:
-        # Self-provisioning: the probe owns this tab outright, so it creates it
-        # rather than making a human transcribe RESULTS_HEADER's column names by
-        # hand -- every writer here appends BY POSITION, so one mistyped label
-        # shifts every value a column left and yields a provenance table that
-        # looks right and lies. Idempotent; verifies the header when the tab
-        # already exists. NOTE [P67]: this schema grew from 23 to 28 columns;
-        # a tab created under the pre-P67 header will now fail
-        # sheets.ensure_tab's verification loudly (by design -- see
-        # sheets.verify_header) until the Generation_Probe tab is recreated
-        # or manually widened to match RESULTS_HEADER.
-        if sheets.ensure_tab(RESULTS_TAB, RESULTS_HEADER):
-            print(f"  created tab '{RESULTS_TAB}' with a {len(RESULTS_HEADER)}-column header")
-        written = sheets.append_rows(RESULTS_TAB, probe_rows, expected_width=len(RESULTS_HEADER))
+        # [P68] Self-provisioning, but no longer against a fixed target header.
+        # sheets.ensure_columns appends any of RESULTS_HEADER's columns that
+        # are missing from the tab's ACTUAL header, at the end, in order --
+        # it never compares the actual header to RESULTS_HEADER wholesale the
+        # way ensure_tab did, so a human-added column (Derek/the owner's
+        # `Revised comment`) is simply never touched, wherever it sits, and a
+        # future schema change that appends new columns here needs no manual
+        # tab-widening step. Creates the tab with RESULTS_HEADER if it does
+        # not exist yet. Every row is then PROJECTED onto this actual header
+        # by name (project_row) -- this is what removes the positional
+        # coupling that produced the 'Header mismatch on Generation_Probe'
+        # failure on run `30693210475`: a probe row no longer assumes its own
+        # column order matches the tab's, so it cannot silently shift data
+        # under a human's column, or abort against one.
+        actual_header = sheets.ensure_columns(RESULTS_TAB, RESULTS_HEADER)
+        extra = [c for c in actual_header if c not in RESULTS_HEADER]
+        print(f"  '{RESULTS_TAB}' header: {len(actual_header)} columns "
+              f"({len(RESULTS_HEADER)} from RESULTS_HEADER"
+              + (f", plus {extra} not written by this probe)" if extra else ")"))
+        projected_rows = [project_row(prow, actual_header) for prow in probe_rows]
+        written = sheets.append_rows(RESULTS_TAB, projected_rows, expected_width=len(actual_header))
         print(f"\nLogged {written} rows to '{RESULTS_TAB}'.")
-        print("  Hidden_System_Named, Hits_The_Mark and Reviewer_Notes are BLANK "
-              "for the reviewer to fill in.")
+        print("  Hidden_System_Named, Hits_The_Mark, Reviewer_Notes, and any "
+              "other column this probe does not populate are BLANK for the "
+              "reviewer to fill in.")
     except Exception as exc:  # noqa: BLE001 -- billed work must survive a sheet failure
         print(f"\nSHEET LOG FAILED ({type(exc).__name__}: {exc}).")
         print("  The results are NOT lost -- the full text is printed above.")

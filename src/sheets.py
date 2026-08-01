@@ -270,6 +270,57 @@ def ensure_tab(tab: str, header: list[str]) -> bool:
     return True
 
 
+def ensure_columns(tab: str, required: list[str]) -> list[str]:
+    """Append any column in `required` that is not already present in `tab`'s
+    header, at the END, in the order given. Returns the ACTUAL resulting
+    header -- read back after the write, per this module's own read-back
+    discipline (see append_rows/ensure_tab); never trust the write call's own
+    response.
+
+    Never reorders, never removes, never renames. A human-added column (P68:
+    Derek and the owner hand-added `Revised comment` to `Generation_Probe`)
+    keeps whatever position it already has and survives untouched -- this
+    function only ever adds to the header, never edits an existing cell in it.
+
+    Why this exists instead of `ensure_tab`'s SAFE WIDENING: that widening
+    fires only when the existing header is an exact PREFIX of the caller's
+    target header, i.e. the schema only ever grew by appending to a fixed
+    constant. Two things break that assumption: a patch that INSERTS new
+    columns mid-schema instead of appending (P67 put five value-prop columns
+    after `Closer_Family_Name` instead of at the end, so the old header
+    stopped being a prefix of the new one), and a human adding their own
+    column out of band (legitimate -- Derek/the owner use this tab, and
+    their column must not move or vanish). `ensure_columns` sidesteps both:
+    it never compares the actual header to a fixed target header at all, it
+    only asks "which of my required columns is missing from whatever is
+    actually there" and appends those, so a human column that is not in
+    `required` is simply never touched, wherever it sits.
+
+    If the tab does not exist yet, it is created with `required` as its
+    header (reuses `ensure_tab`'s creation path)."""
+    meta = _execute(
+        _service().spreadsheets().get(
+            spreadsheetId=SPREADSHEET_ID, fields="sheets.properties.title"
+        ),
+        idempotent=True,
+    )
+    titles = {s["properties"]["title"] for s in meta.get("sheets", [])}
+    if tab not in titles:
+        ensure_tab(tab, required)
+        actual = [c.strip() for c in ((get_values(f"'{tab}'!1:1") or [[]])[0])]
+        return actual
+
+    actual = [c.strip() for c in ((get_values(f"'{tab}'!1:1") or [[]])[0])]
+    missing = [c for c in required if c not in actual]
+    if not missing:
+        return actual
+
+    new_header = actual + missing
+    update_values(f"'{tab}'!A1", [new_header])
+    written = [c.strip() for c in ((get_values(f"'{tab}'!1:1") or [[]])[0])]  # read back; never trust the write
+    return written
+
+
 def row_count(tab: str) -> int:
     return len(get_values(f"'{tab}'!A:A"))
 
