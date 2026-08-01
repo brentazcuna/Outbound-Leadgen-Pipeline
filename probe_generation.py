@@ -110,10 +110,10 @@ CLOSER_FAMILY_NAMES = {
     1: "Expose the constraint, then ask beyond it",
     2: "Name the default behavior and challenge it",
     3: "Land a sharper diagnosis (no question)",
-    4: "Challenge the meeting dependency",
-    5: "Surface the evidence gap",
-    6: "Challenge the measurement",
-    7: "Expose the implementation contradiction",
+    4: "Question the format assumption",  # P66: was "Challenge the meeting dependency"
+    5: "Separate what is said from what is shown",  # P66: was "Surface the evidence gap"
+    6: "Move from activity to outcome",  # P66: was "Challenge the measurement"
+    7: "Put two stated beliefs side by side",  # P66: was "Expose the implementation contradiction"
     8: "Paint the alternative, then ask what's missing",
 }
 
@@ -238,11 +238,11 @@ def tentative_marker_count(text: str) -> tuple[int, list[str]]:
 # surfaces() or any other automated pin on purpose, because those pins catch
 # DRIFT BETWEEN SURFACES, not staleness of this description of what is live.
 #
-# Last hand-verified: 2026-07-30, against rubric v1.13 / RUBRIC_VERSION and
+# Last hand-verified: 2026-07-31, against rubric v1.14 / RUBRIC_VERSION and
 # prompts/generation_system.md as they stand at this commit (P65 stage 2 of
-# 3; see rubrics/comment_rubric_v1_13.md's changelog row for the full text
-# each phrase below compresses).
-ACTIVE_RULE_LABELS_ASOF = "2026-07-30"
+# 3, P66 stage 3 of 3; see rubrics/comment_rubric_v1_14.md's changelog row
+# for the full text each phrase below compresses).
+ACTIVE_RULE_LABELS_ASOF = "2026-07-31"
 ACTIVE_RULE_LABELS = [
     ("P62", "four verifier tests promoted"),
     ("P63", "Derek's family purposes"),
@@ -250,6 +250,8 @@ ACTIVE_RULE_LABELS = [
     ("P65", "hidden-system principle"),
     ("P65", "register rule"),
     ("P65", "sentence cap+floor REMOVED"),
+    ("P66", "families 4/5/6/7 renamed (move, not subject)"),
+    ("P66", "verifier v5 -> v6, un-recalibrated"),
 ]
 
 

@@ -120,8 +120,11 @@ class Config:
         # shipped prompt identity [P59]: a stale default here would stamp
         # Reviewed_By with a version that never judged the comment, breaking the
         # audit trail the calibration process depends on. It sat at verifier_v1
-        # through the v2 and v3 bumps; corrected at v1.7.
-        return self.raw.get("verifier_version", "verifier_v5")
+        # through the v2 and v3 bumps; corrected at v1.7. Bumped to verifier_v6
+        # at P66 (rubric v1.14) -- ships un-recalibrated, on purpose, while
+        # Stage 4 stays paused; recalibration is a gate on un-pausing, not on
+        # this default agreeing with verifier_system.md's identity line.
+        return self.raw.get("verifier_version", "verifier_v6")
 
     # competitor_terms REMOVED 2026-07-22 (field_map v1.4): competitor
     # suppression retired per Derek; the Config competitor_list key is ignored.

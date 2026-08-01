@@ -2896,17 +2896,17 @@ try:
 
     # --- check_version_pins ---
     check("surface_preflight version_pins: clean",
-          check_version_pins("v1.13", "**Version:** v1.13", "comment_rubric_v1_13.md") == [],
-          str(check_version_pins("v1.13", "**Version:** v1.13", "comment_rubric_v1_13.md")))
-    _r2 = check_version_pins("v1.13", "**Version:** v1.8", "comment_rubric_v1_13.md")
+          check_version_pins("v1.14", "**Version:** v1.14", "comment_rubric_v1_14.md") == [],
+          str(check_version_pins("v1.14", "**Version:** v1.14", "comment_rubric_v1_14.md")))
+    _r2 = check_version_pins("v1.14", "**Version:** v1.8", "comment_rubric_v1_14.md")
     check("surface_preflight version_pins: header mismatch detected",
           bool(_r2) and any("disagrees with rubric header" in p for p in _r2), str(_r2))
 
     # --- check_verifier_identity ---
     check("surface_preflight verifier_identity: clean",
-          check_verifier_identity("verifier_v5", "You are verifier_v5: the verification pass.") == [],
-          str(check_verifier_identity("verifier_v5", "You are verifier_v5: the verification pass.")))
-    _r3 = check_verifier_identity("verifier_v5", "You are verifier_v3: the verification pass.")
+          check_verifier_identity("verifier_v6", "You are verifier_v6: the verification pass.") == [],
+          str(check_verifier_identity("verifier_v6", "You are verifier_v6: the verification pass.")))
+    _r3 = check_verifier_identity("verifier_v6", "You are verifier_v3: the verification pass.")
     check("surface_preflight verifier_identity: mismatch detected",
           bool(_r3) and "disagrees with verifier_system.md" in _r3[0], str(_r3))
 
