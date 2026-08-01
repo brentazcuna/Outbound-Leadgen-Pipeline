@@ -370,12 +370,13 @@ def tentative_marker_count(text: str) -> tuple[int, list[str]]:
 # surfaces() or any other automated pin on purpose, because those pins catch
 # DRIFT BETWEEN SURFACES, not staleness of this description of what is live.
 #
-# Last hand-verified: 2026-08-01, against rubric v1.16 / RUBRIC_VERSION and
+# Last hand-verified: 2026-08-01, against rubric v1.17 / RUBRIC_VERSION and
 # prompts/generation_system.md as they stand at this commit (P65 stage 2 of
 # 3, P66 stage 3 of 3, P67 the value-proposition layer, P68 the meeting-
-# vocabulary illustration removed from the closer families; see
-# rubrics/comment_rubric_v1_16.md's changelog row for the full text each
-# phrase below compresses).
+# vocabulary illustration removed from the closer families, P69 the twelve
+# value propositions enriched to fix the VP1-share collapse P68's own probe
+# run surfaced; see rubrics/comment_rubric_v1_17.md's changelog row for the
+# full text each phrase below compresses).
 ACTIVE_RULE_LABELS_ASOF = "2026-08-01"
 ACTIVE_RULE_LABELS = [
     ("P62", "four verifier tests promoted"),
@@ -389,6 +390,7 @@ ACTIVE_RULE_LABELS = [
     ("P67", "twelve value propositions + ICP selector (choose WHAT before HOW)"),
     ("P67", "THE PURCHASE CHECK (value_prop 0 = perspective comment)"),
     ("P68", "meeting-vocabulary illustration removed from governing principle + families 2/4"),
+    ("P69", "twelve value propositions enriched (situation/dynamic/cost, VP1 no longer the thick one)"),
 ]
 
 
