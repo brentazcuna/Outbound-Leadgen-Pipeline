@@ -733,7 +733,7 @@ try:
     sheets.batch_update_values = lambda data, **kw: (_2b_events.append(("mark", data)),
                                                      {"totalUpdatedCells": len(data)})[1]
     _gen.generate_comments = lambda rows, cfg, prior=None, ptexts=None: (_2b_events.append(("gen", [r["Post_URL"] for r in rows])),
-                                                ([], [], [], "", ""))[1]
+                                                ([], [], [], "", "", ""))[1]
     _gen.write_queue = lambda entries, cfg: 0
     _sum = _gen.run(None)
     check("#2B run: expiry mark lands BEFORE generation (crash-safety ordering)",
@@ -966,7 +966,7 @@ try:
     #    -> success in exactly 2 calls.
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": _P56_BAD}, {"comment": _P56_GOOD}])
-    _c, _note, _m, _mv = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", row56, 2)
     check("P56 repair: minimal-edit attempt fixes the draft in 2 calls",
           _c == _P56_GOOD and len(_p56_calls) == 2, f"{_note} calls={len(_p56_calls)}")
     check("P56 repair: second call uses the repair prompt, NOT the rubric embed",
@@ -979,7 +979,7 @@ try:
     # 2. Repair fails -> falls through to a FULL regen with feedback (budget respected).
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": _P56_BAD}, {"comment": _P56_BAD}, {"comment": _P56_GOOD}])
-    _c, _note, _m, _mv = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", row56, 2)
     check("P56 ladder: failed repair falls through to full regen and succeeds",
           _c == _P56_GOOD and len(_p56_calls) == 3, f"calls={len(_p56_calls)}")
     check("P56 ladder: third call is generation again (system prompt restored)",
@@ -989,14 +989,14 @@ try:
     # 3. Empty first output has nothing to edit -> attempt 1 is generation, not repair.
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": ""}, {"comment": _P56_GOOD}])
-    _c, _note, _m, _mv = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", row56, 2)
     check("P56 ladder: empty output skips repair (no draft to edit)",
           _c == _P56_GOOD and _p56_calls[1][0] == "GENSYS", _p56_calls[1][0][:40])
 
     # 4. Budget: max_cycles=2 -> exactly 3 calls, then drop with the failure note.
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": _P56_BAD}] * 3)
-    _c, _note, _m, _mv = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", row56, 2)
     check("P56 ladder: budget unchanged (3 calls max), drop carries the rule",
           _c is None and len(_p56_calls) == 3 and "P35 banned vocabulary: leverage" in _note,
           f"{_note} calls={len(_p56_calls)}")
@@ -1005,7 +1005,7 @@ try:
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": _P56_BAD_M, "mirrored_terms": ["pedagogy"]},
                                   {"comment": _P56_GOOD_M}])
-    _c, _note, _m, _mv = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", row56, 2)
     check("P56 repair: inherits mirror declarations (banned word survives the edit legally)",
           _c == _P56_GOOD_M and _m == ["pedagogy"], f"{_note} m={_m}")
 finally:
@@ -1024,7 +1024,7 @@ try:
         [{"row": rows[0], "comment": "x", "mirrored": []}],
         ["A: P35.2 sentence over 20 words", "B: P35.2 sentence over 20 words",
          "C: P35 banned vocabulary: leverage"],
-        [], "", "")
+        [], "", "", "")
     _gen.write_queue = lambda entries, cfg: (_b4_events.append("write"), 1)[1]
     try:
         _gen.run(None)
@@ -1040,7 +1040,7 @@ try:
     # Below the threshold: no raise, summary flows through unchanged.
     _gen.generate_comments = lambda rows, cfg, prior=None, ptexts=None: (
         [{"row": r, "comment": "x", "mirrored": []} for r in rows[:3]],
-        ["A: P35.2 sentence over 20 words"], [], "", "")
+        ["A: P35.2 sentence over 20 words"], [], "", "", "")
     _sum_b4 = _gen.run(None)
     check("P56 B4: below 50% does not raise; dropped still reported",
           _sum_b4["dropped"] == ["A: P35.2 sentence over 20 words"], str(_sum_b4["dropped"]))
@@ -1135,7 +1135,7 @@ try:
         _gcj_calls.append(1)
         raise _FakeAPIErr()
     _gen.complete_json = _gcj_raise
-    _c, _note, _m, _mv = _gen._generate_one("GENSYS", _srow("https://x/apifail"), 2)
+    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", _srow("https://x/apifail"), 2)
     check("iso generation: API failure drops the post with a labeled note",
           _c is None and _note.startswith("API failure: _FakeAPIErr"), _note)
     check("iso generation: exactly ONE call — no repair/regen budget burned",
@@ -1171,7 +1171,7 @@ try:
     ]
     _q36 = list(_p36_batch)
     _gen.complete_json = lambda s, u, max_tokens=2000: _q36.pop(0)
-    _e, _d, _m, _note, _fam = _gen.generate_comments(_p36_rows, _p36_cfg)
+    _e, _d, _m, _note, _fam, _vpn = _gen.generate_comments(_p36_rows, _p36_cfg)
     check("P36: clustered batch produces a note, not an enforcement action",
           len(_e) == 4 and "P36 clustering" in _note, _note)
 
@@ -1179,7 +1179,7 @@ try:
     _p36_q = [{"comment": _P56_GOOD}, {"comment": _P36_LONG},
               {"comment": _P56_GOOD}, {"comment": _P36_LONG}]
     _gen.complete_json = lambda s, u, max_tokens=2000: _p36_q.pop(0)
-    _e, _d, _m, _note, _fam = _gen.generate_comments(_p36_rows, _p36_cfg)
+    _e, _d, _m, _note, _fam, _vpn = _gen.generate_comments(_p36_rows, _p36_cfg)
     check("P36: varied batch -> empty note (no false alarms)",
           len(_e) == 4 and _note == "", repr(_note))
 finally:
@@ -1191,7 +1191,7 @@ try:
     _gen.read_eligible = lambda: [dict(_srow("https://x/p36run"), _sheet_row=2)]
     _gen.read_inflight_keys = lambda: set()
     _gen.read_prior_closers = lambda: ({}, [])
-    _gen.generate_comments = lambda rows, cfg, prior=None, ptexts=None: ([], [], [], "P36 clustering: all 4 comments within 3 words (70-73)", "")
+    _gen.generate_comments = lambda rows, cfg, prior=None, ptexts=None: ([], [], [], "P36 clustering: all 4 comments within 3 words (70-73)", "", "")
     _gen.write_queue = lambda entries, cfg: 0
     _sum36 = _gen.run(None)
     check("P36: run() summary exposes p36_note for Run_Log",
@@ -1327,7 +1327,7 @@ _o_p57 = _gen.complete_json
 try:
     _seq = [{"comment": _REAL_C}, {"comment": _FRESH + " It keeps within limits. Short one here."}]
     _gen.complete_json = lambda s, u, max_tokens=2000: _seq.pop(0)
-    _c57, _n57, _m57, _mv57 = _gen._generate_one("SYS", _srow("https://x/p57"), 2, dict(_counts))
+    _c57, _n57, _m57, _mv57, _vp57 = _gen._generate_one("SYS", _srow("https://x/p57"), 2, dict(_counts))
     check("P57 ladder: a scaffold collision is retried, not silently accepted",
           _c57 is not None and "Walk into" not in _c57, str(_c57))
 finally:
@@ -1515,6 +1515,39 @@ check("P59: malformed closer_move -> None, not family 0",
 check("P59: valid declarations parse, including 0",
       _gen._parse_closer_move({"closer_move": 0}) == 0 and
       _gen._parse_closer_move({"closer_move": "5"}) == 5)
+# Pre-existing gap, found at P67 by mutation and closed here rather than left.
+# _parse_closer_move has always guarded `isinstance(raw, bool)` and nothing
+# asserted it, so the guard could have been deleted silently. It matters because
+# bool is an int SUBCLASS: int(float(True)) == 1, so a JSON `true` would parse as
+# family 1 -- a wrong-but-plausible declaration, which is strictly worse than
+# undeclared, because a real family gets BUDGETED against the concentration cap
+# while None is exempt. P67's _parse_value_prop shipped with this test; its twin
+# did not have one.
+check("P59: bool is an int subclass and must NOT parse as a family -- True/False -> None",
+      _gen._parse_closer_move({"closer_move": True}) is None and
+      _gen._parse_closer_move({"closer_move": False}) is None)
+
+# --- P67: _parse_value_prop, modeled EXACTLY on _parse_closer_move ---------
+check("P67: valid value_prop 1-12 all parse",
+      all(_gen._parse_value_prop({"value_prop": n}) == n for n in range(1, 13)))
+check("P67: value_prop 0 parses as 0 (deliberate perspective comment), not None",
+      _gen._parse_value_prop({"value_prop": 0}) == 0)
+check("P67: undeclared (missing key, and explicit None) -> None, never 0",
+      _gen._parse_value_prop({}) is None and
+      _gen._parse_value_prop({"value_prop": None}) is None)
+check("P67: out-of-range -> None",
+      _gen._parse_value_prop({"value_prop": 13}) is None and
+      _gen._parse_value_prop({"value_prop": -1}) is None and
+      _gen._parse_value_prop({"value_prop": 99}) is None)
+check("P67: bool is an int subclass and must NOT parse as a value -- True/False -> None",
+      _gen._parse_value_prop({"value_prop": True}) is None and
+      _gen._parse_value_prop({"value_prop": False}) is None)
+check("P67: string numerals parse like _parse_closer_move's",
+      _gen._parse_value_prop({"value_prop": "5"}) == 5 and
+      _gen._parse_value_prop({"value_prop": "0"}) == 0 and
+      _gen._parse_value_prop({"value_prop": "12"}) == 12)
+check("P67: non-numeric string -> None",
+      _gen._parse_value_prop({"value_prop": "banana"}) is None)
 
 # --- P60: template novelty, projected allowance, know-it-all construction ---
 from src.mechanical_checks import (check_semantic_novelty, SEMANTIC_CHECK_ENFORCING,
@@ -2896,9 +2929,9 @@ try:
 
     # --- check_version_pins ---
     check("surface_preflight version_pins: clean",
-          check_version_pins("v1.14", "**Version:** v1.14", "comment_rubric_v1_14.md") == [],
-          str(check_version_pins("v1.14", "**Version:** v1.14", "comment_rubric_v1_14.md")))
-    _r2 = check_version_pins("v1.14", "**Version:** v1.8", "comment_rubric_v1_14.md")
+          check_version_pins("v1.15", "**Version:** v1.15", "comment_rubric_v1_15.md") == [],
+          str(check_version_pins("v1.15", "**Version:** v1.15", "comment_rubric_v1_15.md")))
+    _r2 = check_version_pins("v1.15", "**Version:** v1.8", "comment_rubric_v1_15.md")
     check("surface_preflight version_pins: header mismatch detected",
           bool(_r2) and any("disagrees with rubric header" in p for p in _r2), str(_r2))
 

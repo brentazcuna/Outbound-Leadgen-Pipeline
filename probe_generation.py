@@ -52,6 +52,19 @@ because "what did this comment actually find" and "is it good" are judgment
 calls this script does not attempt, the same posture test_stem_ablation.py
 takes toward quality.
 
+WHAT THE P67 COLUMNS ARE, AND ARE NOT. Value_Prop_Declared and Value_Prop_Name
+come straight from the model's own JSON declaration (resolve_value_prop,
+modeled on resolve_closer_family) -- those are as authoritative as
+Closer_Family_Declared already was. ICP_Inferred and VP2_Branch are NOT: they
+are structural PROXIES over Author_Headline and the finished comment's own
+wording (rubric 2f's real selector and #2 rule are both meaning-level calls
+the model makes, not this script), stated as such in infer_icp's and
+vp2_branch's own docstrings. THE PURCHASE CHECK itself -- whether the value
+proposition the model declared genuinely has purchase on the post -- is not
+measured by any column here; it is exactly the kind of judgment call
+Hidden_System_Named and Hits_The_Mark already defer to a human, so no new
+column pretends to automate it.
+
 Run:  PROBE_N=3 PROBE_CONFIRM=yes python probe_generation.py
 """
 from __future__ import annotations
@@ -84,7 +97,12 @@ RESULTS_TAB = "Generation_Probe"
 RESULTS_HEADER = [
     "Probe_ID", "Run_At", "Rubric_Version", "Commit_SHA", "Post_URL",
     "Author_Name", "Generated_Comment", "Closer_Family_Declared",
-    "Closer_Family_Name", "Mech_Result", "Words", "Sentences",
+    "Closer_Family_Name",
+    # --- P67 additions: the value proposition alongside the closer family it
+    # was declared with, plus the ICP-selector and VP2 branch audit columns.
+    "Value_Prop_Declared", "Value_Prop_Name", "ICP_Inferred",
+    "Is_Perspective_Comment", "VP2_Branch",
+    "Mech_Result", "Words", "Sentences",
     "Longest_Sentence_Words", "Shortest_Sentence_Words",
     "Post_Has_Meeting_Language", "Comment_Has_Meeting_Language",
     "Meeting_Vocab_IMPORTED", "Register_Opens_Declarative",
@@ -133,6 +151,120 @@ def resolve_closer_family(fam: object) -> tuple[object, str]:
     if fam == 0:
         return 0, "no closer (deliberate, P59)"
     return "undeclared", "undeclared"
+
+
+# --- Value-proposition map ----------------------------------------------------
+# ONE place, same discipline as CLOSER_FAMILY_NAMES above: a POSITIONAL
+# reference into the numbered VALUE PROPOSITIONS list in
+# prompts/generation_system.md ("1. Visible Implementation..." through
+# "12. Cross-Organization Learning"). Not derived from that file, for the same
+# reason CLOSER_FAMILY_NAMES is not (its prose is not machine-parseable
+# without being fragile to reformatting) -- if that numbered list's order or
+# count ever changes, THIS map must be hand-updated to match; there is no code
+# link between them. Value_prop 0 is not one of the twelve; it is the P67
+# deliberate-perspective-comment move (THE PURCHASE CHECK found no value
+# proposition with purchase on the post) and is handled separately below.
+VALUE_PROP_NAMES = {
+    1: "Visible Implementation (the Missing Middle)",
+    2: "Fewer Meetings and/or Better Meetings",
+    3: "Organizational Learning",
+    4: "More Voices, Better Decisions",
+    5: "Learning Through Examples",
+    6: "Feedback at the Right Time",
+    7: "Momentum Fades Without Visible Progress",
+    8: "Reduce Friction",
+    9: "Systems, Not Motivation",
+    10: "Leaders Need Signals, Not Perceptions",
+    11: "The Capacity Reframe",
+    12: "Cross-Organization Learning",
+}
+
+
+def resolve_value_prop(vp: object) -> tuple[object, str]:
+    """PURE. `vp` is the raw `value_prop` value from the model's JSON: an
+    int 1-12 (one of the twelve value propositions), 0 (P67's deliberate
+    perspective-comment move, legal and not a numbered value proposition), or
+    anything else (missing key, non-int, out of range -- all undeclared, same
+    posture as resolve_closer_family: a malformed field is data about the
+    model's output, not a reason to crash the probe).
+
+    Returns (Value_Prop_Declared value, Value_Prop_Name value)."""
+    if isinstance(vp, bool):  # bool is an int subclass; not a legal value
+        return "undeclared", "undeclared"
+    if isinstance(vp, int) and 1 <= vp <= 12:
+        return vp, VALUE_PROP_NAMES[vp]
+    if vp == 0:
+        return 0, "perspective comment (deliberate, P67)"
+    return "undeclared", "undeclared"
+
+
+# --- ICP inference from Author_Headline, a PROXY -----------------------------
+# STRUCTURAL PROXY, stated once, in full, same house rule as the P65 register
+# proxies below: rubric 2f's real selector asks the MODEL to infer the ICP
+# from Author_Headline + the post and reason about what that persona already
+# thinks its problem is -- that is a judgment call this script cannot make.
+# What this function CAN do is a keyword match against the same ICP entry-
+# point table 2f gives the model, which stands in for the inference, not the
+# inference itself. A headline this list misses (an unusual title, an unlisted
+# acronym) reads as "No clear ICP" here even when a human or the model would
+# place it -- that is the false negative this proxy accepts, the same posture
+# has_meeting_language already accepts below. This column is provenance for a
+# human review, not ground truth.
+ICP_KEYWORDS = [
+    ("RESA/ISD/ESA", ["resa", "isd", "esa", "intermediate school district",
+                      "education service", "regional education"]),
+    ("Consultant", ["consultant", "consulting", "independent coach",
+                    "founder", "advisor"]),
+    ("Superintendent", ["superintendent"]),
+    ("Director of Professional Learning", ["director of professional learning",
+                                           "director, professional learning",
+                                           "director of pd", "director of learning"]),
+]
+
+
+def infer_icp(author_headline: str) -> str:
+    """PURE. See the module comment above for exactly what this approximates
+    and where it can be wrong. Case-insensitive substring match, first match
+    in ICP_KEYWORDS order wins. Empty/missing headline, or no keyword hit,
+    returns 'No clear ICP' -- matching rubric 2f's own instruction for that
+    case: select on the post's own subject, do NOT fall back to VP1."""
+    norm = (author_headline or "").lower()
+    for label, keywords in ICP_KEYWORDS:
+        if any(kw in norm for kw in keywords):
+            return label
+    return "No clear ICP"
+
+
+# --- VP2 fewer/better branch, a PROXY -----------------------------------------
+# rubric 2f's #2 decision rule is meaning-level (does the post signal meeting
+# load as a burden, or treat meetings as an invested-in collaboration
+# structure) -- this is a STRUCTURAL PROXY over the finished comment's own
+# wording, not a read of the post or the model's reasoning. It exists so the
+# rule is AUDITABLE (does the corpus actually split fewer/better the way 2f
+# describes), not so this column can stand in for a human read.
+FEWER_SIGNALS = ["fewer meeting", "less time in meeting", "cut the meeting",
+                 "one less meeting", "meet less", "reduce the number of meeting"]
+BETTER_SIGNALS = ["better meeting", "make meetings count", "meetings that",
+                  "what meetings", "how meetings"]
+
+
+def vp2_branch(value_prop_declared: object, comment: str) -> str:
+    """PURE. 'n-a' for every declared value except 2 (rubric 2f's fewer/better
+    rule only applies to VP2). For VP2, a substring match against a short
+    signal list on each side. Rubric 2f's own instruction is 'default to
+    better when unclear' -- so a comment that hits neither signal list is
+    reported as 'better', matching the rubric's stated default rather than
+    inventing a third bucket; the only silent failure mode this proxy has is
+    misreading a genuine 'fewer' comment as the default, which fails toward
+    the rubric's own fallback, not away from it."""
+    if value_prop_declared != 2:
+        return "n-a"
+    norm = (comment or "").lower()
+    if any(sig in norm for sig in FEWER_SIGNALS):
+        return "fewer"
+    if any(sig in norm for sig in BETTER_SIGNALS):
+        return "better"
+    return "better"  # default per rubric 2f ("Default to better when unclear")
 
 
 # --- P65 test 1: meeting-vocabulary import -----------------------------------
@@ -238,10 +370,11 @@ def tentative_marker_count(text: str) -> tuple[int, list[str]]:
 # surfaces() or any other automated pin on purpose, because those pins catch
 # DRIFT BETWEEN SURFACES, not staleness of this description of what is live.
 #
-# Last hand-verified: 2026-07-31, against rubric v1.14 / RUBRIC_VERSION and
+# Last hand-verified: 2026-07-31, against rubric v1.15 / RUBRIC_VERSION and
 # prompts/generation_system.md as they stand at this commit (P65 stage 2 of
-# 3, P66 stage 3 of 3; see rubrics/comment_rubric_v1_14.md's changelog row
-# for the full text each phrase below compresses).
+# 3, P66 stage 3 of 3, P67 the value-proposition layer; see
+# rubrics/comment_rubric_v1_15.md's changelog row for the full text each
+# phrase below compresses).
 ACTIVE_RULE_LABELS_ASOF = "2026-07-31"
 ACTIVE_RULE_LABELS = [
     ("P62", "four verifier tests promoted"),
@@ -252,6 +385,8 @@ ACTIVE_RULE_LABELS = [
     ("P65", "sentence cap+floor REMOVED"),
     ("P66", "families 4/5/6/7 renamed (move, not subject)"),
     ("P66", "verifier v5 -> v6, un-recalibrated"),
+    ("P67", "twelve value propositions + ICP selector (choose WHAT before HOW)"),
+    ("P67", "THE PURCHASE CHECK (value_prop 0 = perspective comment)"),
 ]
 
 
@@ -314,8 +449,8 @@ def build_system() -> str:
 
 def build_user(row: dict) -> str:
     """Production's contract VERBATIM (P46 whitelist only). Same payload
-    shape as test_stem_ablation.py's build_user -- `closer_move`, not an
-    invented key, is what the model actually emits."""
+    shape as test_stem_ablation.py's build_user -- `closer_move` and, as of
+    P67, `value_prop`, not invented keys, are what the model actually emits."""
     payload = {k: row.get(k, "") for k in P46_WHITELIST}
     return (
         "Write ONE comment for this post per the rubric. Return JSON: "
@@ -323,7 +458,10 @@ def build_user(row: dict) -> str:
         "word you used ONLY because the post itself uses it (P35 mirror "
         'exception); empty list if none>"], "closer_move": <the closing '
         "family 1-8 from the CLOSERS rule that you actually used, or 0 if "
-        'the comment deliberately ends without a closer>}\n\n'
+        'the comment deliberately ends without a closer>, "value_prop": '
+        "<the value proposition 1-12 from the VALUE PROPOSITIONS rule that "
+        "you actually argued, or 0 if this comment is a deliberate "
+        'perspective comment with no assigned value proposition>}\n\n'
         + "\n".join(f"{k}: {v}" for k, v in payload.items())
     )
 
@@ -346,11 +484,19 @@ def _resolve_sha() -> str:
 
 
 def build_probe_row(probe_id: int, run_at: str, commit_sha: str, post_row: dict,
-                    comment: str, fam_raw: object, mirrored_terms=None) -> list:
+                    comment: str, fam_raw: object, vp_raw: object = "undeclared",
+                    mirrored_terms=None) -> list:
     """Assembles ONE Generation_Probe row, in RESULTS_HEADER order. Kept as
     its own function (rather than inlined in main's loop) so the row-width
-    assertion in main() has one call site to check against len(RESULTS_HEADER)."""
+    assertion in main() has one call site to check against len(RESULTS_HEADER).
+    vp_raw defaults to "undeclared" rather than None so an existing caller
+    that has not been updated to pass it still produces a valid, honestly-
+    labeled row instead of silently mis-resolving via resolve_value_prop."""
     fam_declared, fam_name = resolve_closer_family(fam_raw)
+    vp_declared, vp_name = resolve_value_prop(vp_raw)
+    icp = infer_icp(post_row.get("Author_Headline", ""))
+    is_perspective = "Yes" if vp_declared == 0 else "No"
+    vp2 = vp2_branch(vp_declared, comment)
     mech_ok, mech_str = mech_result_string(comment, mirrored_terms)
     stats = sentence_stats(comment)
     post_text = post_row.get("Post_Text", "") or ""
@@ -362,7 +508,9 @@ def build_probe_row(probe_id: int, run_at: str, commit_sha: str, post_row: dict,
     return [
         probe_id, run_at, RUBRIC_VERSION, commit_sha,
         post_row.get("Post_URL", ""), post_row.get("Author_Name", ""),
-        comment, fam_declared, fam_name, mech_str,
+        comment, fam_declared, fam_name,
+        vp_declared, vp_name, icp, is_perspective, vp2,
+        mech_str,
         stats["words"], stats["sentences"], stats["longest"], stats["shortest"],
         "Yes" if post_meet else "No", "Yes" if comment_meet else "No",
         "Yes" if imported else "No",
@@ -414,6 +562,8 @@ def main() -> int:
     imported_count = 0
     declarative_count = 0
     fam_counts: collections.Counter = collections.Counter()
+    vp_counts: collections.Counter = collections.Counter()
+    perspective_count = 0
 
     print("\n" + "=" * 78)
     print("THE COMMENTS -- full text, with computed labels, one per post.")
@@ -433,19 +583,24 @@ def main() -> int:
             continue
 
         fam_raw = obj.get("closer_move")
+        vp_raw = obj.get("value_prop")
         mirrored = set(obj.get("mirrored_terms") or [])
         probe_id = i
         prow = build_probe_row(probe_id, run_at, commit_sha, row, comment,
-                               fam_raw, mirrored)
+                               fam_raw, vp_raw, mirrored)
         probe_rows.append(prow)
 
         fam_declared, fam_name = prow[7], prow[8]
-        mech_str = prow[9]
-        post_meet, comment_meet, imported = prow[14], prow[15], prow[16]
-        declarative = prow[17]
-        tentative = prow[18]
+        vp_declared, vp_name, icp, is_perspective, vp2 = prow[9], prow[10], prow[11], prow[12], prow[13]
+        mech_str = prow[14]
+        post_meet, comment_meet, imported = prow[19], prow[20], prow[21]
+        declarative = prow[22]
+        tentative = prow[23]
 
         fam_counts[fam_declared] += 1
+        vp_counts[vp_declared] += 1
+        if is_perspective == "Yes":
+            perspective_count += 1
         if mech_str == "PASS":
             mech_pass += 1
         else:
@@ -460,9 +615,11 @@ def main() -> int:
               f"{row.get('Post_URL', '')}) ---")
         print(f"  {comment}")
         print(f"  closer_family: {fam_declared} ({fam_name})")
+        print(f"  value_prop: {vp_declared} ({vp_name})  icp_inferred={icp}  "
+              f"is_perspective={is_perspective}  vp2_branch={vp2}")
         print(f"  mech: {mech_str}")
-        print(f"  words={prow[10]} sentences={prow[11]} "
-              f"longest={prow[12]} shortest={prow[13]}")
+        print(f"  words={prow[15]} sentences={prow[16]} "
+              f"longest={prow[17]} shortest={prow[18]}")
         print(f"  post_meeting_language={post_meet}  "
               f"comment_meeting_language={comment_meet}  "
               f"meeting_vocab_IMPORTED={imported}")
@@ -474,6 +631,9 @@ def main() -> int:
     print("=" * 78)
     print(f"  comments produced: {len(probe_rows)} of {len(rows)} attempted")
     print(f"  family spread: {dict(sorted(fam_counts.items(), key=str))}")
+    print(f"  value_prop spread [P67, reported not gated -- rubric 2f]: "
+          f"{dict(sorted(vp_counts.items(), key=str))}")
+    print(f"  perspective comments (value_prop 0): {perspective_count} of {len(probe_rows)}")
     print(f"  mechanical: {mech_pass} PASS / {len(probe_rows) - mech_pass} FAIL")
     if mech_fail_rules:
         print("    fail attribution:")
@@ -493,10 +653,15 @@ def main() -> int:
 
     try:
         # Self-provisioning: the probe owns this tab outright, so it creates it
-        # rather than making a human transcribe 23 column names by hand -- every
-        # writer here appends BY POSITION, so one mistyped header shifts every
-        # label a column left and yields a provenance table that looks right and
-        # lies. Idempotent; verifies the header when the tab already exists.
+        # rather than making a human transcribe RESULTS_HEADER's column names by
+        # hand -- every writer here appends BY POSITION, so one mistyped label
+        # shifts every value a column left and yields a provenance table that
+        # looks right and lies. Idempotent; verifies the header when the tab
+        # already exists. NOTE [P67]: this schema grew from 23 to 28 columns;
+        # a tab created under the pre-P67 header will now fail
+        # sheets.ensure_tab's verification loudly (by design -- see
+        # sheets.verify_header) until the Generation_Probe tab is recreated
+        # or manually widened to match RESULTS_HEADER.
         if sheets.ensure_tab(RESULTS_TAB, RESULTS_HEADER):
             print(f"  created tab '{RESULTS_TAB}' with a {len(RESULTS_HEADER)}-column header")
         written = sheets.append_rows(RESULTS_TAB, probe_rows, expected_width=len(RESULTS_HEADER))
