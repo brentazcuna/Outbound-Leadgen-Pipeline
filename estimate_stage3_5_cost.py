@@ -89,8 +89,13 @@ def build_generation_prompts() -> tuple[str, list[tuple[dict, str]], int, int]:
     produce a real cost number for the rows that WOULD process once that's
     fixed.
     """
+    # [P72] Must use the same stripper production does, or this estimate is
+    # ~2x too high: the embed dropped from ~50.9k to ~22.9k tokens and a cost
+    # preview built on the raw file would price a prompt nothing sends.
+    _rubric, _ = generation._rubric_for_model(
+        generation.RUBRIC_PATH.read_text(encoding="utf-8"))
     system = generation.GEN_SYSTEM_PATH.read_text(encoding="utf-8").replace(
-        "{{RUBRIC}}", generation.RUBRIC_PATH.read_text(encoding="utf-8")
+        "{{RUBRIC}}", _rubric
     )
     # ONE shared funnel with generation.run() and the run_stage3_5 preview, so
     # the estimate cannot overstate the batch. Before this was shared, the

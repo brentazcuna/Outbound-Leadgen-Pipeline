@@ -2895,6 +2895,134 @@ except Exception as _sm_exc:  # noqa: BLE001
     check("sheet_maintenance: module imports for pure inspection",
           False, f"{type(_sm_exc).__name__}: {_sm_exc}")
 
+# ---- [P72] rubric embed: the strip, and its fail-open direction ----
+# This runs with the generator's real prompt on the line: a bad strip ships a
+# rubric missing its hard rules with every other check green.
+from src.generation import (_rubric_for_model, RUBRIC_SKIP_START, RUBRIC_SKIP_END,
+                            RUBRIC_REQUIRED_AFTER_STRIP, RUBRIC_PATH as _RP72)
+
+_P72_BODY = ("## HARD RULES\nnever do X\n## STEP 4\ncheck\n"
+             "## STEP 3 — WRITE THE COMMENT\nwrite\n### Plain register\nplain\n")
+def _p72_doc(start=RUBRIC_SKIP_START + " x -->", end=RUBRIC_SKIP_END, log="| v1.0 | log |\n"):
+    return f"# Rubric\n{start}\n## PATCH LOG\n{log}{end}\n{_P72_BODY}"
+
+_out, _note = _rubric_for_model(_p72_doc())
+check("P72: the marked region is dropped from the embed",
+      "PATCH LOG" not in _out and "| v1.0 |" not in _out, _out)
+check("P72: everything outside the markers survives",
+      all(s in _out for s in ("HARD RULES", "STEP 4", "Plain register")), _out)
+check("P72: the note reports what was withheld", "stripped" in _note, _note)
+
+# FAIL OPEN. Every malformed state returns the WHOLE document, because sending
+# too much is waste and sending a rubric missing its hard rules is a shipped
+# defect nothing else would catch.
+for _label, _doc in (
+    ("no markers at all", "# Rubric\n## PATCH LOG\n| v1.0 | log |\n" + _P72_BODY),
+    ("start marker only", _p72_doc(end="")),
+    ("end marker only", _p72_doc(start="")),
+    ("markers reversed", f"# Rubric\n{RUBRIC_SKIP_END}\n## PATCH LOG\n"
+                         f"{RUBRIC_SKIP_START} x -->\n" + _P72_BODY),
+    ("duplicated start", _p72_doc(start=RUBRIC_SKIP_START + " a -->\nx\n"
+                                        + RUBRIC_SKIP_START + " b -->")),
+):
+    _o, _n = _rubric_for_model(_doc)
+    check(f"P72 FAIL OPEN: {_label} -> whole document sent, unchanged",
+          _o == _doc, f"{_label}: {_n}")
+
+# The catastrophic case: a marker placed so a REQUIRED section falls inside the
+# skipped span. Must fail open, never ship a rubric without its hard rules.
+_swallow = (f"# Rubric\n{RUBRIC_SKIP_START} x -->\n## PATCH LOG\n| v1.0 | log |\n"
+            f"## HARD RULES\nnever do X\n{RUBRIC_SKIP_END}\n"
+            "## STEP 4\ncheck\n## STEP 3 — WRITE THE COMMENT\nw\n### Plain register\np\n")
+_o, _n = _rubric_for_model(_swallow)
+check("P72 FAIL OPEN: a strip that would swallow HARD RULES sends the whole "
+      "document instead -- the failure this whole design exists for",
+      _o == _swallow and "HARD RULES" in _n, _n)
+
+# Against the REAL rubric, not a fixture: the rules must survive the real strip.
+_real = _RP72.read_text(encoding="utf-8")
+_rout, _rnote = _rubric_for_model(_real)
+check("P72 REAL rubric: the strip fires (not silently failing open in prod)",
+      _rout != _real, _rnote)
+check("P72 REAL rubric: zero patch-log rows reach the model",
+      sum(1 for l in _rout.split("\n") if l.startswith("| v1.")) == 0)
+check("P72 REAL rubric: every required section survives",
+      all(sec in _rout for sec in RUBRIC_REQUIRED_AFTER_STRIP),
+      str([s for s in RUBRIC_REQUIRED_AFTER_STRIP if s not in _rout]))
+for _rule in ("THE PURCHASE CHECK", "mirror exception", "know-it-all",
+              "value proposition", "Never use \"model\""):
+    check(f"P72 REAL rubric: {_rule!r} still reaches the model", _rule in _rout)
+check("P72 REAL rubric: the embed is materially smaller (dilution is the point)",
+      len(_rout) < len(_real) * 0.6, f"{len(_rout):,} of {len(_real):,}")
+
+# The probe must embed what PRODUCTION embeds. Found by mutation: reverting
+# probe_generation.build_system() to a plain read of the rubric file survived
+# every test above, because they all exercise _rubric_for_model directly and
+# none of them asked what the probe actually sends. A probe measuring a prompt
+# nothing ships is worse than no probe -- its rows carry a Commit_SHA implying
+# traceability to surfaces that did not produce them.
+try:
+    import probe_generation as _pg72
+    _psys = _pg72.build_system()
+    check("P72: probe_generation.build_system() sends the STRIPPED rubric, the "
+          "same text production sends",
+          sum(1 for l in _psys.split("\n") if l.startswith("| v1.")) == 0,
+          f"{sum(1 for l in _psys.split(chr(10)) if l.startswith('| v1.'))} patch-log rows in the probe prompt")
+    check("P72: the probe prompt still carries the rules (proves the assertion "
+          "above is about provenance, not a truncated prompt)",
+          all(x in _psys for x in ("HARD RULES", "STEP 4", "THE PURCHASE CHECK")))
+except Exception as _e72:  # noqa: BLE001
+    check("P72: probe_generation imports for embed inspection", False,
+          f"{type(_e72).__name__}: {_e72}")
+
+
+# [P72] REPO-WIDE: every raw rubric read must be justified in place.
+#
+# WHY THIS IS A SCAN AND NOT A LIST OF SCRIPTS. The mutation pass for P72
+# caught `probe_generation` embedding the full rubric while production
+# stripped, and the test written for it named that one script. It therefore
+# said nothing about test_stem_ablation.py, which had the identical bug -- and
+# that bug wasted a live billed A/B on 2026-08-02 that compared two unstripped
+# rubrics and measured nothing about the patch it was run for. Finding a bug
+# class and testing one instance of it is how the second instance ships.
+#
+# The rule: any `RUBRIC_PATH.read_text(` must either be an argument to
+# `_rubric_for_model(`, or carry a `RAW-RUBRIC-OK:` marker on a nearby line
+# giving the reason. A raw read is sometimes correct (comparing two rubric
+# FILES is not building a prompt) -- it just has to say so.
+import re as _re72r
+_P72_ROOT = _pl70.Path(__file__).parent
+_p72_raw_reads = []
+for _f in sorted(list(_P72_ROOT.glob("*.py")) + list((_P72_ROOT / "src").glob("*.py"))):
+    if _f.name == "tests_logic.py":
+        continue
+    _src = _f.read_text(encoding="utf-8")
+    _ls = _src.split("\n")
+    for _i, _l in enumerate(_ls):
+        if "RUBRIC_PATH.read_text(" not in _l:
+            continue
+        _ctx = "\n".join(_ls[max(0, _i - 4):_i + 2])
+        if "_rubric_for_model(" in _ctx or "RAW-RUBRIC-OK" in _ctx:
+            continue
+        _p72_raw_reads.append(f"{_f.name}:{_i + 1}")
+check("P72 REPO-WIDE: every RUBRIC_PATH.read_text is stripped or justified "
+      "with RAW-RUBRIC-OK -- an unjustified raw read builds a prompt "
+      "production does not send",
+      _p72_raw_reads == [], str(_p72_raw_reads))
+
+# And the two live harnesses, behaviourally -- the scan above is source-level
+# and could pass on a file that imports the stripper and then ignores it.
+check("P72: test_stem_ablation routes BOTH arms through _rubric_for_model",
+      (_P72_ROOT / "test_stem_ablation.py").read_text().count("_rubric_for_model(") >= 2,
+      str((_P72_ROOT / "test_stem_ablation.py").read_text().count("_rubric_for_model(")))
+# Fail-open is what makes routing both arms correct rather than uniform: a
+# pre-P72 rubric has no markers and is sent whole, so each arm sends what
+# production sent at its own ref.
+check("P72: a marker-less (pre-P72) rubric passes through the stripper WHOLE, "
+      "so a baseline arm is not silently stripped to match the head",
+      _rubric_for_model("# Rubric\n## PATCH LOG\n| v1.0 | x |\n" + _P72_BODY)[0]
+      == "# Rubric\n## PATCH LOG\n| v1.0 | x |\n" + _P72_BODY)
+
 # ---- measure_overlap: dataset-to-dataset novelty ----
 # Wrapped: an uncaught raise at module level kills this file before any FAIL
 # prints, so a real regression greps as zero failures. Same discipline as the
@@ -3464,9 +3592,9 @@ try:
 
     # --- check_version_pins ---
     check("surface_preflight version_pins: clean",
-          check_version_pins("v1.19", "**Version:** v1.19", "comment_rubric_v1_19.md") == [],
-          str(check_version_pins("v1.19", "**Version:** v1.19", "comment_rubric_v1_19.md")))
-    _r2 = check_version_pins("v1.19", "**Version:** v1.8", "comment_rubric_v1_19.md")
+          check_version_pins("v1.20", "**Version:** v1.20", "comment_rubric_v1_20.md") == [],
+          str(check_version_pins("v1.20", "**Version:** v1.20", "comment_rubric_v1_20.md")))
+    _r2 = check_version_pins("v1.20", "**Version:** v1.8", "comment_rubric_v1_20.md")
     check("surface_preflight version_pins: header mismatch detected",
           bool(_r2) and any("disagrees with rubric header" in p for p in _r2), str(_r2))
 
