@@ -35,7 +35,7 @@ from .mechanical_checks import (check_closer_families, check_closer_novelty,
                                 closer_signature, family_allowance,
                                 family_share_report)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_19.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_20.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 
@@ -43,6 +43,59 @@ P46_WHITELIST = [
     "Post_Text", "Author_Name", "Author_Headline", "Post_Date", "Post_URL",
     "Total_Score", "ACTION", "Engage_Before",
 ]
+
+# [P72] The rubric embed carried its own changelog to the model. MEASURED at
+# v1.19: 202,958 chars, of which 111,309 (55%) were patch-log rows -- why rules
+# changed, what was rejected, what was measured. Provenance for humans, read by
+# the generator on every call as ~28k tokens of the ~55.6k it received.
+#
+# This is the mechanism P62 already diagnosed at ~42% and named as how the
+# sentence cap "stayed buried in the ~400-line rubric embed, where instruction
+# dilution loses it." P62's fix -- promoting rules into the salient hard-rules
+# block -- worked, which is the evidence that salience changes behaviour.
+#
+# MARKERS, NOT A REGEX. Stripping by `^\| v1\.` would make the file's table
+# formatting a contract, and a regex applied to a whole file matches the first
+# occurrence anywhere rather than the one you meant -- a bug this repo hit
+# twice on 2026-08-01 alone. The rubric declares its own boundary instead.
+RUBRIC_SKIP_START = "<!-- MODEL-SKIP-START"
+RUBRIC_SKIP_END = "<!-- MODEL-SKIP-END -->"
+
+# The stripped text must still contain these. They are the sections the four-
+# surface parity checks read and the ones a comment cannot be written without;
+# if a marker is ever placed so that one of them falls inside the skipped
+# region, that is a catastrophic silent failure -- the generator would run on a
+# rubric missing its hard rules with every test green.
+RUBRIC_REQUIRED_AFTER_STRIP = (
+    "HARD RULES", "STEP 4", "STEP 3 — WRITE THE COMMENT", "Plain register",
+)
+
+
+def _rubric_for_model(text: str) -> tuple[str, str]:
+    """PURE. Returns (text_to_embed, note). Drops one MODEL-SKIP region.
+
+    FAILS OPEN, and that direction is the whole safety design: any malformed
+    marker state -- absent, unbalanced, reversed, or a strip that would remove
+    a required section -- returns the ORIGINAL text untouched, with a note
+    saying why. Sending the model too much is wasteful. Sending it a rubric
+    silently missing its hard rules because someone deleted an HTML comment is
+    the failure that ships bad comments while every check stays green. There is
+    no configuration that makes this strip harder; there is only the marked
+    region or the whole file."""
+    i, j = text.find(RUBRIC_SKIP_START), text.find(RUBRIC_SKIP_END)
+    if i == -1 or j == -1:
+        return text, "embed: markers absent, sending whole rubric"
+    if j < i:
+        return text, "embed: markers REVERSED, sending whole rubric"
+    if text.count(RUBRIC_SKIP_START) > 1 or text.count(RUBRIC_SKIP_END) > 1:
+        return text, "embed: markers duplicated, sending whole rubric"
+    stripped = text[:i] + text[j + len(RUBRIC_SKIP_END):]
+    missing = [s for s in RUBRIC_REQUIRED_AFTER_STRIP if s not in stripped]
+    if missing:
+        return text, f"embed: strip would remove {missing}, sending whole rubric"
+    saved = len(text) - len(stripped)
+    return stripped, (f"embed: provenance stripped, {saved:,} of {len(text):,} chars "
+                      f"({100 * saved // len(text)}%) not sent")
 
 
 def read_eligible() -> list[dict]:
@@ -288,8 +341,11 @@ def generate_comments(rows: list[dict], cfg: Config,
     """Returns (queue_entries, dropped_reasons, mirror_log, p36_note,
     family_note, vp_note). Bounded regen on mechanical failures; the verifier
     (Stage 4) does the meaning-level pass afterward."""
+    rubric_text, embed_note = _rubric_for_model(
+        RUBRIC_PATH.read_text(encoding="utf-8"))
+    print(f"  [P72] {embed_note}")
     system = GEN_SYSTEM_PATH.read_text(encoding="utf-8").replace(
-        "{{RUBRIC}}", RUBRIC_PATH.read_text(encoding="utf-8")
+        "{{RUBRIC}}", rubric_text
     )
     entries: list[dict] = []
     dropped: list[str] = []

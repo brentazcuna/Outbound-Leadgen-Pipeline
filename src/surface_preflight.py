@@ -31,7 +31,7 @@ from pathlib import Path
 
 from .config import Config
 from .core import RUBRIC_VERSION, SCORING_RUBRIC_VERSION
-from .generation import GEN_SYSTEM_PATH, RUBRIC_PATH
+from .generation import GEN_SYSTEM_PATH, RUBRIC_PATH, _rubric_for_model
 from .mechanical_checks import (
     BANNED_VOCAB, CLOSER_FAMILY_MAX_SHARE, MAX_QUESTIONS,
 )
@@ -646,10 +646,66 @@ def check_closer_family_names(gen_system_text: str | None = None,
     return problems
 
 
+
+def check_rubric_embed_integrity(rubric_text: str | None = None) -> list[str]:
+    """[P72] The rubric is embedded verbatim into the generation prompt, minus
+    one MODEL-SKIP region that carries the patch log. This checks the thing
+    that region can silently break.
+
+    THE FAILURE THIS EXISTS FOR: a marker placed so that a RULE falls inside
+    the skipped span. The file still reads correctly to a human, every other
+    parity check still passes (they read the file, not the embed), and the
+    generator quietly runs on a rubric missing that rule. Nothing else in this
+    module would notice, because nothing else looks at what is actually sent.
+
+    So this checks the EMBED, not the file:
+      - the strip actually happened (a silent fail-open is a real finding --
+        _rubric_for_model returns the whole file on any malformed marker, which
+        is the safe direction but must not pass unremarked as if it worked);
+      - the four checks that read rubric prose still pass against the STRIPPED
+        text. If banned-vocab parity, threshold parity or closer-family names
+        hold on what the model will actually see, every rule those checks know
+        about survived the strip. That is a floor, not a proof: a rule no
+        parity check covers could still be inside the markers, which is why
+        the marker comment in the rubric says so in words too.
+    """
+    problems: list[str] = []
+    if rubric_text is None:
+        rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")
+
+    embed, note = _rubric_for_model(rubric_text)
+    if embed == rubric_text:
+        problems.append(
+            f"rubric embed: nothing was stripped -- {note}. The generator is "
+            "receiving the patch log. This is the deliberate fail-open path, "
+            "so it is a marker problem in the rubric, not a code problem."
+        )
+        return problems   # parity below would just re-test the unstripped file
+
+    # Report only what the STRIP breaks -- the difference between running a
+    # parity check on the embed and on the file. A problem that exists in the
+    # file already is the file-level check's to report; repeating it here would
+    # double every known problem and push them into KNOWN_SURFACE_PROBLEMS,
+    # which is a frozen equality baseline. Caught by running it: the first
+    # version of this check duplicated both long-standing entries.
+    for fn, label in ((check_banned_vocab_parity, "banned-vocab parity"),
+                      (check_threshold_parity, "threshold parity"),
+                      (check_closer_family_names, "closer-family names")):
+        on_file = set(fn(rubric_text=rubric_text))
+        for p in fn(rubric_text=embed):
+            if p not in on_file:
+                problems.append(
+                    f"rubric embed: {label} passes on the rubric FILE but fails "
+                    f"on the text actually sent to the model -- the MODEL-SKIP "
+                    f"region is swallowing a rule. {p}"
+                )
+    return problems
+
 def check_surfaces() -> list[str]:
-    """Run all seven surface-integrity checks against the real repo files
+    """Run all eight surface-integrity checks against the real repo files
     and concatenate their findings. CI-only: never called from the runtime
-    pipeline path."""
+    pipeline path. check_rubric_embed_integrity is the only one that inspects
+    what is actually SENT rather than what is on disk [P72]."""
     problems: list[str] = []
     problems += check_rubric_substitution()
     problems += check_version_pins()
@@ -658,4 +714,5 @@ def check_surfaces() -> list[str]:
     problems += check_scoring_calibration_heading()
     problems += check_threshold_parity()
     problems += check_closer_family_names()
+    problems += check_rubric_embed_integrity()
     return problems
