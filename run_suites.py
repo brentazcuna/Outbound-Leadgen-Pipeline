@@ -34,7 +34,14 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 488),  # 470 -> 488: [2026-08-02] sheet_maintenance.py, which
+    ("tests_logic.py", 501),  # 488 -> 501: [2026-08-02] version-scan precision.
+                              # The first live run flagged 17 cells; 14 were the Cheat
+                              # Sheet's CHANGELOG, which is supposed to contain old
+                              # versions. +13 tests, fixtures taken from that run's
+                              # ACTUAL cells. Mutation-verified, five mutants; one
+                              # survived because the fixture for the prose case was
+                              # truncated in the run log and lost its version token --
+                              # the discriminating case is now stated explicitly.  # 470 -> 488: [2026-08-02] sheet_maintenance.py, which
                               # runs with live WRITE credentials against the production
                               # sheet. +18 tests on its two guards: the posting-decision
                               # keys are unwritable in every mode, and no verifier_version
