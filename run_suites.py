@@ -34,7 +34,7 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 549),  # 505 -> 511: P64 family-8 mechanical-reachability regression tests
+    ("tests_logic.py", 567),  # 505 -> 511: P64 family-8 mechanical-reachability regression tests
                               # 511 -> 512: P65 removed the sentence-word cap and 8-word floor
                               # (net +1 test: three replaced P59-era sentence/floor assertions
                               # with three P65 equivalents, plus one new positive test for
@@ -71,6 +71,19 @@ SUITES = [
                               # PROXY BOUNDARY tests were added for it (efficient/efficacy,
                               # pedagogical/pedagogy) -- the rubric asserted that boundary
                               # before anything tested it.
+                              # -> 567: [2026-08-02] P71. Verifier becomes an advisory
+                              # auto-approver: 7 of its 8 tests were duplicates of rules
+                              # already in generation_system.md, so they were cut and the
+                              # pass can no longer reject anything. +18 tests, most of
+                              # them pinning ONE property -- nothing this stage writes can
+                              # stop a comment shipping -- because that failure is silent
+                              # (a Reject in column Q syncs to CS_REJECTED and the comment
+                              # never posts, with no error anywhere). Mutation-verified
+                              # with four mutants, each killed by a named test: writing
+                              # Reject in _plan_decisions (4 fail), dropping the B1
+                              # flag-rate trip (1), reporting a nonzero rejected count (3),
+                              # and reintroducing the closer families into the verifier
+                              # prompt (caught by check_surfaces against the baseline).
     ("tests_main_integration.py", 74),
     ("tests_run_stage3_5.py", 11),
 ]

@@ -1,6 +1,6 @@
 # Comment-generation defect register
 
-**Opened:** 2026-07-30 · **Rubric:** v1.9 · **Verifier:** verifier_v5
+**Opened:** 2026-07-30 · **Last updated:** 2026-08-02 · **Rubric:** v1.19 · **Verifier:** verifier_v7 (advisory)
 
 Every entry carries an **ID**, a **classification**, a **triggering case** (or an
 explicit *none found*), and a **fix**. Entries are tiered by whether the fix can
@@ -12,7 +12,16 @@ under. Nothing is written up as *proposed* until its evidence exists.
 > **The model enforces the rules. The verifier double-checks that it got it right.**
 
 That is the test this register applies, and applying it reorders most of what
-follows. A rule the verifier tests but the generator was never clearly told is
+follows.
+
+> **[P71, 2026-08-02] That principle was FOLLOWED THROUGH, and it changed the
+> answer.** Applying it honestly showed the verifier was not double-checking
+> seven of its eight rules — it was the *second* enforcement of rules the
+> generator already had, and being kill-only it destroyed comments rather than
+> surfacing rule defects. Those seven were cut. **The verifier can no longer
+> reject anything.** Read **V1 at the foot of this file before acting on the
+> central-finding table below**, which describes the pre-P71 pipeline and is
+> kept as the record of how the change was reasoned to, not as current state. A rule the verifier tests but the generator was never clearly told is
 not being double-checked — the verifier is the *first* place it is stated, which
 makes it the primary enforcement by default. That inversion is the defect, not
 the rules themselves.
@@ -20,6 +29,10 @@ the rules themselves.
 ---
 
 ## The central finding — generator/verifier parity
+
+*[SUPERSEDED at P71 — the verifier now applies ONE test. Retained because the
+parity analysis below is what justified removing the other seven; the counts and
+line numbers are as of 2026-07-30.]*
 
 The verifier applies **eight tests** (`prompts/verifier_system.md:20-84`). The
 generation prompt's salient hard-rules block (`generation_system.md:3-25`) is
@@ -391,3 +404,57 @@ This repo has already corrected two such claims in flight — `62e7832` (the
 verifier *did* catch QID 148) and `fc00ccc` ("my own C6 commit replaced a true
 statement with a false one"). Treat a triggering case cited from a patch-log
 entry as a claim with a source, not as a measurement.
+
+---
+
+## V1 — the verifier duplicated seven of the eight rules it enforced · **RESOLVED at P71**
+
+- **Classification:** enforcement-locus defect. Not a bug in any single surface —
+  a rule stated correctly in two places, enforced twice, with the second
+  enforcement destroying output.
+- **Detail, measured 2026-08-02.** `prompts/verifier_system.md` (v6) carried
+  eight tests. Seven were already stated in `prompts/generation_system.md`:
+  pitch guard `:11`, P52 Hormozi `:14`, teacher uniformity `:53`, P35.4
+  say-it-out-loud `:54`, milestone `:13`, opener structure `:55`, closer
+  families `:34-50`. P62 had *promoted three of them into the generator* for
+  exactly this reason and never removed the verifier's copy. Because the
+  verifier was kill-only, a generator lapse on any of the seven was resolved by
+  destroying the comment rather than by fixing the rule where it lives.
+- **The eighth is not a duplicate, and that asymmetry is structural.** Run-level
+  wording reuse cannot be moved into the generator: the P46 whitelist
+  (`generation_system.md:5`) gives it one post per call, so it never sees two
+  comments at once. P62 examined this and rejected promotion on that ground.
+- **Triggering case.** Derek's founding complaint — the comments "look the same
+  and feel the same, as if we're just repeating things like a robot" — has a
+  measured form: the P60 six-frame batch of 2026-07-26, where *"That feels less
+  like a TRAINING problem and more like an IMPLEMENTATION one"* recurred with the
+  nouns swapped. Four different opening bigrams carried it, so
+  `check_closer_novelty` could not see it, and `check_semantic_novelty` is
+  report-only (`generation.py:332`). That defect has exactly one enforcement
+  point in the whole pipeline, and it is the test P71 keeps.
+- **Resolution (P71, rubric v1.18 → v1.19).** Verifier narrowed to that one
+  test and made advisory: `Reviewer_Decision` is written `Approve`
+  unconditionally from a named constant, never dereferenced from the model's
+  response. B1 re-aimed from kill rate (structurally `0.0` forever, therefore
+  unfireable) to flag rate, same threshold and latch — no comment is ever
+  rejected, but a systemically templated batch still does not post.
+  `Human_Review_Notes` appended as queue column AA, written by nothing in
+  `src/`. `check_closer_family_names` inverted for the verifier surface: it now
+  asserts the family list is ABSENT, because a reintroduced copy would be a
+  fourth statement nothing compares — the QID 116 mechanism.
+- **The cost, recorded because it is real and was accepted, not avoided.** Those
+  seven meaning-level tests now have ONE enforcement locus: the generator's own
+  compliance. Nothing downstream re-checks them. P50's founding finding is why
+  that matters — v1.4 showed a generator judging its own drafts passing 7 of 7
+  comments the human rejected. The mitigation is the human retrospective in
+  column AA, not another automated pass. If comment quality degrades after
+  un-pausing, **this is the first thing to look at**, and the register entry
+  exists so that link is available without re-deriving it.
+- **Posture change, owner's decision.** With auto-approve and generation on, no
+  human sees a comment before it is public on Derek's personal account. Review
+  is retrospective by design. Recommendation on record: re-enable at
+  `daily_post_cap = 1-2` for the first week.
+- **Calibration retired, not rebuilt.** `calibrate_verifier.py` refuses to run
+  (exit 2, before any billed call). Acceptable *only* because this pass can no
+  longer kill anything. **If Stage 4 is ever returned to kill-only, rebuild it
+  first, not after.**

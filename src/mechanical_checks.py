@@ -1,4 +1,4 @@
-"""Code-checkable comment rules (comment_rubric v1.18). The verifier's
+"""Code-checkable comment rules (comment_rubric v1.19). The verifier's
 capacity is spent on judgment calls only; anything mechanical fails HERE and
 goes back to Stage 3's regeneration budget without an API call.
 
@@ -123,7 +123,7 @@ SYCOPHANT_OPENER_RE = re.compile(r"^\s*(great|awesome|amazing|fantastic|love thi
 WORTH_GERUND_CLOSER_RE = re.compile(r"^\s*worth\s+\w+ing\b", re.IGNORECASE)
 
 # [P62] The imagined-scene imperative as closer scaffold, per
-# rubrics/comment_rubric_v1_18.md (Carried forward from P57 section): "Walk into...", "Picture...",
+# rubrics/comment_rubric_v1_19.md (Carried forward from P57 section): "Walk into...", "Picture...",
 # "Imagine..." opening a sentence, instructing the reader. It was the single
 # most-copied scaffold in the v1.6.4 corpus -- it ate 17 of 45 comments
 # ("Walk into [place] in [month]. Are you watching X, or trusting Y?"), 11
@@ -155,7 +155,7 @@ IMAGINED_SCENE_CLOSER_RE = re.compile(
 # (1) Mirror exception. HISTORY, because this flipped twice and the reasoning
 #     matters more than the outcome. First diagnosis: "model" was wrongly
 #     excluded from the shared `mirrored_terms` loop -- WRONG, and withdrawn.
-#     MEASURED in rubrics/comment_rubric_v1_18.md: "model" is NOT one of the
+#     MEASURED in rubrics/comment_rubric_v1_19.md: "model" is NOT one of the
 #     14 rows of the banned-vocabulary table, it is Hard Rule 3, and the
 #     mirror footnote is scoped to that table, so by structural position it
 #     never reached Hard Rule 3. Code with no escape MATCHED the rubric, and

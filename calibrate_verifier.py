@@ -1,4 +1,39 @@
-"""Verifier calibration: run the real Stage 4 verifier against a set of known-
+"""RETIRED AT P71 (2026-08-02). DO NOT RUN THIS EXPECTING A MEANINGFUL RESULT.
+
+Every row below encodes an expected Approve/Reject verdict against the tests
+the verifier applied through v6. P71 removed seven of those eight tests from
+prompts/verifier_system.md -- they were duplicates of rules already in
+prompts/generation_system.md, and enforcing them twice meant killing fresh
+comments over rules the generator owns -- and made the pass ADVISORY: it now
+writes "Approve" for every comment unconditionally and returns a wording-reuse
+flag rather than a decision. `verify_batch()` no longer returns a "decision"
+key at all, so this harness cannot compare against what it was written to
+compare against.
+
+WHY RETIRE RATHER THAN REBUILD, stated so the reasoning is auditable and not
+mistaken for neglect: calibration existed because the verifier could KILL a
+comment, so an over-strict verifier silently destroyed good output and only a
+known-answer set could detect it. Post-P71 that failure mode does not exist --
+an over-strict advisory pass costs a note in Reviewer_Notes, not a comment.
+The remaining risk is the opposite one (a too-permissive pass missing real
+templating), and its consequence is a repetitive batch reaching the queue,
+which B1's flag-rate trip catches at the batch level. That is a genuinely
+smaller exposure than the one calibration was built for, and it is why no
+replacement baseline ships with P71.
+
+WHAT WOULD MAKE A REBUILD RIGHT: batches with KNOWN repetition (the P60
+six-frame batch from 2026-07-26 is real, on record, and ideal) paired with
+known-clean batches, scored on whether the flag fires -- not on per-comment
+verdicts, which no longer exist. If Stage 4 is ever returned to kill-only,
+this file must be rebuilt BEFORE that happens, not after.
+
+The 18-row baseline (18/18, run `30181185754`, verifier_v5 / rubric v1.8) is
+kept below as a historical record of what the kill-only verifier agreed with.
+It is provenance, not a live invariant.
+
+---
+
+Verifier calibration: run the real Stage 4 verifier against a set of known-
 decision comments and confirm it agrees. Two provenance classes, kept distinct:
 
   ROWS 1-5 (live-sourced). Confirmed live against the Comment_Review_Queue tab
@@ -634,5 +669,22 @@ def main() -> int:
     return 0 if all_pass else 1
 
 
+RETIRED_NOTICE = """\
+calibrate_verifier.py is RETIRED as of P71 (2026-08-02) and will not run.
+
+Every expected verdict in this file targets the seven tests P71 removed from
+prompts/verifier_system.md. The verifier is now ADVISORY -- verify_batch()
+returns a `wording_reuse` flag and no `decision` key -- so this harness would
+raise on the first row, AFTER spending a live billed API call to get there.
+
+Refusing at the top is the point: a comparison this stale should cost nothing.
+See this module's docstring for why it was retired rather than rebuilt, and
+for what a correct rebuild would measure if Stage 4 ever returns to kill-only.
+"""
+
 if __name__ == "__main__":
-    sys.exit(main())
+    # Guard placed BEFORE main() so no billed call is made. Deliberately not an
+    # env-var override: there is no correct way to run this today, so an escape
+    # hatch would only buy a confusing failure a few dollars later.
+    print(RETIRED_NOTICE, file=sys.stderr)
+    sys.exit(2)

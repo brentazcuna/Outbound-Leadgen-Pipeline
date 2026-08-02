@@ -589,14 +589,30 @@ def check_closer_family_names(gen_system_text: str | None = None,
     # Fixed iteration order (not a set, not a dict comprehension over
     # something ordering-dependent) so problem strings never shuffle
     # between runs.
+    # [P71] TWO surfaces, not three. The verifier no longer judges closers --
+    # that test moved to the generator, which already had it -- so
+    # verifier_system.md deliberately carries no family list and is no longer a
+    # party to this parity check. The check below INVERTS for that surface:
+    # instead of comparing its copy, it asserts there is no copy. A
+    # reintroduced list would be a fourth statement of the rule that nothing
+    # compares, which is the QID 116 drift mechanism exactly.
     raw_by_surface = [
         ("generation_system.md CLOSERS list",
          _extract_generation_closer_families(gen_system_text)),
         ("comment rubric 3e table",
          _extract_rubric_closer_families(rubric_text)),
-        ("verifier_system.md closer-families line",
-         _extract_verifier_closer_families(verifier_prompt_text)),
     ]
+
+    reintroduced = _extract_verifier_closer_families(verifier_prompt_text)
+    if reintroduced:
+        problems.append(
+            f"closer-family names: verifier_system.md states "
+            f"{len(reintroduced)} closer families again. P71 removed the "
+            "closer test from that surface; a family list there is an "
+            "uncompared fourth copy of a rule the verifier no longer "
+            "enforces. Remove it, or make it a party to this check again "
+            "deliberately."
+        )
 
     for surface_name, families in raw_by_surface:
         found = sorted(families)

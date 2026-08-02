@@ -35,7 +35,7 @@ from .mechanical_checks import (check_closer_families, check_closer_novelty,
                                 closer_signature, family_allowance,
                                 family_share_report)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_18.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_19.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 
@@ -143,7 +143,7 @@ def _inflight_keys(queue_rows: list[dict]) -> set[str]:
 
 def read_inflight_keys() -> set[str]:
     """One queue read -> the in-flight key set used by the regen guard."""
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:Z")
+    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:AA")
     return _inflight_keys(rows_to_dicts(values, QUEUE_COLUMNS))
 
 
@@ -205,7 +205,7 @@ def read_prior_closers() -> tuple[dict[str, int], list[tuple[str, str]]]:
     and derived twice on purpose: two reads of the same range could observe
     different states if a cycle overlapped, and the two guards disagreeing about
     the corpus is precisely the class of bug this patch is cleaning up."""
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:Z")
+    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:AA")
     rows = rows_to_dicts(values, QUEUE_COLUMNS)
     return _closer_counts(rows), _closer_texts(rows)
 
@@ -570,12 +570,17 @@ def next_queue_id() -> int:
 
 
 def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> list[list]:
-    """PURE: build the 26-column queue rows for append. No I/O (start_qid and
-    date_added are injected), so the column layout and Queue_ID sequencing are
-    unit-testable. Date_Added = the day the row is CREATED (per Derek,
-    2026-07-22) — not the Scrape_Date, because backlog/reset rows generate
-    days after their post was scraped. Closer_Move [P59] = the closer family
-    the generator declared, appended last as column Z."""
+    """PURE: build the queue rows for append, exactly len(QUEUE_COLUMNS) wide.
+    No I/O (start_qid and date_added are injected), so the column layout and
+    Queue_ID sequencing are unit-testable. Date_Added = the day the row is
+    CREATED (per Derek, 2026-07-22) — not the Scrape_Date, because
+    backlog/reset rows generate days after their post was scraped.
+    Closer_Move [P59] = the closer family the generator declared, column Z.
+    Human_Review_Notes [P71] = column AA, always blank here: it is the human's
+    retrospective column and no automated stage ever writes it. The literal
+    row below must stay in step with QUEUE_COLUMNS — write_queue passes
+    expected_width=len(QUEUE_COLUMNS) to append_rows, so a mismatch raises at
+    append time rather than shifting a column silently."""
     out_rows = []
     qid = start_qid
     for e in entries:
@@ -594,6 +599,7 @@ def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> li
             "",                         # Posted_Comment_ID
             date_added,
             "" if e.get("closer_move") is None else e["closer_move"],  # Closer_Move [P59]
+            "",                         # Human_Review_Notes [P71] — human-only
         ])
         qid += 1
     return out_rows

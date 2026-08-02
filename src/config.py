@@ -124,7 +124,17 @@ class Config:
         # at P66 (rubric v1.14) -- ships un-recalibrated, on purpose, while
         # Stage 4 stays paused; recalibration is a gate on un-pausing, not on
         # this default agreeing with verifier_system.md's identity line.
-        return self.raw.get("verifier_version", "verifier_v6")
+        #
+        # verifier_v7 at P71: the stage became ADVISORY (it writes Approve for
+        # every comment and can no longer reject). The identity stays the plain
+        # "verifier_vN" shape because check_verifier_identity matches
+        # `You are (verifier_v\d+):` against the prompt's line 1 -- a decorated
+        # name like "verifier_v7_auto" would fail that regex, and bending a
+        # working check to fit a cosmetic label is backwards. The "no human
+        # vetted this" fact is already legible without one: column S holding
+        # ANY verifier_vN means a machine wrote the row, and a human decision
+        # is distinguished by Human_Review_Notes (AA) being filled instead.
+        return self.raw.get("verifier_version", "verifier_v7")
 
     # competitor_terms REMOVED 2026-07-22 (field_map v1.4): competitor
     # suppression retired per Derek; the Config competitor_list key is ignored.

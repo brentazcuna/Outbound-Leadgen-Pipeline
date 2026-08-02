@@ -406,13 +406,13 @@ def tentative_marker_count(text: str) -> tuple[int, list[str]]:
 # surfaces() or any other automated pin on purpose, because those pins catch
 # DRIFT BETWEEN SURFACES, not staleness of this description of what is live.
 #
-# Last hand-verified: 2026-08-01, against rubric v1.18 / RUBRIC_VERSION and
+# Last hand-verified: 2026-08-01, against rubric v1.19 / RUBRIC_VERSION and
 # prompts/generation_system.md as they stand at this commit (P65 stage 2 of
 # 3, P66 stage 3 of 3, P67 the value-proposition layer, P68 the meeting-
 # vocabulary illustration removed from the closer families, P69 the twelve
 # value propositions enriched to fix the VP1-share collapse P68's own probe
 # run surfaced, P70 the mirror exception extended to "model" and made
-# evidence-bound; see rubrics/comment_rubric_v1_18.md's changelog row for the
+# evidence-bound; see rubrics/comment_rubric_v1_19.md's changelog row for the
 # full text each phrase below compresses).
 ACTIVE_RULE_LABELS_ASOF = "2026-08-01"
 ACTIVE_RULE_LABELS = [

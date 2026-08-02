@@ -693,16 +693,39 @@ class _CfgStub:
     verifier_version = "verifier_v9"
 
 _dec = [
-    {"row": {"_sheet_row": 7}, "decision": "Approve", "failing_rule": ""},
-    {"row": {"_sheet_row": 12}, "decision": "Reject", "failing_rule": "P51 pitch guard"},
+    {"row": {"_sheet_row": 7}, "decision": "Approve", "flagged": False, "note": ""},
+    {"row": {"_sheet_row": 12}, "decision": "Approve", "flagged": True,
+     "note": "shares the 'less like an X problem' frame with comment 7"},
 ]
 _plan = _ver._plan_decisions(_dec, _CfgStub(), "2026-07-21T00:00:00")
 check("verifier plan: one entry per decision (batched, not N calls)", len(_plan) == 2, str(len(_plan)))
 check("verifier plan: range targets Q:T of the right row",
       _plan[0]["range"].endswith("!Q7:T7") and _plan[1]["range"].endswith("!Q12:T12"), str([p["range"] for p in _plan]))
-check("verifier plan: values are [decision, rule, version, stamp]",
-      _plan[1]["values"] == [["Reject", "P51 pitch guard", "verifier_v9", "2026-07-21T00:00:00"]], str(_plan[1]["values"]))
+check("verifier plan: values are [Approve, note, version, stamp]",
+      _plan[1]["values"] == [["Approve", "shares the 'less like an X problem' frame with comment 7",
+                              "verifier_v9", "2026-07-21T00:00:00"]], str(_plan[1]["values"]))
 check("verifier plan: empty decisions -> empty plan (primitive no-ops)", _ver._plan_decisions([], _CfgStub(), "s") == [])
+
+# --- [P71] THE ADVISORY INVARIANT. The whole patch is this one property:
+# nothing this stage writes can stop a comment shipping. Asserted here rather
+# than trusted, because the failure is silent -- a Reject in column Q syncs to
+# CS_REJECTED and the comment never posts, with no error anywhere.
+check("P71: column Q is ALWAYS 'Approve', flagged rows included",
+      all(p["values"][0][0] == "Approve" for p in _plan),
+      str([p["values"][0][0] for p in _plan]))
+# A hostile/garbled "decision" on the input dict must not reach the sheet: the
+# plan reads the APPROVE constant, never the response field.
+_dec_hostile = [{"row": {"_sheet_row": 3}, "decision": "Reject",
+                 "flagged": True, "note": "n"}]
+check("P71: a 'Reject' on the input dict is IGNORED -- the plan is not "
+      "reading that field at all",
+      _ver._plan_decisions(_dec_hostile, _CfgStub(), "s")[0]["values"][0][0] == "Approve")
+check("P71: the write is scoped Q:T, so Human_Review_Notes (AA) is never "
+      "clobbered by a machine pass",
+      all(p["range"].split("!")[1].startswith("Q") and p["range"].endswith(f"T{r}")
+          for p, r in zip(_plan, (7, 12))))
+check("P71: APPROVE constant matches the exact string queue_sync filters on",
+      _ver.APPROVE == "Approve")
 
 _seen = {"calls": 0, "data": None}
 _orig_bu = sheets.batch_update_values
@@ -731,7 +754,7 @@ _entries = [_entry(10, "u1"), _entry(25, "u2")]
 
 _rows = _gen._plan_queue_rows(_entries, 41, "2026-07-22")
 check("generation plan: one queue row per entry", len(_rows) == 2, str(len(_rows)))
-check("generation plan: rows are exactly the 25-col schema width",
+check("generation plan: rows are exactly the QUEUE_COLUMNS schema width",
       all(len(r) == len(_QCOLS) for r in _rows), str([len(r) for r in _rows]))
 check("generation plan: Queue_ID sequences from start_qid", [_rows[0][0], _rows[1][0]] == [41, 42], str([_rows[0][0], _rows[1][0]]))
 check("generation plan: Sync_Status seeded Not_Synced", _rows[0][22] == "Not_Synced", str(_rows[0][22]))
@@ -1763,8 +1786,11 @@ check("P59 guard: Posted_Status stays column U (index 20)",
       _QC.index("Posted_Status") == 20, _QC.index("Posted_Status"))
 check("P59 guard: Posted_Comment_ID stays column X (index 23)",
       _QC.index("Posted_Comment_ID") == 23, _QC.index("Posted_Comment_ID"))
-check("P59: Closer_Move appended last (column Z)",
-      _QC[-1] == "Closer_Move" and len(_QC) == 26, f"{_QC[-1]} len={len(_QC)}")
+check("P59: Closer_Move stays column Z (index 25) -- P71 appended after it, "
+      "so 'last' is no longer the invariant; POSITION is",
+      _QC.index("Closer_Move") == 25, str(_QC.index("Closer_Move")))
+check("P71: Human_Review_Notes appended last (column AA, index 26)",
+      _QC[-1] == "Human_Review_Notes" and len(_QC) == 27, f"{_QC[-1]} len={len(_QC)}")
 
 # 9. Malformed declarations degrade to None, never to a real family.
 check("P59: malformed closer_move -> None, not family 0",
@@ -2600,6 +2626,7 @@ class _VerifierGateCfg:
     def __init__(self, enabled: bool):
         self.verifier_enabled = enabled
         self.verifier_kill_rate_breaker = 0.40
+        self.verifier_version = "verifier_v7"
 
 _gv_calls = {"n": 0}
 _orig_get_values = sheets.get_values
@@ -2610,7 +2637,8 @@ try:
           _gv_calls["n"] == 0, str(_gv_calls["n"]))
     check("verifier gate: disabled -> return shape matches the empty-queue path exactly "
           "(so main.py needs no new counts[...] keys)",
-          _r_off == {"pending": 0, "approved": 0, "rejected": 0, "kill_rate": 0.0, "b1_tripped": False},
+          _r_off == {"pending": 0, "approved": 0, "rejected": 0, "kill_rate": 0.0,
+                     "flagged": 0, "flag_rate": 0.0, "b1_tripped": False},
           str(_r_off))
     _r_on = _ver.run(_VerifierGateCfg(True))
     check("verifier gate: enabled -> read_pending DOES read the sheet (proves the "
@@ -2618,6 +2646,77 @@ try:
           _gv_calls["n"] == 1, str(_gv_calls["n"]))
 finally:
     sheets.get_values = _orig_get_values
+
+# ---- [P71] verify_batch parsing + B1 on the FLAG rate, against the real
+# verifier.run(). Same discipline as the gate test above: only the API call and
+# the sheet write are stubbed, so the parsing, the always-Approve invariant and
+# the breaker arithmetic are all exercised for real.
+from src import config as _cfgmod
+
+def _p71_rows(n):
+    return [[str(i + 1), f"https://x/{i}", "A", "H", f"comment {i}"] + [""] * 22
+            for i in range(n)]
+
+_p71_orig = (sheets.get_values, sheets.batch_update_values, _ver.complete_json,
+             _cfgmod.trip_breaker)
+_p71_breakers = []
+try:
+    sheets.get_values = lambda rng: _p71_rows(4)
+    sheets.batch_update_values = lambda data, **kw: {"totalUpdatedCells": len(data)}
+    _cfgmod.trip_breaker = lambda code, msg: _p71_breakers.append((code, msg))
+
+    # 1 of 4 flagged = 25%, under the 40% threshold.
+    _ver.complete_json = lambda s, u, **kw: [
+        {"queue_id": i + 1, "wording_reuse": i == 0,
+         "note": "shares a frame with 2" if i == 0 else ""} for i in range(4)]
+    _r = _ver.run(_VerifierGateCfg(True))
+    check("P71: every comment is approved, flagged ones included",
+          _r["approved"] == 4 and _r["rejected"] == 0, str(_r))
+    check("P71: kill_rate is structurally 0.0 and can never be anything else",
+          _r["kill_rate"] == 0.0, str(_r["kill_rate"]))
+    check("P71: flag count and rate reported separately from the decision",
+          _r["flagged"] == 1 and abs(_r["flag_rate"] - 0.25) < 1e-9, str(_r))
+    check("P71: 25% flagged is UNDER the 40% threshold -> B1 does not trip",
+          _r["b1_tripped"] is False and _p71_breakers == [], str(_p71_breakers))
+    check("P71: the advisory note reaches reject_detail, the key main.py already "
+          "surfaces to Run_Log",
+          any("shares a frame with 2" in d for d in _r["reject_detail"]), str(_r["reject_detail"]))
+
+    # 3 of 4 flagged = 75%, over the threshold -> B1 must trip.
+    _p71_breakers.clear()
+    _ver.complete_json = lambda s, u, **kw: [
+        {"queue_id": i + 1, "wording_reuse": i < 3, "note": "frame reuse"} for i in range(4)]
+    _r2 = _ver.run(_VerifierGateCfg(True))
+    check("P71: 75% flagged is OVER the threshold -> B1 trips",
+          _r2["b1_tripped"] is True and [c for c, _ in _p71_breakers] == ["B1"],
+          str(_p71_breakers))
+    check("P71: B1 still approves every comment -- the batch is blocked at Stage 6, "
+          "no comment is rejected",
+          _r2["approved"] == 4 and _r2["rejected"] == 0, str(_r2))
+    check("P71: the B1 message says no comment was rejected, so an operator does "
+          "not go hunting for one",
+          "No comment was rejected" in _p71_breakers[0][1] or
+          "no comment was rejected" in _p71_breakers[0][1].lower(),
+          _p71_breakers[0][1][:120])
+
+    # Malformed shape must RAISE, never degrade to unflagged: a silent
+    # degrade would make B1 unfireable and read as a healthy batch.
+    for _bad in ({"queue_id": 1}, {"queue_id": 1, "wording_reuse": "yes"},
+                 {"queue_id": 1, "wording_reuse": None}):
+        _ver.complete_json = lambda s, u, _b=_bad, **kw: [
+            dict(_b), {"queue_id": 2, "wording_reuse": False, "note": ""},
+            {"queue_id": 3, "wording_reuse": False, "note": ""},
+            {"queue_id": 4, "wording_reuse": False, "note": ""}]
+        try:
+            _ver.run(_VerifierGateCfg(True))
+            _raised = False
+        except RuntimeError:
+            _raised = True
+        check(f"P71: malformed wording_reuse {_bad!r} RAISES, never degrades to "
+              "unflagged", _raised, repr(_bad))
+finally:
+    (sheets.get_values, sheets.batch_update_values, _ver.complete_json,
+     _cfgmod.trip_breaker) = _p71_orig
 
 # ---- measure_overlap: dataset-to-dataset novelty ----
 # Wrapped: an uncaught raise at module level kills this file before any FAIL
@@ -3188,9 +3287,9 @@ try:
 
     # --- check_version_pins ---
     check("surface_preflight version_pins: clean",
-          check_version_pins("v1.18", "**Version:** v1.18", "comment_rubric_v1_18.md") == [],
-          str(check_version_pins("v1.18", "**Version:** v1.18", "comment_rubric_v1_18.md")))
-    _r2 = check_version_pins("v1.18", "**Version:** v1.8", "comment_rubric_v1_18.md")
+          check_version_pins("v1.19", "**Version:** v1.19", "comment_rubric_v1_19.md") == [],
+          str(check_version_pins("v1.19", "**Version:** v1.19", "comment_rubric_v1_19.md")))
+    _r2 = check_version_pins("v1.19", "**Version:** v1.8", "comment_rubric_v1_19.md")
     check("surface_preflight version_pins: header mismatch detected",
           bool(_r2) and any("disagrees with rubric header" in p for p in _r2), str(_r2))
 
@@ -3274,16 +3373,33 @@ try:
     _cg = _mk_gen_closer_text(_BASE_CLOSER_FAMILIES)
     _cr = _mk_rubric_closer_text(_BASE_CLOSER_FAMILIES)
     _cv = _mk_verifier_closer_text(_BASE_CLOSER_FAMILIES)
+    # [P71] The verifier no longer states the families, so the P71-correct
+    # verifier surface is one with NO family list. The parity comparison is
+    # now two surfaces; the verifier's contribution INVERTED to "assert there
+    # is no copy here". _cv (a surface that still lists them) is kept as the
+    # fixture for that inverted assertion below.
+    _cv_p71 = "You are verifier_v7: advisory. No closer families stated here.\n"
 
-    # All three surfaces agree -> no problems.
+    # Both comparing surfaces agree, verifier carries no copy -> no problems.
     check("surface_preflight closer_family_names: agreeing surfaces are clean",
-          check_closer_family_names(_cg, _cr, _cv) == [],
-          str(check_closer_family_names(_cg, _cr, _cv)))
+          check_closer_family_names(_cg, _cr, _cv_p71) == [],
+          str(check_closer_family_names(_cg, _cr, _cv_p71)))
+
+    # [P71] The inverted assertion: a family list REINTRODUCED into the
+    # verifier prompt is a fourth uncompared copy of a rule that surface no
+    # longer enforces, and must be reported.
+    _r_reintro = check_closer_family_names(_cg, _cr, _cv)
+    check("P71: closer families reintroduced into verifier_system.md are reported",
+          len(_r_reintro) == 1 and "verifier_system.md states" in _r_reintro[0],
+          str(_r_reintro))
+    check("P71: the reintroduction problem names the uncompared-copy reason, "
+          "not just the count",
+          "uncompared fourth copy" in _r_reintro[0], str(_r_reintro))
 
     # One surface renames a family -> exactly one problem, naming that family.
     _renamed = list(_BASE_CLOSER_FAMILIES)
     _renamed[2] = "Land a totally different diagnosis"
-    _r7 = check_closer_family_names(_cg, _mk_rubric_closer_text(_renamed), _cv)
+    _r7 = check_closer_family_names(_cg, _mk_rubric_closer_text(_renamed), _cv_p71)
     check("surface_preflight closer_family_names: renamed family detected, exactly one problem",
           len(_r7) == 1 and "family 3" in _r7[0], str(_r7))
 
@@ -3291,7 +3407,7 @@ try:
     _seven = "\n".join(
         f"    {i + 1}. {name} -- purpose." for i, name in enumerate(_BASE_CLOSER_FAMILIES[:7])
     ) + "\n"
-    _r8 = check_closer_family_names(_seven, _cr, _cv)
+    _r8 = check_closer_family_names(_seven, _cr, _cv_p71)
     check("surface_preflight closer_family_names: 7/8 surface reported, not skipped",
           any("7/8" in p and "missing [8]" in p for p in _r8), str(_r8))
 
@@ -3309,7 +3425,7 @@ try:
     # "what is missing" must compare UNEQUAL and be reported.
     _contraction = list(_BASE_CLOSER_FAMILIES)
     _contraction[7] = "Paint the alternative, then ask what is missing"
-    _r9 = check_closer_family_names(_mk_gen_closer_text(_contraction), _cr, _cv)
+    _r9 = check_closer_family_names(_mk_gen_closer_text(_contraction), _cr, _cv_p71)
     check("surface_preflight closer_family_names: contraction mismatch ('what is' vs 'what's') is reported",
           len(_r9) == 1 and "family 8" in _r9[0]
           and "what is missing" in _r9[0] and "what's missing" in _r9[0], str(_r9))

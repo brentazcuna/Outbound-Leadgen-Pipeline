@@ -20,7 +20,7 @@ from .core import (
 
 
 def _read_queue() -> list[dict]:
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:Z")
+    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:AA")
     rows = rows_to_dicts(values, QUEUE_COLUMNS)
     return [dict(r, _sheet_row=i + 2) for i, r in enumerate(rows) if str(r["Queue_ID"]).strip()]
 
