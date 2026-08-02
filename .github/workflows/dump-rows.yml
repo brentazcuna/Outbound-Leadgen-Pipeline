@@ -1,0 +1,45 @@
+name: Dump sheet rows (manual, read-only)
+# Shows a slice of a sheet tab in the run log so a human can review what the
+# model actually produced. Reads and nothing else.
+#
+# GOOGLE_SERVICE_ACCOUNT_JSON is the ONLY secret in the env. ANTHROPIC_API_KEY
+# and APIFY_TOKEN are deliberately absent, so neither a billed model call nor a
+# scrape is possible by construction. dump_rows.py itself imports no write
+# function -- the read-only property is enforced at the code level too, not
+# just by which credentials are present.
+on:
+  workflow_dispatch:
+    inputs:
+      tab:
+        description: "Tab name"
+        required: true
+        default: "Scored Posts"
+        type: choice
+        options:
+          - "Scored Posts"
+          - "Comment_Review_Queue"
+      from_row:
+        description: "First sheet row number (the header is row 1)"
+        required: true
+        default: "957"
+      to_row:
+        description: "Last sheet row number (max 60 rows per dump)"
+        required: true
+        default: "966"
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Dump ${{ inputs.tab }} rows ${{ inputs.from_row }}-${{ inputs.to_row }}
+        run: python dump_rows.py
+        env:
+          DUMP_TAB: ${{ inputs.tab }}
+          DUMP_FROM: ${{ inputs.from_row }}
+          DUMP_TO: ${{ inputs.to_row }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}

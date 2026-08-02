@@ -104,7 +104,8 @@ from datetime import datetime, timezone
 sys.path.insert(0, ".")
 from src import sheets
 from src.claude_api import _FENCE_RE, _send
-from src.generation import GEN_SYSTEM_PATH, P46_WHITELIST, RUBRIC_PATH, eligible_funnel
+from src.generation import (GEN_SYSTEM_PATH, P46_WHITELIST, RUBRIC_PATH,
+                            _rubric_for_model, eligible_funnel)
 from src.mechanical_checks import _closer_sentence, _sim_norm, check_comment
 
 # The WITH-stems rubric is read from git rather than kept as a fixture: the
@@ -429,6 +430,9 @@ def main() -> int:
     # P62-64 comparison still wants to know whether either arm reproduces
     # v1.8's stems, it just should not expect either one to.
     with_text = git_show(WITH_REF, WITH_PATH)
+    # RAW-RUBRIC-OK: stem extraction compares two rubric FILES to find what
+    # P61 deleted. It is not a system prompt and must not be stripped -- the
+    # stems it looks for are in the body, but the comparison is file-to-file.
     without_text = RUBRIC_PATH.read_text(encoding="utf-8")
     stems = extract_stems(with_text, without_text)
     if not stems:
@@ -443,10 +447,22 @@ def main() -> int:
     # files together) does not silently hold the prompt constant and measure
     # only the rubric's share of the change.
     base_gen_text = git_show(BASE_REF, BASE_GEN_PATH)
-    base_rubric_text = git_show(BASE_REF, BASE_RUBRIC_PATH)
+    # [P72] BOTH arms go through the stripper, and that is what makes the
+    # comparison honest rather than uniform: _rubric_for_model FAILS OPEN on a
+    # rubric with no MODEL-SKIP markers, so a pre-P72 baseline is sent whole
+    # while a post-P72 head is stripped. Each arm therefore sends exactly what
+    # production sent AT THAT REF, which is the only thing an A/B across this
+    # patch can legitimately compare. Applying it to neither arm measures
+    # nothing (the 2026-08-02 run that had to be thrown away); applying it to
+    # both by force would compare two stripped rubrics and also measure
+    # nothing.
+    base_rubric_text, base_embed_note = _rubric_for_model(
+        git_show(BASE_REF, BASE_RUBRIC_PATH))
+    print(f"  [P72] baseline arm -- {base_embed_note}")
     head_gen_text = None  # None => build_system reads GEN_SYSTEM_PATH from disk
     head_gen_disk_text = GEN_SYSTEM_PATH.read_text(encoding="utf-8")  # for the print below only
-    head_rubric_text = without_text  # already read above; same file, no need to re-read
+    head_rubric_text, head_embed_note = _rubric_for_model(without_text)
+    print(f"  [P72] head arm     -- {head_embed_note}")
 
     is_p61_stem_run = _resolve_sha(BASE_REF) == _resolve_sha(WITH_REF)
 

@@ -34,10 +34,25 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 636),  # -> 636: generation.run(limit=) ceiling, 7 tests
-                              # (truncation, order, held_back, no-op above count,
-                              #  expired still marked, B4 denominator is the LIMITED batch)
-                              #  # -> 629 after merging master (#42, #43): the
+    ("tests_logic.py", 673),  # 659 -> 673: dump_rows.col_letter -- A1 column
+                              # arithmetic past Z (12 unit + 2 CALL-SITE tests; the
+                              # call-site mutant survived the unit tests alone).
+                              # 652 -> 659: generation.run(limit=N) ceiling. 7 tests --
+                              # truncation, top-N order, held_back, no-op above the row
+                              # count, expired STILL marked when limited, and B4's
+                              # denominator being the LIMITED batch. Three mutants killed.
+                              # 649 -> 652: the P72 embed test generalised from
+                              # one named script to a REPO-WIDE scan, after the
+                              # single-script version let test_stem_ablation ship the
+                              # identical bug and waste a live billed A/B. The scan
+                              # then found two more instances nobody had looked at.  # 629 -> 649: [2026-08-02] P72 strips the patch log
+                              # from the rubric embed (55% of what the generator read
+                              # was its own changelog). +20 tests, most of them on the
+                              # FAIL-OPEN direction, because a bad strip ships a rubric
+                              # missing its hard rules with every other check green.
+                              # Four mutants; the fourth SURVIVED the first pass -- every
+                              # test drove _rubric_for_model directly and none asked what
+                              # probe_generation actually sends.  # -> 629 after merging master (#42, #43): the
                               # version-scan tests auto-merged in on top of the
                               # port below.
                               # 576 -> 598: [2026-08-02] sheet_maintenance.py and its
@@ -108,7 +123,7 @@ SUITES = [
                               # verifier_version target instead of deriving it -- each
                               # caught by a named test.
     ("tests_main_integration.py", 74),
-    ("tests_run_stage3_5.py", 22),  # -> 22: --limit parse (6 reject cases) + forwarding
+    ("tests_run_stage3_5.py", 22),  # 11 -> 22: --limit parse (6 reject cases) + forwarding
 ]
 
 PASS_RE = re.compile(r"^PASS", re.M)

@@ -81,7 +81,8 @@ sys.path.insert(0, ".")
 from src import sheets
 from src.claude_api import _FENCE_RE, _send
 from src.core import RUBRIC_VERSION
-from src.generation import GEN_SYSTEM_PATH, P46_WHITELIST, RUBRIC_PATH, eligible_funnel
+from src.generation import (GEN_SYSTEM_PATH, P46_WHITELIST, RUBRIC_PATH,
+                            _rubric_for_model, eligible_funnel)
 from src.mechanical_checks import _post_uses, _sentences, check_comment
 
 MODEL = os.environ.get("PROBE_MODEL", "claude-opus-4-8")
@@ -406,13 +407,13 @@ def tentative_marker_count(text: str) -> tuple[int, list[str]]:
 # surfaces() or any other automated pin on purpose, because those pins catch
 # DRIFT BETWEEN SURFACES, not staleness of this description of what is live.
 #
-# Last hand-verified: 2026-08-01, against rubric v1.19 / RUBRIC_VERSION and
+# Last hand-verified: 2026-08-01, against rubric v1.20 / RUBRIC_VERSION and
 # prompts/generation_system.md as they stand at this commit (P65 stage 2 of
 # 3, P66 stage 3 of 3, P67 the value-proposition layer, P68 the meeting-
 # vocabulary illustration removed from the closer families, P69 the twelve
 # value propositions enriched to fix the VP1-share collapse P68's own probe
 # run surfaced, P70 the mirror exception extended to "model" and made
-# evidence-bound; see rubrics/comment_rubric_v1_19.md's changelog row for the
+# evidence-bound; see rubrics/comment_rubric_v1_20.md's changelog row for the
 # full text each phrase below compresses).
 ACTIVE_RULE_LABELS_ASOF = "2026-08-01"
 ACTIVE_RULE_LABELS = [
@@ -483,7 +484,13 @@ def build_system() -> str:
     build_system() uses, so a renamed '{{RUBRIC}}' placeholder fails loudly
     here instead of silently shipping a comment with no rubric at all."""
     template = GEN_SYSTEM_PATH.read_text(encoding="utf-8")
-    rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")
+    # [P72] The SAME stripper production uses, not a second read of the file.
+    # A probe that embedded the full rubric while production stripped it would
+    # be measuring a prompt nothing ships -- and the whole point of this script
+    # is that its rows are traceable to the surfaces that produced them.
+    rubric_text, embed_note = _rubric_for_model(
+        RUBRIC_PATH.read_text(encoding="utf-8"))
+    print(f"  [P72] {embed_note}")
     substituted = template.replace("{{RUBRIC}}", rubric_text)
     if "{{RUBRIC}}" in substituted or len(substituted) <= len(template):
         raise ValueError(
@@ -663,6 +670,8 @@ def main() -> int:
     mech_fail_rules: collections.Counter = collections.Counter()
     imported_count = 0
     declarative_count = 0
+    unevidenced_count = 0   # [P70] comments claiming a mirror the post does not support
+    mirror_declared_count = 0
     fam_counts: collections.Counter = collections.Counter()
     vp_counts: collections.Counter = collections.Counter()
     perspective_count = 0
@@ -715,6 +724,10 @@ def main() -> int:
             imported_count += 1
         if declarative == "Yes":
             declarative_count += 1
+        if prow["Mirrored_Terms_Declared"] != "none":
+            mirror_declared_count += 1
+        if prow["Mirror_Terms_Unevidenced"] != "none":
+            unevidenced_count += 1
 
         print(f"\n--- post {i} ({row.get('Author_Name', '')} -- "
               f"{row.get('Post_URL', '')}) ---")
@@ -733,6 +746,15 @@ def main() -> int:
               f"meeting_vocab_IMPORTED={imported}")
         print(f"  register_opens_declarative={declarative}  "
               f"tentative_markers={tentative}")
+        # [2026-08-02] These three went to the SHEET at P70 and not to this
+        # block, so run 30740311851 could not answer the one prediction they
+        # were built to test -- the columns were right and unreadable at the
+        # point anyone actually looks. Printed here for the same reason
+        # Mech_Result is a string and not a bool: a signal you have to go
+        # somewhere else to read is a signal that does not get read.
+        print(f"  mirrors declared={prow['Mirrored_Terms_Declared']}  "
+              f"EVIDENCED={prow['Mirror_Terms_Evidenced']}  "
+              f"UNEVIDENCED={prow['Mirror_Terms_Unevidenced']}")
 
     print("\n" + "=" * 78)
     print("SUMMARY")
@@ -751,6 +773,13 @@ def main() -> int:
           f"{imported_count} of {len(probe_rows)}")
     print(f"  register opens declaratively (proxy, see opens_declarative "
           f"docstring): {declarative_count} of {len(probe_rows)}")
+    # [P70] The mirror exception is evidence-bound. A declaration the post does
+    # not support is not a check defect -- the check caught it -- it is the
+    # GENERATOR claiming a mirror it cannot back, which is a generation-prompt
+    # problem and is what this line exists to surface.
+    print(f"  mirror exceptions declared [P70]: {mirror_declared_count} of "
+          f"{len(probe_rows)} comments; UNEVIDENCED (post does not use the "
+          f"word): {unevidenced_count}")
 
     print("\n" + "-" * 78)
     print(f"N={len(probe_rows)} comment{'s' if len(probe_rows) != 1 else ''} is a "
