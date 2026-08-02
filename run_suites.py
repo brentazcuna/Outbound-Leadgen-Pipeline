@@ -34,7 +34,7 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 567),  # 505 -> 511: P64 family-8 mechanical-reachability regression tests
+    ("tests_logic.py", 576),  # 505 -> 511: P64 family-8 mechanical-reachability regression tests
                               # 511 -> 512: P65 removed the sentence-word cap and 8-word floor
                               # (net +1 test: three replaced P59-era sentence/floor assertions
                               # with three P65 equivalents, plus one new positive test for
@@ -84,6 +84,14 @@ SUITES = [
                               # flag-rate trip (1), reporting a nonzero rejected count (3),
                               # and reintroducing the closer families into the verifier
                               # prompt (caught by check_surfaces against the baseline).
+                              # -> 576: [2026-08-02] sheet_maintenance.py, which runs with
+                              # live WRITE credentials against the production sheet. +9
+                              # tests on its safety guards, all pure. Mutation-verified
+                              # with four mutants: dropping generation_enabled from the
+                              # block list, promoting daily_post_cap to a managed write
+                              # target, deleting the mode validation, and hardcoding the
+                              # verifier_version target instead of deriving it -- each
+                              # caught by a named test.
     ("tests_main_integration.py", 74),
     ("tests_run_stage3_5.py", 11),
 ]

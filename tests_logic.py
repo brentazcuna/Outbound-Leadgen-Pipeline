@@ -2718,6 +2718,75 @@ finally:
     (sheets.get_values, sheets.batch_update_values, _ver.complete_json,
      _cfgmod.trip_breaker) = _p71_orig
 
+# ---- [P71] sheet_maintenance: the blocked-key guard ----
+# This script runs with live write credentials against the production sheet.
+# The only thing standing between a maintenance dispatch and flipping the keys
+# that decide whether comments post to a real person's LinkedIn is the
+# FORBIDDEN_CONFIG_KEYS set, so it is asserted rather than trusted. Pure checks
+# only -- nothing here authenticates or touches a sheet.
+try:
+    import sheet_maintenance as _sm
+
+    _BLOCKED_MUST_INCLUDE = {"pipeline_enabled", "generation_enabled",
+                             "verifier_enabled", "daily_post_cap", "weekend_post_cap"}
+    check("P71 sheet_maintenance: every posting-decision key is blocked",
+          _BLOCKED_MUST_INCLUDE <= _sm.FORBIDDEN_CONFIG_KEYS,
+          str(sorted(_BLOCKED_MUST_INCLUDE - _sm.FORBIDDEN_CONFIG_KEYS)))
+    check("P71 sheet_maintenance: no blocked key is also a managed write target "
+          "-- the overlap that would let a dispatch flip posting on",
+          not (_sm.FORBIDDEN_CONFIG_KEYS & set(_sm._managed_config_targets())),
+          str(sorted(_sm.FORBIDDEN_CONFIG_KEYS & set(_sm._managed_config_targets()))))
+    # The managed target must track the shipped default, not a second literal:
+    # a hardcoded version here could drift from what verifier_system.md declares
+    # and stamp Reviewed_By with a version that never judged the comment.
+    check("P71 sheet_maintenance: verifier_version target is DERIVED from the "
+          "Config default, so it cannot drift from the shipped prompt",
+          _sm._managed_config_targets()["verifier_version"]
+          == _Cfg(raw={}).verifier_version,
+          str(_sm._managed_config_targets()))
+    # Mode validation, exercised for real: an unrecognised mode must abort
+    # BEFORE any sheet access, never silently fall through to a write. main()
+    # validates mode first, so this returns without needing credentials.
+    _o_mode = _os.environ.get("SHEET_MAINT_MODE")
+    try:
+        # NB "APPLY " is NOT in this list: main() normalizes with
+        # .strip().lower(), so it is a legal spelling of "apply". An earlier
+        # draft of this test asserted it should abort, which was the test
+        # being wrong about the code rather than the code being wrong.
+        for _bad_mode in ("apply!", "", "write", "yes", "app ly"):
+            _os.environ["SHEET_MAINT_MODE"] = _bad_mode
+            try:
+                _sm.main()
+                _exited = None
+            except SystemExit as _e:
+                _exited = _e.code
+            check(f"P71 sheet_maintenance: mode {_bad_mode!r} aborts with exit 1, "
+                  "never falls through to a write", _exited == 1, str(_exited))
+        # And the two legal modes must NOT be rejected by that same check --
+        # otherwise the test above would pass on a script that rejects
+        # everything, which proves nothing.
+        _os.environ["SHEET_MAINT_MODE"] = "report"
+        try:
+            _sm.main()
+            _legal_rejected = False
+        except SystemExit as _e:
+            _legal_rejected = _e.code == 1
+        except KeyError:
+            # Reached the credential boundary => mode was ACCEPTED, which is
+            # the property under test. No creds in the offline suite by design.
+            _legal_rejected = False
+        check("P71 sheet_maintenance: 'report' is ACCEPTED (proves the mode "
+              "check discriminates rather than rejecting everything)",
+              _legal_rejected is False)
+    finally:
+        if _o_mode is None:
+            _os.environ.pop("SHEET_MAINT_MODE", None)
+        else:
+            _os.environ["SHEET_MAINT_MODE"] = _o_mode
+except Exception as _sm_exc:  # noqa: BLE001
+    check("P71 sheet_maintenance: module imports for pure inspection",
+          False, f"{type(_sm_exc).__name__}: {_sm_exc}")
+
 # ---- measure_overlap: dataset-to-dataset novelty ----
 # Wrapped: an uncaught raise at module level kills this file before any FAIL
 # prints, so a real regression greps as zero failures. Same discipline as the

@@ -1,0 +1,41 @@
+name: Sheet maintenance (manual)
+# Brings the live spreadsheet into line with the code after a patch that changed
+# QUEUE_COLUMNS or a version pin -- the edits no code path performs and that were
+# previously carried as manual handoff notes.
+#
+# GOOGLE_SERVICE_ACCOUNT_JSON is the ONLY secret placed in the env. ANTHROPIC_API_KEY
+# is deliberately absent, so a billed model call is impossible by construction --
+# this workflow can never spend Anthropic credits.
+#
+# DEFAULTS TO REPORT. mode=report reads and prints the diff, writing nothing.
+# Run it, read the log, and only then dispatch mode=apply. The script itself
+# refuses to touch pipeline_enabled, generation_enabled, verifier_enabled,
+# daily_post_cap or weekend_post_cap in EITHER mode -- those decide whether
+# comments post to a real LinkedIn account and are the owner's call, made in the
+# sheet, never a side effect of a maintenance dispatch.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "report = read-only diff (default). apply = perform the writes report listed."
+        required: true
+        default: report
+        type: choice
+        options:
+          - report
+          - apply
+jobs:
+  maintain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Sheet maintenance (${{ inputs.mode }})
+        run: python sheet_maintenance.py
+        env:
+          SHEET_MAINT_MODE: ${{ inputs.mode }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
