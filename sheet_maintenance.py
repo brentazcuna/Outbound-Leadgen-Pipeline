@@ -1,0 +1,226 @@
+"""Sheet maintenance: schema and version-pin upkeep on the live spreadsheet.
+
+WHY THIS EXISTS. Every patch that changes QUEUE_COLUMNS or a version pin leaves
+a matching edit on the live sheet that no code path performs, and those have
+been carried as manual handoff items ("add the AA header", "sync the Cheat
+Sheet to v1.19"). Handoff items get forgotten, and a queue whose header is one
+column short of QUEUE_COLUMNS is exactly the silent-corruption class this repo
+has paid for before. This script makes those edits a reviewable, re-runnable
+artifact instead of a note in a chat.
+
+PLAN/APPLY. Default mode is `report`: it reads, prints exactly what it would
+change, and writes NOTHING. `apply` performs only the writes report listed.
+Run report first, read it, then apply -- the same posture the probe takes
+toward its confirm gate.
+
+WHAT IT WILL NEVER DO, enforced in code rather than by intention (see
+FORBIDDEN_CONFIG_KEYS): it will not touch generation_enabled,
+verifier_enabled, daily_post_cap, weekend_post_cap or pipeline_enabled. Those
+decide whether comments post to a real person's LinkedIn account, they are the
+account owner's call, and they must not be one dispatch click away from
+flipping. A run that is asked to change one aborts.
+
+SCOPE. Writes at most: the Comment_Review_Queue header row (append-only, via
+sheets.ensure_columns) and the verifier_version Config key. Everything else it
+reports for a human to act on, because guessing a cell address on a tab this
+script cannot see is how you overwrite something that mattered.
+
+Run:  SHEET_MAINT_MODE=report python sheet_maintenance.py
+"""
+from __future__ import annotations
+
+import os
+import re
+import sys
+
+sys.path.insert(0, ".")
+from src import config as config_mod
+from src import sheets
+from src.core import (CONFIG_TAB, QUEUE_COLUMNS, QUEUE_TAB, RUBRIC_VERSION,
+                      SPREADSHEET_ID)
+
+# Hard block. Not a convention -- a list this script checks before every write.
+# These five decide whether the pipeline generates and posts; changing them is
+# an owner decision made deliberately in the sheet, never a side effect of a
+# maintenance run that was dispatched to fix a header.
+FORBIDDEN_CONFIG_KEYS = frozenset({
+    "pipeline_enabled", "generation_enabled", "verifier_enabled",
+    "daily_post_cap", "weekend_post_cap",
+})
+
+# Config keys this script is allowed to write, and the value each should hold.
+# Derived from the repo, never hardcoded twice: verifier_version's target comes
+# from the same default the preflight already checks against the prompt's
+# identity line, so this cannot drift from what shipped.
+def _managed_config_targets() -> dict[str, str]:
+    return {"verifier_version": config_mod.Config(raw={}).verifier_version}
+
+
+def _fail(msg: str) -> None:
+    print(f"\nABORT: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def report_queue_schema() -> tuple[list[str], list[str]]:
+    """Returns (actual_header, missing). Read-only."""
+    actual = sheets.get_values(f"'{QUEUE_TAB}'!1:1")
+    actual = [c.strip() for c in (actual[0] if actual else [])]
+    missing = [c for c in QUEUE_COLUMNS if c not in actual]
+    print(f"\n[queue schema] '{QUEUE_TAB}'")
+    print(f"  code expects {len(QUEUE_COLUMNS)} columns; sheet header has {len(actual)}")
+    if missing:
+        print(f"  MISSING (would be APPENDED at the end, never inserted): {missing}")
+    else:
+        print("  no missing columns -- nothing to do")
+    extra = [c for c in actual if c and c not in QUEUE_COLUMNS]
+    if extra:
+        # Not a defect. Humans add columns; ensure_columns tolerates them and
+        # leaves them where they are. Reported so the run is not silent about
+        # what it saw.
+        print(f"  human-added columns present, left untouched: {extra}")
+    return actual, missing
+
+
+def _version_ordinal(value: str | None) -> int | None:
+    """PURE. `verifier_v7` -> 7. None for anything that is not that shape, so a
+    hand-edited or unrecognised value is treated as unknown rather than as 0 --
+    0 would compare as older than everything and license a downgrade over it."""
+    m = re.fullmatch(r"verifier_v(\d+)", (value or "").strip())
+    return int(m.group(1)) if m else None
+
+
+def _is_downgrade(key: str, have: str | None, want: str) -> bool:
+    """NEVER WRITE A VERSION OLDER THAN THE SHEET ALREADY HAS.
+
+    This script derives its targets from the code it ships alongside, which is
+    what stops them drifting from what actually shipped -- but it means running
+    it from an OLD branch would derive an OLD target and silently regress the
+    live sheet. A stale verifier_version stamps Reviewed_By with a version that
+    never judged the comment, corrupting the audit trail, and it would do so
+    without any error. That hazard is real: this script was first run from a
+    branch cut off master, where the derived target was two versions behind
+    live.
+
+    Enforced here rather than by remembering which branch to dispatch from.
+    An UNPARSEABLE live value also blocks. It is not a downgrade we can prove,
+    but it is a value some human typed deliberately, and silently overwriting a
+    hand edit is the same class of harm as a version regression -- a change
+    nobody asked for, with no error. Blocking reports it instead, which is the
+    outcome a human can act on.
+    """
+    if key != "verifier_version":
+        return False
+    a, b = _version_ordinal(have), _version_ordinal(want)
+    if have is not None and have.strip() and a is None:
+        return True          # hand-edited / unrecognised -> never clobber it
+    return a is not None and b is not None and b < a
+
+
+def report_config(cfg_raw: dict[str, str]) -> dict[str, str]:
+    """Prints the live operator state and returns the managed-key diff."""
+    print(f"\n[config] '{CONFIG_TAB}' -- live values (READ ONLY for the blocked keys)")
+    for k in sorted(FORBIDDEN_CONFIG_KEYS):
+        print(f"  {k:22} = {cfg_raw.get(k, '(unset -> code default applies)')!r}   [BLOCKED]")
+
+    diff: dict[str, str] = {}
+    print("  --")
+    for key, want in _managed_config_targets().items():
+        have = cfg_raw.get(key)
+        if have == want:
+            state = "matches"
+        elif _is_downgrade(key, have, want):
+            state = (f"BLOCKED -- {want!r} is OLDER than the sheet's {have!r}. "
+                     "This branch's code is behind live; dispatch from the "
+                     "branch that ships the newer version.")
+        else:
+            state = f"WOULD SET -> {want!r}"
+        print(f"  {key:22} = {have!r}   {state}")
+        if have != want and not _is_downgrade(key, have, want):
+            diff[key] = want
+    return diff
+
+
+def report_version_strings() -> None:
+    """Read-only scan for stale rubric-version strings on human-facing tabs.
+
+    Deliberately does NOT write. The cheat-sheet and dashboard layouts are
+    hand-maintained by Derek and this script cannot see them; picking a cell
+    address blind is how you overwrite a cell that mattered. It reports the
+    address and the current value so a human edits the right one.
+    """
+    print(f"\n[version pins] scanning human-facing tabs for strings != {RUBRIC_VERSION}")
+    meta = sheets._service().spreadsheets().get(spreadsheetId=SPREADSHEET_ID).execute()
+    titles = [s["properties"]["title"] for s in meta.get("sheets", [])]
+    targets = [t for t in titles
+               if any(w in t.lower() for w in ("cheat", "dashboard", "rubric"))]
+    if not targets:
+        print(f"  no cheat-sheet/dashboard tab found. Tabs present: {titles}")
+        return
+    for tab in targets:
+        try:
+            rows = sheets.get_values(f"'{tab}'!A1:Z200")
+        except Exception as exc:  # noqa: BLE001 -- one unreadable tab must not kill the run
+            print(f"  {tab}: could not read ({type(exc).__name__})")
+            continue
+        hits = [
+            (f"{chr(65 + c)}{r + 1}", cell)
+            for r, row in enumerate(rows)
+            for c, cell in enumerate(row)
+            if isinstance(cell, str) and "v1." in cell and RUBRIC_VERSION not in cell
+        ]
+        if hits:
+            print(f"  {tab}: {len(hits)} cell(s) carrying a version string that is "
+                  f"not {RUBRIC_VERSION} -- EDIT BY HAND:")
+            for addr, val in hits[:20]:
+                print(f"      {addr}  {val[:90]!r}")
+        else:
+            print(f"  {tab}: clean (nothing stale found)")
+
+
+def main() -> int:
+    mode = os.environ.get("SHEET_MAINT_MODE", "report").strip().lower()
+    if mode not in ("report", "apply"):
+        _fail(f"SHEET_MAINT_MODE must be 'report' or 'apply', got {mode!r}")
+
+    print("=" * 74)
+    print(f"SHEET MAINTENANCE -- mode={mode.upper()}"
+          + ("  (READ ONLY, nothing will be written)" if mode == "report" else "  (WRITES ENABLED)"))
+    print(f"  rubric={RUBRIC_VERSION}  queue schema={len(QUEUE_COLUMNS)} columns")
+    print("  BLOCKED from every mode: " + ", ".join(sorted(FORBIDDEN_CONFIG_KEYS)))
+    print("=" * 74)
+
+    # Belt and braces: if a future edit ever adds one of the blocked keys to the
+    # managed set, fail before touching the sheet rather than after.
+    overlap = FORBIDDEN_CONFIG_KEYS & set(_managed_config_targets())
+    if overlap:
+        _fail(f"managed targets include blocked keys {sorted(overlap)} -- refusing to run")
+
+    _, missing = report_queue_schema()
+    cfg_raw = config_mod.load().raw
+    cfg_diff = report_config(cfg_raw)
+    report_version_strings()
+
+    print("\n" + "-" * 74)
+    if mode == "report":
+        planned = len(missing) + len(cfg_diff)
+        print(f"REPORT ONLY. {planned} change(s) would be made. Nothing was written.")
+        print("Re-dispatch with mode=apply to perform exactly the changes above.")
+        return 0
+
+    if not missing and not cfg_diff:
+        print("APPLY: nothing to do -- the sheet already matches the code.")
+        return 0
+
+    if missing:
+        header = sheets.ensure_columns(QUEUE_TAB, QUEUE_COLUMNS)
+        print(f"APPLIED: queue header now {len(header)} columns; appended {missing}")
+    for key, want in cfg_diff.items():
+        config_mod.set_value(key, want)
+        print(f"APPLIED: config {key} -> {want!r}")
+
+    print("\nRe-run in report mode to confirm the sheet now matches the code.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
