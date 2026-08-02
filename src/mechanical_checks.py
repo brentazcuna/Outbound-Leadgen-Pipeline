@@ -610,6 +610,72 @@ def check_value_prop_budget(vp: int | None, recent: list[int]) -> CheckResult:
     return CheckResult(ok=True)
 
 
+# [P74] The house thesis, as vocabulary. ONE definition, used by both the
+# run-report and the gate below, so the number a human reads and the number the
+# ladder enforces can never drift apart.
+#
+# STATED AS A PROXY, because it is a weak one. This approximates "the comment
+# argues that the thing is unobservable" -- HU's actual thesis -- and it does so
+# by looking for five stems. It KNOWINGLY MISSES every synonym: "nobody can
+# tell", "surfaces", "shows up", "who knows whether", "goes quiet", "reads as".
+# The 2026-08-02 evidence is that the argument survives a change of value-
+# proposition LABEL (P73 moved VP1 from 100% to 59% and the wording-reuse flag
+# rate stayed at 94%), so it will certainly survive a change of vocabulary. Do
+# not read a falling thesis-word share as a falling repetition rate; read it as
+# the tell becoming more expensive. The measurement that matters is the
+# verifier's run-level flag rate, which is meaning-level and cannot be fooled
+# this way.
+THESIS_VOCAB_RE = re.compile(r"visib|invisibl|\bsee\b|seeing|watch", re.I)
+
+# Deliberately EQUAL to the closer and value-prop windows. A third distinct
+# number would assert a difference nobody has measured, and the arithmetic is
+# worth stating plainly: blocking the THIRD consecutive use caps the achievable
+# share at 2/3, so against a measured 76% this is expected to land near 65%,
+# not near zero. That is intentional -- a window of 2 would cap it at 50% but
+# would force a regeneration on roughly half the batch, and P60's own note
+# records why that is dangerous: "a false positive here costs a regeneration,
+# which is how B4 comes back." Start at 3, measure the drop cost, tighten to 2
+# only if drops stay affordable.
+THESIS_MAX_CONSECUTIVE = 3
+
+
+def uses_thesis_vocabulary(text: str) -> bool:
+    """PURE [P74]: does this comment reach for the visibility vocabulary?
+    See THESIS_VOCAB_RE for what this is a proxy for and what it misses."""
+    return bool(THESIS_VOCAB_RE.search(text or ""))
+
+
+def check_thesis_budget(text: str, recent: list[bool]) -> CheckResult:
+    """PURE [P74]: may THIS comment use the visibility vocabulary, given the
+    last few? Called in the generation ladder beside check_family_budget and
+    check_value_prop_budget, for the reason check_family_budget's docstring
+    already gives: preventing concentration costs a regeneration, auditing it
+    afterwards costs a whole batch.
+
+    MEASURED TRIGGER: run 30763154847, a clean census and P73 live -- thesis
+    words in 13 of 17 comments (76%), and the verifier flagged 16 of 17 for
+    run-level wording reuse across FIVE different declared value propositions.
+    The label varied; the claim did not.
+
+    Unlike the closer and value-prop gates there is no "undeclared" case to
+    exempt: every comment is text, so every comment is measurable. The gate is
+    therefore unconditional, which also means it can never be dodged by
+    omitting a JSON field."""
+    tail = recent[-(THESIS_MAX_CONSECUTIVE - 1):]
+    if (uses_thesis_vocabulary(text)
+            and len(tail) == THESIS_MAX_CONSECUTIVE - 1 and all(tail)):
+        return CheckResult(ok=False, failures=[
+            f"P74 the last {THESIS_MAX_CONSECUTIVE - 1} comments already argued "
+            "from visibility ('visible', 'see', 'watch'). Make THIS comment's "
+            "point without that vocabulary -- and without simply swapping in a "
+            "synonym for it, which is the same argument wearing a different "
+            "word. If the only thing you have to say about this post is that "
+            "the work is hard to see, that is the signal to pick a different "
+            "value proposition or write a perspective comment."
+        ])
+    return CheckResult(ok=True)
+
+
 # --- P60: semantic (template) novelty, one layer beneath the family cap ------
 # The 2026-07-26 batch broke the surface monoculture -- five families in use,
 # family 1 down to 14.7% -- and then collapsed AGAIN one level down: family 3
@@ -809,8 +875,7 @@ def family_share_report(moves: list[tuple[str, int]], texts: list[str]) -> str:
     statements = sum(1 for t in texts if not ends_with_question(t))
     dashes = sum(count_dash_separators(t) for t in texts)
     expertise = hist.get(1, 0)
-    thesis = sum(1 for t in texts
-                 if re.search(r"visib|invisible|\bsee\b|seeing|watch", t, re.I))
+    thesis = sum(1 for t in texts if uses_thesis_vocabulary(t))
     out = (
         f"closer families [{histogram}]; "
         # [P60] UNUSED families is the actionable number. On 2026-07-26 the
