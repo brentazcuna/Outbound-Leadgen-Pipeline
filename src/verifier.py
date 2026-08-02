@@ -22,20 +22,40 @@ Contract:
   no drafting reasoning.
 - Writes Reviewer_Decision / Reviewer_Notes / Reviewed_By / Reviewed_At
   (columns Q-T). Sync (Stage 5) then applies them unchanged.
-- B1 RE-AIMED [P71]. It used to trip on kill rate, which is now permanently
-  0.0 and could never fire again -- a dead breaker that still reads as
-  protection is worse than no breaker. It now trips on the FLAG rate: a batch
-  more than cfg.verifier_kill_rate_breaker of which is flagged for wording
-  reuse blocks Stage 6 for the cycle. No individual comment is rejected (that
-  is the whole point of P71); a systemically templated batch still stops
-  before it posts, and a human clears the latch.
+- B1 DEMOTED TO A REPORTED METRIC [2026-08-02, Brent's decision]. It has no
+  latch. The flag rate is computed, written to Run_Log, and stops there.
+
+  P71 re-aimed B1 from kill rate (structurally 0.0 forever, so it could never
+  fire) to FLAG rate, and kept cfg.verifier_kill_rate_breaker at 0.40 -- "same
+  threshold, only the signal changed". Those are different scales: 0.40 was
+  calibrated for "fraction of comments bad enough to destroy" and was then
+  applied to "fraction sharing phrasing with a sibling". MEASURED baseline
+  across three live batches: 88%, 100%, 94%. The alarm sat below the noise
+  band, so it fired on every batch the system can produce -- the identical
+  defect P71 named in the old B1, arriving inverted. One could never fire;
+  this one could never stay silent.
+
+  What settled it was not the arithmetic. Brent READ the 17 comments of the
+  94% batch and judged them fine (defect register V2). The flag rate measures
+  similarity BETWEEN SIBLINGS, and every actual reader sees one comment, under
+  one post, alone. Sibling similarity is invisible to them.
+
+  SAY THE CONSEQUENCE PLAINLY: there is now NO automated signal meaning "the
+  comments have gone bad". None was ever validated against a human judgment,
+  and the one time a human judged, the signal was wrong. Batch quality is a
+  retrospective human read -- which is the posture Derek asked for at P71
+  ("manual review is a way to improve the rules"), not a gap left by accident.
+  B4 (regeneration exhaustion) and B2 (consecutive post failures) still latch;
+  they measure mechanics, not meaning.
+
+  The flag detail still reaches Run_Log every cycle, and reads louder than it
+  did -- an unlatched signal nobody looks at is worse than no signal.
 """
 from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
 
-from . import config as config_mod
 from . import sheets
 from .claude_api import complete_json
 from .config import Config
@@ -150,23 +170,23 @@ def run(cfg: Config) -> dict:
     write_decisions(decisions, cfg)
     flagged = sum(1 for d in decisions if d["flagged"])
     flag_rate = flagged / len(decisions)
-    # [P71] B1 fires on the FLAG rate, not the kill rate. kill_rate is now
-    # structurally 0.0 forever (nothing writes Reject), so leaving B1 keyed to
-    # it would have left a breaker in the code that can never fire -- which
-    # reads as protection while providing none. Same threshold key, same latch,
-    # same operator clearance; only the signal changed. Note the asymmetry this
-    # preserves deliberately: no individual comment is rejected, but a batch
-    # that is systemically templated still does not post.
-    b1 = flag_rate > cfg.verifier_kill_rate_breaker
-    if b1:
-        config_mod.trip_breaker(
-            "B1",
-            f"run-level wording reuse flagged on {flag_rate:.0%} of "
-            f"{len(decisions)} comments (threshold "
-            f"{cfg.verifier_kill_rate_breaker:.0%}). Stage 6 blocked. No "
-            "comment was rejected -- the batch reads as templated, so fix the "
-            "generator's rules and regenerate rather than clearing blind.",
-        )
+    # [2026-08-02] NO LATCH. See the module docstring: the threshold sat below
+    # the measured baseline (88/100/94%), so it fired on every batch, and a
+    # human read the 94% batch and judged it fine. cfg.verifier_kill_rate_breaker
+    # is still READ -- it is retained purely as the line at which the Run_Log
+    # note calls the rate high, so the operator keeps a dial without a trigger.
+    # Deliberately NOT deleted from Config: an orphaned key silently falls back
+    # to the code default, which is how verifier_version sat at v5 through the
+    # v6 bump.
+    b1 = False   # kept in the return dict so main.py's `if ver_summary.get(...)`
+                 # and every counts[...] write keep working unchanged.
+    if flag_rate > cfg.verifier_kill_rate_breaker:
+        print(f"  [B1-report] run-level wording reuse flagged on {flag_rate:.0%} "
+              f"of {len(decisions)} comments, above the {cfg.verifier_kill_rate_breaker:.0%} "
+              "reporting line. NOT a halt and NOT by itself evidence of a "
+              "generation problem -- measured baseline is ~90% and the one batch "
+              "a human read at 94% was judged fine (register V2). Read the "
+              "comments before patching the generator.")
     return {
         "pending": len(pending),
         # Every comment is approved, by construction. Kept as a key (rather

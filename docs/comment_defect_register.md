@@ -35,6 +35,10 @@ problem. Before raising any patch against the generator on a B1 trip, check
 whether a human has read the batch. If the comments read fine, the finding is
 about the threshold.
 
+**RESOLVED 2026-08-02 [Brent's decision]: B1 is demoted to a reported metric with no latch.** `verifier.run()` still computes the flag rate, still writes the per-comment detail to Run_Log, and prints a louder note when the rate is above `verifier_kill_rate_breaker` — which is retained as a *reporting line*, not a trigger, and deliberately not deleted from Config (an orphaned key falls back to the code default silently, which is how `verifier_version` sat at v5 through the v6 bump).
+
+**Say the consequence plainly: there is now no automated signal meaning "the comments have gone bad."** None was ever validated against a human judgment, and the one time a human judged, the signal was wrong. Batch quality is a retrospective human read. That is the posture Derek asked for at P71 — *"manual review is a way to improve the rules"* — not a gap left by accident. B4 (regeneration exhaustion) and B2 (consecutive post failures) still latch; they measure mechanics, not meaning.
+
 **Not a reason to revert P73/P74.** Both do what they claim and both increase
 variety, which is defensible on its own terms. They are simply not fixes for a
 defect that was never demonstrated.

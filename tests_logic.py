@@ -2758,17 +2758,24 @@ try:
     _ver.complete_json = lambda s, u, **kw: [
         {"queue_id": i + 1, "wording_reuse": i < 3, "note": "frame reuse"} for i in range(4)]
     _r2 = _ver.run(_VerifierGateCfg(True))
-    check("P71: 75% flagged is OVER the threshold -> B1 trips",
-          _r2["b1_tripped"] is True and [c for c, _ in _p71_breakers] == ["B1"],
-          str(_p71_breakers))
-    check("P71: B1 still approves every comment -- the batch is blocked at Stage 6, "
-          "no comment is rejected",
+    # [2026-08-02] B1 IS NO LONGER A LATCH. The threshold sat below the measured
+    # baseline (88/100/94% across three live batches) so it fired on every batch
+    # the system can produce, and a human read the 94% batch and judged it fine
+    # (register V2). The flag rate is now reported and nothing else. These tests
+    # assert the ABSENCE of a trip, which is the whole point -- an accidental
+    # reinstatement is a silent return to halting every cycle.
+    check("B1 demoted: 75% flagged is over the reporting line and NOTHING trips",
+          _r2["b1_tripped"] is False and _p71_breakers == [], str(_p71_breakers))
+    check("B1 demoted: no breaker is written at ANY flag rate, including 100%",
+          _p71_breakers == [], str(_p71_breakers))
+    check("B1 demoted: the flag rate is still COMPUTED and returned, not dropped",
+          _r2["flag_rate"] == 0.75 and _r2["flagged"] == 3, str(_r2))
+    check("B1 demoted: every comment still approves -- P71's contract is untouched",
           _r2["approved"] == 4 and _r2["rejected"] == 0, str(_r2))
-    check("P71: the B1 message says no comment was rejected, so an operator does "
-          "not go hunting for one",
-          "No comment was rejected" in _p71_breakers[0][1] or
-          "no comment was rejected" in _p71_breakers[0][1].lower(),
-          _p71_breakers[0][1][:120])
+    check("B1 demoted: the per-comment flag detail still reaches Run_Log",
+          len(_r2["reject_detail"]) == 3, str(_r2["reject_detail"]))
+    check("B1 demoted: b1_tripped stays in the dict so main.py cannot KeyError",
+          "b1_tripped" in _r2)
 
     # Malformed shape must RAISE, never degrade to unflagged: a silent
     # degrade would make B1 unfireable and read as a healthy batch.
