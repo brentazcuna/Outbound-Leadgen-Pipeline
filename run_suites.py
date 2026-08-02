@@ -34,7 +34,10 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 629),  # -> 629 after merging master (#42, #43): the
+    ("tests_logic.py", 636),  # -> 636: generation.run(limit=) ceiling, 7 tests
+                              # (truncation, order, held_back, no-op above count,
+                              #  expired still marked, B4 denominator is the LIMITED batch)
+                              #  # -> 629 after merging master (#42, #43): the
                               # version-scan tests auto-merged in on top of the
                               # port below.
                               # 576 -> 598: [2026-08-02] sheet_maintenance.py and its
@@ -105,7 +108,7 @@ SUITES = [
                               # verifier_version target instead of deriving it -- each
                               # caught by a named test.
     ("tests_main_integration.py", 74),
-    ("tests_run_stage3_5.py", 11),
+    ("tests_run_stage3_5.py", 22),  # -> 22: --limit parse (6 reject cases) + forwarding
 ]
 
 PASS_RE = re.compile(r"^PASS", re.M)

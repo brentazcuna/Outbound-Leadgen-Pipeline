@@ -29,6 +29,17 @@ on:
           - estimate
           - live
         default: list
+      limit:
+        description: >-
+          Max rows to GENERATE this run, highest Total_Score first. Blank = no
+          ceiling (the long-standing behaviour). Held-back rows stay eligible.
+          Set this whenever the backlog is large: verifier.run() sends every
+          pending comment in ONE call at max_tokens=4000 and raises on a short
+          array, so an unbounded run can pay for generation and then fail Stage
+          4. Until that call is chunked, treat ~25 as the safe ceiling.
+        required: false
+        type: string
+        default: ""
 jobs:
   run-stage3-5:
     runs-on: ubuntu-latest
@@ -55,7 +66,10 @@ jobs:
 
       - name: LIVE run (generation -> verifier -> sync -- spends money)
         if: ${{ inputs.mode == 'live' }}
-        run: python run_stage3_5.py --live
+        # The limit is appended only when non-empty, so a blank input runs the
+        # exact command this step has always run rather than `--limit ''`,
+        # which parse_limit() would reject.
+        run: python run_stage3_5.py --live ${{ inputs.limit != '' && format('--limit {0}', inputs.limit) || '' }}
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

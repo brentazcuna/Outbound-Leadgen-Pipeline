@@ -50,11 +50,16 @@ def _setup(*, argv, eligible, fm1, breaker, gen_called, inflight=frozenset()):
     R.generation.parse_date = lambda s: FUTURE if s else None  # manual-split fallback
     R.config_mod.load = lambda: _Cfg(breaker=breaker)
 
-    def _gen_run(cfg):
+    def _gen_run(cfg, limit=None):
         gen_called[0] = True
+        # Element 1 records the limit main() forwarded, so a test can assert the
+        # flag actually reaches generation rather than only being parsed. A
+        # 1-element list still works (older call sites); index 1 is optional.
+        if len(gen_called) > 1:
+            gen_called[1] = limit
         return {"candidates": 1, "expired_skipped": 0, "expired_marked": 0,
-                "gist_flagged": 0, "generated": 1, "dropped": [], "queued": 1,
-                "mirror_exceptions": []}
+                "gist_flagged": 0, "held_back": 0, "generated": 1,
+                "dropped": [], "queued": 1, "mirror_exceptions": []}
     R.generation.run = _gen_run
     R.verifier.run = lambda cfg: {"approved": 1, "rejected": 0, "kill_rate": 0.0}
     R.queue_sync.run = lambda: {"scored_updated": 1, "unresolved": [], "consistency_flags": []}
@@ -105,6 +110,39 @@ _setup(argv=["run_stage3_5.py"], eligible=[_guarded], fm1=False, breaker="", gen
        inflight={_nurl(_guarded["Post_URL"])})
 check("S6 dry: regen guard applied in Phase 1 -> nothing left to process (exit 0)", R.main() == 0)
 check("S6 dry: guard did not trigger live work", gen[0] is False)
+
+# S7 -- --limit parsing. The flag bounds spend, so every way of getting it
+# wrong must RAISE rather than fall back to "no limit": a typo that silently
+# meant unbounded would spend the whole backlog, which is the one outcome the
+# flag exists to prevent.
+check("S7 no --limit -> None (unbounded, the long-standing default)",
+      R.parse_limit(["run_stage3_5.py", "--live"]) is None)
+check("S7 --limit 20 -> 20", R.parse_limit(["run_stage3_5.py", "--live", "--limit", "20"]) == 20)
+check("S7 --limit 1 -> 1 (the floor is usable, not off-by-one)",
+      R.parse_limit(["run_stage3_5.py", "--limit", "1"]) == 1)
+for _bad, _why in [(["--limit"], "missing value"), (["--limit", "0"], "zero"),
+                   (["--limit", "-3"], "negative"), (["--limit", "twenty"], "not a number"),
+                   (["--limit", ""], "empty string")]:
+    try:
+        R.parse_limit(["run_stage3_5.py"] + _bad)
+        check(f"S7 --limit rejects {_why}", False, "returned instead of raising")
+    except (ValueError, TypeError):
+        check(f"S7 --limit rejects {_why}", True)
+
+# S8 -- the flag must REACH generation.run(), not merely parse. Without this a
+# limit could be read, printed, and then dropped on the floor -- and the failure
+# mode is spending the whole backlog while the log says "limit 20".
+gen = [False, "unset"]
+_setup(argv=["run_stage3_5.py", "--live", "--limit", "20"], eligible=[_row("u1")],
+       fm1=False, breaker="", gen_called=gen)
+check("S8 --live --limit 20 -> exit 0", R.main() == 0)
+check("S8 limit is FORWARDED to generation.run()", gen[1] == 20, str(gen[1]))
+
+gen = [False, "unset"]
+_setup(argv=["run_stage3_5.py", "--live"], eligible=[_row("u1")],
+       fm1=False, breaker="", gen_called=gen)
+R.main()
+check("S8 no --limit -> generation.run() receives None, not a number", gen[1] is None, str(gen[1]))
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

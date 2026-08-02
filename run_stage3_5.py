@@ -38,6 +38,16 @@ Run:
   python3 run_stage3_5.py            -> Phase 1 only (dry run, safe, free)
   python3 run_stage3_5.py --live     -> Phase 1, then Phase 2 (live, costs
                                          money, writes to the sheet)
+  python3 run_stage3_5.py --live --limit 20
+                                     -> as above, but generate only the TOP 20
+                                        eligible rows by Total_Score
+
+--limit exists because the backlog outgrew this script's assumptions. The
+paragraph above still says "~21 rows"; on 2026-08-02 the real figure was 107,
+because the operator pause ran from July with pipeline_enabled TRUE, so scoring
+kept filling Scored Posts while generation was off. At that size verifier.run()
+is the thing that breaks, not generation -- see the note on the limit parameter
+in src/generation.run(). Held-back rows stay eligible; nothing is marked.
 
 Requires GOOGLE_SERVICE_ACCOUNT_JSON always (Phase 1 already needs sheet
 read access). Requires ANTHROPIC_API_KEY only for --live.
@@ -65,8 +75,28 @@ def print_eligible(rows: list[dict], label: str) -> None:
     print(f"\n{len(rows)} {label} row(s).")
 
 
+def parse_limit(argv: list[str]) -> int | None:
+    """PURE: read --limit N off argv. None when absent, so the default is the
+    long-standing "process everything workable" behaviour.
+
+    Raises on a missing, non-positive or unparseable value rather than silently
+    falling back to None -- a typo'd --limit that quietly meant "no limit" would
+    spend the whole backlog, which is the exact outcome the flag exists to
+    prevent. Fail loud is the safe direction for a spend bound."""
+    if "--limit" not in argv:
+        return None
+    i = argv.index("--limit")
+    if i + 1 >= len(argv):
+        raise ValueError("--limit needs a number, e.g. --limit 20")
+    n = int(argv[i + 1])
+    if n < 1:
+        raise ValueError(f"--limit must be 1 or more, got {n}")
+    return n
+
+
 def main() -> int:
     live = "--live" in sys.argv
+    limit = parse_limit(sys.argv)
 
     # --- Phase 1: dry run, always runs, zero cost ---
     # Mirrors generation.run()'s real funnel exactly (read_eligible ->
@@ -98,6 +128,11 @@ def main() -> int:
               f"(a comment is already in flight for them)\n")
 
     print_eligible(workable, "would actually reach generation")
+
+    if limit is not None and limit < len(workable):
+        print(f"\n--limit {limit}: the TOP {limit} by Total_Score would be "
+              f"generated, {len(workable) - limit} held back for a later run "
+              "(they stay eligible -- nothing is marked or discarded).")
 
     if not workable:
         return 0
@@ -137,11 +172,12 @@ def main() -> int:
     print("(--live passed; proceeding with real API calls and sheet writes)\n")
 
     print("--- Stage 3: generation ---")
-    gen_summary = generation.run(cfg)
+    gen_summary = generation.run(cfg, limit=limit)
     print(
         f"candidates={gen_summary['candidates']} "
         f"expired_skipped={gen_summary['expired_skipped']} "
         f"gist_flagged={gen_summary['gist_flagged']} "
+        f"held_back={gen_summary['held_back']} "
         f"generated={gen_summary['generated']} queued={gen_summary['queued']}"
     )
     if gen_summary["dropped"]:

@@ -982,6 +982,77 @@ try:
 finally:
     _gen.read_eligible, _gen.read_inflight_keys = _o_funnel
 
+# --- generation.run(limit=N): a ceiling on how many rows ONE invocation
+# generates. Added 2026-08-02 when the backlog reached 107 eligible rows and an
+# unbounded run would have paid for 107 generations and then failed Stage 4 --
+# verify_batch() sends every pending comment in one call at max_tokens=4000 and
+# raises on a short array. The limit bounds the invocation; it does not repair
+# that defect, and the tests below pin the two ways a "bound" can be fake.
+_o_lim = (_gen.eligible_funnel, _gen.mark_expired, _gen.read_prior_closers,
+          _gen.generate_comments, _gen.write_queue)
+try:
+    _lim_seen = {}
+    _rows = [_srow(f"https://x/{i}") for i in range(10)]
+    _expired = [_srow("https://x/dead", eb="2020-01-01")]
+    _gen.eligible_funnel = lambda catch_fm1=False: (list(_rows), {
+        "candidates": 11, "expired_skipped": 1, "expired_rows": list(_expired),
+        "gist_flagged": 0, "inflight_skipped": [], "fm1_halted": False, "fm1_detail": ""})
+    _gen.mark_expired = lambda rows: _lim_seen.setdefault("expired", len(rows)) or len(rows)
+    _gen.read_prior_closers = lambda: ({}, [])
+    _gen.write_queue = lambda entries, cfg: len(entries)
+
+    # Deliberately NOT _Cfg: that name is not bound until line ~2551, and when
+    # it is, it is rebound to a local stub. cfg is only forwarded to the two
+    # mocked collaborators here, so a bare sentinel is the honest dependency.
+    class _LimCfg:
+        pass
+
+    def _gc(workable, cfg, pc, pt):
+        _lim_seen["sent"] = [r["Post_URL"] for r in workable]
+        return list(workable), [], [], "", "", ""
+    _gen.generate_comments = _gc
+
+    _r = _gen.run(_LimCfg(), limit=None)
+    check("limit: None generates every workable row (default is unchanged)",
+          len(_lim_seen["sent"]) == 10 and _r["held_back"] == 0, str(_r["held_back"]))
+
+    _r = _gen.run(_LimCfg(), limit=4)
+    check("limit: N truncates to N rows", len(_lim_seen["sent"]) == 4, str(_lim_seen["sent"]))
+    check("limit: takes the FIRST N, i.e. highest Total_Score (read_eligible sorts desc)",
+          _lim_seen["sent"] == [f"https://x/{i}" for i in range(4)], str(_lim_seen["sent"]))
+    check("limit: held_back reports the remainder, so a short run is not read as a thin backlog",
+          _r["held_back"] == 6, str(_r["held_back"]))
+
+    _r = _gen.run(_LimCfg(), limit=99)
+    check("limit: above the row count is a no-op, not an error",
+          len(_lim_seen["sent"]) == 10 and _r["held_back"] == 0, str(_r["held_back"]))
+
+    # MUTANT: move the truncation ABOVE mark_expired. Expiry is about a row being
+    # dead, not about how many rows we generate -- a limited run that skips the
+    # marking leaves the corpses eligible to be re-read and re-dropped forever.
+    check("limit: expired rows are STILL marked when the run is limited",
+          _lim_seen["expired"] == 1, str(_lim_seen.get("expired")))
+
+    # MUTANT: compute B4 over the FULL workable instead of the limited set. With
+    # limit=4 and all 4 dropped, the true rate is 100% and must trip; against the
+    # unlimited 10 it reads as 40% and stays silent -- a breaker that cannot fire.
+    # dropped is a list of "Author: rule1; rule2" NOTE STRINGS, not rows --
+    # _failure_histogram partitions on ": ". Passing rows here would crash the
+    # histogram instead of exercising B4, which is a test that proves nothing.
+    _gen.generate_comments = lambda workable, cfg, pc, pt: (
+        [], [f"A{i}: P35.2 sentence over 20 words" for i in range(len(workable))],
+        [], "", "", "")
+    try:
+        _gen.run(_LimCfg(), limit=4)
+        check("limit: B4 ratio uses the LIMITED batch as its denominator", False,
+              "no B4 raised on a 4-of-4 drop")
+    except RuntimeError as _exc:
+        check("limit: B4 ratio uses the LIMITED batch as its denominator",
+              "B4" in str(_exc) and "of 4" in str(_exc), str(_exc)[:90])
+finally:
+    (_gen.eligible_funnel, _gen.mark_expired, _gen.read_prior_closers,
+     _gen.generate_comments, _gen.write_queue) = _o_lim
+
 # --- #2B: CS_EXPIRED terminal status. Dead rows are marked Expired (W:X, with
 # a Suppression_Reason audit note) so they leave the eligible pool instead of
 # being re-read and re-dropped by every future cycle. The write happens in
