@@ -186,6 +186,99 @@ modal output is "a vendor's post, content-perfect, author unverified."**
 
 ---
 
+## Does the model understand the goal?
+
+Yes — precisely. **The goal it was given is not the goal Derek has been describing.**
+
+The entire objective statement is one sentence, line 12 of the scoring prompt:
+
+> *"…identify which ones are worth engaging with **to build HU's brand presence in
+> the Science of Reading and MTSS implementation community.**"*
+
+Under that objective, every one of the four engagement choices is **right**.
+Consultants, vendors and authors *are* the SoR/MTSS implementation community —
+they are the people generating the conversation. Commenting there is exactly what
+"build brand presence in the community" means. The model is not drifting. It is
+hitting the target it was handed.
+
+### The evidence that it is genuinely reasoning, not keyword-matching
+
+Row 962 is the cleanest test we have. Talia Cotton's post says, verbatim, *"My work
+connects **literacy**, instructional design, AI in education, professional
+learning…"* — the keyword is right there. **A keyword matcher scores that F2 = 20.
+The model scored it 6**, correctly judging that a bio listing literacy among
+credentials is not a post about literacy.
+
+Two more:
+
+- Row 960 distinguished CLEAR from IMPLIED on a real judgment — *"A real gap is
+  present (WIDA not addressing foundational reading skills for ELs) but not the
+  central focus."* That is the Patch 13 one-sentence-of-setup test applied as
+  designed, not a phrase lookup.
+- Row 961 reasoned about what a comment would *feel like*: *"a HU comment would only
+  be generic praise on an unrelated topic."*
+
+**The two ⚠️ rows are evidence FOR understanding, not against it.** On 957 and 958
+the model reached the right business answer — both posts are useless to HU — and
+had to stretch a rule to express it (asserting "non-US author" with no location
+field; inventing a "personal reflection" category). That is goal-understanding
+running ahead of the rules that encode it. The rules are lagging the model's
+judgment, not the other way round.
+
+### What the prompt never tells it
+
+Four things a human doing this job would need, and none of them are stated anywhere
+in 757 lines:
+
+1. **What HU sells.** "A professional development company in the K–12 public school
+   literacy space" is the whole description. `F4`'s test — *"a comment connecting
+   **HU's work** to the post's challenge"* — asks the model to reason about a
+   product it has never been told the shape of.
+2. **Who the buyer is.** The F1 tier table *implies* it (districts score 20) but
+   never says "these are the people we want to sell to." F1 reads as a prestige
+   ladder, not a buyer ladder.
+3. **What a good comment achieves.** Reply from the author? Visibility to their
+   audience? Inbound DMs? Nothing says. So "worth engaging with" is underdetermined,
+   and the model resolves it toward the one thing it *was* told: brand presence.
+4. **Whether competitors count as the community.** Never addressed — and it is the
+   pivotal case.
+
+### The structural consequence
+
+**F1 and F4 encode two different goals and nothing reconciles them.**
+
+| | Asks | Points |
+|---|---|---|
+| F1 | *is this a good **person***? — a buyer ladder | 20 |
+| F2 + F3 + F4 | *is this a good **conversation***? — a commentability ladder | 50 |
+
+50 of 80 points measure whether Derek can say something useful. 20 measure whether
+it is worth saying to *this person*. The brand-presence goal justifies that split.
+A pipeline goal would invert it.
+
+The rubric already knows the two axes are different — Patch 43 defends F1 against
+topic contamination in as many words: *"an author with real academic standing whose
+current business is exam prep… is still a vendor **for ICP purposes**. Do not let a
+post's topic relevance (Factor 2)… pull this tier higher."* So it prevents a vendor
+being **misclassified**. It never prevents a vendor being **engaged** — a vendor
+with a perfect post still reaches 64. That is coherent only under the brand-presence
+goal, and it is where the ten rows landed.
+
+### What this means for fixing it
+
+The fix is not another patch. **It is writing the goal down.** A short PURPOSE
+section at the top of the scoring prompt stating what HU sells, who the buyer is,
+what a successful comment achieves, and explicitly how to treat competitors — after
+which the F1/F2/F4 weights *follow* from it instead of being argued one tier at a
+time, which is what patches 9–14, 25, 33, 40, 43, 44 and 51 have all been doing.
+
+*Note on P61:* the comment-side rule against worked positive examples is deliberately
+not applied here. It was measured on generation, where the model reproduces text it
+was shown; a scorer emits numbers, so examples cannot become templates the same way.
+The scoring prompt already carries positive examples (Patch 14) and they are working.
+
+---
+
 ## Questions for Derek
 
 **1. Are competitors a target, or an accident?** They are currently the majority
