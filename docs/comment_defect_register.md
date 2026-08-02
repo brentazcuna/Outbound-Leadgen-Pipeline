@@ -7,6 +7,40 @@ explicit *none found*), and a **fix**. Entries are tiered by whether the fix can
 be **verified before it is proposed** — the constraint this register was built
 under. Nothing is written up as *proposed* until its evidence exists.
 
+## V2 — the run-level flag rate is not a quality signal [2026-08-02]
+
+**Classification:** measurement defect, not a comment defect.
+
+**Finding.** Across three live batches the verifier flagged 88%, 100% and 94% of
+comments for run-level wording reuse, tripping B1 every time. Two patches were
+raised against the generator on that evidence (P73 value-proposition repeat,
+P74 thesis vocabulary). **Brent then read the 17 comments of run `30763154847`
+— the 94% batch — and judged them fine.**
+
+**What that means.** The flag rate measures similarity BETWEEN SIBLINGS. Nobody
+had asked the only question that matters: would a reader of one comment, under
+one post, notice anything? The answer is no. Each comment is read alone, by one
+author, on one post. Sibling similarity is invisible to every actual reader.
+
+**Consequence for B1.** P71 re-aimed the breaker from kill rate to flag rate and
+kept `verifier_kill_rate_breaker = 0.40` unchanged — "same threshold... only the
+signal changed." A threshold calibrated for "fraction of comments bad enough to
+destroy" does not transfer to "fraction sharing phrasing." Measured baseline is
+~90%, so the breaker fires on every batch this system can produce. That is the
+identical defect P71 named in the old B1, inverted: one could never fire, this
+one can never stay silent.
+
+**Standing instruction.** A B1 trip is not by itself evidence of a generation
+problem. Before raising any patch against the generator on a B1 trip, check
+whether a human has read the batch. If the comments read fine, the finding is
+about the threshold.
+
+**Not a reason to revert P73/P74.** Both do what they claim and both increase
+variety, which is defensible on its own terms. They are simply not fixes for a
+defect that was never demonstrated.
+
+---
+
 ## The organizing principle
 
 > **The model enforces the rules. The verifier double-checks that it got it right.**
