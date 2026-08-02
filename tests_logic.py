@@ -2617,6 +2617,111 @@ try:
 except Exception as _e6:  # noqa: BLE001
     check(f"surface_preflight tests crashed: {type(_e6).__name__}: {_e6}", False)
 
+
+# ---- sheet_maintenance: safety guards ----
+# This script runs with live WRITE credentials against the production sheet.
+# Two things stand between a maintenance dispatch and damage, and both are
+# asserted here rather than trusted. Pure checks only -- nothing below
+# authenticates or touches a sheet.
+import os as _os_sm
+# Dedicated import, NOT the module-level _Cfg alias: tests_logic.py rebinds
+# _Cfg to a local stub class partway down the file, so a check this far into
+# the file that referenced it would silently compare against the wrong object.
+from src.config import Config as _SmConfig
+try:
+    import sheet_maintenance as _sm
+
+    # GUARD 1: the keys that decide whether comments post to a real person's
+    # LinkedIn must be unwritable in every mode.
+    _BLOCKED_MUST_INCLUDE = {"pipeline_enabled", "generation_enabled",
+                             "verifier_enabled", "daily_post_cap", "weekend_post_cap"}
+    check("sheet_maintenance: every posting-decision key is blocked",
+          _BLOCKED_MUST_INCLUDE <= _sm.FORBIDDEN_CONFIG_KEYS,
+          str(sorted(_BLOCKED_MUST_INCLUDE - _sm.FORBIDDEN_CONFIG_KEYS)))
+    check("sheet_maintenance: no blocked key is also a managed write target -- "
+          "the overlap that would let a dispatch flip posting on",
+          not (_sm.FORBIDDEN_CONFIG_KEYS & set(_sm._managed_config_targets())),
+          str(sorted(_sm.FORBIDDEN_CONFIG_KEYS & set(_sm._managed_config_targets()))))
+
+    # GUARD 2: never write a version older than the sheet already has. The
+    # script derives its targets from the code it ships with, so dispatching
+    # from a branch behind live would otherwise silently regress the audit
+    # trail. This is the hazard that actually occurred: the first branch this
+    # shipped on derived verifier_v5 against a live v6.
+    check("sheet_maintenance: an OLDER verifier_version is blocked, not written",
+          _sm._is_downgrade("verifier_version", "verifier_v6", "verifier_v5"))
+    check("sheet_maintenance: a NEWER verifier_version is allowed through "
+          "(proves the guard discriminates rather than blocking every write)",
+          not _sm._is_downgrade("verifier_version", "verifier_v6", "verifier_v7"))
+    check("sheet_maintenance: an equal version is not a downgrade",
+          not _sm._is_downgrade("verifier_version", "verifier_v6", "verifier_v6"))
+    # Numeric, not lexical: "v10" sorts BEFORE "v9" as a string, so a string
+    # comparison here would call v10 -> v9 an upgrade and write the regression.
+    check("sheet_maintenance: version compare is NUMERIC -- v10 over v9 is not "
+          "a downgrade, v9 over v10 is",
+          not _sm._is_downgrade("verifier_version", "verifier_v9", "verifier_v10")
+          and _sm._is_downgrade("verifier_version", "verifier_v10", "verifier_v9"))
+    check("sheet_maintenance: an unparseable live value BLOCKS -- silently "
+          "overwriting a deliberate hand edit is the same harm as a regression",
+          _sm._is_downgrade("verifier_version", "hand-edited", "verifier_v5"))
+    check("sheet_maintenance: an UNSET or blank live value is a first write, "
+          "not a hand edit -- it must not be blocked",
+          not _sm._is_downgrade("verifier_version", None, "verifier_v5")
+          and not _sm._is_downgrade("verifier_version", "", "verifier_v5"))
+    check("sheet_maintenance: the guard is scoped to verifier_version only",
+          not _sm._is_downgrade("some_other_key", "verifier_v6", "verifier_v5"))
+
+    # The predicate being right is NOT the property that matters -- what matters
+    # is that report_config EXCLUDES a blocked key from the diff it returns,
+    # because that diff is exactly what apply mode writes. Found by mutation:
+    # deleting the guard from the diff filter left every isolation test above
+    # green while the downgrade was still written.
+    _blocked_diff = _sm.report_config({"verifier_version": "verifier_v99"})
+    check("sheet_maintenance: a blocked downgrade is EXCLUDED from the diff "
+          "apply would write, not merely printed as blocked",
+          "verifier_version" not in _blocked_diff, str(_blocked_diff))
+    _ok_diff = _sm.report_config({"verifier_version": "verifier_v1"})
+    check("sheet_maintenance: a legitimate upgrade IS in the diff (proves the "
+          "exclusion above is the guard, not report_config returning nothing)",
+          _ok_diff.get("verifier_version")
+          == _sm._managed_config_targets()["verifier_version"], str(_ok_diff))
+    check("sheet_maintenance: verifier_version target is DERIVED from the Config "
+          "default, so it cannot drift from the shipped prompt",
+          _sm._managed_config_targets()["verifier_version"]
+          == _SmConfig(raw={}).verifier_version,
+          str(_sm._managed_config_targets()))
+
+    # Mode validation aborts before any sheet access.
+    _o_mode = _os_sm.environ.get("SHEET_MAINT_MODE")
+    try:
+        for _bad in ("apply!", "", "write", "yes", "app ly"):
+            _os_sm.environ["SHEET_MAINT_MODE"] = _bad
+            try:
+                _sm.main(); _code = None
+            except SystemExit as _e:
+                _code = _e.code
+            check(f"sheet_maintenance: mode {_bad!r} aborts with exit 1, never "
+                  "falls through to a write", _code == 1, str(_code))
+        # And a legal mode must NOT be rejected, or the checks above would pass
+        # on a script that rejects everything.
+        _os_sm.environ["SHEET_MAINT_MODE"] = "report"
+        try:
+            _sm.main(); _rejected = False
+        except SystemExit as _e:
+            _rejected = _e.code == 1
+        except KeyError:
+            _rejected = False   # reached the credential boundary => mode accepted
+        check("sheet_maintenance: 'report' is ACCEPTED (proves the mode check "
+              "discriminates)", _rejected is False)
+    finally:
+        if _o_mode is None:
+            _os_sm.environ.pop("SHEET_MAINT_MODE", None)
+        else:
+            _os_sm.environ["SHEET_MAINT_MODE"] = _o_mode
+except Exception as _sm_exc:  # noqa: BLE001
+    check("sheet_maintenance: module imports for pure inspection",
+          False, f"{type(_sm_exc).__name__}: {_sm_exc}")
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

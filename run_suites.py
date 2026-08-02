@@ -34,7 +34,17 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 470),
+    ("tests_logic.py", 488),  # 470 -> 488: [2026-08-02] sheet_maintenance.py, which
+                              # runs with live WRITE credentials against the production
+                              # sheet. +18 tests on its two guards: the posting-decision
+                              # keys are unwritable in every mode, and no verifier_version
+                              # older than the sheet's may be written. Mutation-verified,
+                              # five mutants. TWO SURVIVED the first pass and both were
+                              # real gaps: the downgrade predicate was only ever tested in
+                              # ISOLATION, so deleting it from report_config's diff filter
+                              # left every test green while the regression was still
+                              # written; and the unparseable-value case asserted a
+                              # protection that did not exist. Both fixed, then re-killed.
     ("tests_main_integration.py", 60),
     ("tests_run_stage3_5.py", 11),
 ]
