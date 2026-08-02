@@ -184,6 +184,21 @@ def main() -> int:
         print(f"dropped after regen: {gen_summary['dropped']}")
     if gen_summary["mirror_exceptions"]:
         print(f"P35 mirror exceptions: {gen_summary['mirror_exceptions']}")
+    # generation.run() has always returned these three and this script has
+    # always dropped them on the floor. Printing them is the difference between
+    # "the batch reads templated" and knowing WHICH layer is collapsing:
+    # p36_note is run-level mechanical, family_note is the closer-family
+    # distribution plus P60's report-only template flags, and vp_note is the
+    # value-proposition spread -- the one that matters when the repetition is
+    # in the ARGUMENT rather than the closing move, which is what the 2026-08-02
+    # Stage A runs showed (13 of 13 flagged for a shared "did it quietly
+    # revert / can anyone still see" frame that no closer rule can catch).
+    if gen_summary.get("p36_note"):
+        print(f"P36 run-level: {gen_summary['p36_note']}")
+    if gen_summary.get("family_note"):
+        print(f"closer families: {gen_summary['family_note']}")
+    if gen_summary.get("vp_note"):
+        print(f"value propositions: {gen_summary['vp_note']}")
 
     if gen_summary["generated"] == 0:
         print("\nNothing generated -- stopping before verifier/sync.")

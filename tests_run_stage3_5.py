@@ -59,7 +59,9 @@ def _setup(*, argv, eligible, fm1, breaker, gen_called, inflight=frozenset()):
             gen_called[1] = limit
         return {"candidates": 1, "expired_skipped": 0, "expired_marked": 0,
                 "gist_flagged": 0, "held_back": 0, "generated": 1,
-                "dropped": [], "queued": 1, "mirror_exceptions": []}
+                "dropped": [], "queued": 1, "mirror_exceptions": [],
+                "p36_note": "P36 note here", "family_note": "family note here",
+                "vp_note": "VP1 x3, VP7 x1"}
     R.generation.run = _gen_run
     R.verifier.run = lambda cfg: {"approved": 1, "rejected": 0, "kill_rate": 0.0}
     R.queue_sync.run = lambda: {"scored_updated": 1, "unresolved": [], "consistency_flags": []}
@@ -143,6 +145,25 @@ _setup(argv=["run_stage3_5.py", "--live"], eligible=[_row("u1")],
        fm1=False, breaker="", gen_called=gen)
 R.main()
 check("S8 no --limit -> generation.run() receives None, not a number", gen[1] is None, str(gen[1]))
+
+# S9 -- the three diagnostic notes generation.run() returns must actually be
+# PRINTED. They were computed and dropped on the floor for the whole life of
+# this script, which is why the 2026-08-02 Stage A runs could show a templated
+# batch without showing which layer collapsed. A note that is computed and not
+# surfaced is the same as no note.
+import io as _io, contextlib as _ctx
+gen = [False, "unset"]
+_setup(argv=["run_stage3_5.py", "--live"], eligible=[_row("u1")],
+       fm1=False, breaker="", gen_called=gen)
+_buf = _io.StringIO()
+with _ctx.redirect_stdout(_buf):
+    R.main()
+_out = _buf.getvalue()
+for _label, _needle in (("vp_note", "VP1 x3, VP7 x1"),
+                        ("family_note", "family note here"),
+                        ("p36_note", "P36 note here")):
+    check(f"S9 {_label} reaches stdout", _needle in _out,
+          f"missing from {len(_out)} chars of output")
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

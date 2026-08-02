@@ -123,7 +123,9 @@ SUITES = [
                               # verifier_version target instead of deriving it -- each
                               # caught by a named test.
     ("tests_main_integration.py", 74),
-    ("tests_run_stage3_5.py", 22),  # 11 -> 22: --limit parse (6 reject cases) + forwarding
+    ("tests_run_stage3_5.py", 25),  # 22 -> 25: p36/family/vp notes pinned to stdout
+                                    # (generation.run returned them; this script dropped them).
+                                    # 11 -> 22: --limit parse (6 reject cases) + forwarding
 ]
 
 PASS_RE = re.compile(r"^PASS", re.M)
