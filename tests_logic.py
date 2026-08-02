@@ -3203,6 +3203,42 @@ _srcgc = _insp.getsource(_g73.generate_comments)
 check("P73 vp: the recency tail is appended only for DECLARED value props",
       "if value_prop is not None:" in _srcgc and "recent_value_props.append" in _srcgc)
 
+# ---- reset_queue_decisions.plan: a destructive write, so it refuses ----
+from reset_queue_decisions import plan as _rqd_plan
+def _qrow(n, qid, dec="Approve", posted="", notes=""):
+    return {"_sheet_row": n, "Queue_ID": str(qid), "Reviewer_Decision": dec,
+            "Posted_Status": posted, "Human_Review_Notes": notes}
+
+_u, _f = _rqd_plan([_qrow(217, 216), _qrow(218, 217)], 216, 245, "why", "T")
+check("reset: two writes per row (decision + audit note)", len(_u) == 4, str(len(_u)))
+check("reset: clears the DECISION cell to empty",
+      _u[0]["range"].endswith("Q217") and _u[0]["values"] == [[""]], str(_u[0]))
+check("reset: audit note goes to AA, not over some other column",
+      _u[1]["range"].endswith("AA217"), str(_u[1]["range"]))
+check("reset: the note records the prior value, so the edit is reversible by hand",
+      "Was: Approve" in _u[1]["values"][0][0], _u[1]["values"][0][0][:80])
+check("reset: the note says the post is NOT re-opened", "NOT re-opened" in _u[1]["values"][0][0])
+check("reset: an existing human note is preserved, not overwritten",
+      "keep me" in _rqd_plan([_qrow(217, 216, notes="keep me")], 216, 245, "w", "T")[0][1]["values"][0][0])
+
+# The refusals are the point. Each is a way a naive version double-posts or
+# writes to the wrong row.
+_u2, _f2 = _rqd_plan([_qrow(217, 216, posted="Posted")], 216, 245, "why", "T")
+check("reset: REFUSES a row with posting history (cannot know if it landed)",
+      _u2 == [] and len(_f2) == 1 and "Posted_Status" in _f2[0], str(_f2))
+_u3, _f3 = _rqd_plan([_qrow(217, 999)], 216, 245, "why", "T")
+check("reset: REFUSES a Queue_ID outside the requested range (schema drift)",
+      _u3 == [] and "outside the requested" in _f3[0], str(_f3))
+_u4, _f4 = _rqd_plan([_qrow(217, "abc")], 216, 245, "why", "T")
+check("reset: REFUSES an unparseable Queue_ID", _u4 == [] and len(_f4) == 1, str(_f4))
+_u5, _f5 = _rqd_plan([_qrow(217, 216, dec="")], 216, 245, "why", "T")
+check("reset: an already-clear row is a no-op, not a refusal", _u5 == [] and _f5 == [])
+# One bad row must poison the whole batch, not just skip itself: main() returns
+# before writing if ANY refusal stands.
+_u6, _f6 = _rqd_plan([_qrow(217, 216), _qrow(218, 217, posted="Failed:x")], 216, 245, "w", "T")
+check("reset: a refusal is reported even when other rows are writable",
+      len(_f6) == 1 and len(_u6) == 2, f"{len(_f6)} refusals, {len(_u6)} writes")
+
 # ---- measure_overlap: dataset-to-dataset novelty ----
 # Wrapped: an uncaught raise at module level kills this file before any FAIL
 # prints, so a real regression greps as zero failures. Same discipline as the
