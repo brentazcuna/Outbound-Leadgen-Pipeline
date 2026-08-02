@@ -3253,6 +3253,57 @@ _u6, _f6 = _rqd_plan([_qrow(217, 216), _qrow(218, 217, posted="Failed:x")], 216,
 check("reset: a refusal is reported even when other rows are writable",
       len(_f6) == 1 and len(_u6) == 2, f"{len(_f6)} refusals, {len(_u6)} writes")
 
+# ---- P74 check_thesis_budget: the house thesis as vocabulary ----
+# P73 moved the value-proposition LABEL (VP1 100% -> 59%) and the verifier's
+# wording-reuse flag rate did not move with it (94%, run 30763154847). The
+# claim survived the relabel. This gates the vocabulary the claim reaches for.
+from src.mechanical_checks import (check_thesis_budget as _tb,
+                                   uses_thesis_vocabulary as _utv,
+                                   THESIS_MAX_CONSECUTIVE as _TMAX)
+check("P74 thesis: detects the vocabulary it claims to", all(
+      _utv(t) for t in ["nobody can see it", "it stays invisible",
+                        "more visible", "who is watching", "seeing the work"]))
+# The proxy's KNOWN misses, pinned as tests so the docstring cannot quietly
+# become a lie. If a future change makes these detected, that is a real
+# improvement -- and it must be a deliberate one that updates this list.
+check("P74 thesis: KNOWINGLY misses synonyms (the stated proxy boundary)",
+      not any(_utv(t) for t in ["nobody can tell", "it never surfaces",
+                                "shows up months later", "the signal goes quiet"]))
+check("P74 thesis: 'seed' does not false-positive on the \\bsee\\b boundary", not _utv("seed"))
+check("P74 thesis: 'oversee' does not false-positive", not _utv("oversee the rollout"))
+check("P74 thesis: third consecutive is blocked", not _tb("you cannot see it", [True, True]).ok)
+check("P74 thesis: second is allowed", _tb("you cannot see it", [True]).ok)
+check("P74 thesis: a broken run resets the tail", _tb("you cannot see it", [True, False]).ok)
+check("P74 thesis: only the TAIL counts", _tb("you cannot see it", [True, True, False]).ok)
+# Discriminating case for "tail vs whole history": with a LONGER all-True run
+# the tail is still exactly MAX-1 and must block. Reading the whole list makes
+# the length test fail and silently permits an unbounded streak -- more
+# permissive the longer the streak gets, which is precisely backwards.
+check("P74 thesis: a LONGER all-thesis streak still blocks (tail, not whole list)",
+      not _tb("you cannot see it", [True, True, True]).ok)
+check("P74 thesis: five in a row still blocks",
+      not _tb("you cannot see it", [True] * 5).ok)
+check("P74 thesis: a comment WITHOUT the vocabulary is never blocked",
+      _tb("a plain point about scheduling", [True, True]).ok)
+check("P74 thesis: empty history is allowed", _tb("you cannot see it", []).ok)
+check("P74 thesis: the failure tells the model what NOT to do instead",
+      "synonym" in _tb("see", [True, True]).failures[0], _tb("see", [True, True]).failures[0])
+check("P74 thesis: window equals the closer window (no unmeasured third number)",
+      _TMAX == _CFMAX)
+# The report and the gate must share ONE definition, or the number a human reads
+# and the number the ladder enforces drift apart silently.
+import inspect as _i74
+from src import mechanical_checks as _mc74
+check("P74 thesis: family_share_report uses the shared detector, not its own regex",
+      "uses_thesis_vocabulary(t)" in _i74.getsource(_mc74.family_share_report))
+# Wiring, same as P73: a gate defined and not called is the failure it exists to fix.
+_s74 = _i74.getsource(_gen._generate_one)
+check("P74 thesis: called in the ladder", "check_thesis_budget(" in _s74)
+check("P74 thesis: gates acceptance", "and thesis.ok" in _s74)
+check("P74 thesis: failures reach the regen feedback", "thesis.failures" in _s74)
+check("P74 thesis: the tail is appended UNCONDITIONALLY (every comment is text)",
+      "recent_thesis.append(uses_thesis_vocabulary(comment))" in _i74.getsource(_gen.generate_comments))
+
 # ---- measure_overlap: dataset-to-dataset novelty ----
 # Wrapped: an uncaught raise at module level kills this file before any FAIL
 # prints, so a real regression greps as zero failures. Same discipline as the

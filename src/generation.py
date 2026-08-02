@@ -32,11 +32,12 @@ from .core import (
 from .mechanical_checks import (check_closer_families, check_closer_novelty,
                                 check_comment, check_family_budget,
                                 check_run_lengths, check_semantic_novelty,
+                                check_thesis_budget,
                                 check_value_prop_budget,
                                 closer_signature, family_allowance,
-                                family_share_report)
+                                family_share_report, uses_thesis_vocabulary)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_21.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_22.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 
@@ -368,13 +369,17 @@ def generate_comments(rows: list[dict], cfg: Config,
     # only for DECLARED value props, exactly as recent_families is -- an
     # undeclared argument cannot be budgeted and must not shift the window.
     recent_value_props: list[int] = []
+    # [P74] Whether each accepted comment reached for the visibility vocabulary.
+    # Booleans, not text: the gate only needs the shape of the tail.
+    recent_thesis: list[bool] = []
     template_flags: list[str] = []
     corpus = list(prior_texts or [])
     for i, row in enumerate(rows):
         allowance = family_allowance(len(entries) + (len(rows) - i))
         comment, fail_note, mirrored, closer_move, value_prop = _generate_one(
             system, row, cfg.regen_max_cycles, closer_counts,
-            family_counts, allowance, recent_families, recent_value_props)
+            family_counts, allowance, recent_families, recent_value_props,
+            recent_thesis)
         if comment is None:
             note = f"{row['Author_Name']}: {fail_note}"
             dropped.append(note)
@@ -392,6 +397,8 @@ def generate_comments(rows: list[dict], cfg: Config,
             recent_families.append(closer_move)
         if value_prop is not None:
             recent_value_props.append(value_prop)
+        # Unconditional: every comment is text, so every comment is measurable.
+        recent_thesis.append(uses_thesis_vocabulary(comment))
         # P60 template check. REPORT-ONLY on its first live cycle: the 0.60
         # threshold is calibrated on one 34-comment batch on a single topic, and
         # a false positive here costs a regeneration, which is how B4 comes
@@ -501,7 +508,8 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                   family_counts: dict[int, int] | None = None,
                   allowance: int = 10 ** 6,
                   recent_families: list[int] | None = None,
-                  recent_value_props: list[int] | None = None
+                  recent_value_props: list[int] | None = None,
+                  recent_thesis: list[bool] | None = None
                   ) -> tuple[str | None, str, list[str], int | None, int | None]:
     """Returns (comment, fail_note, mirrored_terms, closer_move, value_prop).
     The generator declares any P35-listed/technical term it used under the
@@ -612,10 +620,14 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         # audit could only reject finished comments, and rejecting enough of
         # them to fix a concentrated batch pushes the drop rate into B4.
         vp_budget = check_value_prop_budget(value_prop, recent_value_props or [])
-        if check.ok and novelty.ok and budget.ok and vp_budget.ok:
+        # [P74] The house thesis as vocabulary -- one layer beneath the value
+        # proposition, because P73 moved the LABEL (VP1 100% -> 59%) and the
+        # verifier's wording-reuse flag rate did not move with it (94%).
+        thesis = check_thesis_budget(comment, recent_thesis or [])
+        if check.ok and novelty.ok and budget.ok and vp_budget.ok and thesis.ok:
             return comment, "", mirrored, closer_move, value_prop
         feedback = "; ".join(check.failures + novelty.failures + budget.failures
-                             + vp_budget.failures)
+                             + vp_budget.failures + thesis.failures)
         draft, draft_mirrored, draft_move, draft_vp = comment, mirrored, closer_move, value_prop
     return None, feedback, [], None, None
 
