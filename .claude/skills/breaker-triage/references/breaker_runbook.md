@@ -5,7 +5,7 @@ resolution, the trap, and what a repeat trip means. Latch = the
 `breaker_tripped` cell on Config; clearing it is always the LAST step.
 
 ## Contents
-- [B1 — Verifier kill rate](#b1)
+- [B1 — Verifier wording-reuse FLAG rate](#b1)
 - [B2 — Consecutive Unipile post failures](#b2)
 - [B3 — Post unverified (counter did not increment)](#b3)
 - [Stale `posting` sentinel](#sentinel)
@@ -22,36 +22,62 @@ resolution, the trap, and what a repeat trip means. Latch = the
 ---
 
 <a name="b1"></a>
-## B1 — Verifier kill rate above threshold
+## B1 — Verifier wording-reuse FLAG rate above threshold
 
-**Means:** In one batch, the verifier rejected more than
-`verifier_kill_rate_breaker` (default 40%) of comments. Either the batch was
-genuinely bad or the verifier drifted strict. The daily cycle finished its
-bookkeeping: Rejects synced to `Comment_Status = Rejected` (terminal),
-Approves synced to `Approved`. The latch only blocks posting.
+**[REWRITTEN 2026-08-02 for P71. The previous text described the kill-rate B1
+and is wrong in every branch: it told you to read "rejects" and to judge
+whether the verifier was over-strict. Stage 4 cannot reject. Nothing is ever
+terminal-Rejected by it, and `kill_rate` is structurally 0.0 forever.]**
 
-**Check:** Run_Log Notes carries the per-comment reject detail
-(`Queue_ID N (Author): failing_rule`). Read each rejected comment on the
-queue tab next to its named rule. Judge: would Derek reject it too?
+**Means:** In one batch, more than `verifier_kill_rate_breaker` (default 40%)
+of comments were FLAGGED for run-level wording reuse. The key is
+`verifier_kill_rate_breaker` for continuity, but the signal is the flag rate;
+the old kill-rate signal could never fire again, and a dead breaker that still
+reads as protection is worse than none.
 
-**Resolve, two branches:**
-- *Verifier right (batch was bad):* leave the Rejects terminal. Look one
-  level up: many same-rule rejects usually mean a generation drift; if a
-  rule/prompt change is warranted, that's a rubric-patcher handoff. Clear
-  the latch; the Approved subset posts on the next wakes.
-- *Verifier wrong (over-strict):* the verifier prompt needs recalibration —
-  rubric-patcher owns that (verifier calibration section: prompt edit,
-  version bump, re-run the calibration set). Wrongly rejected rows only
-  re-enter via the deliberate manual reset (`Comment_Status` →
-  `Not_Queued`) AFTER the new verifier version exists; resetting before
-  recalibration replays the same reject.
+**No comment was rejected.** Every row is `Reviewer_Decision = Approve` and
+syncs to `Comment_Status = Approved`, flagged or not. The latch blocks Stage 6
+for the cycle; it does not remove any comment. That asymmetry is deliberate:
+P71 stopped killing individual comments, but a systemically templated BATCH
+still must not post.
 
-**Trap:** Resetting Rejects and clearing the latch with the verifier
-unchanged. Next cycle regenerates, re-rejects, re-trips: the exact loop the
-terminal status exists to prevent.
+**Check:** Run_Log Notes (and the `reject_detail` key, which keeps its old name)
+carries a per-comment note naming what repeats and which Queue_IDs share it.
+Read the flagged comments side by side against those notes. The question is not
+"would Derek reject this one" — each may be fine alone. It is **"do these read
+as the same comment wearing different clothes."**
 
-**Repeat trip:** Two B1s on different batches = calibration problem, not
-content problem. Stop clearing; recalibrate.
+**Resolve — and note that BOTH branches are generator-side now.** There is no
+"verifier was over-strict" branch, because the verifier is not deciding
+anything:
+- *Flags are fair (the batch is templated):* this is a generation problem.
+  Identify the layer. If the repeated thing is a closing MOVE, `check_closer_novelty`
+  / P57 / P59 already police that and something has slipped past them. If the
+  repeated thing is the ARGUMENT — the same point made about different posts —
+  no closer rule can catch it and the fix is at the rubric's value-proposition
+  layer. **rubric-patcher handoff either way.** Do not patch rules from inside
+  a triage session.
+- *Flags are noise (the verifier is seeing repetition that is not there):* the
+  verifier prompt needs work, which is also rubric-patcher (`verifier_system.md`
+  is one of the four model-facing surfaces).
+
+**Trap:** Clearing the latch and re-running with the generator unchanged. The
+next batch is drawn from the same rubric and the same closer census, so it
+templates the same way and re-trips. Measured 2026-08-02: two consecutive Stage
+A runs flagged 15 of 17 (88%) and then 13 of 13 (100%), on different posts and
+on two different rubric versions.
+
+**A second trap, specific to diagnostics runs:** the closer-novelty census
+(`_closer_counts`) counts `Reviewer_Decision == "Approve"` rows over a rolling
+30 days, and P71 auto-approves everything. So every batch you generate raises
+the P57/P59 drop rate of the NEXT one, whether or not it posted. On 2026-08-02
+drops went 3 -> 7 between two runs an hour apart, partly for this reason. Read
+drop-rate changes across back-to-back runs as contaminated unless the earlier
+batch's `Reviewer_Decision` was cleared first.
+
+**Repeat trip:** Two B1s on different batches = a generation problem, not a
+batch-quality accident, and not verifier calibration. Stop clearing the latch
+and go to rubric-patcher. Clearing a third time is rolling the same dice.
 
 ---
 
