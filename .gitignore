@@ -9,7 +9,13 @@ venv/
 credentials.json
 service_account.json
 .DS_Store
-CLAUDE.md
+
+# CLAUDE.md was ignored here from 2026-07-26 (the ECC install below) so a
+# reinstall could not sweep a generic-named file into `git add .`. REMOVED
+# 2026-08-02: the project now has its own, and the ignore silently kept it out
+# of PR #41 -- the file existed in the working tree, loaded correctly, and was
+# never committed, so it would have died with the container. If ECC is ever
+# reinstalled, do NOT restore this line; exclude ECC's copy by path instead.
 
 # ECC harness config (vendored third-party, local only).
 # Installed 2026-07-26 from github.com/affaan-m/ECC, profile "core",
