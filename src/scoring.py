@@ -42,6 +42,9 @@ BRACKET_SUMMARY_RE = re.compile(r"\[Post about", re.IGNORECASE)
 def build_system_prompt() -> str:
     """Rubric file with the Calibration Reference stripped (Patch 29:
     anchors are validation-only, never in the live scoring prompt)."""
+    # RAW-RUBRIC-OK: this is the SCORING rubric, a different file from the
+    # comment rubric P72's MODEL-SKIP stripper governs, and it does its own
+    # Patch-29 strip of the Calibration Reference two lines below.
     text = RUBRIC_PATH.read_text(encoding="utf-8")
     start = text.find("### Calibration Reference")
     if start >= 0:

@@ -65,7 +65,7 @@ def check_rubric_substitution(gen_system_text: str | None = None,
     if gen_system_text is None:
         gen_system_text = GEN_SYSTEM_PATH.read_text(encoding="utf-8")
     if rubric_text is None:
-        rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")
+        rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")  # RAW-RUBRIC-OK: parity is a property of the FILE; check_rubric_embed_integrity is the one that inspects the embed
 
     occurrences = gen_system_text.count("{{RUBRIC}}")
     if occurrences != 1:
@@ -103,7 +103,7 @@ def check_version_pins(pin: str | None = None,
     if pin is None:
         pin = RUBRIC_VERSION
     if header_text is None:
-        header_text = RUBRIC_PATH.read_text(encoding="utf-8")
+        header_text = RUBRIC_PATH.read_text(encoding="utf-8")  # RAW-RUBRIC-OK: parity is a property of the FILE; check_rubric_embed_integrity is the one that inspects the embed
     if filename is None:
         filename = RUBRIC_PATH.name
 
@@ -264,7 +264,7 @@ def check_banned_vocab_parity(rubric_text: str | None = None,
     not drift, and must not be flagged here."""
     problems: list[str] = []
     if rubric_text is None:
-        rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")
+        rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")  # RAW-RUBRIC-OK: parity is a property of the FILE; check_rubric_embed_integrity is the one that inspects the embed
     if banned_vocab is None:
         banned_vocab = BANNED_VOCAB
 
@@ -346,7 +346,7 @@ def check_threshold_parity(rubric_text: str | None = None,
     tests_logic.py's KNOWN_SURFACE_PROBLEMS."""
     problems: list[str] = []
     if rubric_text is None:
-        rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")
+        rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")  # RAW-RUBRIC-OK: parity is a property of the FILE; check_rubric_embed_integrity is the one that inspects the embed
     if max_questions is None:
         max_questions = MAX_QUESTIONS
     if closer_family_max_share is None:
@@ -582,7 +582,7 @@ def check_closer_family_names(gen_system_text: str | None = None,
     if gen_system_text is None:
         gen_system_text = GEN_SYSTEM_PATH.read_text(encoding="utf-8")
     if rubric_text is None:
-        rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")
+        rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")  # RAW-RUBRIC-OK: parity is a property of the FILE; check_rubric_embed_integrity is the one that inspects the embed
     if verifier_prompt_text is None:
         verifier_prompt_text = VERIFIER_PROMPT_PATH.read_text(encoding="utf-8")
 
@@ -671,7 +671,7 @@ def check_rubric_embed_integrity(rubric_text: str | None = None) -> list[str]:
     """
     problems: list[str] = []
     if rubric_text is None:
-        rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")
+        rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")  # RAW-RUBRIC-OK: parity is a property of the FILE; check_rubric_embed_integrity is the one that inspects the embed
 
     embed, note = _rubric_for_model(rubric_text)
     if embed == rubric_text:

@@ -34,7 +34,11 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 649),  # 629 -> 649: [2026-08-02] P72 strips the patch log
+    ("tests_logic.py", 652),  # 649 -> 652: the P72 embed test generalised from
+                              # one named script to a REPO-WIDE scan, after the
+                              # single-script version let test_stem_ablation ship the
+                              # identical bug and waste a live billed A/B. The scan
+                              # then found two more instances nobody had looked at.  # 629 -> 649: [2026-08-02] P72 strips the patch log
                               # from the rubric embed (55% of what the generator read
                               # was its own changelog). +20 tests, most of them on the
                               # FAIL-OPEN direction, because a bad strip ships a rubric

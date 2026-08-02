@@ -2976,6 +2976,53 @@ except Exception as _e72:  # noqa: BLE001
           f"{type(_e72).__name__}: {_e72}")
 
 
+# [P72] REPO-WIDE: every raw rubric read must be justified in place.
+#
+# WHY THIS IS A SCAN AND NOT A LIST OF SCRIPTS. The mutation pass for P72
+# caught `probe_generation` embedding the full rubric while production
+# stripped, and the test written for it named that one script. It therefore
+# said nothing about test_stem_ablation.py, which had the identical bug -- and
+# that bug wasted a live billed A/B on 2026-08-02 that compared two unstripped
+# rubrics and measured nothing about the patch it was run for. Finding a bug
+# class and testing one instance of it is how the second instance ships.
+#
+# The rule: any `RUBRIC_PATH.read_text(` must either be an argument to
+# `_rubric_for_model(`, or carry a `RAW-RUBRIC-OK:` marker on a nearby line
+# giving the reason. A raw read is sometimes correct (comparing two rubric
+# FILES is not building a prompt) -- it just has to say so.
+import re as _re72r
+_P72_ROOT = _pl70.Path(__file__).parent
+_p72_raw_reads = []
+for _f in sorted(list(_P72_ROOT.glob("*.py")) + list((_P72_ROOT / "src").glob("*.py"))):
+    if _f.name == "tests_logic.py":
+        continue
+    _src = _f.read_text(encoding="utf-8")
+    _ls = _src.split("\n")
+    for _i, _l in enumerate(_ls):
+        if "RUBRIC_PATH.read_text(" not in _l:
+            continue
+        _ctx = "\n".join(_ls[max(0, _i - 4):_i + 2])
+        if "_rubric_for_model(" in _ctx or "RAW-RUBRIC-OK" in _ctx:
+            continue
+        _p72_raw_reads.append(f"{_f.name}:{_i + 1}")
+check("P72 REPO-WIDE: every RUBRIC_PATH.read_text is stripped or justified "
+      "with RAW-RUBRIC-OK -- an unjustified raw read builds a prompt "
+      "production does not send",
+      _p72_raw_reads == [], str(_p72_raw_reads))
+
+# And the two live harnesses, behaviourally -- the scan above is source-level
+# and could pass on a file that imports the stripper and then ignores it.
+check("P72: test_stem_ablation routes BOTH arms through _rubric_for_model",
+      (_P72_ROOT / "test_stem_ablation.py").read_text().count("_rubric_for_model(") >= 2,
+      str((_P72_ROOT / "test_stem_ablation.py").read_text().count("_rubric_for_model(")))
+# Fail-open is what makes routing both arms correct rather than uniform: a
+# pre-P72 rubric has no markers and is sent whole, so each arm sends what
+# production sent at its own ref.
+check("P72: a marker-less (pre-P72) rubric passes through the stripper WHOLE, "
+      "so a baseline arm is not silently stripped to match the head",
+      _rubric_for_model("# Rubric\n## PATCH LOG\n| v1.0 | x |\n" + _P72_BODY)[0]
+      == "# Rubric\n## PATCH LOG\n| v1.0 | x |\n" + _P72_BODY)
+
 # ---- measure_overlap: dataset-to-dataset novelty ----
 # Wrapped: an uncaught raise at module level kills this file before any FAIL
 # prints, so a real regression greps as zero failures. Same discipline as the

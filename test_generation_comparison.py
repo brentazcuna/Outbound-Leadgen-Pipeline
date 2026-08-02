@@ -50,7 +50,7 @@ import sys
 
 sys.path.insert(0, ".")
 from src.claude_api import _FENCE_RE, _send
-from src.generation import GEN_SYSTEM_PATH, P46_WHITELIST, RUBRIC_PATH
+from src.generation import GEN_SYSTEM_PATH, P46_WHITELIST, RUBRIC_PATH, _rubric_for_model
 from src.mechanical_checks import check_comment
 
 # (label, model, max_tokens, effort, show_usage)
@@ -120,9 +120,15 @@ TEST_POSTS = [
 
 
 def build_system() -> str:
-    """Exact replica of generation.py's system-prompt assembly."""
+    """Exact replica of generation.py's system-prompt assembly.
+
+    [P72] The word "exact" is the contract: this stopped being true the moment
+    generation.py began stripping the patch log, and a comparison harness
+    running a prompt production does not send measures nothing. Uses the same
+    stripper rather than a second read of the file."""
+    _rubric, _ = _rubric_for_model(RUBRIC_PATH.read_text(encoding="utf-8"))
     return GEN_SYSTEM_PATH.read_text(encoding="utf-8").replace(
-        "{{RUBRIC}}", RUBRIC_PATH.read_text(encoding="utf-8")
+        "{{RUBRIC}}", _rubric
     )
 
 
