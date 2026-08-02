@@ -3631,6 +3631,184 @@ try:
 except Exception as _e6:  # noqa: BLE001
     check(f"surface_preflight tests crashed: {type(_e6).__name__}: {_e6}", False)
 
+
+# ---- sheet_maintenance: safety guards ----
+# This script runs with live WRITE credentials against the production sheet.
+# Two things stand between a maintenance dispatch and damage, and both are
+# asserted here rather than trusted. Pure checks only -- nothing below
+# authenticates or touches a sheet.
+import os as _os_sm
+# Dedicated import, NOT the module-level _Cfg alias: tests_logic.py rebinds
+# _Cfg to a local stub class partway down the file, so a check this far into
+# the file that referenced it would silently compare against the wrong object.
+from src.config import Config as _SmConfig
+try:
+    import sheet_maintenance as _sm
+
+    # GUARD 1: the keys that decide whether comments post to a real person's
+    # LinkedIn must be unwritable in every mode.
+    _BLOCKED_MUST_INCLUDE = {"pipeline_enabled", "generation_enabled",
+                             "verifier_enabled", "daily_post_cap", "weekend_post_cap"}
+    check("sheet_maintenance: every posting-decision key is blocked",
+          _BLOCKED_MUST_INCLUDE <= _sm.FORBIDDEN_CONFIG_KEYS,
+          str(sorted(_BLOCKED_MUST_INCLUDE - _sm.FORBIDDEN_CONFIG_KEYS)))
+    check("sheet_maintenance: no blocked key is also a managed write target -- "
+          "the overlap that would let a dispatch flip posting on",
+          not (_sm.FORBIDDEN_CONFIG_KEYS & set(_sm._managed_config_targets())),
+          str(sorted(_sm.FORBIDDEN_CONFIG_KEYS & set(_sm._managed_config_targets()))))
+
+    # GUARD 2: never write a version older than the sheet already has. The
+    # script derives its targets from the code it ships with, so dispatching
+    # from a branch behind live would otherwise silently regress the audit
+    # trail. This is the hazard that actually occurred: the first branch this
+    # shipped on derived verifier_v5 against a live v6.
+    check("sheet_maintenance: an OLDER verifier_version is blocked, not written",
+          _sm._is_downgrade("verifier_version", "verifier_v6", "verifier_v5"))
+    check("sheet_maintenance: a NEWER verifier_version is allowed through "
+          "(proves the guard discriminates rather than blocking every write)",
+          not _sm._is_downgrade("verifier_version", "verifier_v6", "verifier_v7"))
+    check("sheet_maintenance: an equal version is not a downgrade",
+          not _sm._is_downgrade("verifier_version", "verifier_v6", "verifier_v6"))
+    # Numeric, not lexical: "v10" sorts BEFORE "v9" as a string, so a string
+    # comparison here would call v10 -> v9 an upgrade and write the regression.
+    check("sheet_maintenance: version compare is NUMERIC -- v10 over v9 is not "
+          "a downgrade, v9 over v10 is",
+          not _sm._is_downgrade("verifier_version", "verifier_v9", "verifier_v10")
+          and _sm._is_downgrade("verifier_version", "verifier_v10", "verifier_v9"))
+    check("sheet_maintenance: an unparseable live value BLOCKS -- silently "
+          "overwriting a deliberate hand edit is the same harm as a regression",
+          _sm._is_downgrade("verifier_version", "hand-edited", "verifier_v5"))
+    check("sheet_maintenance: an UNSET or blank live value is a first write, "
+          "not a hand edit -- it must not be blocked",
+          not _sm._is_downgrade("verifier_version", None, "verifier_v5")
+          and not _sm._is_downgrade("verifier_version", "", "verifier_v5"))
+    check("sheet_maintenance: the guard is scoped to verifier_version only",
+          not _sm._is_downgrade("some_other_key", "verifier_v6", "verifier_v5"))
+
+    # The predicate being right is NOT the property that matters -- what matters
+    # is that report_config EXCLUDES a blocked key from the diff it returns,
+    # because that diff is exactly what apply mode writes. Found by mutation:
+    # deleting the guard from the diff filter left every isolation test above
+    # green while the downgrade was still written.
+    _blocked_diff = _sm.report_config({"verifier_version": "verifier_v99"})
+    check("sheet_maintenance: a blocked downgrade is EXCLUDED from the diff "
+          "apply would write, not merely printed as blocked",
+          "verifier_version" not in _blocked_diff, str(_blocked_diff))
+    _ok_diff = _sm.report_config({"verifier_version": "verifier_v1"})
+    check("sheet_maintenance: a legitimate upgrade IS in the diff (proves the "
+          "exclusion above is the guard, not report_config returning nothing)",
+          _ok_diff.get("verifier_version")
+          == _sm._managed_config_targets()["verifier_version"], str(_ok_diff))
+    check("sheet_maintenance: verifier_version target is DERIVED from the Config "
+          "default, so it cannot drift from the shipped prompt",
+          _sm._managed_config_targets()["verifier_version"]
+          == _SmConfig(raw={}).verifier_version,
+          str(_sm._managed_config_targets()))
+
+    # --- version-scan precision. Fixtures are the ACTUAL cells from the first
+    # live run (Actions run 30735485062), not invented text: 3 real declarations
+    # against 14 changelog rows. The scan's whole job is telling them apart.
+    _CHEAT = [[c] for c in [
+        "v1.4 \u00b7 P34 total ban on dash-separated clause interruptions",
+        "v1.5 \u00b7 P35 plain-register test (banned researcher vocab)",
+        "v1.5.1 \u00b7 Premortem hardening: P43 vocab list non-exhaustive",
+        "v1.6 \u00b7 TWO REVERSALS on Derek's review (v1.5 regressed below v1.4)",
+        "v1.6.1 \u00b7 P54 run-level checks made a HARD BLOCKING GATE",
+        "v1.6.3 \u00b7 P55 CLOSER QUALITY + PATTERN",
+        "ACCEPTANCE BAR (v1.6) \u2014 Derek approves >=11 of 14 comments",
+        "v1.0-v1.3", "v1.4", "v1.5", "v1.5.1", "v1.6",
+    ]]
+    _DASH = [[""], ["v1.8"],
+             ["Governed by comment_rubric_v1_7.md (P54 run-level gate)"],
+             ["Live on comment_rubric_v1_7.md. Two-pass generate/verify [P50]"],
+             ["Blank always \u2014 as of v1.4, comments route to the queue"],
+             ["Snapshot as of 2026-07-17; version strings re-synced 2026-07-22"]]
+
+    check("version scan: a CHANGELOG is not flagged -- 14 historical rows, zero "
+          "hits. A changelog is supposed to contain old versions",
+          _sm._stale_cells(_CHEAT, "v1.9") == [], str(_sm._stale_cells(_CHEAT, "v1.9")))
+    _dash_hits = dict(_sm._stale_cells(_DASH, "v1.9"))
+    check("version scan: a bare stale version IS flagged (Data Dashboard B17)",
+          _dash_hits.get("A2") == "v1.8", str(_dash_hits))
+    check("version scan: 'Governed by <file>' IS flagged -- the declaring phrase, "
+          "and the underscore filename form",
+          "A3" in _dash_hits, str(_dash_hits))
+    check("version scan: 'Live on <file>' IS flagged", "A4" in _dash_hits, str(_dash_hits))
+    check("version scan: prose mentioning a version WITHOUT a declaring phrase is "
+          "NOT flagged ('as of v1.4...', 'version strings re-synced')",
+          "A5" not in _dash_hits and "A6" not in _dash_hits, str(_dash_hits))
+    check("version scan: exactly 3 hits on the dashboards, matching the 3 real "
+          "cells the live run found among 17",
+          len(_dash_hits) == 3, str(_dash_hits))
+
+    # The underscore form is the bug that made this fail first time: "_" is a
+    # word character, so \b never matches between "_" and "v".
+    check("version scan: comment_rubric_v1_7.md parses as v1.7 (\\b would not)",
+          _sm._versions_in("comment_rubric_v1_7.md") == ["v1.7"],
+          str(_sm._versions_in("comment_rubric_v1_7.md")))
+    check("version scan: v1.19 parses whole, not as v1.1 -- otherwise every "
+          "cell would read stale after the v1.19 bump",
+          _sm._versions_in("v1.19") == ["v1.19"], str(_sm._versions_in("v1.19")))
+    check("version scan: the CURRENT version anywhere in the cell clears it",
+          _sm._stale_cells([["Live on comment_rubric_v1_19.md"]], "v1.19") == [])
+    # The live A52 cell was truncated at 90 chars in the run log, so the
+    # fixture above lost the version token that made it a hit. Stated
+    # explicitly here instead: "version" as a bare word is prose ABOUT
+    # versions, not a claim about which is live, and must not be a declaring
+    # phrase. Found by mutation -- adding bare "version" back survived the
+    # whole suite until this existed.
+    check("version scan: the bare word 'version' is NOT a declaring phrase",
+          _sm._stale_cells(
+              [["Snapshot as of 2026-07-17; version strings re-synced "
+                "2026-07-22 (comment_rubric_v1_7.md)"]], "v1.9") == [],
+          str(_sm._stale_cells(
+              [["Snapshot as of 2026-07-17; version strings re-synced "
+                "2026-07-22 (comment_rubric_v1_7.md)"]], "v1.9")))
+    check("version scan: 'version:' WITH the colon IS a declaring phrase "
+          "(proves the exclusion above is about the bare word, not the stem)",
+          _sm._stale_cells([["Rubric version: v1.7"]], "v1.9") != [])
+
+    check("version scan: bare-version detection rejects prose",
+          _sm._is_bare_version_cell("v1.5.1") and _sm._is_bare_version_cell("v1.0-v1.3")
+          and not _sm._is_bare_version_cell("ACCEPTANCE BAR (v1.6) is the rule"))
+    # The column rule is the ONLY thing separating "v1.4" in a changelog column
+    # from "v1.8" standing alone -- identical shape, opposite verdict.
+    check("version scan: a lone bare version is flagged, but the SAME string in "
+          "a column of several is read as a changelog column and skipped",
+          _sm._stale_cells([["v1.4"]], "v1.9") != []
+          and _sm._stale_cells([["v1.4"], ["v1.5"], ["v1.6"]], "v1.9") == [])
+
+    # Mode validation aborts before any sheet access.
+    _o_mode = _os_sm.environ.get("SHEET_MAINT_MODE")
+    try:
+        for _bad in ("apply!", "", "write", "yes", "app ly"):
+            _os_sm.environ["SHEET_MAINT_MODE"] = _bad
+            try:
+                _sm.main(); _code = None
+            except SystemExit as _e:
+                _code = _e.code
+            check(f"sheet_maintenance: mode {_bad!r} aborts with exit 1, never "
+                  "falls through to a write", _code == 1, str(_code))
+        # And a legal mode must NOT be rejected, or the checks above would pass
+        # on a script that rejects everything.
+        _os_sm.environ["SHEET_MAINT_MODE"] = "report"
+        try:
+            _sm.main(); _rejected = False
+        except SystemExit as _e:
+            _rejected = _e.code == 1
+        except KeyError:
+            _rejected = False   # reached the credential boundary => mode accepted
+        check("sheet_maintenance: 'report' is ACCEPTED (proves the mode check "
+              "discriminates)", _rejected is False)
+    finally:
+        if _o_mode is None:
+            _os_sm.environ.pop("SHEET_MAINT_MODE", None)
+        else:
+            _os_sm.environ["SHEET_MAINT_MODE"] = _o_mode
+except Exception as _sm_exc:  # noqa: BLE001
+    check("sheet_maintenance: module imports for pure inspection",
+          False, f"{type(_sm_exc).__name__}: {_sm_exc}")
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

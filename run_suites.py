@@ -40,7 +40,10 @@ SUITES = [
                               # The script derives every target from the code it ships
                               # with, so the SAME file yields different (correct) values
                               # here: 27-column queue schema and verifier_v7, against
-                              # master's 26 and verifier_v5.  # 505 -> 511: P64 family-8 mechanical-reachability regression tests
+                              # master's 26 and verifier_v5.
+                              #
+                              # --- history below predates that port ---
+                              # 505 -> 511: P64 family-8 mechanical-reachability regression tests
                               # 511 -> 512: P65 removed the sentence-word cap and 8-word floor
                               # (net +1 test: three replaced P59-era sentence/floor assertions
                               # with three P65 equivalents, plus one new positive test for
