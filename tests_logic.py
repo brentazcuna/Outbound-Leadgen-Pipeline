@@ -3150,6 +3150,59 @@ finally:
     _dr.sheets.get_values = _o_gv
     _os.environ.clear(); _os.environ.update(_o_env)
 
+# ---- P73 check_value_prop_budget: the ARGUMENT's recency gate ----
+# P67 wrote the anti-VP1 rule in prose and left the spread "reported, never
+# gated". Measured 2026-08-02: 8 of 8 comments argued VP1 across eight
+# different subjects while Closer_Move spanned four families. Prose did not
+# hold it; this is the enforcement half, borrowed from check_family_budget's
+# recency tail and deliberately NOT its allowance (a share is unsatisfiable
+# per-comment; a repeat is not).
+from src.mechanical_checks import (check_value_prop_budget as _vpb,
+                                   VALUE_PROP_MAX_CONSECUTIVE as _VPMAX,
+                                   CLOSER_FAMILY_MAX_CONSECUTIVE as _CFMAX)
+check("P73 vp: undeclared (None) is EXEMPT -- an unknown argument cannot be budgeted",
+      _vpb(None, [1, 1]).ok)
+check("P73 vp: a third consecutive repeat is blocked", not _vpb(1, [1, 1]).ok)
+# UNDECLARED must not be folded into 0. _parse_value_prop's docstring names this
+# exact conflation as a live-outage shape: if the generator stops emitting the
+# field, every comment reads as a deliberate perspective comment instead of
+# unknown. Discriminating case -- None after two perspective comments. Exempt
+# means allowed; folded-into-0 means blocked.
+check("P73 vp: None is not silently folded into 0 (the perspective comment)",
+      _vpb(None, [0, 0]).ok, "undeclared was budgeted as if it were vp 0")
+check("P73 vp: two in a row is still allowed (window is MAX-1)", _vpb(1, [1]).ok)
+check("P73 vp: a different argument after two repeats is allowed", _vpb(7, [1, 1]).ok)
+check("P73 vp: a broken run of the same vp is allowed", _vpb(1, [1, 2]).ok)
+check("P73 vp: only the TAIL counts, not the whole history",
+      _vpb(1, [1, 1, 1, 2, 3]).ok, "older repeats must not block forever")
+check("P73 vp: perspective comments (0) ARE budgeted, like closer family 0",
+      not _vpb(0, [0, 0]).ok)
+check("P73 vp: the failure names the rule and tells the model what to do instead",
+      "P73" in _vpb(1, [1, 1]).failures[0]
+      and "PURCHASE CHECK" in _vpb(1, [1, 1]).failures[0], _vpb(1, [1, 1]).failures[0])
+check("P73 vp: perspective repeat is worded as a perspective comment, not 'vp 0'",
+      "perspective comment" in _vpb(0, [0, 0]).failures[0], _vpb(0, [0, 0]).failures[0])
+check("P73 vp: window matches the closer window (no unmeasured second constant)",
+      _VPMAX == _CFMAX, f"{_VPMAX} vs {_CFMAX}")
+
+# The gate must be WIRED, not merely defined. check_family_budget's own
+# docstring is the argument: preventing concentration inside the ladder rather
+# than auditing it afterwards is the design, because a post-batch check can only
+# reject finished comments and enough rejections become a B4 outage. Assert the
+# call site by source, the same way the mirror call site is asserted.
+import inspect as _insp
+from src import generation as _g73
+_src73 = _insp.getsource(_g73._generate_one)
+check("P73 vp: the gate is CALLED inside the generation ladder",
+      "check_value_prop_budget(" in _src73)
+check("P73 vp: its result gates acceptance, not just the feedback string",
+      "and vp_budget.ok" in _src73, "gate computed but not in the accept condition")
+check("P73 vp: its failures reach the regen feedback",
+      "vp_budget.failures" in _src73)
+_srcgc = _insp.getsource(_g73.generate_comments)
+check("P73 vp: the recency tail is appended only for DECLARED value props",
+      "if value_prop is not None:" in _srcgc and "recent_value_props.append" in _srcgc)
+
 # ---- measure_overlap: dataset-to-dataset novelty ----
 # Wrapped: an uncaught raise at module level kills this file before any FAIL
 # prints, so a real regression greps as zero failures. Same discipline as the

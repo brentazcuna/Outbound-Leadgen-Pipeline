@@ -34,7 +34,12 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 673),  # 659 -> 673: dump_rows.col_letter -- A1 column
+    ("tests_logic.py", 688),  # 673 -> 688: P73 value-proposition recency gate.
+                              # 15 tests: the gate itself, the None-vs-0 conflation
+                              # _parse_value_prop warns about, and 4 that pin the
+                              # LADDER call site (a gate defined and not wired is
+                              # the whole failure P67 already had in prose form).
+                              # 659 -> 673: dump_rows.col_letter -- A1 column
                               # arithmetic past Z (12 unit + 2 CALL-SITE tests; the
                               # call-site mutant survived the unit tests alone).
                               # 652 -> 659: generation.run(limit=N) ceiling. 7 tests --

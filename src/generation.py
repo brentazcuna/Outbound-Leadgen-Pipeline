@@ -32,10 +32,11 @@ from .core import (
 from .mechanical_checks import (check_closer_families, check_closer_novelty,
                                 check_comment, check_family_budget,
                                 check_run_lengths, check_semantic_novelty,
+                                check_value_prop_budget,
                                 closer_signature, family_allowance,
                                 family_share_report)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_20.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_21.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 
@@ -363,13 +364,17 @@ def generate_comments(rows: list[dict], cfg: Config,
     # allowance tighten as drops accumulate, which is when it needs to.
     family_counts: dict[int, int] = {}
     recent_families: list[int] = []
+    # [P73] The argument's own recency tail, kept beside the closer's. Appended
+    # only for DECLARED value props, exactly as recent_families is -- an
+    # undeclared argument cannot be budgeted and must not shift the window.
+    recent_value_props: list[int] = []
     template_flags: list[str] = []
     corpus = list(prior_texts or [])
     for i, row in enumerate(rows):
         allowance = family_allowance(len(entries) + (len(rows) - i))
         comment, fail_note, mirrored, closer_move, value_prop = _generate_one(
             system, row, cfg.regen_max_cycles, closer_counts,
-            family_counts, allowance, recent_families)
+            family_counts, allowance, recent_families, recent_value_props)
         if comment is None:
             note = f"{row['Author_Name']}: {fail_note}"
             dropped.append(note)
@@ -385,6 +390,8 @@ def generate_comments(rows: list[dict], cfg: Config,
         if closer_move is not None:
             family_counts[closer_move] = family_counts.get(closer_move, 0) + 1
             recent_families.append(closer_move)
+        if value_prop is not None:
+            recent_value_props.append(value_prop)
         # P60 template check. REPORT-ONLY on its first live cycle: the 0.60
         # threshold is calibrated on one 34-comment batch on a single topic, and
         # a false positive here costs a regeneration, which is how B4 comes
@@ -493,7 +500,8 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                   closer_counts: dict[str, int] | None = None,
                   family_counts: dict[int, int] | None = None,
                   allowance: int = 10 ** 6,
-                  recent_families: list[int] | None = None
+                  recent_families: list[int] | None = None,
+                  recent_value_props: list[int] | None = None
                   ) -> tuple[str | None, str, list[str], int | None, int | None]:
     """Returns (comment, fail_note, mirrored_terms, closer_move, value_prop).
     The generator declares any P35-listed/technical term it used under the
@@ -599,9 +607,15 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         novelty = check_closer_novelty(comment, closer_counts or {})
         budget = check_family_budget(closer_move, family_counts or {}, allowance,
                                      recent_families or [])
-        if check.ok and novelty.ok and budget.ok:
+        # [P73] The ARGUMENT's recency gate, beside the closing move's. Both are
+        # inside the ladder for check_family_budget's stated reason: a run-level
+        # audit could only reject finished comments, and rejecting enough of
+        # them to fix a concentrated batch pushes the drop rate into B4.
+        vp_budget = check_value_prop_budget(value_prop, recent_value_props or [])
+        if check.ok and novelty.ok and budget.ok and vp_budget.ok:
             return comment, "", mirrored, closer_move, value_prop
-        feedback = "; ".join(check.failures + novelty.failures + budget.failures)
+        feedback = "; ".join(check.failures + novelty.failures + budget.failures
+                             + vp_budget.failures)
         draft, draft_mirrored, draft_move, draft_vp = comment, mirrored, closer_move, value_prop
     return None, feedback, [], None, None
 

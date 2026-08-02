@@ -459,6 +459,12 @@ CLOSER_FAMILY_MIN_ALLOWANCE = 2  # ...but always allow at least 2, so small
                                  # batches are not failed by rounding alone
 CLOSER_FAMILY_MAX_CONSECUTIVE = 3
 
+# [P73] The same number, for the ARGUMENT rather than the closing move. Held
+# equal to the closer window on purpose: there is no evidence that repeating a
+# claim is more or less tolerable than repeating a move, so inventing a second
+# constant would be asserting a difference nobody has measured.
+VALUE_PROP_MAX_CONSECUTIVE = 3
+
 
 def check_closer_families(moves: list[tuple[str, int]]) -> CheckResult:
     """Run-level [P59]. `moves` is [(comment_id, family), ...] in batch order,
@@ -555,6 +561,53 @@ def check_family_budget(move: int | None, counts: dict[int, int], allowance: int
             f"{CLOSER_FAMILY_MAX_CONSECUTIVE - 1} comments -- vary the closing move"
         )
     return CheckResult(ok=not fails, failures=fails)
+
+
+def check_value_prop_budget(vp: int | None, recent: list[int]) -> CheckResult:
+    """PURE [P73]: may THIS comment argue THIS value proposition, given what the
+    last few comments argued? Called inside the generation ladder, alongside
+    check_family_budget, so a repeated ARGUMENT is regenerated into a different
+    one on the existing regen budget.
+
+    WHY THIS EXISTS WHEN 2f ALREADY HAS THE RULE. P67 wrote the rule in prose --
+    "#1 is the mechanism, not a default... It must stop being the fallback when
+    nothing else is obvious" -- and made the spread reported, never gated.
+    Measured 2026-08-02 (Stage A runs 30759533542 and 30760556532): 8 of 8
+    comments read against their source posts argued VP1's claim, on eight
+    genuinely different subjects, while Closer_Move spanned four families
+    (1,4,1,5,5,3,3,1). Family diversity reported healthy and the argument was
+    identical. Prose alone did not hold it.
+
+    WHY A RECENCY GATE AND NOT A SHARE GATE. 2f rejected share-gating and was
+    RIGHT to: a share is a property of the batch, no per-comment choice can land
+    a 6-comment batch on a target percentage, and a ceiling that cannot be
+    satisfied becomes a B4 outage. But 2f then treated "cannot gate a share" as
+    "cannot gate anything", and those are different claims. A REPEAT is a
+    property of the sequence, it is satisfiable per comment -- pick a different
+    argument -- and it is exactly what check_family_budget's `recent` tail
+    already does for closers. This borrows that half and deliberately leaves the
+    allowance half behind.
+
+    Same exemption discipline as check_family_budget, for the same reason:
+    `vp is None` (undeclared) is EXEMPT, because an unknown argument cannot be
+    budgeted and treating undeclared as a value would turn one missing JSON key
+    into a whole-batch regeneration loop. vp 0 -- the deliberate perspective
+    comment -- IS budgeted, on the identical logic that family 0 is: three
+    comments in a row that decline to argue anything is also a pattern."""
+    if vp is None:
+        return CheckResult(ok=True)
+    tail = recent[-(VALUE_PROP_MAX_CONSECUTIVE - 1):]
+    if len(tail) == VALUE_PROP_MAX_CONSECUTIVE - 1 and all(v == vp for v in tail):
+        label = ("a perspective comment (value_prop 0)" if vp == 0
+                 else f"value proposition {vp}")
+        return CheckResult(ok=False, failures=[
+            f"P73 {label} used in the last {VALUE_PROP_MAX_CONSECUTIVE - 1} "
+            "comments -- argue something else. Re-run 2f's selector from the "
+            "ICP entry point and THE PURCHASE CHECK; if no other value "
+            "proposition has purchase on this post, a perspective comment "
+            "(value_prop 0) is the correct answer, not a third repeat."
+        ])
+    return CheckResult(ok=True)
 
 
 # --- P60: semantic (template) novelty, one layer beneath the family cap ------
