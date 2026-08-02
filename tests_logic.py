@@ -2691,6 +2691,79 @@ try:
           == _SmConfig(raw={}).verifier_version,
           str(_sm._managed_config_targets()))
 
+    # --- version-scan precision. Fixtures are the ACTUAL cells from the first
+    # live run (Actions run 30735485062), not invented text: 3 real declarations
+    # against 14 changelog rows. The scan's whole job is telling them apart.
+    _CHEAT = [[c] for c in [
+        "v1.4 \u00b7 P34 total ban on dash-separated clause interruptions",
+        "v1.5 \u00b7 P35 plain-register test (banned researcher vocab)",
+        "v1.5.1 \u00b7 Premortem hardening: P43 vocab list non-exhaustive",
+        "v1.6 \u00b7 TWO REVERSALS on Derek's review (v1.5 regressed below v1.4)",
+        "v1.6.1 \u00b7 P54 run-level checks made a HARD BLOCKING GATE",
+        "v1.6.3 \u00b7 P55 CLOSER QUALITY + PATTERN",
+        "ACCEPTANCE BAR (v1.6) \u2014 Derek approves >=11 of 14 comments",
+        "v1.0-v1.3", "v1.4", "v1.5", "v1.5.1", "v1.6",
+    ]]
+    _DASH = [[""], ["v1.8"],
+             ["Governed by comment_rubric_v1_7.md (P54 run-level gate)"],
+             ["Live on comment_rubric_v1_7.md. Two-pass generate/verify [P50]"],
+             ["Blank always \u2014 as of v1.4, comments route to the queue"],
+             ["Snapshot as of 2026-07-17; version strings re-synced 2026-07-22"]]
+
+    check("version scan: a CHANGELOG is not flagged -- 14 historical rows, zero "
+          "hits. A changelog is supposed to contain old versions",
+          _sm._stale_cells(_CHEAT, "v1.9") == [], str(_sm._stale_cells(_CHEAT, "v1.9")))
+    _dash_hits = dict(_sm._stale_cells(_DASH, "v1.9"))
+    check("version scan: a bare stale version IS flagged (Data Dashboard B17)",
+          _dash_hits.get("A2") == "v1.8", str(_dash_hits))
+    check("version scan: 'Governed by <file>' IS flagged -- the declaring phrase, "
+          "and the underscore filename form",
+          "A3" in _dash_hits, str(_dash_hits))
+    check("version scan: 'Live on <file>' IS flagged", "A4" in _dash_hits, str(_dash_hits))
+    check("version scan: prose mentioning a version WITHOUT a declaring phrase is "
+          "NOT flagged ('as of v1.4...', 'version strings re-synced')",
+          "A5" not in _dash_hits and "A6" not in _dash_hits, str(_dash_hits))
+    check("version scan: exactly 3 hits on the dashboards, matching the 3 real "
+          "cells the live run found among 17",
+          len(_dash_hits) == 3, str(_dash_hits))
+
+    # The underscore form is the bug that made this fail first time: "_" is a
+    # word character, so \b never matches between "_" and "v".
+    check("version scan: comment_rubric_v1_7.md parses as v1.7 (\\b would not)",
+          _sm._versions_in("comment_rubric_v1_7.md") == ["v1.7"],
+          str(_sm._versions_in("comment_rubric_v1_7.md")))
+    check("version scan: v1.19 parses whole, not as v1.1 -- otherwise every "
+          "cell would read stale after the v1.19 bump",
+          _sm._versions_in("v1.19") == ["v1.19"], str(_sm._versions_in("v1.19")))
+    check("version scan: the CURRENT version anywhere in the cell clears it",
+          _sm._stale_cells([["Live on comment_rubric_v1_19.md"]], "v1.19") == [])
+    # The live A52 cell was truncated at 90 chars in the run log, so the
+    # fixture above lost the version token that made it a hit. Stated
+    # explicitly here instead: "version" as a bare word is prose ABOUT
+    # versions, not a claim about which is live, and must not be a declaring
+    # phrase. Found by mutation -- adding bare "version" back survived the
+    # whole suite until this existed.
+    check("version scan: the bare word 'version' is NOT a declaring phrase",
+          _sm._stale_cells(
+              [["Snapshot as of 2026-07-17; version strings re-synced "
+                "2026-07-22 (comment_rubric_v1_7.md)"]], "v1.9") == [],
+          str(_sm._stale_cells(
+              [["Snapshot as of 2026-07-17; version strings re-synced "
+                "2026-07-22 (comment_rubric_v1_7.md)"]], "v1.9")))
+    check("version scan: 'version:' WITH the colon IS a declaring phrase "
+          "(proves the exclusion above is about the bare word, not the stem)",
+          _sm._stale_cells([["Rubric version: v1.7"]], "v1.9") != [])
+
+    check("version scan: bare-version detection rejects prose",
+          _sm._is_bare_version_cell("v1.5.1") and _sm._is_bare_version_cell("v1.0-v1.3")
+          and not _sm._is_bare_version_cell("ACCEPTANCE BAR (v1.6) is the rule"))
+    # The column rule is the ONLY thing separating "v1.4" in a changelog column
+    # from "v1.8" standing alone -- identical shape, opposite verdict.
+    check("version scan: a lone bare version is flagged, but the SAME string in "
+          "a column of several is read as a changelog column and skipped",
+          _sm._stale_cells([["v1.4"]], "v1.9") != []
+          and _sm._stale_cells([["v1.4"], ["v1.5"], ["v1.6"]], "v1.9") == [])
+
     # Mode validation aborts before any sheet access.
     _o_mode = _os_sm.environ.get("SHEET_MAINT_MODE")
     try:
