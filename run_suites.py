@@ -34,7 +34,13 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 576),  # 505 -> 511: P64 family-8 mechanical-reachability regression tests
+    ("tests_logic.py", 598),  # 576 -> 598: [2026-08-02] sheet_maintenance.py and its
+                              # tests brought over from master (PRs #42, #43) so this
+                              # branch stops carrying a third, older copy of that file.
+                              # The script derives every target from the code it ships
+                              # with, so the SAME file yields different (correct) values
+                              # here: 27-column queue schema and verifier_v7, against
+                              # master's 26 and verifier_v5.  # 505 -> 511: P64 family-8 mechanical-reachability regression tests
                               # 511 -> 512: P65 removed the sentence-word cap and 8-word floor
                               # (net +1 test: three replaced P59-era sentence/floor assertions
                               # with three P65 equivalents, plus one new positive test for

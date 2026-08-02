@@ -8,11 +8,20 @@ name: Sheet maintenance (manual)
 # this workflow can never spend Anthropic credits.
 #
 # DEFAULTS TO REPORT. mode=report reads and prints the diff, writing nothing.
-# Run it, read the log, and only then dispatch mode=apply. The script itself
-# refuses to touch pipeline_enabled, generation_enabled, verifier_enabled,
-# daily_post_cap or weekend_post_cap in EITHER mode -- those decide whether
-# comments post to a real LinkedIn account and are the owner's call, made in the
-# sheet, never a side effect of a maintenance dispatch.
+# Run it, read the log, and only then dispatch mode=apply.
+#
+# DISPATCHING FROM AN OLD BRANCH IS SAFE, and that is enforced in the script, not
+# here: sheet_maintenance.py derives its write targets from the code it ships
+# alongside (which is what stops them drifting from what shipped), so running it
+# from a branch behind live would otherwise regress the sheet. _is_downgrade()
+# blocks any verifier_version write older than what the sheet already has, and
+# reports why instead of doing it silently.
+#
+# The script ALSO refuses, in both modes, to touch
+# pipeline_enabled, generation_enabled, verifier_enabled, daily_post_cap or
+# weekend_post_cap -- those decide whether comments post to a real LinkedIn
+# account and are the owner's call, made in the sheet, never a side effect of a
+# maintenance dispatch.
 on:
   workflow_dispatch:
     inputs:

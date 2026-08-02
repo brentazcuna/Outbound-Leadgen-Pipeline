@@ -30,6 +30,7 @@ Run:  SHEET_MAINT_MODE=report python sheet_maintenance.py
 from __future__ import annotations
 
 import os
+import re
 import sys
 
 sys.path.insert(0, ".")
@@ -80,6 +81,41 @@ def report_queue_schema() -> tuple[list[str], list[str]]:
     return actual, missing
 
 
+def _version_ordinal(value: str | None) -> int | None:
+    """PURE. `verifier_v7` -> 7. None for anything that is not that shape, so a
+    hand-edited or unrecognised value is treated as unknown rather than as 0 --
+    0 would compare as older than everything and license a downgrade over it."""
+    m = re.fullmatch(r"verifier_v(\d+)", (value or "").strip())
+    return int(m.group(1)) if m else None
+
+
+def _is_downgrade(key: str, have: str | None, want: str) -> bool:
+    """NEVER WRITE A VERSION OLDER THAN THE SHEET ALREADY HAS.
+
+    This script derives its targets from the code it ships alongside, which is
+    what stops them drifting from what actually shipped -- but it means running
+    it from an OLD branch would derive an OLD target and silently regress the
+    live sheet. A stale verifier_version stamps Reviewed_By with a version that
+    never judged the comment, corrupting the audit trail, and it would do so
+    without any error. That hazard is real: this script was first run from a
+    branch cut off master, where the derived target was two versions behind
+    live.
+
+    Enforced here rather than by remembering which branch to dispatch from.
+    An UNPARSEABLE live value also blocks. It is not a downgrade we can prove,
+    but it is a value some human typed deliberately, and silently overwriting a
+    hand edit is the same class of harm as a version regression -- a change
+    nobody asked for, with no error. Blocking reports it instead, which is the
+    outcome a human can act on.
+    """
+    if key != "verifier_version":
+        return False
+    a, b = _version_ordinal(have), _version_ordinal(want)
+    if have is not None and have.strip() and a is None:
+        return True          # hand-edited / unrecognised -> never clobber it
+    return a is not None and b is not None and b < a
+
+
 def report_config(cfg_raw: dict[str, str]) -> dict[str, str]:
     """Prints the live operator state and returns the managed-key diff."""
     print(f"\n[config] '{CONFIG_TAB}' -- live values (READ ONLY for the blocked keys)")
@@ -90,15 +126,111 @@ def report_config(cfg_raw: dict[str, str]) -> dict[str, str]:
     print("  --")
     for key, want in _managed_config_targets().items():
         have = cfg_raw.get(key)
-        state = "matches" if have == want else f"WOULD SET -> {want!r}"
+        if have == want:
+            state = "matches"
+        elif _is_downgrade(key, have, want):
+            state = (f"BLOCKED -- {want!r} is OLDER than the sheet's {have!r}. "
+                     "This branch's code is behind live; dispatch from the "
+                     "branch that ships the newer version.")
+        else:
+            state = f"WOULD SET -> {want!r}"
         print(f"  {key:22} = {have!r}   {state}")
-        if have != want:
+        if have != want and not _is_downgrade(key, have, want):
             diff[key] = want
     return diff
 
 
+# [2026-08-02] Version-scan precision. The first live run (Actions run
+# 30735485062) reported 17 cells and only 3 were real: Data Dashboard!B17
+# ("v1.8"), Project Dashboard!B22 ("Governed by comment_rubric_v1_7.md") and
+# !B25 ("Live on comment_rubric_v1_7.md"). The other 14 were the Cheat Sheet's
+# CHANGELOG -- rows like "v1.4 · P34 total ban on dash-separated..." and a
+# column of bare versions v1.0-v1.3 / v1.4 / v1.5 / v1.5.1 / v1.6. A changelog
+# is SUPPOSED to contain old version numbers. Telling a reader to "EDIT BY
+# HAND" a historical record is not merely noise: 14 false positives against 3
+# real ones trains them to skip the section, which costs the 3.
+#
+# THE PROXY, STATED. What this approximates: "this cell DECLARES the current
+# version" as opposed to "this cell RECORDS an old one". What it actually
+# checks, in order:
+#   1. a declaring phrase near the version ("governed by", "live on",
+#      "currently", "version:") -> declaration;
+#   2. otherwise a BARE version cell (nothing but a version once separators are
+#      stripped) -> declaration, UNLESS its column holds several such cells, in
+#      which case the column is a changelog's version column and none of it is
+#      a declaration. This second clause is why "v1.4" in Cheat Sheet A97 is
+#      skipped while the identical-looking "v1.8" in Data Dashboard B17 is
+#      flagged -- shape alone cannot separate them, only context can.
+#   3. a version mentioned inside prose with no declaring phrase is NOT
+#      flagged.
+# KNOWN MISSES, both deliberate: a declaration phrased in words this list does
+# not carry ("the rubric we run is v1.7") is missed, and a changelog column of
+# only one or two rows still reads as a declaration. Both fail toward SILENCE
+# on a hand-maintained tab this script must never write to, which is the safe
+# direction -- the cost is a human edit not prompted for, not a cell wrongly
+# overwritten.
+# The leading (?<![A-Za-z0-9]) rather than \b is load-bearing: "_" IS a word
+# character, so \b never matches between the "_" and the "v" of
+# `comment_rubric_v1_7.md`, and a \b version of this pattern silently failed to
+# see the two Project Dashboard cells that are the clearest real declarations
+# on the whole sheet. Caught by testing against the live run's actual strings.
+VERSION_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9])v(\d+)[._](\d+)(?:[._](\d+))?(?![0-9])", re.IGNORECASE)
+# Deliberately NOT a bare "version": the Project Dashboard carries "version
+# strings re-synced 2026-07-22", which is prose about versions, not a claim
+# about which one is live. "version:" with the colon is a declaration; the word
+# alone is not.
+DECLARING_PHRASE_RE = re.compile(
+    r"\b(governed by|live on|currently|current version|now on|in use|"
+    r"running on|version\s*:)", re.IGNORECASE)
+VERSION_LIST_COLUMN_MIN = 3   # >= this many bare-version cells in one column
+                              # reads as a changelog's version column
+
+
+def _versions_in(cell: str) -> list[str]:
+    """PURE. Normalized version tokens in a cell: `v1_7` and `v1.7` both ->
+    `v1.7`, so a filename reference compares equal to a prose one."""
+    return [f"v{m.group(1)}.{m.group(2)}" + (f".{m.group(3)}" if m.group(3) else "")
+            for m in VERSION_TOKEN_RE.finditer(cell or "")]
+
+
+def _is_bare_version_cell(cell: str) -> bool:
+    """PURE. True when the cell is nothing but version token(s) and separators
+    -- "v1.4", "v1.0-v1.3", "v1.5.1". Prose containing a version is not bare."""
+    stripped = VERSION_TOKEN_RE.sub("", cell or "")
+    return bool(_versions_in(cell)) and not re.search(r"[A-Za-z0-9]", stripped)
+
+
+def _stale_cells(rows: list[list], current: str) -> list[tuple[str, str]]:
+    """PURE -- the whole judgment, separated from the sheet read so it is
+    testable against real fixtures. Returns [(A1 address, cell)] for cells that
+    look like they DECLARE a version other than `current`."""
+    bare_per_column: dict[int, int] = {}
+    for row in rows:
+        for c, cell in enumerate(row):
+            if isinstance(cell, str) and _is_bare_version_cell(cell):
+                bare_per_column[c] = bare_per_column.get(c, 0) + 1
+
+    out: list[tuple[str, str]] = []
+    for r, row in enumerate(rows):
+        for c, cell in enumerate(row):
+            if not isinstance(cell, str):
+                continue
+            found = _versions_in(cell)
+            if not found or current in found:
+                continue
+            declaring = bool(DECLARING_PHRASE_RE.search(cell))
+            bare = (_is_bare_version_cell(cell)
+                    and bare_per_column.get(c, 0) < VERSION_LIST_COLUMN_MIN)
+            if declaring or bare:
+                out.append((f"{chr(65 + c)}{r + 1}", cell))
+    return out
+
+
 def report_version_strings() -> None:
-    """Read-only scan for stale rubric-version strings on human-facing tabs.
+    """Read-only scan for stale rubric-version DECLARATIONS on human-facing
+    tabs. See _stale_cells and the proxy note above for what "declaration"
+    means and what it knowingly misses.
 
     Deliberately does NOT write. The cheat-sheet and dashboard layouts are
     hand-maintained by Derek and this script cannot see them; picking a cell
@@ -119,15 +251,10 @@ def report_version_strings() -> None:
         except Exception as exc:  # noqa: BLE001 -- one unreadable tab must not kill the run
             print(f"  {tab}: could not read ({type(exc).__name__})")
             continue
-        hits = [
-            (f"{chr(65 + c)}{r + 1}", cell)
-            for r, row in enumerate(rows)
-            for c, cell in enumerate(row)
-            if isinstance(cell, str) and "v1." in cell and RUBRIC_VERSION not in cell
-        ]
+        hits = _stale_cells(rows, RUBRIC_VERSION)
         if hits:
-            print(f"  {tab}: {len(hits)} cell(s) carrying a version string that is "
-                  f"not {RUBRIC_VERSION} -- EDIT BY HAND:")
+            print(f"  {tab}: {len(hits)} cell(s) DECLARING a version that is not "
+                  f"{RUBRIC_VERSION} -- EDIT BY HAND:")
             for addr, val in hits[:20]:
                 print(f"      {addr}  {val[:90]!r}")
         else:
