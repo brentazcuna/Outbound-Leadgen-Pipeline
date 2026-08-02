@@ -34,25 +34,77 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 501),  # 488 -> 501: [2026-08-02] version-scan precision.
-                              # The first live run flagged 17 cells; 14 were the Cheat
-                              # Sheet's CHANGELOG, which is supposed to contain old
-                              # versions. +13 tests, fixtures taken from that run's
-                              # ACTUAL cells. Mutation-verified, five mutants; one
-                              # survived because the fixture for the prose case was
-                              # truncated in the run log and lost its version token --
-                              # the discriminating case is now stated explicitly.  # 470 -> 488: [2026-08-02] sheet_maintenance.py, which
-                              # runs with live WRITE credentials against the production
-                              # sheet. +18 tests on its two guards: the posting-decision
-                              # keys are unwritable in every mode, and no verifier_version
-                              # older than the sheet's may be written. Mutation-verified,
-                              # five mutants. TWO SURVIVED the first pass and both were
-                              # real gaps: the downgrade predicate was only ever tested in
-                              # ISOLATION, so deleting it from report_config's diff filter
-                              # left every test green while the regression was still
-                              # written; and the unparseable-value case asserted a
-                              # protection that did not exist. Both fixed, then re-killed.
-    ("tests_main_integration.py", 60),
+    ("tests_logic.py", 629),  # -> 629 after merging master (#42, #43): the
+                              # version-scan tests auto-merged in on top of the
+                              # port below.
+                              # 576 -> 598: [2026-08-02] sheet_maintenance.py and its
+                              # tests brought over from master (PRs #42, #43) so this
+                              # branch stops carrying a third, older copy of that file.
+                              # The script derives every target from the code it ships
+                              # with, so the SAME file yields different (correct) values
+                              # here: 27-column queue schema and verifier_v7, against
+                              # master's 26 and verifier_v5.
+                              #
+                              # --- history below predates that port ---
+                              # 505 -> 511: P64 family-8 mechanical-reachability regression tests
+                              # 511 -> 512: P65 removed the sentence-word cap and 8-word floor
+                              # (net +1 test: three replaced P59-era sentence/floor assertions
+                              # with three P65 equivalents, plus one new positive test for
+                              # "paradigm" now passing check_comment; check_threshold_parity's
+                              # two synthetic tests stayed at two, just re-pointed at the new
+                              # interim-problem-reporting behavior).
+                              # -> 520: P67 added seven _parse_value_prop red/green unit tests
+                              # (valid 1-12, deliberate 0, undeclared -> None, out-of-range ->
+                              # None, bool-subclass guard, string numerals, non-numeric string),
+                              # modeled on the existing _parse_closer_move tests.
+                              # -> 533: P68 added thirteen ensure_columns tests, mirroring the
+                              # ensure_tab block immediately above them (all-present no-op,
+                              # missing columns appended at the end in `required`'s order, a
+                              # human-added column left in place and not relocated, a present
+                              # required column not relocated, absent tab created). Mutation-
+                              # verified: reverting the missing-column filter or the
+                              # actual+missing append order each fail multiple of these.
+                              # -> 538: [2026-08-01] C7 remeasured live (probe run 30705011872,
+                              # mechanical pass rate 6/6 -> 4/6). Five new tests for the "model"
+                              # ban fix: mirror-escape RED/GREEN using the run's actual failing
+                              # comment, verb-escape GREEN using the run's other actual failing
+                              # comment, and two still-fails pins (unmirrored noun uses). Both
+                              # escapes were mutation-verified (reverting either fails its own
+                              # test) outside this suite; see the mechanical_checks.py fix and
+                              # its docstring for the transcripts.
+                              # -> 549: [2026-08-01] P70. Hard Rule 3 gains the mirror
+                              # exception (owner's decision) and the mirror exception gains
+                              # an evidence check: a declared term is honored only where the
+                              # POST uses it, for every term, not just "model". +11 tests.
+                              # Mutation-verified with three mutants: neutering the evidence
+                              # check fails 3, dropping post_text at the production call site
+                              # fails the source-level pin, and loosening the inflection proxy
+                              # to a 5-char prefix stem SURVIVED the whole suite until the two
+                              # PROXY BOUNDARY tests were added for it (efficient/efficacy,
+                              # pedagogical/pedagogy) -- the rubric asserted that boundary
+                              # before anything tested it.
+                              # -> 567: [2026-08-02] P71. Verifier becomes an advisory
+                              # auto-approver: 7 of its 8 tests were duplicates of rules
+                              # already in generation_system.md, so they were cut and the
+                              # pass can no longer reject anything. +18 tests, most of
+                              # them pinning ONE property -- nothing this stage writes can
+                              # stop a comment shipping -- because that failure is silent
+                              # (a Reject in column Q syncs to CS_REJECTED and the comment
+                              # never posts, with no error anywhere). Mutation-verified
+                              # with four mutants, each killed by a named test: writing
+                              # Reject in _plan_decisions (4 fail), dropping the B1
+                              # flag-rate trip (1), reporting a nonzero rejected count (3),
+                              # and reintroducing the closer families into the verifier
+                              # prompt (caught by check_surfaces against the baseline).
+                              # -> 576: [2026-08-02] sheet_maintenance.py, which runs with
+                              # live WRITE credentials against the production sheet. +9
+                              # tests on its safety guards, all pure. Mutation-verified
+                              # with four mutants: dropping generation_enabled from the
+                              # block list, promoting daily_post_cap to a managed write
+                              # target, deleting the mode validation, and hardcoding the
+                              # verifier_version target instead of deriving it -- each
+                              # caught by a named test.
+    ("tests_main_integration.py", 74),
     ("tests_run_stage3_5.py", 11),
 ]
 

@@ -20,7 +20,7 @@ from .core import (
 
 
 def _read_queue() -> list[dict]:
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:Z")
+    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:AA")
     rows = rows_to_dicts(values, QUEUE_COLUMNS)
     return [dict(r, _sheet_row=i + 2) for i, r in enumerate(rows) if str(r["Queue_ID"]).strip()]
 
@@ -142,6 +142,11 @@ def run() -> dict:
     summary = {
         "queue_rows": len(queue),
         "decided": sum(1 for r in queue if r["Reviewer_Decision"].strip()),
+        # Nothing reads this today, and that is the gap: a paused verifier (or
+        # a human reviewer falling behind) accumulates undecided rows with no
+        # visible signal anywhere. main.py surfaces this in Run_Log so the
+        # backlog is seen the cycle it starts, not discovered later.
+        "undecided": sum(1 for r in queue if not r["Reviewer_Decision"].strip()),
         "already_synced": sum(1 for r in queue if r["Sync_Status"].strip() == "Synced"),
         "approved": 0,
         "rejected": 0,

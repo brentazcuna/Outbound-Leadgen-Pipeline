@@ -199,6 +199,166 @@ r = check_comment(bad)
 check("bad comment fails", not r.ok and len(r.failures) >= 4, "; ".join(r.failures))
 check("hyphen bound ok", check_comment("The drop-off in K-3 phonics data after week three is the real tell. Districts see it every year. Most never ask why the routine died in month two, they just buy another program and restart the clock." ).ok)
 
+# C8: WE_OUR_PITCH_RE misses "our work" -- prompts/repair_system.md line 10
+# names "our work" explicitly as we/our company framing, but the verb-list
+# regex only matched (we|our) immediately followed by help/work with/partner/
+# offer/provide/build, so a bare "our work" (not immediately followed by
+# "with") slipped through. This is the named case from the repair prompt.
+_pitch_our_work = ("Our work in this space has shown one thing again and again. "
+                    "Training day energy fades within a month. Nobody circles back "
+                    "to check whether it stuck.")
+check("pitch guard: 'our work' (the repair-prompt-named construction) fails",
+      not check_comment(_pitch_our_work).ok)
+# Mid-sentence / non-leading-position variant of the same construction.
+_pitch_our_work_mid = ("Training day energy always fades within a month. Our work "
+                       "rarely gets revisited once the calendar moves on. That "
+                       "absence is the real story.")
+check("pitch guard: 'our work' fails mid-sentence, not just leading",
+      not check_comment(_pitch_our_work_mid).ok)
+# Guard against over-widening: inclusive first-person-plural about the
+# profession ("we work in a system...") is ordinary voice in this register,
+# NOT vendor framing, and must keep passing. This is deliberate -- a future
+# reader tightening this regex further must not break it.
+_inclusive_we_work = ("We work in a system that rewards visible effort over "
+                     "durable change. That gap is where most coaching investment "
+                     "quietly leaks out. Nobody names it out loud.")
+check("pitch guard: inclusive 'we work' (not vendor framing) still passes",
+      check_comment(_inclusive_we_work).ok,
+      "; ".join(check_comment(_inclusive_we_work).failures))
+# Existing behavior preserved: "we help" must still fail.
+_pitch_we_help = ("We help districts build coaching habits that survive a single "
+                  "training day. Most staff never revisit it without someone "
+                  "checking back in on them.")
+check("pitch guard: 'we help' still fails (existing behavior preserved)",
+      not check_comment(_pitch_we_help).ok)
+
+# C7a: "\bmodel\b" false-positives on "role model" -- ordinary praise on a
+# milestone comment, not the researcher-register "model of instruction" the
+# rubric's Hard Rule 3 / Step 4 checklist actually targets. This must PASS.
+_role_model = ("She's a role model for her staff and the district. Most people never "
+               "build that kind of trust across a whole building. Not in one year.")
+check("role model praise is not the banned word 'model'",
+      check_comment(_role_model).ok, "; ".join(check_comment(_role_model).failures))
+# Guard: the researcher-register use of "model" this rule exists for must
+# still fail -- the fix must be a false-positive narrowing, not a widening.
+_researcher_model = ("That model of instruction rarely survives contact with a schedule. Most "
+                     "districts adopt it in June. They quietly drop it before the first snow.")
+check("researcher-register 'model' still fails",
+      not check_comment(_researcher_model).ok)
+
+# [2026-08-01] C7 remeasured live -- probe run 30705011872, mechanical pass
+# rate 6/6 -> 4/6. Two candidate defects were diagnosed; only ONE was real.
+# Defect 2 (no verb/noun distinction) was genuine and is fixed. Defect 1 (no
+# mirror escape) was WITHDRAWN the same day: "model" is not one of the 14 rows
+# of the rubric's banned-vocabulary table, so the mirror footnote scoped to
+# that table never reached it. It is Hard Rule 3, stated unconditionally.
+# Code refusing a mirror escape MATCHES the rubric; C7b in the defect register
+# said so first. Both fixtures below are ACTUAL comments from that run,
+# verbatim -- not invented text.
+_mirrored_model = ("The parallel you draw is sharp. Reflection and application in your "
+                    "model are supposed to be continuous, and periodic sessions are the "
+                    "opposite of continuous. Most rollouts skip that part. What would let "
+                    "a leader see it happening across buildings?")
+check("C7 defect 1: noun 'model' fails when nothing is declared (baseline)",
+      not check_comment(_mirrored_model, mirrored_terms=set()).ok,
+      "; ".join(check_comment(_mirrored_model, mirrored_terms=set()).failures))
+
+# [P70] Hard Rule 3 now carries the mirror exception -- the account owner's
+# decision, 2026-08-01, after C7b established that it did NOT carry one and
+# that code refusing an escape was correct until the rubric changed. The
+# exception is EVIDENCE-BOUND: the post must actually use the word.
+_post_with_model = ("Been thinking about the 5E model this week. Explore, explain, "
+                    "elaborate -- we build it for students and abandon it for adults.")
+_post_without_model = ("Been thinking about the 5E cycle this week. Explore, explain, "
+                       "elaborate -- we build it for students and abandon it for adults.")
+check("P70: declared 'model' PASSES when the post uses the word",
+      check_comment(_mirrored_model, {"model"}, post_text=_post_with_model).ok,
+      "; ".join(check_comment(_mirrored_model, {"model"}, post_text=_post_with_model).failures))
+check("P70: declared 'model' FAILS when the post does NOT use the word -- an "
+      "unevidenced declaration is not a mirror, it is the generator licensing "
+      "a word it wanted anyway",
+      not check_comment(_mirrored_model, {"model"}, post_text=_post_without_model).ok)
+check("P70: mirror evidence tolerates inflection ('models' in the post)",
+      check_comment(_mirrored_model, {"model"},
+                    post_text="We keep buying models and abandoning them.").ok)
+check("P70: mirror evidence does NOT stem past the four suffixes -- a post "
+      "saying 'modality' must not license 'model'",
+      not check_comment(_mirrored_model, {"model"},
+                        post_text="The modality was the whole problem here.").ok)
+# The exception licenses the TERM, not the register. A declared, evidenced
+# mirror does not rescue researcher-register prose built around the word.
+check("P70: evidenced mirror does NOT license the register around it "
+      "(other rules still fire on the same comment)",
+      not check_comment(_researcher_model + " Utilize the pedagogy here.",
+                        {"model"}, post_text=_post_with_model).ok)
+
+# The same evidence rule now governs every banned-vocab term, not just
+# "model" -- one mirror mechanism, one evidence standard.
+_mirrored_table_word = ("The parallel you draw is sharp. Reflection and application are "
+                        "supposed to be continuous, and the mechanism you describe is the "
+                        "opposite of continuous. Most rollouts skip that part. What would "
+                        "let a leader see it happening across buildings?")
+check("P70: table word 'mechanism' passes when the post uses it",
+      check_comment(_mirrored_table_word, {"mechanism"},
+                    post_text="The mechanism matters more than the mandate.").ok,
+      "; ".join(check_comment(_mirrored_table_word, {"mechanism"},
+                              post_text="The mechanism matters more than the mandate.").failures))
+check("P70: table word 'mechanism' FAILS when the post does not use it -- the "
+      "pre-P70 free pass for every table term is closed",
+      not check_comment(_mirrored_table_word, {"mechanism"},
+                        post_text="The mandate was the whole problem here.").ok)
+check("P70: post_text=None keeps the pre-P70 take-it-on-trust behavior, so "
+      "offline callers are unchanged",
+      check_comment(_mirrored_table_word, {"mechanism"}).ok)
+
+# [P70] The proxy's boundary, and the ONLY tests that discriminate it from a
+# looser prefix/stem match. A 5-character stem would let "efficient" license
+# "efficacy" ("effic") and "pedagogical" license "pedagogy" ("pedag") -- both
+# are DIFFERENT WORDS, and licensing them is exactly the import the ban
+# exists to stop. Found by mutation: a stem-matching mutant survived the
+# whole suite until these two existed.
+_efficacy_txt = ("The efficacy question is the one nobody asks out loud here. Most "
+                 "districts buy the program and never revisit it. That is the part "
+                 "worth sitting with, because the answer changes what you do next.")
+check("P70 PROXY BOUNDARY: a post saying 'efficient' does NOT license 'efficacy'",
+      not check_comment(_efficacy_txt, {"efficacy"},
+                        post_text="We need a more efficient way to run this.").ok)
+check("P70 PROXY BOUNDARY: 'efficacy' IS licensed when the post says it",
+      check_comment(_efficacy_txt, {"efficacy"},
+                    post_text="Nobody asks about efficacy after the purchase.").ok,
+      "; ".join(check_comment(_efficacy_txt, {"efficacy"},
+                              post_text="Nobody asks about efficacy after the purchase.").failures))
+_pedagogy_txt = ("The pedagogy question is the one nobody asks out loud here. Most "
+                 "districts buy the program and never revisit it. That is the part "
+                 "worth sitting with, because the answer changes what you do next.")
+check("P70 PROXY BOUNDARY: a post saying 'pedagogical' does NOT license 'pedagogy'",
+      not check_comment(_pedagogy_txt, {"pedagogy"},
+                        post_text="The pedagogical shift is the real story here.").ok)
+
+# [P70] SOURCE-LEVEL: production must pass the post. Dropping the argument
+# returns the whole mirror mechanism to trust-me and every behavioral test
+# above still passes, because they call check_comment directly. This is the
+# only thing standing between that edit and a silent regression.
+import pathlib as _pl70
+import re as _re70
+_gen_src = (_pl70.Path(__file__).parent / "src" / "generation.py").read_text(encoding="utf-8")
+check("P70: src/generation.py passes post_text to check_comment",
+      _re70.search(r"check_comment\(.*post_text\s*=", _gen_src) is not None)
+
+_verb_model = ("Real coaching capacity is the right lever here. A coach can model an "
+               "intervention beautifully on Tuesday, but the practice has to survive "
+               "until she is back. Nobody outside that room can tell. What would let "
+               "coaches see it moving between visits?")
+check("C7 defect 2 GREEN: 'can model' (the verb, demonstrate) passes, unmirrored",
+      check_comment(_verb_model, mirrored_terms=set()).ok,
+      "; ".join(check_comment(_verb_model, mirrored_terms=set()).failures))
+
+# Ban must survive: unmirrored noun uses still fail.
+check("C7 noun 'model' (unmirrored) still fails: 'That model is the wrong lens'",
+      not check_comment("That model is the wrong lens for this problem.").ok)
+check("C7 noun 'model' (unmirrored) still fails: 'Their operating model never changed'",
+      not check_comment("Their operating model never changed.").ok)
+
 lens = check_run_lengths(["w "*60, "w "*63, "w "*66, "w "*70, "w "*65])
 check("length clustering caught", not lens.ok)
 check("varied lengths pass", check_run_lengths(["w "*30, "w "*60, "w "*90, "w "*120]).ok)
@@ -381,6 +541,148 @@ try:
 finally:
     sheets._service, sheets._execute = _orig_service, _orig_execute
 
+# --- ensure_tab: schema growth must be safe, everything else must refuse.
+# Generation_Probe went 23 -> 28 columns at P67. Widening a tab is only safe in
+# ONE shape: the old header is an exact PREFIX of the new one, so every existing
+# column keeps its index and older rows just carry blanks on the right. A rename,
+# a reorder or a removal moves data underneath rows already written -- the silent
+# corruption verify_header exists to stop. The load-bearing assertion here is not
+# just that those raise, but that they raise WITHOUT having written anything.
+def _fake_sheets(existing_header, tab_exists=True):
+    ops = []
+    class _Req:
+        def __init__(self, r): self.r = r
+        def execute(self):
+            ops.append(self.r["op"]); return self.r.get("_ret", {})
+    class _SS:
+        def get(self, **k):
+            sheets_meta = [{"properties": {"title": "T"}}] if tab_exists else []
+            return _Req({"op": "get", "_ret": {"sheets": sheets_meta}})
+        def batchUpdate(self, **k): return _Req({"op": "addSheet"})
+        def values(self): return self
+        def update(self, **k): return _Req({"op": "update"})
+    class _Svc:
+        def spreadsheets(self): return _SS()
+    sheets._service = lambda: _Svc()
+    sheets.get_values = lambda rng: [list(existing_header)]
+    return ops
+
+_es = (sheets._service, sheets.get_values, sheets.verify_header)
+try:
+    sheets.verify_header = lambda t, h: None
+    _ops = _fake_sheets(["A", "B", "C"])
+    check("ensure_tab: identical header -> no write at all",
+          sheets.ensure_tab("T", ["A", "B", "C"]) is False and _ops == ["get"], str(_ops))
+
+    _ops = _fake_sheets(["A", "B", "C"])
+    check("ensure_tab: PREFIX growth (3->5 cols) rewrites the header row",
+          sheets.ensure_tab("T", ["A", "B", "C", "D", "E"]) is False
+          and _ops == ["get", "update"], str(_ops))
+
+    def _boom(t, h): raise RuntimeError("header mismatch")
+    sheets.verify_header = _boom
+    _ops = _fake_sheets(["A", "B", "X"])
+    _raised = False
+    try:
+        sheets.ensure_tab("T", ["A", "B", "C", "D", "E"])
+    except RuntimeError:
+        _raised = True
+    check("ensure_tab: a RENAMED column raises and writes NOTHING",
+          _raised and _ops == ["get"], f"raised={_raised} ops={_ops}")
+
+    _ops = _fake_sheets(["B", "A", "C"])
+    _raised = False
+    try:
+        sheets.ensure_tab("T", ["A", "B", "C"])
+    except RuntimeError:
+        _raised = True
+    check("ensure_tab: a REORDERED header raises and writes NOTHING",
+          _raised and _ops == ["get"], f"raised={_raised} ops={_ops}")
+finally:
+    sheets._service, sheets.get_values, sheets.verify_header = _es
+
+# --- ensure_columns: append missing required columns at the END, by name,
+# never touching a human-added column that isn't in `required`. P68: the
+# probe's Header mismatch on 'Generation_Probe' traced to two causes --
+# ensure_tab's prefix-widening cannot fire once a schema INSERTS columns
+# mid-header instead of appending (P67 put the value-prop columns after
+# Closer_Family_Name), and a human (Derek/the owner) had separately added a
+# `Revised comment` column that must survive untouched. ensure_columns fixes
+# both by never comparing to a fixed target header at all -- it only asks
+# which of `required` is missing from whatever is actually there.
+def _fake_sheets_cols(existing_header, tab_exists=True):
+    state = {"header": list(existing_header)}
+    ops = []
+    class _Req:
+        def __init__(self, ret): self._ret = ret
+        def execute(self): return self._ret
+    class _SS:
+        def get(self, **k):
+            ops.append("get")
+            sheets_meta = [{"properties": {"title": "T"}}] if tab_exists else []
+            return _Req({"sheets": sheets_meta})
+        def batchUpdate(self, **k):
+            ops.append("addSheet")
+            return _Req({})
+    class _Svc:
+        def spreadsheets(self): return _SS()
+    def _get_values(rng):
+        ops.append(("get_values", rng))
+        return [list(state["header"])] if state["header"] else []
+    def _update_values(rng, values, raw=True):
+        ops.append(("update_values", rng, [list(v) for v in values]))
+        state["header"] = list(values[0])
+    sheets._service = lambda: _Svc()
+    sheets.get_values = _get_values
+    sheets.update_values = _update_values
+    return ops, state
+
+_ecs = (sheets._service, sheets.get_values, sheets.update_values)
+try:
+    # all required present -> no write at all (order and human columns untouched)
+    _ops, _state = _fake_sheets_cols(["A", "B", "Revised comment", "C"])
+    _result = sheets.ensure_columns("T", ["A", "B", "C"])
+    check("ensure_columns: all present -> returns actual header unchanged",
+          _result == ["A", "B", "Revised comment", "C"], str(_result))
+    check("ensure_columns: all present -> no update_values call",
+          not any(op[0] == "update_values" for op in _ops if isinstance(op, tuple)), str(_ops))
+
+    # some missing -> appended at END, in the order given in `required`
+    _ops, _state = _fake_sheets_cols(["A", "B"])
+    _result = sheets.ensure_columns("T", ["A", "D", "B", "C"])
+    check("ensure_columns: missing columns appended at end, in required's order",
+          _result == ["A", "B", "D", "C"], str(_result))
+    _writes = [op for op in _ops if isinstance(op, tuple) and op[0] == "update_values"]
+    check("ensure_columns: exactly one write, carrying the appended header",
+          len(_writes) == 1 and _writes[0][2] == [["A", "B", "D", "C"]], str(_writes))
+
+    # a human column present and NOT in `required` -> stays, and is NOT moved
+    _ops, _state = _fake_sheets_cols(["A", "Revised comment", "B"])
+    _result = sheets.ensure_columns("T", ["A", "B", "C"])
+    check("ensure_columns: human column keeps its own position, C appended after it",
+          _result == ["A", "Revised comment", "B", "C"], str(_result))
+    check("ensure_columns: human column count unchanged (not duplicated, not dropped)",
+          _result.count("Revised comment") == 1, str(_result))
+
+    # a required column already present mid-header is left exactly where it is,
+    # never moved to the end just because it also appears in `required`
+    _ops, _state = _fake_sheets_cols(["A", "B", "C"])
+    _result = sheets.ensure_columns("T", ["C", "A", "D"])
+    check("ensure_columns: a present required column is not relocated",
+          _result == ["A", "B", "C", "D"], str(_result))
+
+    # tab absent -> created via ensure_tab's path, header becomes `required`
+    sheets.verify_header = lambda t, h: None
+    _ops, _state = _fake_sheets_cols([], tab_exists=False)
+    _result = sheets.ensure_columns("T", ["A", "B", "C"])
+    check("ensure_columns: absent tab created with required as its header",
+          _result == ["A", "B", "C"], str(_result))
+    check("ensure_columns: tab creation used addSheet, not a bare column append",
+          "addSheet" in _ops, str(_ops))
+finally:
+    sheets._service, sheets.get_values, sheets.update_values = _ecs
+    sheets.verify_header = _es[2]
+
 # --- #3 batching, brick 2: verifier.write_decisions -> pure plan + ONE batchUpdate.
 # The plan function is pure (stamp injected, no clock), so the row->range mapping
 # is verified as data-in/data-out; the executor is asserted to issue exactly one
@@ -391,16 +693,39 @@ class _CfgStub:
     verifier_version = "verifier_v9"
 
 _dec = [
-    {"row": {"_sheet_row": 7}, "decision": "Approve", "failing_rule": ""},
-    {"row": {"_sheet_row": 12}, "decision": "Reject", "failing_rule": "P51 pitch guard"},
+    {"row": {"_sheet_row": 7}, "decision": "Approve", "flagged": False, "note": ""},
+    {"row": {"_sheet_row": 12}, "decision": "Approve", "flagged": True,
+     "note": "shares the 'less like an X problem' frame with comment 7"},
 ]
 _plan = _ver._plan_decisions(_dec, _CfgStub(), "2026-07-21T00:00:00")
 check("verifier plan: one entry per decision (batched, not N calls)", len(_plan) == 2, str(len(_plan)))
 check("verifier plan: range targets Q:T of the right row",
       _plan[0]["range"].endswith("!Q7:T7") and _plan[1]["range"].endswith("!Q12:T12"), str([p["range"] for p in _plan]))
-check("verifier plan: values are [decision, rule, version, stamp]",
-      _plan[1]["values"] == [["Reject", "P51 pitch guard", "verifier_v9", "2026-07-21T00:00:00"]], str(_plan[1]["values"]))
+check("verifier plan: values are [Approve, note, version, stamp]",
+      _plan[1]["values"] == [["Approve", "shares the 'less like an X problem' frame with comment 7",
+                              "verifier_v9", "2026-07-21T00:00:00"]], str(_plan[1]["values"]))
 check("verifier plan: empty decisions -> empty plan (primitive no-ops)", _ver._plan_decisions([], _CfgStub(), "s") == [])
+
+# --- [P71] THE ADVISORY INVARIANT. The whole patch is this one property:
+# nothing this stage writes can stop a comment shipping. Asserted here rather
+# than trusted, because the failure is silent -- a Reject in column Q syncs to
+# CS_REJECTED and the comment never posts, with no error anywhere.
+check("P71: column Q is ALWAYS 'Approve', flagged rows included",
+      all(p["values"][0][0] == "Approve" for p in _plan),
+      str([p["values"][0][0] for p in _plan]))
+# A hostile/garbled "decision" on the input dict must not reach the sheet: the
+# plan reads the APPROVE constant, never the response field.
+_dec_hostile = [{"row": {"_sheet_row": 3}, "decision": "Reject",
+                 "flagged": True, "note": "n"}]
+check("P71: a 'Reject' on the input dict is IGNORED -- the plan is not "
+      "reading that field at all",
+      _ver._plan_decisions(_dec_hostile, _CfgStub(), "s")[0]["values"][0][0] == "Approve")
+check("P71: the write is scoped Q:T, so Human_Review_Notes (AA) is never "
+      "clobbered by a machine pass",
+      all(p["range"].split("!")[1].startswith("Q") and p["range"].endswith(f"T{r}")
+          for p, r in zip(_plan, (7, 12))))
+check("P71: APPROVE constant matches the exact string queue_sync filters on",
+      _ver.APPROVE == "Approve")
 
 _seen = {"calls": 0, "data": None}
 _orig_bu = sheets.batch_update_values
@@ -429,7 +754,7 @@ _entries = [_entry(10, "u1"), _entry(25, "u2")]
 
 _rows = _gen._plan_queue_rows(_entries, 41, "2026-07-22")
 check("generation plan: one queue row per entry", len(_rows) == 2, str(len(_rows)))
-check("generation plan: rows are exactly the 25-col schema width",
+check("generation plan: rows are exactly the QUEUE_COLUMNS schema width",
       all(len(r) == len(_QCOLS) for r in _rows), str([len(r) for r in _rows]))
 check("generation plan: Queue_ID sequences from start_qid", [_rows[0][0], _rows[1][0]] == [41, 42], str([_rows[0][0], _rows[1][0]]))
 check("generation plan: Sync_Status seeded Not_Synced", _rows[0][22] == "Not_Synced", str(_rows[0][22]))
@@ -529,8 +854,35 @@ try:
     check("qsync executor: summary counts confirmed rows only",
           s["scored_updated"] == 2 and s["queue_marked"] == 2 and s["approved"] == 1 and s["rejected"] == 1, str(s))
     check("qsync executor: unresolved row still reported", len(s["unresolved"]) == 1, str(s["unresolved"]))
+    check("qsync executor: undecided is 0 when every row already carries a decision",
+          s["undecided"] == 0, str(s["undecided"]))
 finally:
     sheets.batch_get_values, sheets.batch_update_values, _qs._read_queue, _qs._scored_index = _oqs
+
+# ---- undecided count: the signal nothing previously surfaced ----
+# "decided" (line ~144 of queue_sync.py) has had zero consumers since it was
+# added; main.py now reads its sibling "undecided" to report a growing queue
+# backlog in Run_Log. summary["decided"] and summary["undecided"] are both
+# computed BEFORE run()'s `if not decided: return summary` early return, so
+# this row set is built to hit that early return (the one already-decided row
+# is already Synced, so it is excluded from the `decided`-to-replan list) --
+# that keeps the test from needing to mock _scored_index / batch_get_values /
+# batch_update_values just to prove a count.
+_mixed_rows = [
+    dict(_qrow(1, 2, "https://x/a", "Approve"), Sync_Status="Synced"),
+    dict(_qrow(2, 3, "https://x/b", ""), Sync_Status=""),
+    dict(_qrow(3, 4, "https://x/c", ""), Sync_Status=""),
+]
+_orig_rq = _qs._read_queue
+_qs._read_queue = lambda: _mixed_rows
+try:
+    _s_mixed = _qs.run()
+    check("qsync: undecided counts rows with a blank Reviewer_Decision",
+          _s_mixed["undecided"] == 2, str(_s_mixed["undecided"]))
+    check("qsync: undecided is independent of decided (both counted, not exclusive)",
+          _s_mixed["decided"] == 1 and _s_mixed["undecided"] == 2, str(_s_mixed))
+finally:
+    _qs._read_queue = _orig_rq
 
 # --- Regen guard + Layer 1 dual-keying (URL divergence).
 # normalize_url is string-level only, so two URL shapes for the SAME post do not
@@ -659,7 +1011,7 @@ try:
     sheets.batch_update_values = lambda data, **kw: (_2b_events.append(("mark", data)),
                                                      {"totalUpdatedCells": len(data)})[1]
     _gen.generate_comments = lambda rows, cfg, prior=None, ptexts=None: (_2b_events.append(("gen", [r["Post_URL"] for r in rows])),
-                                                ([], [], [], "", ""))[1]
+                                                ([], [], [], "", "", ""))[1]
     _gen.write_queue = lambda entries, cfg: 0
     _sum = _gen.run(None)
     check("#2B run: expiry mark lands BEFORE generation (crash-safety ordering)",
@@ -847,22 +1199,31 @@ finally:
 # queued, and its message carries the rule histogram. No API call anywhere:
 # complete_json is monkeypatched.
 
-# One sentence of 25 words (over the cap), then a compliant short sentence.
-# [P59] Re-lengthened: the cap moved 20 -> 30, and this fixture existed to be
-# OVER it. At 24 words it silently started passing, which made the repair-ladder
-# tests below assert nothing -- they went green because the draft never failed.
-# A fixture pinned to a threshold has to move when the threshold does.
-_P56_BAD = ("This is a very long single sentence that goes on and on and keeps "
-            "adding words until it is well past the thirty word cap that the "
-            "rubric sets for any one sentence in a comment. Short one here.")
-# Same shape, first sentence 16 words: passes every mechanical check.
-_P56_GOOD = ("This is a long sentence that stays under the twenty word cap for "
-             "sure right now. It keeps within limits. Short one here.")
-_P56_BAD_M = ("Their pedagogy framing goes on and on and keeps adding words until "
-              "it is well past the thirty word cap that the rubric now sets for "
-              "any one sentence in a comment. Short one here.")
-_P56_GOOD_M = ("Their pedagogy framing stays under the twenty word cap for sure "
-               "right now. It keeps within limits. Short one here.")
+# [P65] These fixtures used to fail on the P35.2 sentence-word cap (a
+# deliberately-over-30-word sentence). P65 removed that check AND the 8-word
+# floor entirely (Derek's decision), so a fixture pinned to either threshold
+# would now silently pass -- exactly the trap the P59-era comment above this
+# one warned about ("a fixture pinned to a threshold has to move when the
+# threshold does"; here the threshold is gone, not moved, so the fixture must
+# fail on a DIFFERENT, still-enforced check instead). _P56_BAD now fails on
+# banned vocabulary ("leverage"); _P56_GOOD is the same length with a clean
+# word swap. Both are otherwise unremarkable so this suite still tests the
+# repair LADDER mechanics, not sentence length.
+_P56_BAD = ("Districts always try to leverage the same training day playbook "
+            "every year without asking why the follow-through fails. Short one here.")
+# Same shape, "leverage" replaced: passes every mechanical check.
+_P56_GOOD = ("Districts always repeat the same training day playbook every year "
+             "without asking why the follow-through fails to stick. Short one here.")
+# _M variants: "pedagogy" is DECLARED MIRRORED, so the banned-vocab hit on
+# that word is exempted by design -- the failure forcing repair must come
+# from something the mirror declaration cannot excuse. Uses an exclamation
+# point (P27), unaffected by anything this patch removes.
+_P56_BAD_M = ("Their pedagogy framing keeps repeating across every district "
+              "training cycle in this same predictable way every single year! "
+              "Short one here.")
+_P56_GOOD_M = ("Their pedagogy framing keeps repeating across every district "
+               "training cycle in this same predictable way every single year. "
+               "Short one here.")
 
 _p56_calls = []
 def _p56_cj(script):
@@ -878,25 +1239,29 @@ check("P56 histogram: counts rules across drops, most frequent first",
 
 _o_p56 = _gen.complete_json
 try:
-    row56 = _srow("https://x/p56")
+    # [P70] The post must actually use "pedagogy" for case 5's mirror
+    # declaration to be honored -- an unevidenced declaration is no longer a
+    # mirror. This fixture change IS the blast radius of P70, surfacing in a
+    # test that pre-dates it: before, the declaration alone was enough.
+    row56 = _srow("https://x/p56", text="Their pedagogy is the part nobody names. " + "x" * 400)
     # 1. Failing draft -> REPAIR call (small prompt, carries draft + failures)
     #    -> success in exactly 2 calls.
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": _P56_BAD}, {"comment": _P56_GOOD}])
-    _c, _note, _m, _mv = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", row56, 2)
     check("P56 repair: minimal-edit attempt fixes the draft in 2 calls",
           _c == _P56_GOOD and len(_p56_calls) == 2, f"{_note} calls={len(_p56_calls)}")
     check("P56 repair: second call uses the repair prompt, NOT the rubric embed",
           "mechanical-repair" in _p56_calls[1][0] and _p56_calls[1][0] != "GENSYS",
           _p56_calls[1][0][:60])
     check("P56 repair: user turn carries the failing draft and the named failure",
-          _P56_BAD in _p56_calls[1][1] and "P35.2 sentence over 30 words" in _p56_calls[1][1],
+          _P56_BAD in _p56_calls[1][1] and "P35 banned vocabulary: leverage" in _p56_calls[1][1],
           _p56_calls[1][1][:120])
 
     # 2. Repair fails -> falls through to a FULL regen with feedback (budget respected).
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": _P56_BAD}, {"comment": _P56_BAD}, {"comment": _P56_GOOD}])
-    _c, _note, _m, _mv = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", row56, 2)
     check("P56 ladder: failed repair falls through to full regen and succeeds",
           _c == _P56_GOOD and len(_p56_calls) == 3, f"calls={len(_p56_calls)}")
     check("P56 ladder: third call is generation again (system prompt restored)",
@@ -906,22 +1271,23 @@ try:
     # 3. Empty first output has nothing to edit -> attempt 1 is generation, not repair.
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": ""}, {"comment": _P56_GOOD}])
-    _c, _note, _m, _mv = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", row56, 2)
     check("P56 ladder: empty output skips repair (no draft to edit)",
           _c == _P56_GOOD and _p56_calls[1][0] == "GENSYS", _p56_calls[1][0][:40])
 
     # 4. Budget: max_cycles=2 -> exactly 3 calls, then drop with the failure note.
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": _P56_BAD}] * 3)
-    _c, _note, _m, _mv = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", row56, 2)
     check("P56 ladder: budget unchanged (3 calls max), drop carries the rule",
-          _c is None and len(_p56_calls) == 3 and "P35.2" in _note, f"{_note} calls={len(_p56_calls)}")
+          _c is None and len(_p56_calls) == 3 and "P35 banned vocabulary: leverage" in _note,
+          f"{_note} calls={len(_p56_calls)}")
 
     # 5. Repair inherits the draft's mirror declarations when the edit omits them.
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": _P56_BAD_M, "mirrored_terms": ["pedagogy"]},
                                   {"comment": _P56_GOOD_M}])
-    _c, _note, _m, _mv = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", row56, 2)
     check("P56 repair: inherits mirror declarations (banned word survives the edit legally)",
           _c == _P56_GOOD_M and _m == ["pedagogy"], f"{_note} m={_m}")
 finally:
@@ -940,7 +1306,7 @@ try:
         [{"row": rows[0], "comment": "x", "mirrored": []}],
         ["A: P35.2 sentence over 20 words", "B: P35.2 sentence over 20 words",
          "C: P35 banned vocabulary: leverage"],
-        [], "", "")
+        [], "", "", "")
     _gen.write_queue = lambda entries, cfg: (_b4_events.append("write"), 1)[1]
     try:
         _gen.run(None)
@@ -956,7 +1322,7 @@ try:
     # Below the threshold: no raise, summary flows through unchanged.
     _gen.generate_comments = lambda rows, cfg, prior=None, ptexts=None: (
         [{"row": r, "comment": "x", "mirrored": []} for r in rows[:3]],
-        ["A: P35.2 sentence over 20 words"], [], "", "")
+        ["A: P35.2 sentence over 20 words"], [], "", "", "")
     _sum_b4 = _gen.run(None)
     check("P56 B4: below 50% does not raise; dropped still reported",
           _sum_b4["dropped"] == ["A: P35.2 sentence over 20 words"], str(_sum_b4["dropped"]))
@@ -1051,7 +1417,7 @@ try:
         _gcj_calls.append(1)
         raise _FakeAPIErr()
     _gen.complete_json = _gcj_raise
-    _c, _note, _m, _mv = _gen._generate_one("GENSYS", _srow("https://x/apifail"), 2)
+    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", _srow("https://x/apifail"), 2)
     check("iso generation: API failure drops the post with a labeled note",
           _c is None and _note.startswith("API failure: _FakeAPIErr"), _note)
     check("iso generation: exactly ONE call — no repair/regen budget burned",
@@ -1087,7 +1453,7 @@ try:
     ]
     _q36 = list(_p36_batch)
     _gen.complete_json = lambda s, u, max_tokens=2000: _q36.pop(0)
-    _e, _d, _m, _note, _fam = _gen.generate_comments(_p36_rows, _p36_cfg)
+    _e, _d, _m, _note, _fam, _vpn = _gen.generate_comments(_p36_rows, _p36_cfg)
     check("P36: clustered batch produces a note, not an enforcement action",
           len(_e) == 4 and "P36 clustering" in _note, _note)
 
@@ -1095,7 +1461,7 @@ try:
     _p36_q = [{"comment": _P56_GOOD}, {"comment": _P36_LONG},
               {"comment": _P56_GOOD}, {"comment": _P36_LONG}]
     _gen.complete_json = lambda s, u, max_tokens=2000: _p36_q.pop(0)
-    _e, _d, _m, _note, _fam = _gen.generate_comments(_p36_rows, _p36_cfg)
+    _e, _d, _m, _note, _fam, _vpn = _gen.generate_comments(_p36_rows, _p36_cfg)
     check("P36: varied batch -> empty note (no false alarms)",
           len(_e) == 4 and _note == "", repr(_note))
 finally:
@@ -1107,7 +1473,7 @@ try:
     _gen.read_eligible = lambda: [dict(_srow("https://x/p36run"), _sheet_row=2)]
     _gen.read_inflight_keys = lambda: set()
     _gen.read_prior_closers = lambda: ({}, [])
-    _gen.generate_comments = lambda rows, cfg, prior=None, ptexts=None: ([], [], [], "P36 clustering: all 4 comments within 3 words (70-73)", "")
+    _gen.generate_comments = lambda rows, cfg, prior=None, ptexts=None: ([], [], [], "P36 clustering: all 4 comments within 3 words (70-73)", "", "")
     _gen.write_queue = lambda entries, cfg: 0
     _sum36 = _gen.run(None)
     check("P36: run() summary exposes p36_note for Run_Log",
@@ -1243,7 +1609,7 @@ _o_p57 = _gen.complete_json
 try:
     _seq = [{"comment": _REAL_C}, {"comment": _FRESH + " It keeps within limits. Short one here."}]
     _gen.complete_json = lambda s, u, max_tokens=2000: _seq.pop(0)
-    _c57, _n57, _m57, _mv57 = _gen._generate_one("SYS", _srow("https://x/p57"), 2, dict(_counts))
+    _c57, _n57, _m57, _mv57, _vp57 = _gen._generate_one("SYS", _srow("https://x/p57"), 2, dict(_counts))
     check("P57 ladder: a scaffold collision is retried, not silently accepted",
           _c57 is not None and "Walk into" not in _c57, str(_c57))
 finally:
@@ -1317,13 +1683,31 @@ check("P59: two connected questions pass",
       check_comment(_p59_base + " What holds past the first month? Is there a pattern?").ok)
 check("P59: three questions still fail",
       not check_comment(_p59_base + " What holds? Why? How so?").ok)
-check("P59: 30-word sentence passes",
+# [P65, 2026-07-30] The two checks below were REMOVED, not loosened again --
+# same authorization basis as P59 (the account owner's call about his own
+# voice, reviewed against real output). These three assertions replace the
+# P59-era "30 passes / 31 fails / floor kept" trio; the 31-word and floor
+# cases are now POSITIVE (they pass), which is the red-green pair for this
+# removal -- red against pre-P65 mechanical_checks.py, green against this one.
+check("P65: 30-word sentence passes (unaffected either way)",
       check_comment("Short line here. " + " ".join(["word"] * 30) + ".").ok)
-check("P59: 31-word sentence still fails",
-      "P35.2 sentence over 30 words" in check_comment("Short line. " + " ".join(["word"] * 31) + ".").failures)
-check("P59: 8-word floor KEPT (Derek did not move it)",
-      "P35.2 no sentence of 8 words or fewer" in
-      check_comment(" ".join(["word"] * 25) + ". " + " ".join(["word"] * 25) + ".").failures)
+check("P65: a 40-word sentence now PASSES (P35.2 cap removed entirely)",
+      check_comment("Short line here. " + " ".join(["word"] * 40) + ".").ok,
+      str(check_comment("Short line here. " + " ".join(["word"] * 40) + ".").failures))
+check("P65: a comment whose SHORTEST sentence is 12 words now PASSES (8-word floor removed)",
+      check_comment(" ".join(["word"] * 12) + ". " + " ".join(["word"] * 13) + ".").ok,
+      str(check_comment(" ".join(["word"] * 12) + ". " + " ".join(["word"] * 13) + ".").failures))
+# Third P65 removal: "paradigm" is no longer BANNED_VOCAB. The rubric's own
+# table lists it as "paradigm, framework (filler)" -- sense-qualified, banned
+# only as filler -- so a substantive use (Derek's own preferred comment uses
+# it this way) was always a false hard-fail, not a real rule. Red against
+# pre-P65 code (fails "P35 banned vocabulary: paradigm"), green here.
+_paradigm_txt = ("Most districts are still answering from inside the same paradigm "
+                 "the post itself describes. The real test is whether anyone "
+                 "questions the paradigm at all. What would it take to operate "
+                 "outside it?")
+check("P65: 'paradigm' used substantively now PASSES ('paradigm' removed from BANNED_VOCAB)",
+      check_comment(_paradigm_txt).ok, str(check_comment(_paradigm_txt).failures))
 check("P59: statement closer (no question) passes mechanically",
       check_comment(_p59_base + " That feels less like a training problem and more like an "
                     "implementation problem.").ok)
@@ -1402,8 +1786,11 @@ check("P59 guard: Posted_Status stays column U (index 20)",
       _QC.index("Posted_Status") == 20, _QC.index("Posted_Status"))
 check("P59 guard: Posted_Comment_ID stays column X (index 23)",
       _QC.index("Posted_Comment_ID") == 23, _QC.index("Posted_Comment_ID"))
-check("P59: Closer_Move appended last (column Z)",
-      _QC[-1] == "Closer_Move" and len(_QC) == 26, f"{_QC[-1]} len={len(_QC)}")
+check("P59: Closer_Move stays column Z (index 25) -- P71 appended after it, "
+      "so 'last' is no longer the invariant; POSITION is",
+      _QC.index("Closer_Move") == 25, str(_QC.index("Closer_Move")))
+check("P71: Human_Review_Notes appended last (column AA, index 26)",
+      _QC[-1] == "Human_Review_Notes" and len(_QC) == 27, f"{_QC[-1]} len={len(_QC)}")
 
 # 9. Malformed declarations degrade to None, never to a real family.
 check("P59: malformed closer_move -> None, not family 0",
@@ -1413,6 +1800,39 @@ check("P59: malformed closer_move -> None, not family 0",
 check("P59: valid declarations parse, including 0",
       _gen._parse_closer_move({"closer_move": 0}) == 0 and
       _gen._parse_closer_move({"closer_move": "5"}) == 5)
+# Pre-existing gap, found at P67 by mutation and closed here rather than left.
+# _parse_closer_move has always guarded `isinstance(raw, bool)` and nothing
+# asserted it, so the guard could have been deleted silently. It matters because
+# bool is an int SUBCLASS: int(float(True)) == 1, so a JSON `true` would parse as
+# family 1 -- a wrong-but-plausible declaration, which is strictly worse than
+# undeclared, because a real family gets BUDGETED against the concentration cap
+# while None is exempt. P67's _parse_value_prop shipped with this test; its twin
+# did not have one.
+check("P59: bool is an int subclass and must NOT parse as a family -- True/False -> None",
+      _gen._parse_closer_move({"closer_move": True}) is None and
+      _gen._parse_closer_move({"closer_move": False}) is None)
+
+# --- P67: _parse_value_prop, modeled EXACTLY on _parse_closer_move ---------
+check("P67: valid value_prop 1-12 all parse",
+      all(_gen._parse_value_prop({"value_prop": n}) == n for n in range(1, 13)))
+check("P67: value_prop 0 parses as 0 (deliberate perspective comment), not None",
+      _gen._parse_value_prop({"value_prop": 0}) == 0)
+check("P67: undeclared (missing key, and explicit None) -> None, never 0",
+      _gen._parse_value_prop({}) is None and
+      _gen._parse_value_prop({"value_prop": None}) is None)
+check("P67: out-of-range -> None",
+      _gen._parse_value_prop({"value_prop": 13}) is None and
+      _gen._parse_value_prop({"value_prop": -1}) is None and
+      _gen._parse_value_prop({"value_prop": 99}) is None)
+check("P67: bool is an int subclass and must NOT parse as a value -- True/False -> None",
+      _gen._parse_value_prop({"value_prop": True}) is None and
+      _gen._parse_value_prop({"value_prop": False}) is None)
+check("P67: string numerals parse like _parse_closer_move's",
+      _gen._parse_value_prop({"value_prop": "5"}) == 5 and
+      _gen._parse_value_prop({"value_prop": "0"}) == 0 and
+      _gen._parse_value_prop({"value_prop": "12"}) == 12)
+check("P67: non-numeric string -> None",
+      _gen._parse_value_prop({"value_prop": "banana"}) is None)
 
 # --- P60: template novelty, projected allowance, know-it-all construction ---
 from src.mechanical_checks import (check_semantic_novelty, SEMANTIC_CHECK_ENFORCING,
@@ -1471,6 +1891,170 @@ check("P60: report names UNUSED families", "UNUSED families [2, 4, 5, 7, 8]" in 
 check("P60: report carries no superseded targets",
       "target 20-25%" not in _rep and "target 15-20%" not in _rep, _rep)
 check("P60: report carries the thesis-word frequency", "thesis words" in _rep, _rep)
+
+# --- P62: imagined-scene imperative as closer scaffold ("Walk into..." /
+# "Picture..." / "Imagine...") -- the single most-copied scaffold in the
+# v1.6.4 corpus (17/45 comments, 11 approved, 1 posted; rubric:24, rubric:66).
+# prompts/generation_system.md:21 currently (wrongly) tells the generator this
+# is "rejected in code" -- it was not, until now. check_closer_novelty is a
+# REUSE CAP (CLOSER_MAX_REUSE = 2), not a ban, and its census is built only
+# from Reviewer_Decision == "Approve" rows on a 30-day window, so while the
+# verifier is paused it has nothing to count and the scaffold passes
+# unbounded. This is a construction test, mirroring WORTH_GERUND_CLOSER_RE.
+from src.mechanical_checks import IMAGINED_SCENE_CLOSER_RE
+
+# 1. The real corpus form: "Walk into..." sits in the PENULTIMATE sentence,
+# not the final one ("Walk into any third-grade classroom in October. The
+# schedule tells you what the district actually values."). closer_signature()
+# already looks at both the final and penultimate sentence for exactly this
+# reason (the scaffold historically sat in the penultimate slot), so this
+# check uses the SAME two-sentence window -- a one-sentence (final-only)
+# window would miss the actual 17/45 construction entirely.
+_walk_into = ("The rollout looked complete on paper by August, and every "
+              "principal signed off without question. Nobody followed up "
+              "after that. Walk into any third-grade classroom in October. "
+              "The schedule tells you what the district actually values.")
+check("P62: 'Walk into' scaffold in the PENULTIMATE sentence fails",
+      any("imagined-scene" in f for f in check_comment(_walk_into).failures),
+      str(check_comment(_walk_into).failures))
+
+# 2. "Picture..." as the closing (final) sentence.
+_picture = ("The rollout looked strong on paper and every principal signed "
+            "off on the plan in August. Coaches showed up twice and then "
+            "the calendar filled with testing. Picture the first week back.")
+check("P62: 'Picture...' scaffold in the FINAL sentence fails",
+      any("imagined-scene" in f for f in check_comment(_picture).failures),
+      str(check_comment(_picture).failures))
+
+# 3. "Imagine..." as the closing (final) sentence.
+_imagine = ("Training day got the whole staff in one room back in August "
+            "and the slides looked complete. Nobody circled back after the "
+            "first week. Imagine the same meeting in March.")
+check("P62: 'Imagine...' scaffold in the FINAL sentence fails",
+      any("imagined-scene" in f for f in check_comment(_imagine).failures),
+      str(check_comment(_imagine).failures))
+
+# 4. Guard against over-firing: "imagine" mid-comment, non-imperative, must
+# still pass -- "I can imagine how long that took to build" is not the
+# banned scaffold, it is ordinary first-person commentary.
+_imagine_mid = ("I can imagine how long that took to build, and the effort "
+                "shows in the pacing guide every teacher got in August. "
+                "The real test is whether anyone opens it again by spring. "
+                "What made it stick past the first month?")
+check("P62: 'I can imagine...' mid-comment is NOT flagged",
+      not any("imagined-scene" in f for f in check_comment(_imagine_mid).failures),
+      str(check_comment(_imagine_mid).failures))
+
+# 5. Guard against over-firing: "picture" as a noun must still pass.
+_picture_noun = ("The picture that data paints is uncomfortable once you "
+                  "line up attendance against the training calendar. Most "
+                  "of the gap opens in the six weeks after the kickoff. "
+                  "Nobody reviews it again until spring testing.")
+check("P62: 'picture' used as a NOUN is NOT flagged",
+      not any("imagined-scene" in f for f in check_comment(_picture_noun).failures),
+      str(check_comment(_picture_noun).failures))
+
+# 6. A normal comment with no scene imperative, confirming the rest of
+# check_comment's behavior is unchanged.
+_normal_p62 = ("The district rolled out a new pacing guide in August and "
+               "every teacher got a copy in the first staff meeting. Nobody "
+               "opened it again. The spring test scores came back flat "
+               "regardless. What changes when a coach is actually in the room?")
+check("P62: ordinary comment passes cleanly (no false positive)",
+      check_comment(_normal_p62).ok, str(check_comment(_normal_p62).failures))
+
+# --- P64: closer family 8 must stay MECHANICALLY REACHABLE.
+#
+# Family 8 ("Paint the alternative, then ask what's missing") was used ZERO
+# times across 62 comments. One candidate explanation is that the move is hard
+# to land inside the mechanics, so the generator quietly avoids it. These two
+# closers are Derek's own illustrations of the move, supplied 2026-07-30. They
+# live HERE and in no model-facing surface on purpose: P61 measured
+# good-example text reproduced 15 times across 62 comments against ~0 for
+# banned text, so an illustration inside the rubric or a prompt becomes a
+# template. tests_logic.py is never sent to any model, so the text is safe as a
+# fixture and unsafe as an instruction.
+#
+# What these lock in, and why each matters:
+#   1. The move produces NO short sentence of its own. That is a property of
+#      Derek's prose, not of our rules. [P65, 2026-07-30: the 8-word floor
+#      this fact was originally recorded against has since been REMOVED from
+#      check_comment entirely -- Derek's decision, same basis as P59 -- so
+#      this assertion is no longer load-bearing for "where the floor must be
+#      satisfied." It stays purely DESCRIPTIVE: a true, still-worth-recording
+#      fact about the shape of family 8's prose (it supplies no short
+#      sentence of its own), independent of whether any rule currently reads
+#      that fact.]
+#   2. A full comment carrying one of these closers PASSES every mechanical
+#      check. This is the regression guard: if a future rule change makes
+#      family 8 unbuildable, this goes red instead of the family silently
+#      going unused for another 62 comments. [P65: this is now easier to
+#      satisfy than before, since neither the sentence cap nor the 8-word
+#      floor can fail it -- still worth keeping exactly as-is.]
+#   3. An opener-position "Imagine if..." must NOT fire the scene-imperative
+#      check. That check is deliberately scoped to the closer slot (rubric 3e,
+#      where the rule lives; 3f explicitly lists imperatives as legal
+#      openers). Widening it to the whole comment is a plausible-looking
+#      "fix" that would reject Derek's own illustration of the family.
+_P64_CLOSER_Q = (
+    "Since there's never enough time, I'm increasingly interested in how teams can "
+    "share practices, evidence, ideas, and feedback between meetings. If we could do "
+    "that well, perhaps we'd need fewer meetings and the ones we kept could focus on "
+    "decisions that actually require synchronous discussion. "
+    "What gets in the way of working that way today?"
+)
+_P64_CLOSER_STMT = (
+    "Imagine if teams didn't have to wait until the next PLC or staff meeting to see "
+    "what colleagues were trying. Practices and feedback could accumulate between "
+    "meetings, and meeting time could be reserved for the decisions that actually "
+    "need discussion. I'm curious what would have to change for that to become "
+    "normal practice."
+)
+# Synthetic setup: scaffolding to exercise the gates, NOT a proposed comment.
+# Originally its only job was to supply the <=8-word sentence the family-8
+# move does not (the 8-word floor was still enforced when this was written).
+# [P65: that floor is now removed from check_comment entirely, so the setup
+# is no longer mechanically required for the closer to pass -- it is kept
+# unchanged anyway, both because a family-8 comment needs SOME setup before
+# its closer either way, and because "The summit energy is real and worth
+# naming." (5 words) still incidentally satisfies fact #1 below.]
+_P64_SETUP = ("The summit energy is real and worth naming. Most schools can tell you who "
+              "attended. Far fewer can say what changed in a room by November. ")
+
+from src.mechanical_checks import _sentences as _p64_sentences
+
+for _lbl, _closer in (("question-closing", _P64_CLOSER_Q),
+                      ("statement-closing", _P64_CLOSER_STMT)):
+    _sents_c = _p64_sentences(_closer)
+    # [P65] Purely DESCRIPTIVE now -- the 8-word floor this was originally
+    # recorded against no longer exists in check_comment, so "the floor must
+    # land in the setup" is no longer the reason this matters. The fact
+    # itself (the move supplies no short sentence of its own) is still true
+    # of Derek's prose and still worth recording, so the assertion stays.
+    check(f"P64 family 8 ({_lbl}): the move supplies no sentence of 8 words or fewer "
+          f"(a fact about the prose; the 8-word floor it once motivated is removed at P65)",
+          min(len(s.split()) for s in _sents_c) > 8,
+          str(sorted(len(s.split()) for s in _sents_c)))
+    _full = _P64_SETUP + _closer
+    _res = check_comment(_full)
+    check(f"P64 family 8 ({_lbl}): reachable -- a full comment carrying this closer "
+          f"passes every mechanical check",
+          _res.ok, str(_res.failures))
+
+# The scope decision, asserted against Derek's own text rather than a synthetic
+# case: "Imagine if..." opening the COMMENT is legal (3f lists imperatives as
+# fine); the ban is on the imagined-scene imperative in the CLOSER slot.
+check("P64: opener-position 'Imagine if...' does NOT fire the closer-scoped "
+      "scene-imperative check (3f permits imperative openers)",
+      not any("P62 imagined-scene" in f
+              for f in check_comment(_P64_SETUP + _P64_CLOSER_STMT).failures),
+      str(check_comment(_P64_SETUP + _P64_CLOSER_STMT).failures))
+# ...and the check still fires when the SAME verb opens the closer slot, so the
+# test above is proving scope, not proving the check is dead.
+check("P64 control: the same verb IN the closer slot still fires",
+      any("P62 imagined-scene" in f for f in
+          check_comment(_P64_SETUP + "Imagine the same meeting in March.").failures),
+      str(check_comment(_P64_SETUP + "Imagine the same meeting in March.").failures))
 
 # 6. run_scrape(overrides=...) must never leak into BASE_INPUT.
 # BASE_INPUT is module-level and shared across every call. If an override mutated
@@ -1994,6 +2578,323 @@ check("gen gate: independent of pipeline_enabled",
 check("gen gate: does not perturb pipeline_enabled's own FALSE default",
       _Cfg(raw={"generation_enabled": "FALSE"}).pipeline_enabled is False)
 
+# ---- verifier_enabled: the Stage 4 operator pause ----
+# Same default-direction argument as generation_enabled, tested the same way
+# from the same angles -- the parsing rules must be identical, since the
+# whole point is that neither gate surprises an operator who already knows
+# the other one.
+check("verifier gate: MISSING key means ENABLED (fail-safe direction)",
+      _Cfg(raw={}).verifier_enabled is True)
+check("verifier gate: blank cell means ENABLED",
+      _Cfg(raw={"verifier_enabled": ""}).verifier_enabled is True)
+check("verifier gate: whitespace-only cell means ENABLED",
+      _Cfg(raw={"verifier_enabled": "   "}).verifier_enabled is True)
+check("verifier gate: 'FALSE' disables",
+      _Cfg(raw={"verifier_enabled": "FALSE"}).verifier_enabled is False)
+check("verifier gate: lowercase 'false' disables (operators type by hand)",
+      _Cfg(raw={"verifier_enabled": "false"}).verifier_enabled is False)
+check("verifier gate: ' False ' with padding disables (Sheets pads)",
+      _Cfg(raw={"verifier_enabled": " False "}).verifier_enabled is False)
+check("verifier gate: 'TRUE' enables",
+      _Cfg(raw={"verifier_enabled": "TRUE"}).verifier_enabled is True)
+check("verifier gate: a typo ('off') does NOT disable -- only FALSE does",
+      _Cfg(raw={"verifier_enabled": "off"}).verifier_enabled is True)
+check("verifier gate: '0' does NOT disable",
+      _Cfg(raw={"verifier_enabled": "0"}).verifier_enabled is True)
+# Independent of BOTH other switches, in both directions.
+check("verifier gate: independent of pipeline_enabled",
+      _Cfg(raw={"pipeline_enabled": "TRUE", "verifier_enabled": "FALSE"}).pipeline_enabled is True
+      and _Cfg(raw={"pipeline_enabled": "TRUE", "verifier_enabled": "FALSE"}).verifier_enabled is False)
+check("verifier gate: independent of generation_enabled",
+      _Cfg(raw={"generation_enabled": "FALSE", "verifier_enabled": "TRUE"}).generation_enabled is False
+      and _Cfg(raw={"generation_enabled": "FALSE", "verifier_enabled": "TRUE"}).verifier_enabled is True)
+check("verifier gate: does not perturb generation_enabled's own default",
+      _Cfg(raw={"verifier_enabled": "FALSE"}).generation_enabled is True)
+
+# ---- verifier_enabled gate, tested against the REAL verifier.run() ----
+# Deliberately NOT going through tests_main_integration.py's mocked daily()
+# harness: that harness replaces verifier.run() wholesale with a fake, so it
+# can prove main.py calls (or doesn't call) verifier.run, but it cannot prove
+# anything about what's INSIDE the real function. A mutation test on this
+# exact gate confirmed the danger: deleting the real early-return from
+# src/verifier.py left every suite green, because the integration harness's
+# fake mirrored the gate's behavior independently rather than exercising it.
+# Calling the real src.verifier.run() here, with only sheets.get_values
+# stubbed, means a deleted gate is caught: the disabled case would fall
+# through to read_pending() and actually hit the (stubbed) sheet.
+class _VerifierGateCfg:
+    def __init__(self, enabled: bool):
+        self.verifier_enabled = enabled
+        self.verifier_kill_rate_breaker = 0.40
+        self.verifier_version = "verifier_v7"
+
+_gv_calls = {"n": 0}
+_orig_get_values = sheets.get_values
+sheets.get_values = lambda rng: (_gv_calls.__setitem__("n", _gv_calls["n"] + 1), [])[1]
+try:
+    _r_off = _ver.run(_VerifierGateCfg(False))
+    check("verifier gate: disabled -> read_pending never touches the sheet",
+          _gv_calls["n"] == 0, str(_gv_calls["n"]))
+    check("verifier gate: disabled -> return shape matches the empty-queue path exactly "
+          "(so main.py needs no new counts[...] keys)",
+          _r_off == {"pending": 0, "approved": 0, "rejected": 0, "kill_rate": 0.0,
+                     "flagged": 0, "flag_rate": 0.0, "b1_tripped": False},
+          str(_r_off))
+    _r_on = _ver.run(_VerifierGateCfg(True))
+    check("verifier gate: enabled -> read_pending DOES read the sheet (proves the "
+          "disabled case above is the gate, not an unrelated no-op)",
+          _gv_calls["n"] == 1, str(_gv_calls["n"]))
+finally:
+    sheets.get_values = _orig_get_values
+
+# ---- [P71] verify_batch parsing + B1 on the FLAG rate, against the real
+# verifier.run(). Same discipline as the gate test above: only the API call and
+# the sheet write are stubbed, so the parsing, the always-Approve invariant and
+# the breaker arithmetic are all exercised for real.
+from src import config as _cfgmod
+
+def _p71_rows(n):
+    return [[str(i + 1), f"https://x/{i}", "A", "H", f"comment {i}"] + [""] * 22
+            for i in range(n)]
+
+_p71_orig = (sheets.get_values, sheets.batch_update_values, _ver.complete_json,
+             _cfgmod.trip_breaker)
+_p71_breakers = []
+try:
+    sheets.get_values = lambda rng: _p71_rows(4)
+    sheets.batch_update_values = lambda data, **kw: {"totalUpdatedCells": len(data)}
+    _cfgmod.trip_breaker = lambda code, msg: _p71_breakers.append((code, msg))
+
+    # 1 of 4 flagged = 25%, under the 40% threshold.
+    _ver.complete_json = lambda s, u, **kw: [
+        {"queue_id": i + 1, "wording_reuse": i == 0,
+         "note": "shares a frame with 2" if i == 0 else ""} for i in range(4)]
+    _r = _ver.run(_VerifierGateCfg(True))
+    check("P71: every comment is approved, flagged ones included",
+          _r["approved"] == 4 and _r["rejected"] == 0, str(_r))
+    check("P71: kill_rate is structurally 0.0 and can never be anything else",
+          _r["kill_rate"] == 0.0, str(_r["kill_rate"]))
+    check("P71: flag count and rate reported separately from the decision",
+          _r["flagged"] == 1 and abs(_r["flag_rate"] - 0.25) < 1e-9, str(_r))
+    check("P71: 25% flagged is UNDER the 40% threshold -> B1 does not trip",
+          _r["b1_tripped"] is False and _p71_breakers == [], str(_p71_breakers))
+    check("P71: the advisory note reaches reject_detail, the key main.py already "
+          "surfaces to Run_Log",
+          any("shares a frame with 2" in d for d in _r["reject_detail"]), str(_r["reject_detail"]))
+
+    # 3 of 4 flagged = 75%, over the threshold -> B1 must trip.
+    _p71_breakers.clear()
+    _ver.complete_json = lambda s, u, **kw: [
+        {"queue_id": i + 1, "wording_reuse": i < 3, "note": "frame reuse"} for i in range(4)]
+    _r2 = _ver.run(_VerifierGateCfg(True))
+    check("P71: 75% flagged is OVER the threshold -> B1 trips",
+          _r2["b1_tripped"] is True and [c for c, _ in _p71_breakers] == ["B1"],
+          str(_p71_breakers))
+    check("P71: B1 still approves every comment -- the batch is blocked at Stage 6, "
+          "no comment is rejected",
+          _r2["approved"] == 4 and _r2["rejected"] == 0, str(_r2))
+    check("P71: the B1 message says no comment was rejected, so an operator does "
+          "not go hunting for one",
+          "No comment was rejected" in _p71_breakers[0][1] or
+          "no comment was rejected" in _p71_breakers[0][1].lower(),
+          _p71_breakers[0][1][:120])
+
+    # Malformed shape must RAISE, never degrade to unflagged: a silent
+    # degrade would make B1 unfireable and read as a healthy batch.
+    for _bad in ({"queue_id": 1}, {"queue_id": 1, "wording_reuse": "yes"},
+                 {"queue_id": 1, "wording_reuse": None}):
+        _ver.complete_json = lambda s, u, _b=_bad, **kw: [
+            dict(_b), {"queue_id": 2, "wording_reuse": False, "note": ""},
+            {"queue_id": 3, "wording_reuse": False, "note": ""},
+            {"queue_id": 4, "wording_reuse": False, "note": ""}]
+        try:
+            _ver.run(_VerifierGateCfg(True))
+            _raised = False
+        except RuntimeError:
+            _raised = True
+        check(f"P71: malformed wording_reuse {_bad!r} RAISES, never degrades to "
+              "unflagged", _raised, repr(_bad))
+finally:
+    (sheets.get_values, sheets.batch_update_values, _ver.complete_json,
+     _cfgmod.trip_breaker) = _p71_orig
+
+# ---- sheet_maintenance: safety guards ----
+# This script runs with live WRITE credentials against the production sheet.
+# Two things stand between a maintenance dispatch and damage, and both are
+# asserted here rather than trusted. Pure checks only -- nothing below
+# authenticates or touches a sheet.
+import os as _os_sm
+# Dedicated import, NOT the module-level _Cfg alias: tests_logic.py rebinds
+# _Cfg to a local stub class partway down the file, so a check this far into
+# the file that referenced it would silently compare against the wrong object.
+from src.config import Config as _SmConfig
+try:
+    import sheet_maintenance as _sm
+
+    # GUARD 1: the keys that decide whether comments post to a real person's
+    # LinkedIn must be unwritable in every mode.
+    _BLOCKED_MUST_INCLUDE = {"pipeline_enabled", "generation_enabled",
+                             "verifier_enabled", "daily_post_cap", "weekend_post_cap"}
+    check("sheet_maintenance: every posting-decision key is blocked",
+          _BLOCKED_MUST_INCLUDE <= _sm.FORBIDDEN_CONFIG_KEYS,
+          str(sorted(_BLOCKED_MUST_INCLUDE - _sm.FORBIDDEN_CONFIG_KEYS)))
+    check("sheet_maintenance: no blocked key is also a managed write target -- "
+          "the overlap that would let a dispatch flip posting on",
+          not (_sm.FORBIDDEN_CONFIG_KEYS & set(_sm._managed_config_targets())),
+          str(sorted(_sm.FORBIDDEN_CONFIG_KEYS & set(_sm._managed_config_targets()))))
+
+    # GUARD 2: never write a version older than the sheet already has. The
+    # script derives its targets from the code it ships with, so dispatching
+    # from a branch behind live would otherwise silently regress the audit
+    # trail. This is the hazard that actually occurred: the first branch this
+    # shipped on derived verifier_v5 against a live v6.
+    check("sheet_maintenance: an OLDER verifier_version is blocked, not written",
+          _sm._is_downgrade("verifier_version", "verifier_v6", "verifier_v5"))
+    check("sheet_maintenance: a NEWER verifier_version is allowed through "
+          "(proves the guard discriminates rather than blocking every write)",
+          not _sm._is_downgrade("verifier_version", "verifier_v6", "verifier_v7"))
+    check("sheet_maintenance: an equal version is not a downgrade",
+          not _sm._is_downgrade("verifier_version", "verifier_v6", "verifier_v6"))
+    # Numeric, not lexical: "v10" sorts BEFORE "v9" as a string, so a string
+    # comparison here would call v10 -> v9 an upgrade and write the regression.
+    check("sheet_maintenance: version compare is NUMERIC -- v10 over v9 is not "
+          "a downgrade, v9 over v10 is",
+          not _sm._is_downgrade("verifier_version", "verifier_v9", "verifier_v10")
+          and _sm._is_downgrade("verifier_version", "verifier_v10", "verifier_v9"))
+    check("sheet_maintenance: an unparseable live value BLOCKS -- silently "
+          "overwriting a deliberate hand edit is the same harm as a regression",
+          _sm._is_downgrade("verifier_version", "hand-edited", "verifier_v5"))
+    check("sheet_maintenance: an UNSET or blank live value is a first write, "
+          "not a hand edit -- it must not be blocked",
+          not _sm._is_downgrade("verifier_version", None, "verifier_v5")
+          and not _sm._is_downgrade("verifier_version", "", "verifier_v5"))
+    check("sheet_maintenance: the guard is scoped to verifier_version only",
+          not _sm._is_downgrade("some_other_key", "verifier_v6", "verifier_v5"))
+
+    # The predicate being right is NOT the property that matters -- what matters
+    # is that report_config EXCLUDES a blocked key from the diff it returns,
+    # because that diff is exactly what apply mode writes. Found by mutation:
+    # deleting the guard from the diff filter left every isolation test above
+    # green while the downgrade was still written.
+    _blocked_diff = _sm.report_config({"verifier_version": "verifier_v99"})
+    check("sheet_maintenance: a blocked downgrade is EXCLUDED from the diff "
+          "apply would write, not merely printed as blocked",
+          "verifier_version" not in _blocked_diff, str(_blocked_diff))
+    _ok_diff = _sm.report_config({"verifier_version": "verifier_v1"})
+    check("sheet_maintenance: a legitimate upgrade IS in the diff (proves the "
+          "exclusion above is the guard, not report_config returning nothing)",
+          _ok_diff.get("verifier_version")
+          == _sm._managed_config_targets()["verifier_version"], str(_ok_diff))
+    check("sheet_maintenance: verifier_version target is DERIVED from the Config "
+          "default, so it cannot drift from the shipped prompt",
+          _sm._managed_config_targets()["verifier_version"]
+          == _SmConfig(raw={}).verifier_version,
+          str(_sm._managed_config_targets()))
+
+    # --- version-scan precision. Fixtures are the ACTUAL cells from the first
+    # live run (Actions run 30735485062), not invented text: 3 real declarations
+    # against 14 changelog rows. The scan's whole job is telling them apart.
+    _CHEAT = [[c] for c in [
+        "v1.4 \u00b7 P34 total ban on dash-separated clause interruptions",
+        "v1.5 \u00b7 P35 plain-register test (banned researcher vocab)",
+        "v1.5.1 \u00b7 Premortem hardening: P43 vocab list non-exhaustive",
+        "v1.6 \u00b7 TWO REVERSALS on Derek's review (v1.5 regressed below v1.4)",
+        "v1.6.1 \u00b7 P54 run-level checks made a HARD BLOCKING GATE",
+        "v1.6.3 \u00b7 P55 CLOSER QUALITY + PATTERN",
+        "ACCEPTANCE BAR (v1.6) \u2014 Derek approves >=11 of 14 comments",
+        "v1.0-v1.3", "v1.4", "v1.5", "v1.5.1", "v1.6",
+    ]]
+    _DASH = [[""], ["v1.8"],
+             ["Governed by comment_rubric_v1_7.md (P54 run-level gate)"],
+             ["Live on comment_rubric_v1_7.md. Two-pass generate/verify [P50]"],
+             ["Blank always \u2014 as of v1.4, comments route to the queue"],
+             ["Snapshot as of 2026-07-17; version strings re-synced 2026-07-22"]]
+
+    check("version scan: a CHANGELOG is not flagged -- 14 historical rows, zero "
+          "hits. A changelog is supposed to contain old versions",
+          _sm._stale_cells(_CHEAT, "v1.9") == [], str(_sm._stale_cells(_CHEAT, "v1.9")))
+    _dash_hits = dict(_sm._stale_cells(_DASH, "v1.9"))
+    check("version scan: a bare stale version IS flagged (Data Dashboard B17)",
+          _dash_hits.get("A2") == "v1.8", str(_dash_hits))
+    check("version scan: 'Governed by <file>' IS flagged -- the declaring phrase, "
+          "and the underscore filename form",
+          "A3" in _dash_hits, str(_dash_hits))
+    check("version scan: 'Live on <file>' IS flagged", "A4" in _dash_hits, str(_dash_hits))
+    check("version scan: prose mentioning a version WITHOUT a declaring phrase is "
+          "NOT flagged ('as of v1.4...', 'version strings re-synced')",
+          "A5" not in _dash_hits and "A6" not in _dash_hits, str(_dash_hits))
+    check("version scan: exactly 3 hits on the dashboards, matching the 3 real "
+          "cells the live run found among 17",
+          len(_dash_hits) == 3, str(_dash_hits))
+
+    # The underscore form is the bug that made this fail first time: "_" is a
+    # word character, so \b never matches between "_" and "v".
+    check("version scan: comment_rubric_v1_7.md parses as v1.7 (\\b would not)",
+          _sm._versions_in("comment_rubric_v1_7.md") == ["v1.7"],
+          str(_sm._versions_in("comment_rubric_v1_7.md")))
+    check("version scan: v1.19 parses whole, not as v1.1 -- otherwise every "
+          "cell would read stale after the v1.19 bump",
+          _sm._versions_in("v1.19") == ["v1.19"], str(_sm._versions_in("v1.19")))
+    check("version scan: the CURRENT version anywhere in the cell clears it",
+          _sm._stale_cells([["Live on comment_rubric_v1_19.md"]], "v1.19") == [])
+    # The live A52 cell was truncated at 90 chars in the run log, so the
+    # fixture above lost the version token that made it a hit. Stated
+    # explicitly here instead: "version" as a bare word is prose ABOUT
+    # versions, not a claim about which is live, and must not be a declaring
+    # phrase. Found by mutation -- adding bare "version" back survived the
+    # whole suite until this existed.
+    check("version scan: the bare word 'version' is NOT a declaring phrase",
+          _sm._stale_cells(
+              [["Snapshot as of 2026-07-17; version strings re-synced "
+                "2026-07-22 (comment_rubric_v1_7.md)"]], "v1.9") == [],
+          str(_sm._stale_cells(
+              [["Snapshot as of 2026-07-17; version strings re-synced "
+                "2026-07-22 (comment_rubric_v1_7.md)"]], "v1.9")))
+    check("version scan: 'version:' WITH the colon IS a declaring phrase "
+          "(proves the exclusion above is about the bare word, not the stem)",
+          _sm._stale_cells([["Rubric version: v1.7"]], "v1.9") != [])
+
+    check("version scan: bare-version detection rejects prose",
+          _sm._is_bare_version_cell("v1.5.1") and _sm._is_bare_version_cell("v1.0-v1.3")
+          and not _sm._is_bare_version_cell("ACCEPTANCE BAR (v1.6) is the rule"))
+    # The column rule is the ONLY thing separating "v1.4" in a changelog column
+    # from "v1.8" standing alone -- identical shape, opposite verdict.
+    check("version scan: a lone bare version is flagged, but the SAME string in "
+          "a column of several is read as a changelog column and skipped",
+          _sm._stale_cells([["v1.4"]], "v1.9") != []
+          and _sm._stale_cells([["v1.4"], ["v1.5"], ["v1.6"]], "v1.9") == [])
+
+    # Mode validation aborts before any sheet access.
+    _o_mode = _os_sm.environ.get("SHEET_MAINT_MODE")
+    try:
+        for _bad in ("apply!", "", "write", "yes", "app ly"):
+            _os_sm.environ["SHEET_MAINT_MODE"] = _bad
+            try:
+                _sm.main(); _code = None
+            except SystemExit as _e:
+                _code = _e.code
+            check(f"sheet_maintenance: mode {_bad!r} aborts with exit 1, never "
+                  "falls through to a write", _code == 1, str(_code))
+        # And a legal mode must NOT be rejected, or the checks above would pass
+        # on a script that rejects everything.
+        _os_sm.environ["SHEET_MAINT_MODE"] = "report"
+        try:
+            _sm.main(); _rejected = False
+        except SystemExit as _e:
+            _rejected = _e.code == 1
+        except KeyError:
+            _rejected = False   # reached the credential boundary => mode accepted
+        check("sheet_maintenance: 'report' is ACCEPTED (proves the mode check "
+              "discriminates)", _rejected is False)
+    finally:
+        if _o_mode is None:
+            _os_sm.environ.pop("SHEET_MAINT_MODE", None)
+        else:
+            _os_sm.environ["SHEET_MAINT_MODE"] = _o_mode
+except Exception as _sm_exc:  # noqa: BLE001
+    check("sheet_maintenance: module imports for pure inspection",
+          False, f"{type(_sm_exc).__name__}: {_sm_exc}")
+
 # ---- measure_overlap: dataset-to-dataset novelty ----
 # Wrapped: an uncaught raise at module level kills this file before any FAIL
 # prints, so a real regression greps as zero failures. Same discipline as the
@@ -2178,7 +3079,8 @@ try:
     _rows = [{"Author_Name": f"A{i}", "Post_URL": f"u{i}", "Post_Text": "p" * 400}
              for i in range(1, 5)]
     def _arm(tag):
-        return {"by_post": {i: f"{tag}-comment-{i}" for i in range(1, 5)},
+        return {"label": tag,
+                "by_post": {i: f"{tag}-comment-{i}" for i in range(1, 5)},
                 "moves": {i: 3 for i in range(1, 5)},
                 "mech": {i: "ok" for i in range(1, 5)},
                 "stem": {i: 0.25 for i in range(1, 5)}}
@@ -2199,15 +3101,22 @@ try:
         if not _ok:
             break
     check("ablation blinding: every row carries ONE draft from EACH arm", _ok, str(_rr[0][5:7]))
+    # The arm label is per-arm config now (build_review_rows reads a["label"]),
+    # because the harness A/Bs arbitrary (prompt, rubric) PAIRS rather than only
+    # P61's two rubrics. The old literal "WITH stems" could only ever match the
+    # P61 run, so it is replaced -- but the INVARIANT is unchanged, and it is the
+    # one that makes a blind review trustworthy: the reveal column must name the
+    # arm whose draft actually sits in column A. Get this backwards and every
+    # number inverts while looking entirely plausible.
     check("ablation blinding: the key names the arm actually placed in column A",
-          all((r[15].startswith("WITH stems")) == (r[5].startswith("WITH-")) for r in _rr),
+          all(r[15] == ("WITH" if r[5].startswith("WITH-") else "WITHOUT") for r in _rr),
           str([(r[5][:8], r[15][:12]) for r in _rr]))
     # If the assignment never flips, the "randomisation" is decorative and the
     # reviewer can learn the layout from the first row.
     _many = _ab.build_review_rows(
         "seed-x", [{"Author_Name": "a", "Post_URL": "u", "Post_Text": "t"} for _ in range(40)],
-        {"by_post": {i: f"WITH-{i}" for i in range(1, 41)}, "moves": {}, "mech": {}, "stem": {}},
-        {"by_post": {i: f"WITHOUT-{i}" for i in range(1, 41)}, "moves": {}, "mech": {}, "stem": {}})
+        {"label": "BASE", "by_post": {i: f"WITH-{i}" for i in range(1, 41)}, "moves": {}, "mech": {}, "stem": {}},
+        {"label": "HEAD", "by_post": {i: f"WITHOUT-{i}" for i in range(1, 41)}, "moves": {}, "mech": {}, "stem": {}})
     _a_is_with = sum(1 for r in _many if r[5].startswith("WITH-"))
     check("ablation blinding: assignment actually varies across rows",
           0 < _a_is_with < 40, f"{_a_is_with} of 40 rows put WITH in column A")
@@ -2537,7 +3446,10 @@ except Exception as _e5:  # noqa: BLE001
 # inputs, then the frozen baseline against the real tree.
 try:
     from src.surface_preflight import (
-        check_banned_vocab_parity, check_rubric_substitution,
+        _extract_generation_closer_families, _extract_verifier_closer_families,
+        _normalize_closer_family_name,
+        check_banned_vocab_parity, check_closer_family_names,
+        check_rubric_substitution,
         check_scoring_calibration_heading, check_surfaces,
         check_threshold_parity, check_verifier_identity, check_version_pins,
     )
@@ -2552,17 +3464,17 @@ try:
 
     # --- check_version_pins ---
     check("surface_preflight version_pins: clean",
-          check_version_pins("v1.9", "**Version:** v1.9", "comment_rubric_v1_9.md") == [],
-          str(check_version_pins("v1.9", "**Version:** v1.9", "comment_rubric_v1_9.md")))
-    _r2 = check_version_pins("v1.9", "**Version:** v1.8", "comment_rubric_v1_9.md")
+          check_version_pins("v1.19", "**Version:** v1.19", "comment_rubric_v1_19.md") == [],
+          str(check_version_pins("v1.19", "**Version:** v1.19", "comment_rubric_v1_19.md")))
+    _r2 = check_version_pins("v1.19", "**Version:** v1.8", "comment_rubric_v1_19.md")
     check("surface_preflight version_pins: header mismatch detected",
           bool(_r2) and any("disagrees with rubric header" in p for p in _r2), str(_r2))
 
     # --- check_verifier_identity ---
     check("surface_preflight verifier_identity: clean",
-          check_verifier_identity("verifier_v5", "You are verifier_v5: the verification pass.") == [],
-          str(check_verifier_identity("verifier_v5", "You are verifier_v5: the verification pass.")))
-    _r3 = check_verifier_identity("verifier_v5", "You are verifier_v3: the verification pass.")
+          check_verifier_identity("verifier_v6", "You are verifier_v6: the verification pass.") == [],
+          str(check_verifier_identity("verifier_v6", "You are verifier_v6: the verification pass.")))
+    _r3 = check_verifier_identity("verifier_v6", "You are verifier_v3: the verification pass.")
     check("surface_preflight verifier_identity: mismatch detected",
           bool(_r3) and "disagrees with verifier_system.md" in _r3[0], str(_r3))
 
@@ -2585,19 +3497,115 @@ try:
           bool(_r5) and "not found" in _r5[0], str(_r5))
 
     # --- check_threshold_parity ---
-    _clean_thresholds = (
-        "No sentence over **30 words** (hard rule).\n"
+    # [P65] MAX_SENTENCE_WORDS is gone, so check_threshold_parity no longer
+    # takes a max_sentence_words argument and no longer compares the rubric's
+    # sentence-cap prose against a constant -- it reports the rubric STILL
+    # STATING a cap as its own interim problem, unconditionally, since code
+    # enforces none. "Clean" is therefore the ABSENCE of that prose now, not
+    # its agreement with a number.
+    _no_cap_thresholds = (
         "Up to **two** questions are allowed when genuinely connected.\n"
         "no single family exceeds ~40% of a run\n"
         "no closer family over ~40-40% of the batch\n"
     )
-    check("surface_preflight threshold_parity: clean",
-          check_threshold_parity(_clean_thresholds, 30, 2, 0.40) == [],
-          str(check_threshold_parity(_clean_thresholds, 30, 2, 0.40)))
-    _broken_thresholds = _clean_thresholds.replace("**30 words**", "**20 words**")
-    _r6 = check_threshold_parity(_broken_thresholds, 30, 2, 0.40)
-    check("surface_preflight threshold_parity: sentence-cap mismatch detected",
-          bool(_r6) and any("disagrees with MAX_SENTENCE_WORDS" in p for p in _r6), str(_r6))
+    check("surface_preflight threshold_parity: clean (no sentence-cap prose at all -- the fully-resolved state)",
+          check_threshold_parity(_no_cap_thresholds, 2, 0.40) == [],
+          str(check_threshold_parity(_no_cap_thresholds, 2, 0.40)))
+    _capped_thresholds = (
+        "No sentence over **30 words** (hard rule).\n" + _no_cap_thresholds
+    )
+    _r6 = check_threshold_parity(_capped_thresholds, 2, 0.40)
+    check("surface_preflight threshold_parity [P65 INTERIM]: rubric still stating a sentence-cap "
+          "is reported even though code enforces none",
+          bool(_r6) and any("P65 INTERIM" in p and "30" in p for p in _r6), str(_r6))
+
+    # --- check_closer_family_names ---
+    # Synthetic three-surface fixtures in each surface's real format, so
+    # these tests never depend on live file contents (and keep passing
+    # after the family-8 "what's missing" fix lands).
+    _BASE_CLOSER_FAMILIES = [
+        "Expose the constraint, then ask beyond it",
+        "Name the default behavior and challenge it",
+        "Land a sharper diagnosis",
+        "Challenge the meeting dependency",
+        "Surface the evidence gap",
+        "Challenge the measurement",
+        "Expose the implementation contradiction",
+        "Paint the alternative, then ask what's missing",
+    ]
+
+    def _mk_gen_closer_text(names):
+        lines = [f"    {i + 1}. {name} -- purpose clause here." for i, name in enumerate(names)]
+        return "CLOSERS [P59]:\n" + "\n".join(lines) + "\n"
+
+    def _mk_rubric_closer_text(names):
+        rows = [f"| {i + 1} | **{name}** | what it does | reach for it when |" for i, name in enumerate(names)]
+        return ("| # | Family | What it does | Reach for it when |\n|---|---|---|---|\n"
+                + "\n".join(rows) + "\n")
+
+    def _mk_verifier_closer_text(names):
+        sentence = " ".join(f"{i + 1}. {name}." for i, name in enumerate(names))
+        return "preamble line\n" + sentence + "\n"
+
+    _cg = _mk_gen_closer_text(_BASE_CLOSER_FAMILIES)
+    _cr = _mk_rubric_closer_text(_BASE_CLOSER_FAMILIES)
+    _cv = _mk_verifier_closer_text(_BASE_CLOSER_FAMILIES)
+    # [P71] The verifier no longer states the families, so the P71-correct
+    # verifier surface is one with NO family list. The parity comparison is
+    # now two surfaces; the verifier's contribution INVERTED to "assert there
+    # is no copy here". _cv (a surface that still lists them) is kept as the
+    # fixture for that inverted assertion below.
+    _cv_p71 = "You are verifier_v7: advisory. No closer families stated here.\n"
+
+    # Both comparing surfaces agree, verifier carries no copy -> no problems.
+    check("surface_preflight closer_family_names: agreeing surfaces are clean",
+          check_closer_family_names(_cg, _cr, _cv_p71) == [],
+          str(check_closer_family_names(_cg, _cr, _cv_p71)))
+
+    # [P71] The inverted assertion: a family list REINTRODUCED into the
+    # verifier prompt is a fourth uncompared copy of a rule that surface no
+    # longer enforces, and must be reported.
+    _r_reintro = check_closer_family_names(_cg, _cr, _cv)
+    check("P71: closer families reintroduced into verifier_system.md are reported",
+          len(_r_reintro) == 1 and "verifier_system.md states" in _r_reintro[0],
+          str(_r_reintro))
+    check("P71: the reintroduction problem names the uncompared-copy reason, "
+          "not just the count",
+          "uncompared fourth copy" in _r_reintro[0], str(_r_reintro))
+
+    # One surface renames a family -> exactly one problem, naming that family.
+    _renamed = list(_BASE_CLOSER_FAMILIES)
+    _renamed[2] = "Land a totally different diagnosis"
+    _r7 = check_closer_family_names(_cg, _mk_rubric_closer_text(_renamed), _cv_p71)
+    check("surface_preflight closer_family_names: renamed family detected, exactly one problem",
+          len(_r7) == 1 and "family 3" in _r7[0], str(_r7))
+
+    # A surface with only 7 parseable families is reported, not silently passed.
+    _seven = "\n".join(
+        f"    {i + 1}. {name} -- purpose." for i, name in enumerate(_BASE_CLOSER_FAMILIES[:7])
+    ) + "\n"
+    _r8 = check_closer_family_names(_seven, _cr, _cv_p71)
+    check("surface_preflight closer_family_names: 7/8 surface reported, not skipped",
+          any("7/8" in p and "missing [8]" in p for p in _r8), str(_r8))
+
+    # Verifier-style formatting (one line, "N. " separators, family 3's
+    # em-dash annotation) parses to the same normalized name as
+    # generation-style formatting.
+    _verifier_family3_only = "1. x. 2. x. 3. **Land a sharper diagnosis — no question at all.** 4. x. 5. x. 6. x. 7. x. 8. x.\n"
+    _gen_family3_only = "    3. Land a sharper diagnosis -- ends on a reframe.\n"
+    check("surface_preflight closer_family_names: verifier em-dash annotation normalizes like generation's purpose clause",
+          (_normalize_closer_family_name(_extract_verifier_closer_families(_verifier_family3_only)[3])
+           == _normalize_closer_family_name(_extract_generation_closer_families(_gen_family3_only)[3])),
+          str(_extract_verifier_closer_families(_verifier_family3_only)))
+
+    # The contraction case this check exists for: "what's missing" vs
+    # "what is missing" must compare UNEQUAL and be reported.
+    _contraction = list(_BASE_CLOSER_FAMILIES)
+    _contraction[7] = "Paint the alternative, then ask what is missing"
+    _r9 = check_closer_family_names(_mk_gen_closer_text(_contraction), _cr, _cv_p71)
+    check("surface_preflight closer_family_names: contraction mismatch ('what is' vs 'what's') is reported",
+          len(_r9) == 1 and "family 8" in _r9[0]
+          and "what is missing" in _r9[0] and "what's missing" in _r9[0], str(_r9))
 
     # --- frozen baseline: problems known to exist in the tree as of this
     # commit. This set is DEBT, not a pass mark: shrink it as each is fixed.
@@ -2607,6 +3615,12 @@ try:
     KNOWN_SURFACE_PROBLEMS = frozenset({
         "banned-vocab parity: rubric bans 'edge case' but BANNED_VOCAB does not",
         "threshold parity: closer-family share stated inconsistently in rubric ('~40%' vs '~35-40%')",
+        # [P65 stage 2] The stage-1 INTERIM entry ("threshold parity [P65
+        # INTERIM]: rubric still states a sentence-word cap...") is gone: this
+        # patch removed the rubric's "sentence over **30 words**" prose (3i
+        # Check 2, Hard Rule 17), so check_threshold_parity no longer finds
+        # anything to report there. Back to exactly the two long-standing
+        # entries above.
     })
     _actual = set(check_surfaces())
     _new = sorted(_actual - KNOWN_SURFACE_PROBLEMS)

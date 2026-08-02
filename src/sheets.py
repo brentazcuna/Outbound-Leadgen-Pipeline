@@ -201,6 +201,126 @@ def verify_header(tab: str, expected: list[str]) -> None:
         )
 
 
+def ensure_tab(tab: str, header: list[str]) -> bool:
+    """Create `tab` with `header` if it does not exist; verify it if it does.
+    Returns True when it created the tab, False when it already existed.
+
+    Why this exists rather than "just add the tab by hand": a probe/report tab
+    whose header a human has to transcribe is a silent-corruption risk. Every
+    writer in this codebase appends BY POSITION (see append_rows's
+    expected_width and verify_header's "never write blindly by position"), so a
+    single mistyped or transposed column name does not fail loudly -- it shifts
+    every value one column left and produces a table that looks plausible and
+    is wrong. That failure mode is worse for a provenance tab than for most,
+    because the whole point of one is to be trusted later about what produced
+    what.
+
+    Deliberately NOT used by any pipeline stage. The daily stages write to tabs
+    that must already exist with a reviewed schema, and auto-creating one there
+    would paper over a misconfigured sheet -- exactly the class of thing
+    verify_header is there to catch. This is for offline probe/report scripts
+    that own their own tab outright.
+
+    Idempotent: safe to call every run. When the tab exists it delegates to
+    verify_header, so a drifted header still aborts before any write."""
+    meta = _execute(
+        _service().spreadsheets().get(
+            spreadsheetId=SPREADSHEET_ID, fields="sheets.properties.title"
+        ),
+        idempotent=True,
+    )
+    titles = {s["properties"]["title"] for s in meta.get("sheets", [])}
+    if tab in titles:
+        actual = [c.strip() for c in ((get_values(f"'{tab}'!1:1") or [[]])[0])]
+        if actual == header:
+            return False
+        # SAFE WIDENING, and only this one shape. When the existing header is an
+        # exact PREFIX of the new one, the schema grew to the right: every
+        # existing column keeps its index, and older rows simply carry blanks in
+        # the added columns. Nothing shifts, so the append-by-position contract
+        # every writer here depends on still holds.
+        #
+        # Any OTHER mismatch -- a rename, a reorder, a removal -- would move data
+        # underneath rows already written, which is the exact silent corruption
+        # verify_header exists to prevent. Those still raise.
+        #
+        # Concretely: Generation_Probe went 23 -> 28 columns at P67 when the
+        # value-proposition columns landed. Without this the next probe run
+        # aborts against a tab written by the previous one, and the fix a hurried
+        # operator reaches for -- deleting the tab -- throws away the only
+        # provenance rows we have.
+        if header[: len(actual)] == actual:
+            update_values(f"'{tab}'!A1", [header])
+            verify_header(tab, header)  # read back; never trust the write
+            return False
+        verify_header(tab, header)  # not a prefix -> raises, with its own diff
+        return False
+    # addSheet is NOT idempotent -- a retried request that already succeeded
+    # returns 400 "already exists" rather than a duplicate tab, but we do not
+    # rely on that: idempotent=False keeps _execute from retrying it at all.
+    _execute(
+        _service().spreadsheets().batchUpdate(
+            spreadsheetId=SPREADSHEET_ID,
+            body={"requests": [{"addSheet": {"properties": {"title": tab}}}]},
+        ),
+        idempotent=False,
+    )
+    update_values(f"'{tab}'!A1", [header])
+    verify_header(tab, header)  # read back: never trust the write
+    return True
+
+
+def ensure_columns(tab: str, required: list[str]) -> list[str]:
+    """Append any column in `required` that is not already present in `tab`'s
+    header, at the END, in the order given. Returns the ACTUAL resulting
+    header -- read back after the write, per this module's own read-back
+    discipline (see append_rows/ensure_tab); never trust the write call's own
+    response.
+
+    Never reorders, never removes, never renames. A human-added column (P68:
+    Derek and the owner hand-added `Revised comment` to `Generation_Probe`)
+    keeps whatever position it already has and survives untouched -- this
+    function only ever adds to the header, never edits an existing cell in it.
+
+    Why this exists instead of `ensure_tab`'s SAFE WIDENING: that widening
+    fires only when the existing header is an exact PREFIX of the caller's
+    target header, i.e. the schema only ever grew by appending to a fixed
+    constant. Two things break that assumption: a patch that INSERTS new
+    columns mid-schema instead of appending (P67 put five value-prop columns
+    after `Closer_Family_Name` instead of at the end, so the old header
+    stopped being a prefix of the new one), and a human adding their own
+    column out of band (legitimate -- Derek/the owner use this tab, and
+    their column must not move or vanish). `ensure_columns` sidesteps both:
+    it never compares the actual header to a fixed target header at all, it
+    only asks "which of my required columns is missing from whatever is
+    actually there" and appends those, so a human column that is not in
+    `required` is simply never touched, wherever it sits.
+
+    If the tab does not exist yet, it is created with `required` as its
+    header (reuses `ensure_tab`'s creation path)."""
+    meta = _execute(
+        _service().spreadsheets().get(
+            spreadsheetId=SPREADSHEET_ID, fields="sheets.properties.title"
+        ),
+        idempotent=True,
+    )
+    titles = {s["properties"]["title"] for s in meta.get("sheets", [])}
+    if tab not in titles:
+        ensure_tab(tab, required)
+        actual = [c.strip() for c in ((get_values(f"'{tab}'!1:1") or [[]])[0])]
+        return actual
+
+    actual = [c.strip() for c in ((get_values(f"'{tab}'!1:1") or [[]])[0])]
+    missing = [c for c in required if c not in actual]
+    if not missing:
+        return actual
+
+    new_header = actual + missing
+    update_values(f"'{tab}'!A1", [new_header])
+    written = [c.strip() for c in ((get_values(f"'{tab}'!1:1") or [[]])[0])]  # read back; never trust the write
+    return written
+
+
 def row_count(tab: str) -> int:
     return len(get_values(f"'{tab}'!A:A"))
 

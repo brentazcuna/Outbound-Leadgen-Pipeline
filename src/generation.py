@@ -35,7 +35,7 @@ from .mechanical_checks import (check_closer_families, check_closer_novelty,
                                 closer_signature, family_allowance,
                                 family_share_report)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_9.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_19.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 
@@ -143,7 +143,7 @@ def _inflight_keys(queue_rows: list[dict]) -> set[str]:
 
 def read_inflight_keys() -> set[str]:
     """One queue read -> the in-flight key set used by the regen guard."""
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:Z")
+    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:AA")
     return _inflight_keys(rows_to_dicts(values, QUEUE_COLUMNS))
 
 
@@ -205,7 +205,7 @@ def read_prior_closers() -> tuple[dict[str, int], list[tuple[str, str]]]:
     and derived twice on purpose: two reads of the same range could observe
     different states if a cycle overlapped, and the two guards disagreeing about
     the corpus is precisely the class of bug this patch is cleaning up."""
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:Z")
+    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:AA")
     rows = rows_to_dicts(values, QUEUE_COLUMNS)
     return _closer_counts(rows), _closer_texts(rows)
 
@@ -257,13 +257,37 @@ def _payload(row: dict) -> dict:
     return {k: row[k] for k in P46_WHITELIST}
 
 
+def value_prop_report(value_props: list[int | None]) -> str:
+    """PURE [P67]: the REPORTED (never enforced) value-proposition distribution
+    line for Run_Log, modeled on family_share_report's posture -- see rubric 2f
+    ("Reported, never gated") and _parse_value_prop's docstring for why
+    undeclared (None) must stay a separate bucket from the deliberate
+    perspective comment (0) rather than being folded into it."""
+    if not value_props:
+        return "no comments"
+    hist: dict[int, int] = {}
+    perspective = 0
+    undeclared = 0
+    for vp in value_props:
+        if vp is None:
+            undeclared += 1
+        elif vp == 0:
+            perspective += 1
+        else:
+            hist[vp] = hist.get(vp, 0) + 1
+    hist_str = ", ".join(f"VP{k}:{v}" for k, v in sorted(hist.items()))
+    return (f"value_prop spread ({len(value_props)} comments): "
+            f"{hist_str or 'none'} | perspective(0): {perspective} | "
+            f"undeclared: {undeclared}")
+
+
 def generate_comments(rows: list[dict], cfg: Config,
                       prior_closers: dict[str, int] | None = None,
                       prior_texts: list[tuple[str, str]] | None = None
-                      ) -> tuple[list[dict], list[str], list[str], str, str]:
+                      ) -> tuple[list[dict], list[str], list[str], str, str, str]:
     """Returns (queue_entries, dropped_reasons, mirror_log, p36_note,
-    family_note). Bounded regen on mechanical failures; the verifier (Stage 4)
-    does the meaning-level pass afterward."""
+    family_note, vp_note). Bounded regen on mechanical failures; the verifier
+    (Stage 4) does the meaning-level pass afterward."""
     system = GEN_SYSTEM_PATH.read_text(encoding="utf-8").replace(
         "{{RUBRIC}}", RUBRIC_PATH.read_text(encoding="utf-8")
     )
@@ -287,7 +311,7 @@ def generate_comments(rows: list[dict], cfg: Config,
     corpus = list(prior_texts or [])
     for i, row in enumerate(rows):
         allowance = family_allowance(len(entries) + (len(rows) - i))
-        comment, fail_note, mirrored, closer_move = _generate_one(
+        comment, fail_note, mirrored, closer_move, value_prop = _generate_one(
             system, row, cfg.regen_max_cycles, closer_counts,
             family_counts, allowance, recent_families)
         if comment is None:
@@ -315,7 +339,7 @@ def generate_comments(rows: list[dict], cfg: Config,
             template_flags.append(f"{me}: {sem.failures[0]}")
         corpus.append((me, comment))
         entries.append({"row": row, "comment": comment, "mirrored": mirrored,
-                        "closer_move": closer_move})
+                        "closer_move": closer_move, "value_prop": value_prop})
 
     # The B4 >50% tripwire moved to run() [P56]: it now fires AFTER write_queue
     # so the paid survivors are queued instead of discarded with the failures.
@@ -343,7 +367,14 @@ def generate_comments(rows: list[dict], cfg: Config,
     if template_flags:
         family_note += (f" | P60 TEMPLATE FLAGS (report-only) {len(template_flags)}: "
                         + "; ".join(template_flags[:6]))
-    return entries, dropped, mirror_log, p36_note, family_note
+
+    # P67: value-proposition spread, REPORTED ONLY -- never a gate. Rubric 2f
+    # states the reasoning: a share is a batch property, not a per-comment
+    # fault, and gating one is arithmetically unsatisfiable at small batch
+    # sizes (the exact P59 family-share reasoning, restated for VPs).
+    vp_note = value_prop_report([e["value_prop"] for e in entries])
+
+    return entries, dropped, mirror_log, p36_note, family_note, vp_note
 
 
 def _parse_closer_move(result: dict) -> int | None:
@@ -372,17 +403,48 @@ def _parse_closer_move(result: dict) -> int | None:
     return move if 0 <= move <= 8 else None
 
 
+def _parse_value_prop(result: dict) -> int | None:
+    """PURE [P67]: the declared value proposition as 0-12, or None when the
+    generator did not declare one. Modeled EXACTLY on _parse_closer_move --
+    same discipline, same reasoning, reproduced rather than approximated.
+
+    UNDECLARED IS NOT VALUE_PROP 0. Value_prop 0 means "this comment is a
+    deliberate perspective comment -- the generator ran THE PURCHASE CHECK,
+    found no value proposition with real purchase on this post, and chose to
+    challenge a common assumption instead of forcing a fit." That is a real
+    editorial choice and gets counted like any other. None means "we do not
+    know what this comment argued", and an unknown argument cannot be
+    budgeted or histogrammed, only counted as undeclared.
+
+    Conflating the two is the same live-outage shape _parse_closer_move's
+    docstring describes: if the generator ever stops emitting the field, every
+    comment in a batch would silently read as "deliberate perspective
+    comment" instead of "unknown", masking an upstream break as a wave of
+    editorial choices nobody made. Undeclared comments are therefore exempt
+    from any budgeting and surface as "undeclared" in the run summary, which
+    is the visible signal that something upstream broke."""
+    raw = result.get("value_prop", None)
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        vp = int(float(raw))
+    except (TypeError, ValueError):
+        return None
+    return vp if 0 <= vp <= 12 else None
+
+
 def _generate_one(system: str, row: dict, max_cycles: int,
                   closer_counts: dict[str, int] | None = None,
                   family_counts: dict[int, int] | None = None,
                   allowance: int = 10 ** 6,
                   recent_families: list[int] | None = None
-                  ) -> tuple[str | None, str, list[str], int | None]:
-    """Returns (comment, fail_note, mirrored_terms, closer_move). The generator
-    declares any P35-listed/technical term it used under the mirror exception;
-    only it sees the post, so only it can make that call. Declarations are
-    logged to the run summary (a rubric-required output) and honored by the
-    mechanical check; undeclared banned words remain hard failures.
+                  ) -> tuple[str | None, str, list[str], int | None, int | None]:
+    """Returns (comment, fail_note, mirrored_terms, closer_move, value_prop).
+    The generator declares any P35-listed/technical term it used under the
+    mirror exception; only it sees the post, so only it can make that call.
+    Declarations are logged to the run summary (a rubric-required output) and
+    honored by the mechanical check; undeclared banned words remain hard
+    failures.
 
     It also declares its CLOSER FAMILY [P59, 1-8 per rubric 3e; 0 = deliberate
     no-closer]. Same reasoning as the mirror declaration: only the generator
@@ -391,6 +453,15 @@ def _generate_one(system: str, row: dict, max_cycles: int,
     repetition capping possible at all -- Derek's point being that three
     differently-worded expertise-asks are one move, and it is the move that has
     to be capped, not the wording.
+
+    It also declares its VALUE PROPOSITION [P67, 1-12 per rubric 2f; 0 =
+    deliberate perspective comment]. Same reasoning again: only the generator
+    has read the post, so only it can say what it chose to argue and why.
+    Unlike closer_move, value_prop is NOT currently subject to any in-ladder
+    budget or novelty check -- rubric 2f is explicit that VP spread is
+    reported, not gated (P36/P59 precedent), so there is nothing here for it
+    to be checked against. It rides through the ladder purely for provenance:
+    the run summary and probe_generation.py are its only readers.
 
     Attempt ladder [P56]: generate -> REPAIR -> full regen, same total call
     budget as before (max_cycles + 1). Mechanical failures are deterministic
@@ -405,6 +476,7 @@ def _generate_one(system: str, row: dict, max_cycles: int,
     draft = ""                       # last failing draft (repair input)
     draft_mirrored: list[str] = []
     draft_move: int | None = None
+    draft_vp: int | None = None
     for attempt in range(max_cycles + 1):
         repairing = attempt == 1 and bool(draft)
         if repairing:
@@ -414,9 +486,11 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                 f"Draft:\n{draft}\n\n"
                 "Edit the draft MINIMALLY to fix exactly those failures. Preserve the "
                 "wording, angle, and closer everywhere a failure does not force a change. "
-                'Return JSON: {"comment": "...", "mirrored_terms": [...], "closer_move": N} '
+                'Return JSON: {"comment": "...", "mirrored_terms": [...], "closer_move": N, '
+                '"value_prop": N} '
                 f"-- carry over your original mirror declarations {draft_mirrored} for any "
-                f"term still present, and carry over closer_move {draft_move} unchanged."
+                f"term still present, and carry over closer_move {draft_move} and value_prop "
+                f"{draft_vp} unchanged."
             )
         else:
             call_system = system
@@ -426,7 +500,10 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                 "word you used ONLY because the post itself uses it (P35 mirror "
                 'exception); empty list if none>"], "closer_move": <the closing '
                 "family 1-8 from the CLOSERS rule that you actually used, or 0 if "
-                'this comment deliberately ends without a closer>}\n\n'
+                'this comment deliberately ends without a closer>, "value_prop": '
+                "<the value proposition 1-12 from the VALUE PROPOSITIONS rule that "
+                "you actually argued, or 0 if this comment is a deliberate "
+                'perspective comment with no assigned value proposition>}\n\n'
                 + "\n".join(f"{k}: {v}" for k, v in _payload(row).items())
                 + (f"\n\nPrior draft failed mechanical checks: {feedback}. Fix those specifically." if feedback else "")
             )
@@ -439,13 +516,16 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             # it is waste -- and let the batch continue. If the API is down
             # for most of the batch, >50% dropped trips B4 after survivors
             # are queued: the systemic case stays loud with no new machinery.
-            return None, f"API failure: {type(exc).__name__}: {str(exc)[:120]}", [], None
+            return None, f"API failure: {type(exc).__name__}: {str(exc)[:120]}", [], None, None
         comment = (result or {}).get("comment", "").strip() if isinstance(result, dict) else ""
         mirrored = result.get("mirrored_terms", []) if isinstance(result, dict) else []
         mirrored = [m for m in mirrored if isinstance(m, str)]
         closer_move = _parse_closer_move(result if isinstance(result, dict) else {})
+        value_prop = _parse_value_prop(result if isinstance(result, dict) else {})
         if repairing and not closer_move:
             closer_move = draft_move   # repair must not change the move
+        if repairing and not value_prop:
+            value_prop = draft_vp      # repair must not change the argument
         if repairing and not mirrored:
             # A minimal edit rarely re-declares; inherit the draft's mirror
             # list (extra declarations are harmless -- the check only uses
@@ -455,15 +535,19 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             feedback = "empty output"
             draft = ""               # nothing to repair
             continue
-        check = check_comment(comment, set(mirrored))
+        # [P70] post_text is REQUIRED here: a mirror declaration is honored
+        # only where the post demonstrably uses the term. Dropping this
+        # argument returns the whole mirror mechanism to trust-me and nothing
+        # else would fail, so tests_logic.py asserts this call site by source.
+        check = check_comment(comment, set(mirrored), post_text=row.get("Post_Text") or "")
         novelty = check_closer_novelty(comment, closer_counts or {})
         budget = check_family_budget(closer_move, family_counts or {}, allowance,
                                      recent_families or [])
         if check.ok and novelty.ok and budget.ok:
-            return comment, "", mirrored, closer_move
+            return comment, "", mirrored, closer_move, value_prop
         feedback = "; ".join(check.failures + novelty.failures + budget.failures)
-        draft, draft_mirrored, draft_move = comment, mirrored, closer_move
-    return None, feedback, [], None
+        draft, draft_mirrored, draft_move, draft_vp = comment, mirrored, closer_move, value_prop
+    return None, feedback, [], None, None
 
 
 def _failure_histogram(dropped: list[str]) -> str:
@@ -486,12 +570,17 @@ def next_queue_id() -> int:
 
 
 def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> list[list]:
-    """PURE: build the 26-column queue rows for append. No I/O (start_qid and
-    date_added are injected), so the column layout and Queue_ID sequencing are
-    unit-testable. Date_Added = the day the row is CREATED (per Derek,
-    2026-07-22) — not the Scrape_Date, because backlog/reset rows generate
-    days after their post was scraped. Closer_Move [P59] = the closer family
-    the generator declared, appended last as column Z."""
+    """PURE: build the queue rows for append, exactly len(QUEUE_COLUMNS) wide.
+    No I/O (start_qid and date_added are injected), so the column layout and
+    Queue_ID sequencing are unit-testable. Date_Added = the day the row is
+    CREATED (per Derek, 2026-07-22) — not the Scrape_Date, because
+    backlog/reset rows generate days after their post was scraped.
+    Closer_Move [P59] = the closer family the generator declared, column Z.
+    Human_Review_Notes [P71] = column AA, always blank here: it is the human's
+    retrospective column and no automated stage ever writes it. The literal
+    row below must stay in step with QUEUE_COLUMNS — write_queue passes
+    expected_width=len(QUEUE_COLUMNS) to append_rows, so a mismatch raises at
+    append time rather than shifting a column silently."""
     out_rows = []
     qid = start_qid
     for e in entries:
@@ -510,6 +599,7 @@ def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> li
             "",                         # Posted_Comment_ID
             date_added,
             "" if e.get("closer_move") is None else e["closer_move"],  # Closer_Move [P59]
+            "",                         # Human_Review_Notes [P71] — human-only
         ])
         qid += 1
     return out_rows
@@ -636,7 +726,7 @@ def run(cfg: Config) -> dict:
     # #2B: terminal-mark the dead rows BEFORE generation (see mark_expired).
     expired_marked = mark_expired(funnel["expired_rows"])
     prior_counts, prior_texts = read_prior_closers()
-    entries, dropped, mirror_log, p36_note, family_note = generate_comments(
+    entries, dropped, mirror_log, p36_note, family_note, vp_note = generate_comments(
         workable, cfg, prior_counts, prior_texts)
     written = write_queue(entries, cfg) if entries else 0
     # B4 AFTER the queue write, deliberately [P56]: the survivors passed the
@@ -663,5 +753,6 @@ def run(cfg: Config) -> dict:
         "mirror_exceptions": mirror_log,
         "p36_note": p36_note,
         "family_note": family_note,
+        "vp_note": vp_note,
         "entries": entries,
     }

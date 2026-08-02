@@ -1,4 +1,4 @@
-"""Code-checkable comment rules (comment_rubric v1.9). The verifier's
+"""Code-checkable comment rules (comment_rubric v1.19). The verifier's
 capacity is spent on judgment calls only; anything mechanical fails HERE and
 goes back to Stage 3's regeneration budget without an API call.
 
@@ -19,7 +19,8 @@ What P59 changed here, and why [2026-07-26, Derek's decision]:
   reported instead. Derek writes with dashes; the ban meant the pipeline could
   not reproduce his own approved text. No numeric cap is imposed because he
   did not set one -- the count is reported so a runaway is visible.
-- Sentence cap raised 20 -> 30 words. The 8-word floor is UNCHANGED.
+- Sentence cap raised 20 -> 30 words (REMOVED ENTIRELY at P65; see below).
+  The 8-word floor was UNCHANGED at P59 (also REMOVED at P65).
 - Question limit raised 1 -> 2. Three or more still fails. Whether a second
   question genuinely follows from the first is a judgment call, so the count
   is enforced here and the connectedness is left to the verifier.
@@ -28,6 +29,29 @@ What P59 changed here, and why [2026-07-26, Derek's decision]:
   closers were the same rhetorical move, which is exactly how the v1.6.5
   corpus collapsed onto "what have you seen work" while passing every
   string check that existed.
+
+What P65 changed here, and why [2026-07-30, Derek's decision, same basis as
+P59 -- the account owner's call about his own voice, reviewed with real
+output in front of him]:
+- The P35.2 sentence-word CAP (30 words) is REMOVED, not raised. The
+  MAX_SENTENCE_WORDS constant is gone; check_comment no longer fails a
+  long sentence at all. `check_threshold_parity` in surface_preflight.py
+  now reports the resulting rubric-vs-code gap as an INTERIM problem
+  (KNOWN_SURFACE_PROBLEMS in tests_logic.py) until a later stage edits the
+  rubric prose that still states the old cap.
+- The P35.2 8-word rhythm FLOOR (at least one sentence <= 8 words) is
+  REMOVED outright. check_comment no longer requires a short sentence
+  anywhere in the comment.
+- "paradigm" is REMOVED from BANNED_VOCAB. Unlike the two removals above,
+  this one is a genuine code-vs-rubric disagreement, not a preference: the
+  rubric's banned-vocab table lists the cell as "paradigm, framework
+  (filler)" -- sense-qualified, banned only as filler -- and
+  surface_preflight._extract_banned_words already excludes parenthetical-
+  qualified cells from parity checking for exactly this reason (P43: this
+  list is deliberately non-exhaustive so sense-qualified terms are left to
+  the verifier's judgment). "paradigm" should never have been a blind
+  substring ban here. "framework" was checked and was never in this list
+  either -- correctly, by the same reasoning.
 """
 from __future__ import annotations
 
@@ -40,20 +64,44 @@ DASH_INTERRUPTION_RE = re.compile(r"\s[-\u2010-\u2015\u2212]\s|\s[-\u2010-\u2015
 # Bound on both sides (drop-off, K-3, 26-27) is spelling and fine.
 # [P59] Retained as a MEASUREMENT, not a ban -- see count_dash_separators().
 
-MAX_SENTENCE_WORDS = 30   # [P59] raised from 20 on Derek's decision; a ceiling,
-                          # not a target. If drops merely migrate to 30, that is
-                          # a generation-prompt problem, not a reason to raise it.
 MAX_QUESTIONS = 2         # [P59] raised from 1. Whether the second question
                           # genuinely follows from the first is the verifier's call.
+# MAX_SENTENCE_WORDS removed at P65 (Derek's decision): the P35.2 sentence-word
+# cap is no longer enforced in code at all. See the module docstring's "What
+# P65 changed" note and surface_preflight.check_threshold_parity, which now
+# reports the resulting rubric-prose-vs-code gap until a later stage edits
+# the rubric.
 
 BANNED_VOCAB = [
-    "mechanism", "cohere", "coherence", "byproduct", "efficacy", "paradigm",
+    "mechanism", "cohere", "coherence", "byproduct", "efficacy",
     "leverage", "utilize", "modality", "pedagogy", "pedagogical",
-]  # non-exhaustive by design (P43); mirror exception is verifier's call, so
-   # the code check only hard-fails words that are never author-mirrorable.
+]  # non-exhaustive by design (P43). The mirror exception is the GENERATOR's
+   # call to declare and, as of P70, the code's to verify against the post --
+   # see _mirror_honored(). Judgment stays upstream; the checkable half is
+   # checked.
+   # "paradigm" removed at P65: the rubric's own banned-vocab table lists it
+   # as "paradigm, framework (filler)" -- sense-qualified, filler-only -- so
+   # it was never a legal blind substring ban per _extract_banned_words'
+   # own exclusion rule (P43). "framework" was checked and was never on
+   # this list either, for the identical reason.
 
 HU_NAME_RE = re.compile(r"huddle\s*up|huddleup", re.IGNORECASE)
-WE_OUR_PITCH_RE = re.compile(r"\b(we|our)\s+(help|work with|partner|offer|provide|build)\b", re.IGNORECASE)
+# [C8] prompts/repair_system.md line 10 names "our work" explicitly as
+# we/our company framing; the shared verb list did not, so "our work" (not
+# immediately followed by "with") slipped through. Split into two branches:
+#   - "we" keeps the existing verb list unchanged.
+#   - "our" gets its own possessive-noun branch for "our work" ONLY. This is
+#     deliberately NOT folded into the "we" verb list -- "we work" alone is
+#     ordinary inclusive first-person-plural about the profession ("we work
+#     in a system that rewards visible effort..."), not vendor framing, and
+#     must keep passing. Do not add "our approach": the rubric tells the
+#     generator to use "approach" as the model->approach replacement, so
+#     banning it here would fight that rule. No other nouns are added
+#     without the same repair-prompt citation "our work" has.
+WE_OUR_PITCH_RE = re.compile(
+    r"\bwe\s+(help|work with|partner|offer|provide|build)\b"
+    r"|\bour\s+(help|work with|partner|offer|provide|build|work)\b",
+    re.IGNORECASE)
 SYCOPHANT_OPENER_RE = re.compile(r"^\s*(great|awesome|amazing|fantastic|love this)\b", re.IGNORECASE)
 
 # [P60] The know-it-all guard, as a construction rather than a phrase list.
@@ -74,6 +122,145 @@ SYCOPHANT_OPENER_RE = re.compile(r"^\s*(great|awesome|amazing|fantastic|love thi
 # verifier already enforces correctly -- defence in depth, deliberately.
 WORTH_GERUND_CLOSER_RE = re.compile(r"^\s*worth\s+\w+ing\b", re.IGNORECASE)
 
+# [P62] The imagined-scene imperative as closer scaffold, per
+# rubrics/comment_rubric_v1_19.md (Carried forward from P57 section): "Walk into...", "Picture...",
+# "Imagine..." opening a sentence, instructing the reader. It was the single
+# most-copied scaffold in the v1.6.4 corpus -- it ate 17 of 45 comments
+# ("Walk into [place] in [month]. Are you watching X, or trusting Y?"), 11
+# approved, 1 posted (rubric:24, rubric:66).
+#
+# prompts/generation_system.md:21 currently tells the generator this scaffold
+# is "rejected in code" -- it was not. The only adjacent coverage is
+# check_closer_novelty, and that is a REUSE CAP (CLOSER_MAX_REUSE = 2), not a
+# ban, built from a census of Reviewer_Decision == "Approve" rows on a
+# 30-day window (generation.py:172, :191) -- so while the verifier is paused
+# that census has nothing to count and the scaffold passes without limit.
+# This check closes that gap directly, the same way WORTH_GERUND_CLOSER_RE
+# closes the know-it-all gap: a construction test on the closer slot, cheap
+# and unambiguous, so it costs nothing and frees a regeneration attempt
+# instead of a verifier round-trip.
+#
+# Three verbs only, per the rubric's own citation -- "walk into", "picture",
+# "imagine". Matched as a sentence-OPENING imperative only ("^" anchor on the
+# sentence), so "I can picture the room" and "The picture that data paints"
+# both keep passing; only the bare instruction at the top of the sentence is
+# the banned move.
+IMAGINED_SCENE_CLOSER_RE = re.compile(
+    r"^\s*(walk\s+into|picture|imagine)\b", re.IGNORECASE)
+
+# [2026-08-01, probe run 30705011872] Two defects in the "model" ban, both
+# measured live (mechanical pass rate 6/6 -> 4/6, both failures legitimate
+# uses), catalogued as C7 in docs/comment_defect_register.md:
+#
+# (1) Mirror exception. HISTORY, because this flipped twice and the reasoning
+#     matters more than the outcome. First diagnosis: "model" was wrongly
+#     excluded from the shared `mirrored_terms` loop -- WRONG, and withdrawn.
+#     MEASURED in rubrics/comment_rubric_v1_19.md: "model" is NOT one of the
+#     14 rows of the banned-vocabulary table, it is Hard Rule 3, and the
+#     mirror footnote is scoped to that table, so by structural position it
+#     never reached Hard Rule 3. Code with no escape MATCHED the rubric, and
+#     C7b in docs/comment_defect_register.md had said so first.
+#     RESOLVED at P70: the account owner granted Hard Rule 3 an explicit
+#     mirror exception, so the rubric now says what the code briefly assumed.
+#     The escape below is licensed by that rubric text, not by this module.
+#     It is NOT the old unverified escape: see _mirror_honored() -- a
+#     declaration is now evidence-bound for EVERY mirrored term, not just
+#     "model".
+#
+# (2) No verb/noun distinction. The rubric bans "model" as a NOUN meaning
+#     framework/paradigm ("use 'approach' if needed") -- Hard Rule 3. "A
+#     coach can model an intervention" is the VERB, meaning demonstrate, a
+#     different word entirely, never named by the rule.
+#
+# MODEL_VERB_PRECEDER_RE is a PROXY for "model is being used as a verb," not
+# a parser -- it is stated as a proxy per this repo's own rule (see the
+# private-school keyword-list precedent cited in rubric-patcher). What it
+# actually checks: "model" preceded by a modal/auxiliary or infinitive "to"
+# (can/could/will/would/should/must/may/might/to/help(s|ed)/let), which is
+# the shape every real verb use takes ("A coach CAN MODEL...", "this HELPS
+# MODEL...", "we WILL MODEL..."). KNOWN MISS, stated plainly: a bare-subject
+# verb use with no preceding modal -- "Coaches model this daily." -- will
+# still fire and fail, because nothing distinguishes it structurally from
+# the banned noun ("That model is the wrong lens"). That is a false positive
+# this proxy accepts, not a case it claims to catch; it is not addressed
+# here.
+BANNED_MODEL_RE = re.compile(
+    r"(?<!\brole[\s-])\bmodel\b(?!\s+(?:classroom|school)\b)", re.IGNORECASE)
+MODEL_VERB_PRECEDER_RE = re.compile(
+    r"\b(?:can|could|will|would|should|must|may|might|to|helps?|helped|let)"
+    r"\s+$", re.IGNORECASE)
+# Python's re module requires FIXED-WIDTH lookbehind, and the modal
+# alternation above is variable-width ("to" vs "helped"), so the verb escape
+# cannot be a lookbehind on the main pattern the way role/model-classroom
+# are. Checked instead as a forward search anchored to end-of-string ($)
+# against the text slice immediately BEFORE each "model" match -- see
+# _model_banned() below.
+
+
+# [P70] The mirror exception becomes EVIDENCE-BOUND, for every term.
+#
+# Until now a mirror declaration was taken entirely on trust: the generator
+# said "I used this word only because the post uses it" and the check believed
+# it. That was tolerable while the exception covered the banned-vocab table
+# only. It stops being tolerable the moment Hard Rule 3 joins it, because
+# "model" is the researcher-register word the generator reaches for ANYWAY --
+# an unverified declaration would convert a hard rule into a permission slip
+# the generator issues to itself. So the declaration is now checked against
+# the post.
+#
+# MIRROR_EVIDENCE_SUFFIXES is a PROXY for "the author uses this word",
+# stated as a proxy per this repo's rule. What it actually checks: the term
+# appears in the post as a whole word, optionally with one of four common
+# inflections. It deliberately does NOT stem further. A looser prefix match
+# ("effic") would let a post saying "efficient" license a comment saying
+# "efficacy", and a post saying "pedagogical" license "pedagogy" -- different
+# words, and licensing them is the exact import the ban exists to stop.
+# KNOWN MISS, stated plainly: irregular inflections (a post saying "modelling"
+# with two l's, or an author's plural the four suffixes do not cover) will not
+# license the term, and the comment fails. That is the closed side of the
+# default, and it is where this proxy is meant to err.
+MIRROR_EVIDENCE_SUFFIXES = r"(?:s|es|ing|ed)?"
+
+
+def _post_uses(term: str, post_text: str) -> bool:
+    """PROXY -- see MIRROR_EVIDENCE_SUFFIXES above for what it approximates
+    and what it knowingly misses."""
+    term = term.strip()
+    if not term:
+        return False
+    return bool(re.search(rf"\b{re.escape(term)}{MIRROR_EVIDENCE_SUFFIXES}\b",
+                          post_text, re.IGNORECASE))
+
+
+def _mirror_honored(term: str, mirrored: set[str], post_text: str | None) -> bool:
+    """Is a declared mirror exception granted for `term`?
+
+    post_text=None means "no post was supplied to check against". The
+    declaration is then taken on trust, which is the pre-P70 behavior and is
+    what the offline test corpus and any caller without a row relies on.
+    PRODUCTION MUST PASS THE POST -- src/generation.py has `row` in scope at
+    the call site and passes row["Post_Text"]; tests_logic.py asserts that
+    call site still does, because dropping the argument would silently return
+    the whole mirror mechanism to trust-me without failing anything else."""
+    if term not in mirrored:
+        return False
+    if post_text is None:
+        return True
+    return _post_uses(term, post_text)
+
+
+def _model_banned(text: str, mirrored: set[str], post_text: str | None) -> bool:
+    """True if "model" fires the ban. Two escapes, both narrow:
+    the P70 evidence-bound mirror exception (defect 1), and the verb sense
+    (defect 2) -- see MODEL_VERB_PRECEDER_RE above for the documented miss."""
+    if _mirror_honored("model", mirrored, post_text):
+        return False
+    for m in BANNED_MODEL_RE.finditer(text):
+        if MODEL_VERB_PRECEDER_RE.search(text[:m.start()]):
+            continue
+        return True
+    return False
+
 
 @dataclass
 class CheckResult:
@@ -86,12 +273,18 @@ def _sentences(text: str) -> list[str]:
     return [p for p in parts if p]
 
 
-def check_comment(text: str, mirrored_terms: set[str] | None = None) -> CheckResult:
+def check_comment(text: str, mirrored_terms: set[str] | None = None,
+                  post_text: str | None = None) -> CheckResult:
     """mirrored_terms: banned/technical words the GENERATOR declared as
     mirroring the post's own vocabulary (P35 mirror exception). Only the
-    generator sees the post, so only it can make that call; declarations are
-    logged to the run summary per the rubric's own requirement. Undeclared
-    banned words remain hard failures."""
+    generator judges whether the word is the author's own working term, so
+    only it can make that call; declarations are logged to the run summary per
+    the rubric's own requirement. Undeclared banned words remain hard failures.
+
+    post_text: the post the comment answers. [P70] A declaration is honored
+    only if the post demonstrably uses the term -- the claim is checkable even
+    though the judgment is not, so it is checked. Omitting it takes
+    declarations on trust (pre-P70 behavior); see _mirror_honored()."""
     mirrored = {t.strip().lower() for t in (mirrored_terms or set())}
     fails: list[str] = []
     words = text.split()
@@ -105,24 +298,49 @@ def check_comment(text: str, mirrored_terms: set[str] | None = None) -> CheckRes
         fails.append(f"more than {MAX_QUESTIONS} questions")
     if SYCOPHANT_OPENER_RE.match(text):
         fails.append("sycophantic opener")
-    if re.search(r"\bmodel\b", text, re.IGNORECASE):
+    # [C7a] Hard Rule 3 / Step 4 targets researcher-register "model" ("the
+    # model of instruction", "an MTSS model"), not ordinary praise. Excluded
+    # compounds, each a plain-English use of "model" that is not the register
+    # this rule polices -- kept short and specific, not invented broadly:
+    #   role model / role-model -- praise for a PERSON, the false positive on
+    #                              record (leading word, so a fixed-width
+    #                              lookbehind; hyphen and space both covered)
+    #   model classroom / model school -- praise for a place/practice, same
+    #                              register as "role model" (trailing word,
+    #                              so a lookahead)
+    # [P70] Mirror escape now applies here too, on the same evidence-bound
+    # terms as BANNED_VOCAB below -- Hard Rule 3 carries an explicit mirror
+    # exception as of rubric v1.18. Verb escape (defect 2 above):
+    # MODEL_VERB_PRECEDER_RE is a PROXY, documented at its definition, for
+    # "the verb, not the noun."
+    if _model_banned(text, mirrored, post_text):
         fails.append('banned word "model" (use "approach")')
     if HU_NAME_RE.search(text):
         fails.append("HARD RULE 1: names HuddleUp")
     if WE_OUR_PITCH_RE.search(text):
         fails.append("P51 pitch guard: we/our company framing")
     for w in BANNED_VOCAB:
-        if w in mirrored:
-            continue  # declared mirror exception; logged upstream, not a fail
+        if _mirror_honored(w, mirrored, post_text):
+            continue  # declared mirror exception, evidenced in the post [P70]
         if re.search(rf"\b{w}\b", text, re.IGNORECASE):
             fails.append(f"P35 banned vocabulary: {w}")
     sents = _sentences(text)
     if sents and WORTH_GERUND_CLOSER_RE.match(sents[-1]):
         fails.append('P55 know-it-all closer: "Worth <verb>ing..." hands the reader a task')
-    if any(len(s.split()) > MAX_SENTENCE_WORDS for s in sents):
-        fails.append(f"P35.2 sentence over {MAX_SENTENCE_WORDS} words")
-    if sents and not any(len(s.split()) <= 8 for s in sents):
-        fails.append("P35.2 no sentence of 8 words or fewer")
+    # [P62] Scoped to the closer SLOT, not the whole comment -- "Imagine" mid-
+    # comment is not the banned scaffold. Checked over the FINAL sentence and
+    # the PENULTIMATE sentence, the same two-sentence window closer_signature()
+    # uses, because the real 17/45 corpus form put the imperative in the
+    # penultimate slot ("Walk into X in [month]. Are you watching..."), not
+    # the final one. A final-sentence-only check would miss the construction
+    # this rule exists to catch.
+    if sents and (IMAGINED_SCENE_CLOSER_RE.match(sents[-1])
+                  or (len(sents) >= 2 and IMAGINED_SCENE_CLOSER_RE.match(sents[-2]))):
+        fails.append('P62 imagined-scene closer: "Walk into.../Picture.../Imagine..." '
+                      'instructs the reader (STILL BANNED in any closer)')
+    # [P65] The P35.2 sentence-word CAP and 8-word FLOOR are both REMOVED
+    # (Derek's decision, same basis as P59): no check on sentence length
+    # remains here at all. See the module docstring's "What P65 changed" note.
     return CheckResult(ok=not fails, failures=fails)
 
 

@@ -48,6 +48,32 @@ class Config:
         return self.raw.get("generation_enabled", "TRUE").strip().upper() != "FALSE"
 
     @property
+    def verifier_enabled(self) -> bool:
+        """Stage 4 on/off. Same default direction and the same reasoning as
+        generation_enabled, for the same reason: a cycle that skips Stage 4
+        still completes, still writes Run_Log, still exits 0.
+
+        Its silent failure mode is actually WORSE than Stage 3's. A gated
+        Stage 3 shows `generated: 0`, which reads as "nothing to say today."
+        A gated Stage 4 writes `kill_rate: 0.0` into Run_Log -- indistinguishable
+        from a healthy batch the verifier approved in full. There is no zero
+        that reads as "no verdict was rendered"; 0.0 reads as a clean pass. So
+        absence must mean enabled here even more than it does for generation_enabled.
+
+        Pausing this key also has a second consequence worth knowing about,
+        not gated by this flag itself: generation.py's closer-corpus census
+        (_closer_counts, _closer_texts) filters to Reviewer_Decision ==
+        "Approve" on a 30-day rolling window. With Stage 4 off, that corpus
+        stops growing from verifier decisions -- the P57/P59/P60 anti-monoculture
+        guards keep working only if a human is writing Approve/Reject into
+        column Q by hand, which is the documented reason to pause this key at
+        all (every comment gets a human decision instead of an automated one).
+        Reviewed_By has no consumers, so a hand-written decision feeds that
+        corpus identically to a verifier one.
+        """
+        return self.raw.get("verifier_enabled", "TRUE").strip().upper() != "FALSE"
+
+    @property
     def daily_post_cap(self) -> int:
         return int(float(self.raw.get("daily_post_cap", "0")))
 
@@ -94,8 +120,21 @@ class Config:
         # shipped prompt identity [P59]: a stale default here would stamp
         # Reviewed_By with a version that never judged the comment, breaking the
         # audit trail the calibration process depends on. It sat at verifier_v1
-        # through the v2 and v3 bumps; corrected at v1.7.
-        return self.raw.get("verifier_version", "verifier_v5")
+        # through the v2 and v3 bumps; corrected at v1.7. Bumped to verifier_v6
+        # at P66 (rubric v1.14) -- ships un-recalibrated, on purpose, while
+        # Stage 4 stays paused; recalibration is a gate on un-pausing, not on
+        # this default agreeing with verifier_system.md's identity line.
+        #
+        # verifier_v7 at P71: the stage became ADVISORY (it writes Approve for
+        # every comment and can no longer reject). The identity stays the plain
+        # "verifier_vN" shape because check_verifier_identity matches
+        # `You are (verifier_v\d+):` against the prompt's line 1 -- a decorated
+        # name like "verifier_v7_auto" would fail that regex, and bending a
+        # working check to fit a cosmetic label is backwards. The "no human
+        # vetted this" fact is already legible without one: column S holding
+        # ANY verifier_vN means a machine wrote the row, and a human decision
+        # is distinguished by Human_Review_Notes (AA) being filled instead.
+        return self.raw.get("verifier_version", "verifier_v7")
 
     # competitor_terms REMOVED 2026-07-22 (field_map v1.4): competitor
     # suppression retired per Derek; the Config competitor_list key is ignored.

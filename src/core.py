@@ -25,22 +25,34 @@ SCORED_POSTS_COLUMNS = [
     "Suppression_Reason",
 ]
 
-# Comment_Review_Queue: 25 columns, A-Y, header at ROW 1 (normalized 2026-07-18;
-# Date_Added appended 2026-07-22 per Derek — the date the queue row was CREATED,
-# which is NOT always the Scrape_Date: backlog/reset rows generate days later).
+# Comment_Review_Queue: 27 columns, A-AA, header at ROW 1 (normalized
+# 2026-07-18; Date_Added appended 2026-07-22 per Derek — the date the queue row
+# was CREATED, which is NOT always the Scrape_Date: backlog/reset rows generate
+# days later. Closer_Move appended at P59, Human_Review_Notes at P71).
+# Every reader's range must be A2:AA — generation.py (x2), verifier.py,
+# poster.py and queue_sync.py all read it, and a range narrower than the schema
+# silently truncates the last columns to "" via rows_to_dicts' padding.
 QUEUE_COLUMNS = [
     "Queue_ID", "Post_URL", "Author_Name", "Author_Headline",
     "Generated_Comment", "F1", "F2", "F3", "F4", "F5", "Total", "ACTION",
     "Rubric_Version", "Auto_Check_Status", "Auto_Check_Detail",
     "Escalation_Reason", "Reviewer_Decision", "Reviewer_Notes", "Reviewed_By",
     "Reviewed_At", "Posted_Status", "Posted_At", "Sync_Status",
-    "Posted_Comment_ID", "Date_Added", "Closer_Move",
+    "Posted_Comment_ID", "Date_Added", "Closer_Move", "Human_Review_Notes",
 ]
 # Closer_Move APPENDED as column Z at v1.7 [P59]: the closer family 1-8 the
 # generator declared (0 = deliberate no-closer). Appended, never inserted --
 # poster.py writes Posted_Status/Posted_At at U:V and Posted_Comment_ID at X by
 # hardcoded letter, so shifting any earlier column silently corrupts those
 # writes. Any future queue column goes on the end for the same reason.
+#
+# Human_Review_Notes APPENDED as column AA at P71, obeying that same rule. It
+# exists because P71 made the verifier advisory: Reviewer_Notes (R) now carries
+# the MACHINE's wording-reuse flag, and the human's retrospective review -- the
+# whole point of P71, reading posted comments to work out which generator rule
+# to change -- needed a column no automated stage writes. NOTHING in src/ ever
+# writes AA; verifier._plan_decisions is scoped to Q:T deliberately, so a
+# machine pass cannot clobber a human note.
 
 # Engagement Log: 14 columns (verified live 2026-07-18). Lead_ID format L-#### .
 ENGAGEMENT_LOG_COLUMNS = [
@@ -81,7 +93,7 @@ PS_SKIPPED_EXPIRED = "Skipped: expired before posting"  # Phase B guard
                                       # "Failed:" value so it never counts
                                       # toward B2's consecutive-failure streak.
 
-RUBRIC_VERSION = "v1.9"
+RUBRIC_VERSION = "v1.19"
 SCORING_RUBRIC_VERSION = "v7_patched51"
 
 def normalize_url(url: str) -> str:
