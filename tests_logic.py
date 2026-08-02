@@ -3204,15 +3204,29 @@ check("P73 vp: the recency tail is appended only for DECLARED value props",
       "if value_prop is not None:" in _srcgc and "recent_value_props.append" in _srcgc)
 
 # ---- reset_queue_decisions.plan: a destructive write, so it refuses ----
-from reset_queue_decisions import plan as _rqd_plan
+from reset_queue_decisions import plan as _rqd_plan, VOID_DECISION as _VOID
 def _qrow(n, qid, dec="Approve", posted="", notes=""):
     return {"_sheet_row": n, "Queue_ID": str(qid), "Reviewer_Decision": dec,
             "Posted_Status": posted, "Human_Review_Notes": notes}
 
 _u, _f = _rqd_plan([_qrow(217, 216), _qrow(218, 217)], 216, 245, "why", "T")
 check("reset: two writes per row (decision + audit note)", len(_u) == 4, str(len(_u)))
-check("reset: clears the DECISION cell to empty",
-      _u[0]["range"].endswith("Q217") and _u[0]["values"] == [[""]], str(_u[0]))
+check("reset: writes the VOID SENTINEL, not a blank",
+      _u[0]["range"].endswith("Q217") and _u[0]["values"] == [[_VOID]], str(_u[0]))
+# The blank is what broke a live run: verifier.read_pending() selects on an
+# EMPTY Reviewer_Decision, so voiding 30 rows to fix the closer census made 30
+# finished comments pending again and Stage 4 raised on a ~41-comment batch.
+check("reset: the sentinel is not blank (or read_pending takes the row back)",
+      _VOID.strip() != "")
+check("reset: the sentinel is not Approve (or _closer_counts and poster take it)",
+      _VOID != "Approve")
+check("reset: the sentinel is not Reject (which would sync a TERMINAL Rejected)",
+      _VOID != "Reject")
+_uv, _fv = _rqd_plan([_qrow(217, 216, dec=_VOID)], 216, 245, "w", "T")
+check("reset: an already-voided row is a no-op", _uv == [] and _fv == [])
+_ub, _fb = _rqd_plan([_qrow(217, 216, dec="")], 216, 245, "w", "T")
+check("reset: a BLANK row is still actionable -- blank means pending, not done",
+      len(_ub) == 2 and _ub[0]["values"] == [[_VOID]], str(_ub))
 check("reset: audit note goes to AA, not over some other column",
       _u[1]["range"].endswith("AA217"), str(_u[1]["range"]))
 check("reset: the note records the prior value, so the edit is reversible by hand",
@@ -3232,7 +3246,7 @@ check("reset: REFUSES a Queue_ID outside the requested range (schema drift)",
 _u4, _f4 = _rqd_plan([_qrow(217, "abc")], 216, 245, "why", "T")
 check("reset: REFUSES an unparseable Queue_ID", _u4 == [] and len(_f4) == 1, str(_f4))
 _u5, _f5 = _rqd_plan([_qrow(217, 216, dec="")], 216, 245, "why", "T")
-check("reset: an already-clear row is a no-op, not a refusal", _u5 == [] and _f5 == [])
+check("reset: a blank row is planned, not skipped", len(_u5) == 2 and _f5 == [])
 # One bad row must poison the whole batch, not just skip itself: main() returns
 # before writing if ANY refusal stands.
 _u6, _f6 = _rqd_plan([_qrow(217, 216), _qrow(218, 217, posted="Failed:x")], 216, 245, "w", "T")

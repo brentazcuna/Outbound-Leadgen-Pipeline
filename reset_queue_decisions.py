@@ -9,8 +9,32 @@ would have been wrong. Before any before/after measurement, the previous
 batch's decisions have to come off the books.
 
 SCOPE, deliberately narrow -- this writes TWO columns and no others:
-  Q  Reviewer_Decision  -> "" (the census stops counting the row)
+  Q  Reviewer_Decision  -> VOID_DECISION (see below)
   AA Human_Review_Notes -> an audit line saying who cleared it and why
+
+WHY A SENTINEL AND NOT A BLANK [corrected 2026-08-02, after the first version
+of this file shipped the blank and broke a live run]. Clearing the cell removed
+the row from the closer census -- and put it straight back into
+`verifier.read_pending()`, which selects on `not Reviewer_Decision.strip()`.
+Voiding 30 rows therefore made 30 finished comments PENDING again, and the next
+Stage 4 sent ~41 comments in one call at max_tokens=4000 and raised
+"Verifier returned malformed or incomplete results". The reset caused the
+outage it was written to prevent measuring.
+
+The lesson is the checklist, not the constant: `Reviewer_Decision` has FOUR
+consumers and a change to it has to be walked against all four.
+
+  | consumer                        | matches                  | Void behaviour |
+  |---------------------------------|--------------------------|----------------|
+  | generation._closer_counts       | == "Approve"             | not counted    |
+  | verifier.read_pending           | blank                    | not pending    |
+  | queue_sync (:139)               | in ("Approve", "Reject") | ignored        |
+  | poster candidates               | == "Approve"             | never posts    |
+
+A sentinel is the only value inert to all four. Blank fails the second; "Reject"
+fails the third and is a lie besides -- it would sync Comment_Status=Rejected,
+which is TERMINAL on Scored Posts and would permanently kill posts nothing was
+ever wrong with.
 
 NOT touched, and each for a reason:
   - Posted_Status / Posted_At: the poster owns them. A row this script is
@@ -52,6 +76,10 @@ from src import sheets
 from src.core import QUEUE_COLUMNS, QUEUE_TAB, rows_to_dicts
 
 DECISION_COL = "Q"    # Reviewer_Decision
+# Any string that is neither blank nor "Approve"/"Reject" is inert to all four
+# consumers above. Self-describing on purpose: a human reading column Q should
+# not have to look this up.
+VOID_DECISION = "Void_Diagnostic"
 NOTES_COL = "AA"      # Human_Review_Notes
 MAX_ROWS = 60         # same ceiling as dump_rows: this is a surgical tool
 
@@ -88,15 +116,16 @@ def plan(rows: list[dict], lo: int, hi: int, reason: str, stamp: str
                 "row, and the sheet cannot tell you whether it reached LinkedIn."
             )
             continue
-        if not str(r.get("Reviewer_Decision", "")).strip():
-            continue          # already clear; not an error, just nothing to do
+        if str(r.get("Reviewer_Decision", "")).strip() == VOID_DECISION:
+            continue          # already void; not an error, just nothing to do
         n = r["_sheet_row"]
-        note = (f"[{stamp}] Reviewer_Decision cleared by reset_queue_decisions "
+        note = (f"[{stamp}] Reviewer_Decision voided by reset_queue_decisions "
                 f"({reason}). Was: {r['Reviewer_Decision'].strip()}. The row is "
-                "unchanged otherwise and this post is NOT re-opened for "
-                "regeneration.")
+                "unchanged otherwise, this post is NOT re-opened for "
+                "regeneration, and the comment can never post.")
         prior = str(r.get("Human_Review_Notes", "")).strip()
-        updates.append({"range": f"'{QUEUE_TAB}'!{DECISION_COL}{n}", "values": [[""]]})
+        updates.append({"range": f"'{QUEUE_TAB}'!{DECISION_COL}{n}",
+                        "values": [[VOID_DECISION]]})
         updates.append({"range": f"'{QUEUE_TAB}'!{NOTES_COL}{n}",
                         "values": [[f"{prior}\n{note}".strip()]]})
     return updates, refusals
@@ -137,7 +166,7 @@ def main() -> int:
     print("=" * 78)
     for r in scoped:
         print(f"  Queue_ID {str(r['Queue_ID']):>5}  row {r['_sheet_row']:>4}  "
-              f"decision={r['Reviewer_Decision'].strip()!r:<12} "
+              f"decision={r['Reviewer_Decision'].strip()!r:<18} "
               f"posted={r['Posted_Status'].strip()!r}")
     if refusals:
         print("\nREFUSALS -- nothing is written while any of these stand:")
@@ -162,14 +191,15 @@ def main() -> int:
               for i, x in enumerate(rows_to_dicts(after, QUEUE_COLUMNS)))
              if str(r.get("Queue_ID", "")).strip().isdigit()
              and lo <= int(r["Queue_ID"]) <= hi
-             and str(r.get("Reviewer_Decision", "")).strip()]
+             and str(r.get("Reviewer_Decision", "")).strip() != VOID_DECISION]
     if still:
-        print(f"\nREAD-BACK FAILED: {len(still)} row(s) still carry a decision: "
+        print(f"\nREAD-BACK FAILED: {len(still)} row(s) are not voided: "
               f"{still}", file=sys.stderr)
         return 1
-    print(f"\nRead-back OK: every Queue_ID in {lo}-{hi} now has an empty "
-          "Reviewer_Decision. Comment_Status on Scored Posts is UNCHANGED, so "
-          "no post has been re-opened for regeneration.")
+    print(f"\nRead-back OK: every Queue_ID in {lo}-{hi} now reads "
+          f"{VOID_DECISION!r} -- out of the closer census, out of the verifier's "
+          "pending set, ignored by sync, unpostable. Comment_Status on Scored "
+          "Posts is UNCHANGED, so no post has been re-opened.")
     return 0
 
 

@@ -34,7 +34,10 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 699),  # 688 -> 699: reset_queue_decisions.plan -- 11 tests,
+    ("tests_logic.py", 704),  # 699 -> 704: reset writes a VOID sentinel, not a
+                              # blank -- the blank put voided rows back into
+                              # verifier.read_pending() and broke a live Stage 4.
+                              # 688 -> 699: reset_queue_decisions.plan -- 11 tests,
                               # 4 of them refusals (posted row, out-of-range ID,
                               # unparseable ID, partial-batch poisoning).
                               # 673 -> 688: P73 value-proposition recency gate.
