@@ -982,6 +982,77 @@ try:
 finally:
     _gen.read_eligible, _gen.read_inflight_keys = _o_funnel
 
+# --- generation.run(limit=N): a ceiling on how many rows ONE invocation
+# generates. Added 2026-08-02 when the backlog reached 107 eligible rows and an
+# unbounded run would have paid for 107 generations and then failed Stage 4 --
+# verify_batch() sends every pending comment in one call at max_tokens=4000 and
+# raises on a short array. The limit bounds the invocation; it does not repair
+# that defect, and the tests below pin the two ways a "bound" can be fake.
+_o_lim = (_gen.eligible_funnel, _gen.mark_expired, _gen.read_prior_closers,
+          _gen.generate_comments, _gen.write_queue)
+try:
+    _lim_seen = {}
+    _rows = [_srow(f"https://x/{i}") for i in range(10)]
+    _expired = [_srow("https://x/dead", eb="2020-01-01")]
+    _gen.eligible_funnel = lambda catch_fm1=False: (list(_rows), {
+        "candidates": 11, "expired_skipped": 1, "expired_rows": list(_expired),
+        "gist_flagged": 0, "inflight_skipped": [], "fm1_halted": False, "fm1_detail": ""})
+    _gen.mark_expired = lambda rows: _lim_seen.setdefault("expired", len(rows)) or len(rows)
+    _gen.read_prior_closers = lambda: ({}, [])
+    _gen.write_queue = lambda entries, cfg: len(entries)
+
+    # Deliberately NOT _Cfg: that name is not bound until line ~2551, and when
+    # it is, it is rebound to a local stub. cfg is only forwarded to the two
+    # mocked collaborators here, so a bare sentinel is the honest dependency.
+    class _LimCfg:
+        pass
+
+    def _gc(workable, cfg, pc, pt):
+        _lim_seen["sent"] = [r["Post_URL"] for r in workable]
+        return list(workable), [], [], "", "", ""
+    _gen.generate_comments = _gc
+
+    _r = _gen.run(_LimCfg(), limit=None)
+    check("limit: None generates every workable row (default is unchanged)",
+          len(_lim_seen["sent"]) == 10 and _r["held_back"] == 0, str(_r["held_back"]))
+
+    _r = _gen.run(_LimCfg(), limit=4)
+    check("limit: N truncates to N rows", len(_lim_seen["sent"]) == 4, str(_lim_seen["sent"]))
+    check("limit: takes the FIRST N, i.e. highest Total_Score (read_eligible sorts desc)",
+          _lim_seen["sent"] == [f"https://x/{i}" for i in range(4)], str(_lim_seen["sent"]))
+    check("limit: held_back reports the remainder, so a short run is not read as a thin backlog",
+          _r["held_back"] == 6, str(_r["held_back"]))
+
+    _r = _gen.run(_LimCfg(), limit=99)
+    check("limit: above the row count is a no-op, not an error",
+          len(_lim_seen["sent"]) == 10 and _r["held_back"] == 0, str(_r["held_back"]))
+
+    # MUTANT: move the truncation ABOVE mark_expired. Expiry is about a row being
+    # dead, not about how many rows we generate -- a limited run that skips the
+    # marking leaves the corpses eligible to be re-read and re-dropped forever.
+    check("limit: expired rows are STILL marked when the run is limited",
+          _lim_seen["expired"] == 1, str(_lim_seen.get("expired")))
+
+    # MUTANT: compute B4 over the FULL workable instead of the limited set. With
+    # limit=4 and all 4 dropped, the true rate is 100% and must trip; against the
+    # unlimited 10 it reads as 40% and stays silent -- a breaker that cannot fire.
+    # dropped is a list of "Author: rule1; rule2" NOTE STRINGS, not rows --
+    # _failure_histogram partitions on ": ". Passing rows here would crash the
+    # histogram instead of exercising B4, which is a test that proves nothing.
+    _gen.generate_comments = lambda workable, cfg, pc, pt: (
+        [], [f"A{i}: P35.2 sentence over 20 words" for i in range(len(workable))],
+        [], "", "", "")
+    try:
+        _gen.run(_LimCfg(), limit=4)
+        check("limit: B4 ratio uses the LIMITED batch as its denominator", False,
+              "no B4 raised on a 4-of-4 drop")
+    except RuntimeError as _exc:
+        check("limit: B4 ratio uses the LIMITED batch as its denominator",
+              "B4" in str(_exc) and "of 4" in str(_exc), str(_exc)[:90])
+finally:
+    (_gen.eligible_funnel, _gen.mark_expired, _gen.read_prior_closers,
+     _gen.generate_comments, _gen.write_queue) = _o_lim
+
 # --- #2B: CS_EXPIRED terminal status. Dead rows are marked Expired (W:X, with
 # a Suppression_Reason audit note) so they leave the eligible pool instead of
 # being re-read and re-dropped by every future cycle. The write happens in
@@ -3022,6 +3093,151 @@ check("P72: a marker-less (pre-P72) rubric passes through the stripper WHOLE, "
       "so a baseline arm is not silently stripped to match the head",
       _rubric_for_model("# Rubric\n## PATCH LOG\n| v1.0 | x |\n" + _P72_BODY)[0]
       == "# Rubric\n## PATCH LOG\n| v1.0 | x |\n" + _P72_BODY)
+
+def _raises(fn, exc):
+    """True if fn() raises exc. Used where 'returns something wrong' and
+    'raises' are the two candidate behaviours and only one is acceptable."""
+    try:
+        fn()
+        return False
+    except exc:
+        return True
+
+# ---- dump_rows.col_letter: A1 column arithmetic past Z ----
+# The shipped version was chr(ord("A") + n - 1), correct only to 26. The queue
+# is 27 columns (Human_Review_Notes at AA, P71), so it emitted "[" and EVERY
+# queue dump failed with `Unable to parse range: ...!A215:[234`. Scored Posts is
+# 24 wide, so the only tab anyone had dumped never exposed it.
+from dump_rows import col_letter as _cl
+from src.core import QUEUE_COLUMNS as _QC, SCORED_POSTS_COLUMNS as _SPC
+check("col_letter: 1 -> A", _cl(1) == "A")
+check("col_letter: 26 -> Z (last single letter)", _cl(26) == "Z")
+check("col_letter: 27 -> AA, NOT '[' (the shipped bug)", _cl(27) == "AA", _cl(27))
+check("col_letter: 28 -> AB", _cl(28) == "AB")
+check("col_letter: 52 -> AZ", _cl(52) == "AZ")
+check("col_letter: 53 -> BA (carry, not AZ+1 as a char)", _cl(53) == "BA", _cl(53))
+check("col_letter: 702 -> ZZ", _cl(702) == "ZZ")
+check("col_letter: 703 -> AAA (second carry)", _cl(703) == "AAA", _cl(703))
+check("col_letter: rejects 0 rather than returning ''", 
+      _raises(lambda: _cl(0), ValueError))
+check("col_letter: rejects negatives", _raises(lambda: _cl(-1), ValueError))
+# The two real call sites, so a schema change that crosses Z fails HERE.
+check("col_letter: the QUEUE's real width lands on AA", _cl(len(_QC)) == "AA",
+      f"{len(_QC)} cols -> {_cl(len(_QC))}")
+check("col_letter: Scored Posts' real width lands on X",
+      _cl(len(_SPC)) == "X", f"{len(_SPC)} cols -> {_cl(len(_SPC))}")
+
+# The pure function being right is not the same as main() USING it. A mutant
+# restoring chr(ord("A") + n - 1) at the call site survived every test above,
+# which is the same shape as the --limit-parsed-then-dropped failure: the unit
+# is correct and the program still emits the broken range. So pin the range
+# main() actually asks the Sheets API for.
+import os as _os, dump_rows as _dr
+_o_gv, _o_env = _dr.sheets.get_values, dict(_os.environ)
+try:
+    _asked = []
+    _dr.sheets.get_values = lambda rng: (_asked.append(rng) or [])
+    _os.environ.update({"DUMP_TAB": _dr.QUEUE_TAB, "DUMP_FROM": "215", "DUMP_TO": "234"})
+    _dr.main()
+    check("dump_rows.main asks for the QUEUE range with a real A1 column (not '[')",
+          _asked == [f"'{_dr.QUEUE_TAB}'!A215:AA234"], str(_asked))
+    _asked.clear()
+    _os.environ.update({"DUMP_TAB": _dr.SCORED_POSTS_TAB, "DUMP_FROM": "957", "DUMP_TO": "966"})
+    _dr.main()
+    check("dump_rows.main asks for the SCORED POSTS range (24 cols -> X)",
+          _asked == [f"'{_dr.SCORED_POSTS_TAB}'!A957:X966"], str(_asked))
+finally:
+    _dr.sheets.get_values = _o_gv
+    _os.environ.clear(); _os.environ.update(_o_env)
+
+# ---- P73 check_value_prop_budget: the ARGUMENT's recency gate ----
+# P67 wrote the anti-VP1 rule in prose and left the spread "reported, never
+# gated". Measured 2026-08-02: 8 of 8 comments argued VP1 across eight
+# different subjects while Closer_Move spanned four families. Prose did not
+# hold it; this is the enforcement half, borrowed from check_family_budget's
+# recency tail and deliberately NOT its allowance (a share is unsatisfiable
+# per-comment; a repeat is not).
+from src.mechanical_checks import (check_value_prop_budget as _vpb,
+                                   VALUE_PROP_MAX_CONSECUTIVE as _VPMAX,
+                                   CLOSER_FAMILY_MAX_CONSECUTIVE as _CFMAX)
+check("P73 vp: undeclared (None) is EXEMPT -- an unknown argument cannot be budgeted",
+      _vpb(None, [1, 1]).ok)
+check("P73 vp: a third consecutive repeat is blocked", not _vpb(1, [1, 1]).ok)
+# UNDECLARED must not be folded into 0. _parse_value_prop's docstring names this
+# exact conflation as a live-outage shape: if the generator stops emitting the
+# field, every comment reads as a deliberate perspective comment instead of
+# unknown. Discriminating case -- None after two perspective comments. Exempt
+# means allowed; folded-into-0 means blocked.
+check("P73 vp: None is not silently folded into 0 (the perspective comment)",
+      _vpb(None, [0, 0]).ok, "undeclared was budgeted as if it were vp 0")
+check("P73 vp: two in a row is still allowed (window is MAX-1)", _vpb(1, [1]).ok)
+check("P73 vp: a different argument after two repeats is allowed", _vpb(7, [1, 1]).ok)
+check("P73 vp: a broken run of the same vp is allowed", _vpb(1, [1, 2]).ok)
+check("P73 vp: only the TAIL counts, not the whole history",
+      _vpb(1, [1, 1, 1, 2, 3]).ok, "older repeats must not block forever")
+check("P73 vp: perspective comments (0) ARE budgeted, like closer family 0",
+      not _vpb(0, [0, 0]).ok)
+check("P73 vp: the failure names the rule and tells the model what to do instead",
+      "P73" in _vpb(1, [1, 1]).failures[0]
+      and "PURCHASE CHECK" in _vpb(1, [1, 1]).failures[0], _vpb(1, [1, 1]).failures[0])
+check("P73 vp: perspective repeat is worded as a perspective comment, not 'vp 0'",
+      "perspective comment" in _vpb(0, [0, 0]).failures[0], _vpb(0, [0, 0]).failures[0])
+check("P73 vp: window matches the closer window (no unmeasured second constant)",
+      _VPMAX == _CFMAX, f"{_VPMAX} vs {_CFMAX}")
+
+# The gate must be WIRED, not merely defined. check_family_budget's own
+# docstring is the argument: preventing concentration inside the ladder rather
+# than auditing it afterwards is the design, because a post-batch check can only
+# reject finished comments and enough rejections become a B4 outage. Assert the
+# call site by source, the same way the mirror call site is asserted.
+import inspect as _insp
+from src import generation as _g73
+_src73 = _insp.getsource(_g73._generate_one)
+check("P73 vp: the gate is CALLED inside the generation ladder",
+      "check_value_prop_budget(" in _src73)
+check("P73 vp: its result gates acceptance, not just the feedback string",
+      "and vp_budget.ok" in _src73, "gate computed but not in the accept condition")
+check("P73 vp: its failures reach the regen feedback",
+      "vp_budget.failures" in _src73)
+_srcgc = _insp.getsource(_g73.generate_comments)
+check("P73 vp: the recency tail is appended only for DECLARED value props",
+      "if value_prop is not None:" in _srcgc and "recent_value_props.append" in _srcgc)
+
+# ---- reset_queue_decisions.plan: a destructive write, so it refuses ----
+from reset_queue_decisions import plan as _rqd_plan
+def _qrow(n, qid, dec="Approve", posted="", notes=""):
+    return {"_sheet_row": n, "Queue_ID": str(qid), "Reviewer_Decision": dec,
+            "Posted_Status": posted, "Human_Review_Notes": notes}
+
+_u, _f = _rqd_plan([_qrow(217, 216), _qrow(218, 217)], 216, 245, "why", "T")
+check("reset: two writes per row (decision + audit note)", len(_u) == 4, str(len(_u)))
+check("reset: clears the DECISION cell to empty",
+      _u[0]["range"].endswith("Q217") and _u[0]["values"] == [[""]], str(_u[0]))
+check("reset: audit note goes to AA, not over some other column",
+      _u[1]["range"].endswith("AA217"), str(_u[1]["range"]))
+check("reset: the note records the prior value, so the edit is reversible by hand",
+      "Was: Approve" in _u[1]["values"][0][0], _u[1]["values"][0][0][:80])
+check("reset: the note says the post is NOT re-opened", "NOT re-opened" in _u[1]["values"][0][0])
+check("reset: an existing human note is preserved, not overwritten",
+      "keep me" in _rqd_plan([_qrow(217, 216, notes="keep me")], 216, 245, "w", "T")[0][1]["values"][0][0])
+
+# The refusals are the point. Each is a way a naive version double-posts or
+# writes to the wrong row.
+_u2, _f2 = _rqd_plan([_qrow(217, 216, posted="Posted")], 216, 245, "why", "T")
+check("reset: REFUSES a row with posting history (cannot know if it landed)",
+      _u2 == [] and len(_f2) == 1 and "Posted_Status" in _f2[0], str(_f2))
+_u3, _f3 = _rqd_plan([_qrow(217, 999)], 216, 245, "why", "T")
+check("reset: REFUSES a Queue_ID outside the requested range (schema drift)",
+      _u3 == [] and "outside the requested" in _f3[0], str(_f3))
+_u4, _f4 = _rqd_plan([_qrow(217, "abc")], 216, 245, "why", "T")
+check("reset: REFUSES an unparseable Queue_ID", _u4 == [] and len(_f4) == 1, str(_f4))
+_u5, _f5 = _rqd_plan([_qrow(217, 216, dec="")], 216, 245, "why", "T")
+check("reset: an already-clear row is a no-op, not a refusal", _u5 == [] and _f5 == [])
+# One bad row must poison the whole batch, not just skip itself: main() returns
+# before writing if ANY refusal stands.
+_u6, _f6 = _rqd_plan([_qrow(217, 216), _qrow(218, 217, posted="Failed:x")], 216, 245, "w", "T")
+check("reset: a refusal is reported even when other rows are writable",
+      len(_f6) == 1 and len(_u6) == 2, f"{len(_f6)} refusals, {len(_u6)} writes")
 
 # ---- measure_overlap: dataset-to-dataset novelty ----
 # Wrapped: an uncaught raise at module level kills this file before any FAIL

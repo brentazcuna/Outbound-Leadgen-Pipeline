@@ -1,0 +1,57 @@
+name: Reset queue Reviewer_Decision (manual)
+# Clears Reviewer_Decision on a Queue_ID range so the 30-day closer census
+# (_closer_counts, which counts Reviewer_Decision == "Approve") stops counting a
+# diagnostic batch that never posted. P71 auto-approves everything, so every
+# batch generated tightens the P57/P59 budget for the next one whether or not a
+# comment reached LinkedIn.
+#
+# GOOGLE_SERVICE_ACCOUNT_JSON is the ONLY secret in the env. No ANTHROPIC_API_KEY
+# and no APIFY_TOKEN, so this cannot bill or scrape by construction. It DOES
+# write to the live sheet -- two columns, Q and AA -- which is why apply is a
+# separate explicit choice and the default is a dry run.
+#
+# It does NOT touch Comment_Status, so no post is re-opened for regeneration,
+# and it does NOT touch breaker_tripped -- clearing the latch is the resume
+# action and stays a deliberate human edit.
+on:
+  workflow_dispatch:
+    inputs:
+      from_id:
+        description: "First Queue_ID to clear (inclusive)."
+        required: true
+        type: string
+      to_id:
+        description: "Last Queue_ID to clear (inclusive). Max 60 rows."
+        required: true
+        type: string
+      reason:
+        description: "Why. Written into Human_Review_Notes; an unexplained state edit is invisible to the next session."
+        required: true
+        type: string
+      mode:
+        description: "report = show the plan, write nothing (default). apply = perform the writes."
+        required: true
+        default: report
+        type: choice
+        options:
+          - report
+          - apply
+jobs:
+  reset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+
+      - name: Reset Reviewer_Decision (${{ inputs.mode }}) for ${{ inputs.from_id }}-${{ inputs.to_id }}
+        run: python reset_queue_decisions.py
+        env:
+          RESET_FROM: ${{ inputs.from_id }}
+          RESET_TO: ${{ inputs.to_id }}
+          RESET_REASON: ${{ inputs.reason }}
+          RESET_APPLY: ${{ inputs.mode == 'apply' && '1' || '' }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}

@@ -32,10 +32,11 @@ from .core import (
 from .mechanical_checks import (check_closer_families, check_closer_novelty,
                                 check_comment, check_family_budget,
                                 check_run_lengths, check_semantic_novelty,
+                                check_value_prop_budget,
                                 closer_signature, family_allowance,
                                 family_share_report)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_20.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_21.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 
@@ -363,13 +364,17 @@ def generate_comments(rows: list[dict], cfg: Config,
     # allowance tighten as drops accumulate, which is when it needs to.
     family_counts: dict[int, int] = {}
     recent_families: list[int] = []
+    # [P73] The argument's own recency tail, kept beside the closer's. Appended
+    # only for DECLARED value props, exactly as recent_families is -- an
+    # undeclared argument cannot be budgeted and must not shift the window.
+    recent_value_props: list[int] = []
     template_flags: list[str] = []
     corpus = list(prior_texts or [])
     for i, row in enumerate(rows):
         allowance = family_allowance(len(entries) + (len(rows) - i))
         comment, fail_note, mirrored, closer_move, value_prop = _generate_one(
             system, row, cfg.regen_max_cycles, closer_counts,
-            family_counts, allowance, recent_families)
+            family_counts, allowance, recent_families, recent_value_props)
         if comment is None:
             note = f"{row['Author_Name']}: {fail_note}"
             dropped.append(note)
@@ -385,6 +390,8 @@ def generate_comments(rows: list[dict], cfg: Config,
         if closer_move is not None:
             family_counts[closer_move] = family_counts.get(closer_move, 0) + 1
             recent_families.append(closer_move)
+        if value_prop is not None:
+            recent_value_props.append(value_prop)
         # P60 template check. REPORT-ONLY on its first live cycle: the 0.60
         # threshold is calibrated on one 34-comment batch on a single topic, and
         # a false positive here costs a regeneration, which is how B4 comes
@@ -493,7 +500,8 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                   closer_counts: dict[str, int] | None = None,
                   family_counts: dict[int, int] | None = None,
                   allowance: int = 10 ** 6,
-                  recent_families: list[int] | None = None
+                  recent_families: list[int] | None = None,
+                  recent_value_props: list[int] | None = None
                   ) -> tuple[str | None, str, list[str], int | None, int | None]:
     """Returns (comment, fail_note, mirrored_terms, closer_move, value_prop).
     The generator declares any P35-listed/technical term it used under the
@@ -599,9 +607,15 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         novelty = check_closer_novelty(comment, closer_counts or {})
         budget = check_family_budget(closer_move, family_counts or {}, allowance,
                                      recent_families or [])
-        if check.ok and novelty.ok and budget.ok:
+        # [P73] The ARGUMENT's recency gate, beside the closing move's. Both are
+        # inside the ladder for check_family_budget's stated reason: a run-level
+        # audit could only reject finished comments, and rejecting enough of
+        # them to fix a concentrated batch pushes the drop rate into B4.
+        vp_budget = check_value_prop_budget(value_prop, recent_value_props or [])
+        if check.ok and novelty.ok and budget.ok and vp_budget.ok:
             return comment, "", mirrored, closer_move, value_prop
-        feedback = "; ".join(check.failures + novelty.failures + budget.failures)
+        feedback = "; ".join(check.failures + novelty.failures + budget.failures
+                             + vp_budget.failures)
         draft, draft_mirrored, draft_move, draft_vp = comment, mirrored, closer_move, value_prop
     return None, feedback, [], None, None
 
@@ -775,12 +789,45 @@ def eligible_funnel(*, catch_fm1: bool = False) -> tuple[list[dict], dict]:
     }
 
 
-def run(cfg: Config) -> dict:
+def run(cfg: Config, limit: int | None = None) -> dict:
     # catch_fm1=False: a same-day staleness halt must stop the cycle, not be
     # reported and stepped over.
     workable, funnel = eligible_funnel()
     # #2B: terminal-mark the dead rows BEFORE generation (see mark_expired).
+    # Deliberately BEFORE the limit: expiry is about a row being dead, which has
+    # nothing to do with how many rows this particular run chooses to generate.
+    # A limited run must still bury every corpse it walks past, or the same dead
+    # rows are re-read and re-dropped on every subsequent run forever.
     expired_marked = mark_expired(funnel["expired_rows"])
+    # [2026-08-02] OPTIONAL CEILING on how many rows one invocation generates.
+    # None (the default, and what main.py's daily cycle passes) means no ceiling
+    # and behaviour is byte-for-byte what it was before this parameter existed.
+    #
+    # Why it exists: the operator pause ran from July with pipeline_enabled TRUE,
+    # so Scored Posts accumulated a backlog that reached 107 eligible rows. Two
+    # things break at that size, and neither is a generation problem:
+    #   1. verify_batch() sends EVERY pending comment in ONE call at
+    #      max_tokens=4000 and hard-requires an exact-length array back
+    #      (verifier.py). 107 objects does not reliably fit, and a truncated
+    #      response raises rather than degrading -- AFTER generation has been
+    #      paid for. This is the "single-call backlog" entry in
+    #      docs/comment_defect_register.md, whose own text predicted exactly
+    #      this trigger: "becomes one if the pause runs long with generation on."
+    #   2. A first look at comments under a new rubric wants ~20 to read, not
+    #      107 to skim.
+    # The ceiling is the cheap half of the fix and touches nothing else. The real
+    # fix is chunking verify_batch, which must land before any UNBOUNDED run --
+    # a limit is a bound on this invocation, not a repair of the defect.
+    #
+    # read_eligible() sorts by Total_Score descending and every filter since has
+    # preserved order, so a limit takes the highest-scoring N -- the rows that
+    # would have posted first anyway. That is the right slice for "what does this
+    # pipeline actually put out", and the wrong slice for sampling the score
+    # range; say which one you wanted before reading the output.
+    held_back = 0
+    if limit is not None and limit < len(workable):
+        held_back = len(workable) - limit
+        workable = workable[:limit]
     prior_counts, prior_texts = read_prior_closers()
     entries, dropped, mirror_log, p36_note, family_note, vp_note = generate_comments(
         workable, cfg, prior_counts, prior_texts)
@@ -803,6 +850,10 @@ def run(cfg: Config) -> dict:
         "expired_marked": expired_marked,
         "gist_flagged": funnel["gist_flagged"],
         "inflight_skipped": funnel["inflight_skipped"],
+        # Rows that were workable and were NOT attempted because of the ceiling.
+        # 0 whenever limit is None. Reported so a short run cannot be mistaken
+        # for a thin backlog -- those rows stay eligible for the next run.
+        "held_back": held_back,
         "generated": len(entries),
         "dropped": dropped,
         "queued": written,

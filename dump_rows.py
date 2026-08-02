@@ -45,6 +45,27 @@ VIEWS = {
 POST_TEXT_CAP = 1800   # long enough to judge a post, short enough to scan
 
 
+def col_letter(n: int) -> str:
+    """PURE: 1-indexed column number -> A1 letters. 26 -> Z, 27 -> AA.
+
+    Replaces `chr(ord("A") + n - 1)`, which this file shipped with and which is
+    correct only to 26. QUEUE_COLUMNS is 27 wide -- Human_Review_Notes landed at
+    AA with P71 -- so that arithmetic produced chr(91) = "[" and every queue
+    dump died with `Unable to parse range: 'Comment_Review_Queue'!A215:[234`.
+    Scored Posts is 24 wide, so the bug was invisible on the only tab anyone
+    had dumped, and shipped.
+
+    Base-26 with no zero digit: 1..26 maps to A..Z with no symbol for "zero",
+    which is why this is divmod(n - 1, 26) rather than divmod(n, 26)."""
+    if n < 1:
+        raise ValueError(f"column number must be 1 or more, got {n}")
+    out = ""
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        out = chr(ord("A") + rem) + out
+    return out
+
+
 def main() -> int:
     tab = os.environ.get("DUMP_TAB", SCORED_POSTS_TAB).strip()
     try:
@@ -68,7 +89,7 @@ def main() -> int:
         return 2
 
     columns, view = VIEWS[tab]
-    last_col = chr(ord("A") + len(columns) - 1)
+    last_col = col_letter(len(columns))
     values = sheets.get_values(f"'{tab}'!A{lo}:{last_col}{hi}")
     rows = rows_to_dicts(values, columns)
 

@@ -34,7 +34,22 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 652),  # 649 -> 652: the P72 embed test generalised from
+    ("tests_logic.py", 699),  # 688 -> 699: reset_queue_decisions.plan -- 11 tests,
+                              # 4 of them refusals (posted row, out-of-range ID,
+                              # unparseable ID, partial-batch poisoning).
+                              # 673 -> 688: P73 value-proposition recency gate.
+                              # 15 tests: the gate itself, the None-vs-0 conflation
+                              # _parse_value_prop warns about, and 4 that pin the
+                              # LADDER call site (a gate defined and not wired is
+                              # the whole failure P67 already had in prose form).
+                              # 659 -> 673: dump_rows.col_letter -- A1 column
+                              # arithmetic past Z (12 unit + 2 CALL-SITE tests; the
+                              # call-site mutant survived the unit tests alone).
+                              # 652 -> 659: generation.run(limit=N) ceiling. 7 tests --
+                              # truncation, top-N order, held_back, no-op above the row
+                              # count, expired STILL marked when limited, and B4's
+                              # denominator being the LIMITED batch. Three mutants killed.
+                              # 649 -> 652: the P72 embed test generalised from
                               # one named script to a REPO-WIDE scan, after the
                               # single-script version let test_stem_ablation ship the
                               # identical bug and waste a live billed A/B. The scan
@@ -116,7 +131,9 @@ SUITES = [
                               # verifier_version target instead of deriving it -- each
                               # caught by a named test.
     ("tests_main_integration.py", 74),
-    ("tests_run_stage3_5.py", 11),
+    ("tests_run_stage3_5.py", 25),  # 22 -> 25: p36/family/vp notes pinned to stdout
+                                    # (generation.run returned them; this script dropped them).
+                                    # 11 -> 22: --limit parse (6 reject cases) + forwarding
 ]
 
 PASS_RE = re.compile(r"^PASS", re.M)

@@ -76,10 +76,16 @@ confirmed, prefer UI edits for `Actioned` and let the trigger do the append.)
 
 ## Manual state edits: the rails
 
-- Verify the tab layout before positional edits. As of 2026-07-18 both main
-  tabs have their real header at **row 1** (the queue's old row-3 header is
-  gone); Scored Posts is 24 columns A-X, the queue is 24 columns A-X ending
-  `Posted_Comment_ID`.
+- Verify the tab layout before positional edits. Both main tabs have their
+  real header at **row 1** (the queue's old row-3 header is gone). Scored Posts
+  is 24 columns **A-X**; the queue is **27 columns A-AA** ending
+  `Human_Review_Notes`. [CORRECTED 2026-08-02: this said the queue was 24
+  columns A-X ending `Posted_Comment_ID`, which stopped being true when
+  `Date_Added`, `Closer_Move` and `Human_Review_Notes` were appended. A
+  positional edit against the old map writes to the wrong column silently.
+  `src.core.QUEUE_COLUMNS` is the source of truth -- read it rather than this
+  sentence, and note that column letters past Z are two characters, which is a
+  bug this repo has already shipped once.]
 - Change one field at a time and read it back. The pipeline's own writes
   all read back; manual fixes don't get to skip that.
 - Respect field ownership: `Reviewer_*` belongs to the verifier,
@@ -96,9 +102,11 @@ confirmed, prefer UI edits for `Actioned` and let the trigger do the append.)
 ## Escalation boundaries (when triage is the wrong tool)
 
 - The breaker is *correct* and the rule/verifier is what's wrong (B1 with
-  defensible rejects, B4 from a rule conflict) → resolve state here, then
-  hand off to **rubric-patcher** for the rule change. Don't patch rules
-  from inside a triage session.
+  fair flags, B4 from a rule conflict) → resolve state here, then hand off to
+  **rubric-patcher** for the rule change. Don't patch rules from inside a
+  triage session. [B1 no longer has "defensible rejects" -- since P71 Stage 4
+  cannot reject anything; it flags, and the latch blocks Stage 6 for the cycle.
+  See the rewritten B1 runbook section.]
 - LinkedIn has warned or restricted Brent's account → stop, set
   `pipeline_enabled = FALSE` (master switch, not just the latch), and take
   it to Derek. No triage step outranks account safety.
