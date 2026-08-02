@@ -34,7 +34,10 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 598),  # 576 -> 598: [2026-08-02] sheet_maintenance.py and its
+    ("tests_logic.py", 629),  # -> 629 after merging master (#42, #43): the
+                              # version-scan tests auto-merged in on top of the
+                              # port below.
+                              # 576 -> 598: [2026-08-02] sheet_maintenance.py and its
                               # tests brought over from master (PRs #42, #43) so this
                               # branch stops carrying a third, older copy of that file.
                               # The script derives every target from the code it ships
