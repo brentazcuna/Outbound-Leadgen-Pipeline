@@ -1,6 +1,6 @@
 # Comment-generation defect register
 
-**Opened:** 2026-07-30 · **Last updated:** 2026-08-02 · **Rubric:** v1.19 · **Verifier:** verifier_v7 (advisory)
+**Opened:** 2026-07-30 · **Last updated:** 2026-08-03 · **Rubric:** v1.23 · **Verifier:** verifier_v8 (advisory)
 
 Every entry carries an **ID**, a **classification**, a **triggering case** (or an
 explicit *none found*), and a **fix**. Entries are tiered by whether the fix can
