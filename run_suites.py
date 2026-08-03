@@ -34,7 +34,15 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 811),  # 789 -> 811: commit 3 of the sheet-address
+    ("tests_logic.py", 806),  # 811 -> 806: LOWERED DELIBERATELY. Schema.position()
+                              # and Schema.header() were removed -- a two-axis
+                              # review found neither had a caller outside this
+                              # suite, i.e. they were tested because they existed,
+                              # not because anything used them. The 5 tests that
+                              # went with them asserted nothing about pipeline
+                              # behaviour. No other assertion was dropped; the
+                              # coverage this floor exists to protect is intact.
+                              # 789 -> 811: commit 3 of the sheet-address
                               # migration -- verify_header now normalizes its
                               # `expected` to a list (Schema.columns is a
                               # tuple, and list != tuple made it raise against

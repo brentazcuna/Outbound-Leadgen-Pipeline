@@ -4367,6 +4367,9 @@ check("Schema: SCORED.col(ACTION)",
       _SCORED.col("ACTION") == "'Scored Posts'!J2:J")
 check("Schema: SCORED.cols(Post_URL, Author_LI_URL)",
       _SCORED.cols("Post_URL", "Author_LI_URL") == "'Scored Posts'!C2:F")
+# The one row NOT frozen from a prior literal: scoring.py's spot check built
+# H{max(2, after-written+1)}:H{after}, so there was no fixed string to freeze.
+# 5 and 40 are representative bounds; what is pinned is the SHAPE and column H.
 check("Schema: SCORED.col_range(Post_Text, 5, 40)",
       _SCORED.col_range("Post_Text", 5, 40) == "'Scored Posts'!H5:H40")
 check("Schema: QUEUE.all()",
@@ -4392,8 +4395,8 @@ check("Schema: QUEUE.col(Post_URL)",
 check("Schema: ENGAGEMENT.col(Lead_ID)",
       _ENGAGEMENT.col("Lead_ID") == "'Engagement Log'!A2:A")
 
-# letter/position/header/rect -- added for Tier 2 callers that need a bare
-# column identifier or a header/rect range, not a single-column A1 string.
+# letter/rect -- a bare column identifier and an all-columns bounded range,
+# neither expressible as a single-column A1 string.
 # QUEUE.letter(Human_Review_Notes) is the past-Z case (AA); QUEUE.rect(215,
 # 234) is the exact range dump_rows.py's own test (tests_logic.py, the
 # dump_rows.main section above) asserts main() requests -- a real shape, not
@@ -4402,12 +4405,6 @@ check("Schema: SCORED.letter(Comment_Status)",
       _SCORED.letter("Comment_Status") == "W")
 check("Schema: QUEUE.letter(Human_Review_Notes) -- the past-Z case",
       _QUEUE.letter("Human_Review_Notes") == "AA")
-check("Schema: SCORED.position(Post_URL) is 1-based, A=1",
-      _SCORED.position("Post_URL") == 3)
-check("Schema: QUEUE.position(Human_Review_Notes) is 1-based",
-      _QUEUE.position("Human_Review_Notes") == 27)
-check("Schema: SCORED.header()", _SCORED.header() == "'Scored Posts'!1:1")
-check("Schema: QUEUE.header()", _QUEUE.header() == "'Comment_Review_Queue'!1:1")
 check("Schema: QUEUE.rect(215, 234) -- the exact dump_rows.py range",
       _QUEUE.rect(215, 234) == "'Comment_Review_Queue'!A215:AA234")
 check("Schema: SCORED.rect(957, 966)",
@@ -4443,8 +4440,6 @@ check("Schema: col_range with hi < lo raises",
 # letter/position/rect validation, same pattern as the methods above.
 check("Schema: unknown column via letter() raises",
       _raises(lambda: _SCORED.letter("Nope"), ValueError))
-check("Schema: unknown column via position() raises",
-      _raises(lambda: _SCORED.position("Nope"), ValueError))
 check("Schema: rect() with lo=1 raises (row 1 is the header)",
       _raises(lambda: _SCORED.rect(1, 10), ValueError))
 check("Schema: rect() with hi < lo raises",

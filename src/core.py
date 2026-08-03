@@ -1,4 +1,28 @@
-"""Shared constants and pure helpers. No I/O in this module."""
+"""Shared constants and pure helpers. No I/O in this module.
+
+A1 ADDRESSING lives here. Every range addressed BY COLUMN NAME -- on Scored
+Posts, the Comment_Review_Queue and the Engagement Log -- is built by `Schema`
+from that tab's column list: SCORED, QUEUE and ENGAGEMENT below. Callers name a
+COLUMN, never a letter: `SCORED.cell("Comment_Status", row)`, not
+`f"'{SCORED_POSTS_TAB}'!W{row}"`. Column position stops being a fact each call
+site re-derives by counting, which is what it was until 2026-08-03 and how a
+column inserted mid-schema would have silently corrupted writes at ~34 sites.
+
+Ranges that are NOT keyed to a named column stay hand-built and are frozen, with
+a reason each, in KNOWN_A1_LITERALS (tests_logic.py): the Config key/value tab,
+header-row reads and `!A1` header writes, sheets.py's generic helpers where the
+tab is a parameter, tabs the pipeline owns outright (Pipeline Health, the probe
+results and smoke tabs), and Run_Log, which has no column list in this repo yet.
+That test asserts the set by EQUALITY, so this list cannot quietly grow.
+
+Two things keep that honest, and neither is care:
+  - tests_logic.py pins each list's FULL order literally, so a reorder or an
+    insertion fails a named test rather than moving every derived range with it;
+  - sheets.verify_header compares these lists against the live sheet's header
+    before any stage writes by position -- the constant here is only true
+    because that check says so at runtime.
+Config and Run_Log deliberately have no Schema; see the note by the instances.
+"""
 from __future__ import annotations
 
 import re
@@ -47,12 +71,9 @@ class Schema:
     `col`/`cols`/`all` end with a bare column letter and no row number
     (e.g. C2:C, A2:AA) -- that means "to the bottom of the sheet". `cell`,
     `span` and `rect` take explicit row bounds. `col_range` and `rect` are
-    bounded on both ends. `header` is always row 1 -- the one place row 1 is
-    the point rather than the thing every other method refuses to touch.
-    `letter` and `position` return a bare column identifier, not a range:
-    `letter(name)` -> "W", `position(name)` -> 1-based column number (A=1;
-    this is deliberately +1 off list.index(), which is 0-based -- that gap is
-    exactly the bug class this class exists to remove).
+    bounded on both ends. `letter` is the one method returning a bare column
+    identifier rather than a range: `letter(name)` -> "W", for the rare caller
+    that needs the letter itself and not a range built from it.
 
     `columns` is a tuple, not the module-level list: a Schema cannot be used
     to mutate the list it was built from (frozen dataclasses do not stop you
@@ -126,21 +147,12 @@ class Schema:
         return f"'{self._qtab()}'!A2:{col_letter(len(self.columns))}"
 
     def letter(self, name: str) -> str:
-        """Bare column letter, e.g. "W" -- not a range. For the rare caller
-        that needs the letter itself (a downstream hand-counted constant like
-        `DECISION_COL = "Q"`), not a sheets.get_values/update_values range."""
+        """Bare column letter, e.g. "W" -- not a range. For a caller that needs
+        the letter itself rather than a range built from it. NOTE: nothing in
+        production calls this today; the hand-counted constant it was added for
+        was deleted once its range could come from cell(). Kept as the one
+        primitive returning a column identifier; delete it if that stays true."""
         return col_letter(self._index(name))
-
-    def position(self, name: str) -> int:
-        """1-based column number, A=1. See class docstring for why this is
-        +1 off list.index()."""
-        return self._index(name)
-
-    def header(self) -> str:
-        """The header row, in full: 'Tab'!1:1. Row 1 is refused everywhere
-        else in this class; this is the one method whose entire point is
-        row 1."""
-        return f"'{self._qtab()}'!1:1"
 
     def rect(self, lo: int, hi: int) -> str:
         """All columns, rows lo..hi inclusive: 'Tab'!A{lo}:{last}{hi}. Like
@@ -188,12 +200,11 @@ QUEUE_COLUMNS = [
 # Closer_Move APPENDED as column Z at v1.7 [P59]: the closer family 1-8 the
 # generator declared (0 = deliberate no-closer). Appended, never inserted --
 # every A1 range is now DERIVED from this list's order via Schema (below), so
-# shifting an earlier column would silently move every derived range with it.
-# poster.py's writes to Posted_Status/Posted_At (U:V) and Posted_Comment_ID (X)
-# are still hardcoded letters today, but they are the same letters Schema
-# derives from this list, so the two cannot drift apart without the
-# equivalence test below catching it. Any future queue column still goes on
-# the end, for the same reason -- enforced by that test now, not by care.
+# shifting an earlier column silently moves every derived range with it --
+# including poster.py's Posted_Status/Posted_At and Posted_Comment_ID writes,
+# which were hardcoded letters until 2026-08-03 and now come from here. Any
+# future queue column still goes on the end, for the same reason; what enforces
+# it is the full-order assertion in tests_logic.py, not care.
 #
 # Human_Review_Notes APPENDED as column AA at P71, obeying that same rule. It
 # exists because P71 made the verifier advisory: Reviewer_Notes (R) now carries
