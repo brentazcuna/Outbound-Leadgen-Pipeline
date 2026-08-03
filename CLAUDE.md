@@ -25,7 +25,7 @@ Measured 2026-08-03, run `30826244975`:
 |---|---|---|
 | `pipeline_enabled` | `TRUE` | |
 | `generation_enabled` | **`TRUE`** | **was FALSE on 08-02. Stage 3 is generating.** |
-| `daily_post_cap` | **`25`** | **was 0. The handoff asked for `3`; the on-record recommendation was `1-2` for the first week. Nobody has explained the 25.** |
+| `daily_post_cap` | **`25`** | was 0. **DELIBERATE — Brent, 2026-08-03**, asked and confirmed. It reads high against the handoff's `3` and P71's `1-2`, and it is fine because of the row below: 25/day into a testing account is a throughput choice, not an exposure one. **The two cells are a pair. If `unipile_account_id` ever moves to Derek's account, this number stops being safe and has to be re-decided in the same breath.** |
 | `weekend_post_cap` | `3` | was 0 and marked "decide"; now decided |
 | `verifier_enabled` | **absent** | falls back to the code default, `TRUE` |
 | `verifier_version` | `verifier_v8` | hand-edited 2026-08-03; agrees with the code default as of P75 |
@@ -68,7 +68,10 @@ generated before 2026-08-03 carry `Reviewed_By = verifier_v7`.
   `30826389396`), it resolves to Brent Azcuna's testing account, not Derek's** —
   `comments would post as: Brent Azcuna (@Brent Azcuna)`. That is a measurement,
   not an inference: dispatch that workflow rather than reasoning about the cell.
-  It is one edit away from becoming Derek's real account, and with
+  **Staying on the testing account is Brent's decision of 2026-08-03**, asked
+  and confirmed, not an unfinished migration — the handoff's unpause list moves
+  it to `rQIliTedRbOpg93c7373TA` and that step is deliberately not taken. Do not
+  "finish" it. It is one edit away from becoming Derek's real account, and with
   `daily_post_cap = 25` and 42 comments already approved, that edit is the
   single highest-consequence cell in the sheet.
 
