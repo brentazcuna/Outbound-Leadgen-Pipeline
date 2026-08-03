@@ -3115,7 +3115,7 @@ def _raises(fn, exc):
 # is 27 columns (Human_Review_Notes at AA, P71), so it emitted "[" and EVERY
 # queue dump failed with `Unable to parse range: ...!A215:[234`. Scored Posts is
 # 24 wide, so the only tab anyone had dumped never exposed it.
-from dump_rows import col_letter as _cl
+from src.core import col_letter as _cl
 from src.core import QUEUE_COLUMNS as _QC, SCORED_POSTS_COLUMNS as _SPC
 check("col_letter: 1 -> A", _cl(1) == "A")
 check("col_letter: 26 -> Z (last single letter)", _cl(26) == "Z")
@@ -4224,6 +4224,194 @@ try:
 except Exception as _sm_exc:  # noqa: BLE001
     check("sheet_maintenance: module imports for pure inspection",
           False, f"{type(_sm_exc).__name__}: {_sm_exc}")
+
+# ---- src.core.Schema: A1 ranges DERIVED from column-name order ----
+# Commit 1 of the sheet-address migration. Schema is behaviour-neutral BY
+# CONSTRUCTION -- nothing in src/ calls it yet, this only proves it produces
+# the SAME ranges the call sites currently hardcode by hand.
+from src.core import SCORED as _SCORED, QUEUE as _QUEUE, ENGAGEMENT as _ENGAGEMENT
+
+check("Schema: SCORED_POSTS_COLUMNS is the live 24-column width",
+      len(_SPC) == 24, len(_SPC))
+check("Schema: QUEUE_COLUMNS is the live 27-column width",
+      len(_QC) == 27, len(_QC))
+
+# Full-list ORDER assertions. The equivalence table below pins the A1
+# FORMATTING (that Schema quotes, joins, and letters correctly) but only for
+# the columns it happens to name -- 10 of 24 on Scored Posts, 9 of 27 on
+# Queue, 1 of 14 on Engagement Log. Everything else was free to move: an
+# independent review confirmed that transposing F1_Score and F2_Score in
+# SCORED_POSTS_COLUMNS silently swaps those two scores on every scored row
+# the pipeline reads, and the full 762-test suite stayed green. These three
+# checks compare each list to its complete literal order, all names, so every
+# position is load-bearing, not just the ones the table happens to reference.
+from src.core import ENGAGEMENT_LOG_COLUMNS as _ELC
+check("Schema: SCORED_POSTS_COLUMNS full order is exactly the live header row",
+      _SPC == [
+          "Scrape_Date", "Post_Date", "Post_URL", "Author_Name", "Author_Headline",
+          "Author_LI_URL", "Author_Location", "Post_Text", "Total_Score", "ACTION",
+          "Engage_Before", "ICP_Unverified", "F1_Score", "F2_Score", "F3_Score",
+          "F4_Score", "F5_Score", "F4_Reason", "Comment_Suggestion",
+          "Auto_Skip_Triggered", "Auto_Skip_Reason", "Actioned", "Comment_Status",
+          "Suppression_Reason",
+      ], _SPC)
+check("Schema: QUEUE_COLUMNS full order is exactly the live header row",
+      _QC == [
+          "Queue_ID", "Post_URL", "Author_Name", "Author_Headline",
+          "Generated_Comment", "F1", "F2", "F3", "F4", "F5", "Total", "ACTION",
+          "Rubric_Version", "Auto_Check_Status", "Auto_Check_Detail",
+          "Escalation_Reason", "Reviewer_Decision", "Reviewer_Notes", "Reviewed_By",
+          "Reviewed_At", "Posted_Status", "Posted_At", "Sync_Status",
+          "Posted_Comment_ID", "Date_Added", "Closer_Move", "Human_Review_Notes",
+      ], _QC)
+check("Schema: ENGAGEMENT_LOG_COLUMNS full order is exactly the live header row",
+      _ELC == [
+          "Lead_ID", "Author_Name", "Author_LI_URL", "Post_URL",
+          "Initial_Engagement_Date", "Comment_Draft", "Comment_Final",
+          "Derek_Feedback", "Connection_Sent_Date", "Connected_Date", "Reply_Date",
+          "Current_Status", "SOC_Handoff_Date", "Notes",
+      ], _ELC)
+# _index uses list.index(), which returns the FIRST match -- a duplicate name
+# would resolve silently to the wrong column rather than raising. Nothing
+# catches that but the list staying duplicate-free, so assert it directly.
+check("Schema: SCORED_POSTS_COLUMNS has no duplicate names",
+      len(set(_SPC)) == len(_SPC))
+check("Schema: QUEUE_COLUMNS has no duplicate names",
+      len(set(_QC)) == len(_QC))
+check("Schema: ENGAGEMENT_LOG_COLUMNS has no duplicate names",
+      len(set(_ELC)) == len(_ELC))
+
+# The equivalence table. These are the ranges CURRENTLY hardcoded by hand at
+# call sites in src/generation.py, src/poster.py, src/queue_sync.py and
+# src/verifier.py, verified against the live sheet headers on 2026-08-03 (both
+# tabs an exact match). Written out LITERALLY, not computed from Schema --
+# computing the expected value from the thing under test would make this
+# assert the implementation against itself and prove nothing. If Schema ever
+# disagrees with one of these, the fix is almost certainly to Schema, not to
+# the literal: the literal is frozen to what the live sheet actually is.
+check("Schema: SCORED.all()", _SCORED.all() == "'Scored Posts'!A2:X")
+check("Schema: SCORED.cell(Comment_Status, 12)",
+      _SCORED.cell("Comment_Status", 12) == "'Scored Posts'!W12")
+check("Schema: SCORED.cell(Suppression_Reason, 12)",
+      _SCORED.cell("Suppression_Reason", 12) == "'Scored Posts'!X12")
+check("Schema: SCORED.cell(Actioned, 7)",
+      _SCORED.cell("Actioned", 7) == "'Scored Posts'!V7")
+check("Schema: SCORED.span(Comment_Status, Suppression_Reason, 12)",
+      _SCORED.span("Comment_Status", "Suppression_Reason", 12) == "'Scored Posts'!W12:X12")
+check("Schema: SCORED.col(Post_URL)",
+      _SCORED.col("Post_URL") == "'Scored Posts'!C2:C")
+check("Schema: SCORED.col(Engage_Before)",
+      _SCORED.col("Engage_Before") == "'Scored Posts'!K2:K")
+check("Schema: SCORED.col(Author_Headline)",
+      _SCORED.col("Author_Headline") == "'Scored Posts'!E2:E")
+check("Schema: SCORED.col(Author_Location)",
+      _SCORED.col("Author_Location") == "'Scored Posts'!G2:G")
+check("Schema: SCORED.col(ACTION)",
+      _SCORED.col("ACTION") == "'Scored Posts'!J2:J")
+check("Schema: SCORED.cols(Post_URL, Author_LI_URL)",
+      _SCORED.cols("Post_URL", "Author_LI_URL") == "'Scored Posts'!C2:F")
+check("Schema: SCORED.col_range(Post_Text, 5, 40)",
+      _SCORED.col_range("Post_Text", 5, 40) == "'Scored Posts'!H5:H40")
+check("Schema: QUEUE.all()",
+      _QUEUE.all() == "'Comment_Review_Queue'!A2:AA")
+check("Schema: QUEUE.cell(Posted_Status, 9)",
+      _QUEUE.cell("Posted_Status", 9) == "'Comment_Review_Queue'!U9")
+check("Schema: QUEUE.cell(Posted_Comment_ID, 9)",
+      _QUEUE.cell("Posted_Comment_ID", 9) == "'Comment_Review_Queue'!X9")
+check("Schema: QUEUE.cell(Sync_Status, 9)",
+      _QUEUE.cell("Sync_Status", 9) == "'Comment_Review_Queue'!W9")
+check("Schema: QUEUE.cell(Reviewer_Decision, 9)",
+      _QUEUE.cell("Reviewer_Decision", 9) == "'Comment_Review_Queue'!Q9")
+check("Schema: QUEUE.cell(Human_Review_Notes, 9)",
+      _QUEUE.cell("Human_Review_Notes", 9) == "'Comment_Review_Queue'!AA9")
+check("Schema: QUEUE.span(Posted_Status, Posted_At, 9)",
+      _QUEUE.span("Posted_Status", "Posted_At", 9) == "'Comment_Review_Queue'!U9:V9")
+check("Schema: QUEUE.span(Reviewer_Decision, Reviewed_At, 9)",
+      _QUEUE.span("Reviewer_Decision", "Reviewed_At", 9) == "'Comment_Review_Queue'!Q9:T9")
+check("Schema: QUEUE.col(Queue_ID)",
+      _QUEUE.col("Queue_ID") == "'Comment_Review_Queue'!A2:A")
+check("Schema: QUEUE.col(Post_URL)",
+      _QUEUE.col("Post_URL") == "'Comment_Review_Queue'!B2:B")
+check("Schema: ENGAGEMENT.col(Lead_ID)",
+      _ENGAGEMENT.col("Lead_ID") == "'Engagement Log'!A2:A")
+
+# letter/position/header/rect -- added for Tier 2 callers that need a bare
+# column identifier or a header/rect range, not a single-column A1 string.
+# QUEUE.letter(Human_Review_Notes) is the past-Z case (AA); QUEUE.rect(215,
+# 234) is the exact range dump_rows.py's own test (tests_logic.py, the
+# dump_rows.main section above) asserts main() requests -- a real shape, not
+# a hypothetical one.
+check("Schema: SCORED.letter(Comment_Status)",
+      _SCORED.letter("Comment_Status") == "W")
+check("Schema: QUEUE.letter(Human_Review_Notes) -- the past-Z case",
+      _QUEUE.letter("Human_Review_Notes") == "AA")
+check("Schema: SCORED.position(Post_URL) is 1-based, A=1",
+      _SCORED.position("Post_URL") == 3)
+check("Schema: QUEUE.position(Human_Review_Notes) is 1-based",
+      _QUEUE.position("Human_Review_Notes") == 27)
+check("Schema: SCORED.header()", _SCORED.header() == "'Scored Posts'!1:1")
+check("Schema: QUEUE.header()", _QUEUE.header() == "'Comment_Review_Queue'!1:1")
+check("Schema: QUEUE.rect(215, 234) -- the exact dump_rows.py range",
+      _QUEUE.rect(215, 234) == "'Comment_Review_Queue'!A215:AA234")
+check("Schema: SCORED.rect(957, 966)",
+      _SCORED.rect(957, 966) == "'Scored Posts'!A957:X966")
+
+# ---- Schema validation: every bad call raises, nothing silently clamps ----
+check("Schema: unknown column via cell() raises",
+      _raises(lambda: _SCORED.cell("Nope", 5), ValueError))
+check("Schema: unknown column via span() raises",
+      _raises(lambda: _SCORED.span("Nope", "Post_URL", 5), ValueError))
+check("Schema: unknown column via col() raises",
+      _raises(lambda: _SCORED.col("Nope"), ValueError))
+check("Schema: unknown column via cols() raises",
+      _raises(lambda: _SCORED.cols("Nope", "Post_URL"), ValueError))
+check("Schema: unknown column via col_range() raises",
+      _raises(lambda: _SCORED.col_range("Nope", 5, 10), ValueError))
+# The cross-tab error the object shape exists to prevent: a Scored Posts
+# column name asked of the Queue schema must not resolve to SOME letter by
+# accident, it must raise.
+check("Schema: a Scored Posts column against QUEUE raises (cross-tab guard)",
+      _raises(lambda: _QUEUE.cell("Comment_Status", 5), ValueError))
+check("Schema: span with columns in reverse order raises",
+      _raises(lambda: _SCORED.span("Suppression_Reason", "Comment_Status", 12), ValueError))
+check("Schema: cols with columns in reverse order raises",
+      _raises(lambda: _SCORED.cols("Author_LI_URL", "Post_URL"), ValueError))
+check("Schema: row=1 raises (row 1 is the header)",
+      _raises(lambda: _SCORED.cell("Post_URL", 1), ValueError))
+check("Schema: row=0 raises",
+      _raises(lambda: _SCORED.cell("Post_URL", 0), ValueError))
+check("Schema: col_range with hi < lo raises",
+      _raises(lambda: _SCORED.col_range("Post_Text", 40, 5), ValueError))
+
+# letter/position/rect validation, same pattern as the methods above.
+check("Schema: unknown column via letter() raises",
+      _raises(lambda: _SCORED.letter("Nope"), ValueError))
+check("Schema: unknown column via position() raises",
+      _raises(lambda: _SCORED.position("Nope"), ValueError))
+check("Schema: rect() with lo=1 raises (row 1 is the header)",
+      _raises(lambda: _SCORED.rect(1, 10), ValueError))
+check("Schema: rect() with hi < lo raises",
+      _raises(lambda: _SCORED.rect(40, 5), ValueError))
+
+# ---- Schema type validation: row/lo/hi must be int, bool excluded ----
+# cell("Post_URL", 5.0) used to return 'Scored Posts'!C5.0 -- a malformed A1
+# string, returned silently instead of raising. cell("Post_URL", "5") used to
+# raise TypeError, not the ValueError the class docstring promises, so a
+# caller writing `except ValueError` would not catch it. Both are now
+# ValueError, and bool (an int subclass) is rejected too -- True/False are
+# never a meaningful row number.
+check("Schema: a float row raises ValueError, not a malformed A1 string",
+      _raises(lambda: _SCORED.cell("Post_URL", 5.0), ValueError))
+check("Schema: a string row raises ValueError, not TypeError",
+      _raises(lambda: _SCORED.cell("Post_URL", "5"), ValueError))
+check("Schema: a bool row raises ValueError (bool is an int subclass)",
+      _raises(lambda: _SCORED.cell("Post_URL", True), ValueError))
+check("Schema: a float hi in col_range raises ValueError",
+      _raises(lambda: _SCORED.col_range("Post_Text", 5, 40.0), ValueError))
+check("Schema: a float hi in rect raises ValueError",
+      _raises(lambda: _SCORED.rect(5, 40.0), ValueError))
+check("Schema: a float lo in col_range raises ValueError",
+      _raises(lambda: _SCORED.col_range("Post_Text", 5.0, 40), ValueError))
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

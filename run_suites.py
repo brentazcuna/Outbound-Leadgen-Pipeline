@@ -34,7 +34,20 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 726),  # 723 -> 726: B1 demoted to a reported metric --
+    ("tests_logic.py", 786),  # 762 -> 786: review fix on the same commit --
+                              # full-list ORDER assertions for all three column
+                              # lists (the equivalence table alone pinned only
+                              # the columns it named; transposing two unnamed
+                              # ones passed the whole suite), no-duplicate-name
+                              # assertions, letter/position/header/rect
+                              # equivalence + validation, and int/bool type
+                              # validation on row/lo/hi.
+                              # 726 -> 762: src.core.Schema (A1-range builder)
+                              # plus the col_letter move from dump_rows.py --
+                              # commit 1 of the sheet-address migration, the
+                              # equivalence table pinning today's hardcoded
+                              # ranges plus validation coverage.
+                              # 723 -> 726: B1 demoted to a reported metric --
                               # tests now assert the ABSENCE of a trip, since an
                               # accidental reinstatement halts every cycle silently.
                               # 704 -> 723: P74 thesis-vocabulary recency gate.

@@ -2,10 +2,155 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import datetime, date, timedelta
 from zoneinfo import ZoneInfo
 
 ET = ZoneInfo("America/New_York")
+
+
+def col_letter(n: int) -> str:
+    """PURE: 1-indexed column number -> A1 letters. 26 -> Z, 27 -> AA.
+
+    Replaces `chr(ord("A") + n - 1)`, which this file shipped with and which is
+    correct only to 26. QUEUE_COLUMNS is 27 wide -- Human_Review_Notes landed at
+    AA with P71 -- so that arithmetic produced chr(91) = "[" and every queue
+    dump died with `Unable to parse range: 'Comment_Review_Queue'!A215:[234`.
+    Scored Posts is 24 wide, so the bug was invisible on the only tab anyone
+    had dumped, and shipped.
+
+    Base-26 with no zero digit: 1..26 maps to A..Z with no symbol for "zero",
+    which is why this is divmod(n - 1, 26) rather than divmod(n, 26)."""
+    if n < 1:
+        raise ValueError(f"column number must be 1 or more, got {n}")
+    out = ""
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        out = chr(ord("A") + rem) + out
+    return out
+
+
+@dataclass(frozen=True)
+class Schema:
+    """Builds A1 ranges for one sheet tab from its column-name list, so a
+    range is always derived from the same order-of-truth as the tab's headers
+    instead of a letter typed by hand at each call site.
+
+    Every range-returning method returns a COMPLETE, QUOTED A1 string of the
+    form 'TabName'!RANGE. The single quotes around the tab name are ALWAYS
+    present, even when the tab name has no space -- this matches every
+    existing f"'{TAB}'!..." call site, and byte-identical output against those
+    call sites is the whole point. A tab name containing an apostrophe (none
+    does today) is escaped `'` -> `''` so the quoted form stays valid A1 --
+    this is latent, but the promise above is absolute, not "usually valid".
+
+    `col`/`cols`/`all` end with a bare column letter and no row number
+    (e.g. C2:C, A2:AA) -- that means "to the bottom of the sheet". `cell`,
+    `span` and `rect` take explicit row bounds. `col_range` and `rect` are
+    bounded on both ends. `header` is always row 1 -- the one place row 1 is
+    the point rather than the thing every other method refuses to touch.
+    `letter` and `position` return a bare column identifier, not a range:
+    `letter(name)` -> "W", `position(name)` -> 1-based column number (A=1;
+    this is deliberately +1 off list.index(), which is 0-based -- that gap is
+    exactly the bug class this class exists to remove).
+
+    `columns` is a tuple, not the module-level list: a Schema cannot be used
+    to mutate the list it was built from (frozen dataclasses do not stop you
+    reaching into a mutable field), and a tuple is hashable so the dataclass's
+    own `frozen=True` equality/hash contract is honest instead of raising on
+    first use.
+
+    No column name is ever resolved by guessing or by clamping an
+    out-of-range row: an unknown column, a backwards span/cols, a
+    non-int/bool row or lo/hi, a row/lo below 2 (row 1 is the header), or
+    hi < lo in col_range/rect all raise ValueError naming the tab and the
+    offending column."""
+    tab: str
+    columns: tuple[str, ...]
+
+    def _index(self, name: str) -> int:
+        try:
+            return self.columns.index(name) + 1
+        except ValueError:
+            raise ValueError(f"{self.tab!r} has no column {name!r}") from None
+
+    def _check_int(self, value: int, label: str) -> None:
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ValueError(
+                f"{self.tab!r}: {label} must be an int, got {type(value).__name__} {value!r}")
+
+    def _check_row(self, row: int, label: str = "row") -> None:
+        self._check_int(row, label)
+        if row < 2:
+            raise ValueError(
+                f"{self.tab!r}: {label} must be 2 or more (row 1 is the header), got {row}")
+
+    def _qtab(self) -> str:
+        """Tab name, quote-escaped for A1 -- the one place that escaping
+        happens, so every range-returning method below goes through it."""
+        return self.tab.replace("'", "''")
+
+    def cell(self, name: str, row: int) -> str:
+        self._check_row(row)
+        letter = col_letter(self._index(name))
+        return f"'{self._qtab()}'!{letter}{row}"
+
+    def span(self, a: str, b: str, row: int) -> str:
+        self._check_row(row)
+        ia, ib = self._index(a), self._index(b)
+        if ib < ia:
+            raise ValueError(
+                f"{self.tab!r}: span {a!r}..{b!r} is backwards -- {b!r} comes before {a!r}")
+        return f"'{self._qtab()}'!{col_letter(ia)}{row}:{col_letter(ib)}{row}"
+
+    def col(self, name: str) -> str:
+        letter = col_letter(self._index(name))
+        return f"'{self._qtab()}'!{letter}2:{letter}"
+
+    def cols(self, a: str, b: str) -> str:
+        ia, ib = self._index(a), self._index(b)
+        if ib < ia:
+            raise ValueError(
+                f"{self.tab!r}: cols {a!r}..{b!r} is backwards -- {b!r} comes before {a!r}")
+        return f"'{self._qtab()}'!{col_letter(ia)}2:{col_letter(ib)}"
+
+    def col_range(self, name: str, lo: int, hi: int) -> str:
+        self._check_row(lo, label="lo")
+        self._check_int(hi, "hi")
+        if hi < lo:
+            raise ValueError(f"{self.tab!r}: col_range hi ({hi}) is before lo ({lo})")
+        letter = col_letter(self._index(name))
+        return f"'{self._qtab()}'!{letter}{lo}:{letter}{hi}"
+
+    def all(self) -> str:
+        return f"'{self._qtab()}'!A2:{col_letter(len(self.columns))}"
+
+    def letter(self, name: str) -> str:
+        """Bare column letter, e.g. "W" -- not a range. For the rare caller
+        that needs the letter itself (a downstream hand-counted constant like
+        `DECISION_COL = "Q"`), not a sheets.get_values/update_values range."""
+        return col_letter(self._index(name))
+
+    def position(self, name: str) -> int:
+        """1-based column number, A=1. See class docstring for why this is
+        +1 off list.index()."""
+        return self._index(name)
+
+    def header(self) -> str:
+        """The header row, in full: 'Tab'!1:1. Row 1 is refused everywhere
+        else in this class; this is the one method whose entire point is
+        row 1."""
+        return f"'{self._qtab()}'!1:1"
+
+    def rect(self, lo: int, hi: int) -> str:
+        """All columns, rows lo..hi inclusive: 'Tab'!A{lo}:{last}{hi}. Like
+        col_range but spanning every column instead of one."""
+        self._check_row(lo, label="lo")
+        self._check_int(hi, "hi")
+        if hi < lo:
+            raise ValueError(f"{self.tab!r}: rect hi ({hi}) is before lo ({lo})")
+        return f"'{self._qtab()}'!A{lo}:{col_letter(len(self.columns))}{hi}"
+
 
 SPREADSHEET_ID = "1B7V9o1SWgZBNl8TsVLvcRPP4qlGW1WJ7auxOtsgT5Rg"
 
@@ -42,9 +187,13 @@ QUEUE_COLUMNS = [
 ]
 # Closer_Move APPENDED as column Z at v1.7 [P59]: the closer family 1-8 the
 # generator declared (0 = deliberate no-closer). Appended, never inserted --
-# poster.py writes Posted_Status/Posted_At at U:V and Posted_Comment_ID at X by
-# hardcoded letter, so shifting any earlier column silently corrupts those
-# writes. Any future queue column goes on the end for the same reason.
+# every A1 range is now DERIVED from this list's order via Schema (below), so
+# shifting an earlier column would silently move every derived range with it.
+# poster.py's writes to Posted_Status/Posted_At (U:V) and Posted_Comment_ID (X)
+# are still hardcoded letters today, but they are the same letters Schema
+# derives from this list, so the two cannot drift apart without the
+# equivalence test below catching it. Any future queue column still goes on
+# the end, for the same reason -- enforced by that test now, not by care.
 #
 # Human_Review_Notes APPENDED as column AA at P71, obeying that same rule. It
 # exists because P71 made the verifier advisory: Reviewer_Notes (R) now carries
@@ -61,6 +210,19 @@ ENGAGEMENT_LOG_COLUMNS = [
     "Derek_Feedback", "Connection_Sent_Date", "Connected_Date", "Reply_Date",
     "Current_Status", "SOC_Handoff_Date", "Notes",
 ]
+
+SCORED     = Schema(SCORED_POSTS_TAB, tuple(SCORED_POSTS_COLUMNS))
+QUEUE      = Schema(QUEUE_TAB, tuple(QUEUE_COLUMNS))
+ENGAGEMENT = Schema(ENGAGEMENT_LOG_TAB, tuple(ENGAGEMENT_LOG_COLUMNS))
+# Config and Run_Log deliberately get NO Schema: Config is a key/value tab,
+# not a columnar one, and Run_Log has no column-name list anywhere in this
+# repo yet. Don't "fix" this by adding one to fill the gap.
+#
+# columns is built with tuple(...) here, not passed the list directly: the
+# module-level *_COLUMNS lists stay lists (other code indexes and iterates
+# them, and changing that is out of scope for this commit), but a Schema
+# holds its own copy as an immutable tuple so SCORED.columns.insert(...) is
+# not a way to mutate SCORED_POSTS_COLUMNS out from under every other reader.
 
 # Comment_Status state machine (Scored Posts). Each value set by exactly one step.
 CS_NOT_QUEUED = "Not_Queued"          # scoring default (blank equivalent)
@@ -95,6 +257,7 @@ PS_SKIPPED_EXPIRED = "Skipped: expired before posting"  # Phase B guard
 
 RUBRIC_VERSION = "v1.22"
 SCORING_RUBRIC_VERSION = "v7_patched51"
+
 
 def normalize_url(url: str) -> str:
     """THE matching rule, used everywhere two rows must agree on a post.
