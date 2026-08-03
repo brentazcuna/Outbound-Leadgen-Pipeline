@@ -34,7 +34,30 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 821),  # 816 -> 821: _pick_queue_url, which decides
+    ("tests_logic.py", 828),  # 821 -> 828: check_account_health.main() itself,
+                              # after a cold review found BOTH of its
+                              # wrong-verdict defects living in main's
+                              # branching rather than in the pure functions --
+                              # the "checks 4-6 are pure and unit-tested"
+                              # structure is what made that gap look like
+                              # completeness. +7: a 200 with a JSON null body
+                              # (used to print PASS, SKIP everything, and end
+                              # in ALL PASS / exit 0 having verified nothing),
+                              # a list body (used to escape as an uncaught
+                              # AttributeError with no FAILURES line), the 401
+                              # body being shown (401 means bad key OR expired
+                              # credentials OR disconnected account, and only
+                              # the body separates them), GOOGLE_SERVICE_ACCOUNT_JSON
+                              # failing under its own name, the healthy path,
+                              # the identity line being INFO not a check, and
+                              # a float-rendered Queue_ID ("3.0") being
+                              # accepted as poster._select_fresh_target
+                              # accepts it. The main() harness converts an
+                              # escaping exception into a returned sentinel:
+                              # letting it propagate kills the whole file
+                              # before any FAIL prints, which is how a mutation
+                              # here first reported a false SURVIVED.
+                              # 816 -> 821: _pick_queue_url, which decides
                               # WHICH queue row check 7 exercises the poster's
                               # read path against. +5: lowest Queue_ID wins
                               # (not sheet order), a row with Posted_Status is
