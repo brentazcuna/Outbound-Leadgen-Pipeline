@@ -23,8 +23,8 @@ import sys
 
 sys.path.insert(0, ".")
 from src import sheets
-from src.core import (QUEUE_COLUMNS, QUEUE_TAB, SCORED_POSTS_COLUMNS,
-                      SCORED_POSTS_TAB, col_letter, rows_to_dicts)
+from src.core import (QUEUE, QUEUE_COLUMNS, QUEUE_TAB, SCORED,
+                      SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB, rows_to_dicts)
 
 # Column sets per tab. Chosen for REVIEW, not completeness: the fields a human
 # needs to judge whether a scoring decision was right, in the order they are
@@ -42,6 +42,7 @@ VIEWS = {
         "Reviewed_By", "Closer_Move", "Posted_Status", "Generated_Comment",
     ]),
 }
+SCHEMAS = {SCORED_POSTS_TAB: SCORED, QUEUE_TAB: QUEUE}
 POST_TEXT_CAP = 1800   # long enough to judge a post, short enough to scan
 
 
@@ -56,6 +57,10 @@ def main() -> int:
     if hi < lo:
         print(f"DUMP_TO ({hi}) is before DUMP_FROM ({lo}).", file=sys.stderr)
         return 2
+    if lo < 2:
+        print(f"DUMP_FROM ({lo}) is row 1 or earlier -- row 1 is the header, "
+              "there is nothing to dump there. Ask for row 2 or later.", file=sys.stderr)
+        return 2
     if hi - lo > 60:
         # A guard, not a limit for its own sake: this prints whole post bodies,
         # and a 500-row dump is unreadable in a run log rather than useful.
@@ -68,8 +73,7 @@ def main() -> int:
         return 2
 
     columns, view = VIEWS[tab]
-    last_col = col_letter(len(columns))
-    values = sheets.get_values(f"'{tab}'!A{lo}:{last_col}{hi}")
+    values = sheets.get_values(SCHEMAS[tab].rect(lo, hi))
     rows = rows_to_dicts(values, columns)
 
     print("=" * 78)

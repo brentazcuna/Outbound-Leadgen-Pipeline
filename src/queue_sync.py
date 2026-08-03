@@ -13,14 +13,13 @@ from __future__ import annotations
 
 from . import sheets
 from .core import (
-    CS_APPROVED, CS_QUEUED, CS_REJECTED, QUEUE_COLUMNS, QUEUE_TAB,
-    SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB, extract_activity_id, normalize_url,
-    rows_to_dicts,
+    CS_APPROVED, CS_QUEUED, CS_REJECTED, QUEUE, QUEUE_COLUMNS, SCORED,
+    SCORED_POSTS_COLUMNS, extract_activity_id, normalize_url, rows_to_dicts,
 )
 
 
 def _read_queue() -> list[dict]:
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:AA")
+    values = sheets.get_values(QUEUE.all())
     rows = rows_to_dicts(values, QUEUE_COLUMNS)
     return [dict(r, _sheet_row=i + 2) for i, r in enumerate(rows) if str(r["Queue_ID"]).strip()]
 
@@ -35,7 +34,7 @@ def _scored_index() -> dict[str, int]:
     strand the row as an unresolved sync. Activity ids resolve both shapes.
     An unextractable id is None and is never indexed, so unparseable URLs can
     never false-match. The 'aid:' prefix keeps the two keyspaces disjoint."""
-    values = sheets.get_values(f"'{SCORED_POSTS_TAB}'!C2:C")
+    values = sheets.get_values(SCORED.col("Post_URL"))
     index: dict[str, int] = {}
     for i, row in enumerate(values):
         if not (row and row[0]):
@@ -73,7 +72,7 @@ def _plan_sync(decided: list[dict], index: dict[str, int]) -> dict:
             continue  # stays Not_Synced, retried next run
         decision = row["Reviewer_Decision"].strip()
         new_status = CS_APPROVED if decision == "Approve" else CS_REJECTED
-        updates.append({"range": f"'{SCORED_POSTS_TAB}'!W{target}", "values": [[new_status]]})
+        updates.append({"range": SCORED.cell("Comment_Status", target), "values": [[new_status]]})
         planned.append({
             "queue_id": row["Queue_ID"],
             "queue_sheet_row": row["_sheet_row"],
@@ -122,7 +121,7 @@ def _confirmed_marks(planned: list[dict], response: dict) -> tuple[list[dict], l
             echoed = vals[0][0] if vals and vals[0] else None
         if echoed is not None and str(echoed) == p["new_status"]:
             queue_updates.append(
-                {"range": f"'{QUEUE_TAB}'!W{p['queue_sheet_row']}", "values": [["Synced"]]}
+                {"range": QUEUE.cell("Sync_Status", p["queue_sheet_row"]), "values": [["Synced"]]}
             )
             confirmed.append(p)
         else:

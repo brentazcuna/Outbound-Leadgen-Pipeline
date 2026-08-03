@@ -69,6 +69,29 @@ check("competitor suppression stays removed (no resurrect without a patch)",
 check("Run_Log schema stability: competitor_suppressed reported as literal 0",
       '"competitor_suppressed": 0' in open("src/scoring.py", encoding="utf-8").read())
 
+# ---- scoring.write_rows: written==0 guard skips the reversed-range spot check ----
+# max(2, after - written + 1) with written=0 reduces to after+1, so the spot
+# check's range would be H{after+1}:H{after} -- lo > hi. Sheets previously
+# normalized that reversed range silently and returned data; SCORED.col_range
+# raises ValueError on lo > hi instead, so write_rows must skip the check
+# explicitly rather than route it through Schema. Spies sheets.get_values to
+# prove the skip is real: written == 0 must return without ever asking for
+# the spot-check range (or any range at all).
+_o_vh, _o_rc, _o_ar, _o_gv2 = (sheets.verify_header, sheets.row_count,
+                               sheets.append_rows, sheets.get_values)
+_gv2_calls = []
+try:
+    sheets.verify_header = lambda tab, cols: None
+    sheets.row_count = lambda tab: 10          # before == after, written == 0
+    sheets.append_rows = lambda tab, rows, expected_width: 0
+    sheets.get_values = lambda rng: (_gv2_calls.append(rng) or [])
+    _wr_result = _scoring_mod.write_rows([])
+    check("write_rows: written==0 returns 0 without any spot-check read",
+          _wr_result == 0 and _gv2_calls == [], str(_gv2_calls))
+finally:
+    (sheets.verify_header, sheets.row_count, sheets.append_rows,
+     sheets.get_values) = (_o_vh, _o_rc, _o_ar, _o_gv2)
+
 # Patch 41 + Patch 30 enforcement
 obj = {"F1_Score":20,"F2_Score":20,"F3_Score":10,"F4_Score":14,"F5_Score":10,"Total_Score":70,"ACTION":"Engage","ICP_Unverified":"No","F1_Reason":""}
 _verify_scores(obj); check("P41 sum ok untouched", obj["Total_Score"] == 74 and "corrected" in obj["F1_Reason"])
@@ -3153,6 +3176,17 @@ try:
     _dr.main()
     check("dump_rows.main asks for the SCORED POSTS range (24 cols -> X)",
           _asked == [f"'{_dr.SCORED_POSTS_TAB}'!A957:X966"], str(_asked))
+    # DUMP_FROM=1 used to succeed (row 1 IS the header, so 'Scored Posts'!A1:X10
+    # was a real, if useless, request). Schema.rect refuses lo < 2 and raises
+    # ValueError -- uncaught, that is a traceback and a nonzero exit from an
+    # unhandled exception instead of the clean, worded stderr message this
+    # script's other bad-input branches give. The guard must catch it before
+    # Schema ever sees it, and never touch the sheet.
+    _asked.clear()
+    _os.environ.update({"DUMP_TAB": _dr.SCORED_POSTS_TAB, "DUMP_FROM": "1", "DUMP_TO": "10"})
+    _rc = _dr.main()
+    check("dump_rows.main: DUMP_FROM=1 (row 1 is the header) is refused, exit 2, no read",
+          _rc == 2 and _asked == [], f"rc={_rc} asked={_asked}")
 finally:
     _dr.sheets.get_values = _o_gv
     _os.environ.clear(); _os.environ.update(_o_env)
@@ -4412,6 +4446,255 @@ check("Schema: a float hi in rect raises ValueError",
       _raises(lambda: _SCORED.rect(5, 40.0), ValueError))
 check("Schema: a float lo in col_range raises ValueError",
       _raises(lambda: _SCORED.col_range("Post_Text", 5.0, 40), ValueError))
+
+# ---- A1-literal enforcement: commit 2's call sites must STAY migrated ----
+# Commit 2 moved every Tier 1 (src/) and Tier 2 (operator ring) call site onto
+# Schema. This scans src/*.py and every sheets-talking root script for
+# anything that still looks like a hand-typed A1 column reference, and
+# asserts the result against a FROZEN set, by EQUALITY, not subset.
+#
+# Equality both ways is the point: a NEW hardcoded letter (someone reverting
+# the migration, or a future call site added the old way) fails the build,
+# and so does a frozen entry that gets migrated later and should have been
+# deleted from the list below. The list cannot rot in either direction.
+#
+# KEYED ON CONTENT, NOT LINE NUMBER. An earlier version of this test keyed
+# each entry on "path:line". That is fragile in a way that actively hides the
+# thing it exists to catch: any edit above a frozen line shifts every line
+# below it, the obvious repair is a rote renumber, and a rote renumber is
+# exactly the moment a genuinely new literal slides through unnoticed. Worse,
+# a migrated-away site and a newly-introduced site landing on the same line
+# number cancel out silently -- the set stays the same size and the check
+# stays green over a real regression. Keying on (path, matched text, COUNT)
+# instead means a line shift is invisible to this test (nothing to renumber),
+# while a genuine change in what's hardcoded -- new text, or a different
+# COUNT of an existing text -- changes the set and fails. The count matters
+# on its own: src/sheets.py has three separate '{tab}'!A1 header writes as one
+# line-shape; collapsing them to one text-only entry would stop noticing if a
+# fourth '{tab}'!A1 site appeared anywhere in that file.
+#
+# This is DEBT, not a pass mark -- modeled on KNOWN_SURFACE_PROBLEMS above.
+# Every entry names why it is legitimately positional rather than migrated:
+# generic sheets.py infra parameterized by an arbitrary `tab` (not a fixed
+# Schema instance), Config's key/value A:A scan (Config has no Schema by
+# design -- see core.py), or a Run_Log-family site deliberately deferred to a
+# later commit (no Run_Log Schema exists yet).
+#
+# WHAT THIS CANNOT CATCH -- said plainly so a future reader does not mistake
+# a green check here for a proof. The pattern below matches a quoted tab
+# (interpolated or literal) immediately followed by a run of column-ref
+# characters inside THE SAME string literal. It walks straight past:
+#   - .format() with empty braces: "'{}'!W{}".format(tab, row)
+#   - %-formatting: "'%s'!W%d" % (tab, row)
+#   - plain concatenation where the TAB itself is built from parts:
+#     "'" + tab + "'!" + letter + str(row)
+#   - an f-string where the COLUMN LETTER (not just the row) is external to
+#     the string: f"'{TAB}'!" + letter + str(row) -- nothing follows '!'
+#     inside the literal, so there is no column-ref text to match. (This is
+#     a deeper case than the concatenated-ROW shape this test DOES catch,
+#     e.g. f"'{_T}'!W" + str(target) -- there the letter is still inside the
+#     string, only the row is external, and the regex matches the '!W' part.)
+#   - the column letter held in a variable inside an f-string but produced by
+#     a call the regex cannot evaluate: f"'{TAB}'!{col_letter(n)}{row}"
+#   - an A1 string assembled across multiple lines or built up in a local
+#     variable before being passed to sheets.*
+# For src/ sites, the pre-existing range-pinning assertions and sheets-call
+# spies (e.g. the batch_update_values/batch_get_values spy above, the
+# dump_rows.main range-spy, the reset_queue_decisions Q217/AA217 assertions)
+# are the PRIMARY defence -- they exercise real call sites end to end. This
+# scan is a backstop aimed mainly at the operator ring, which has no
+# equivalent spy coverage. Treat it as a tripwire for the common, careless
+# case, not a guarantee.
+import ast as _ast_a1
+import glob as _glob_a1
+import io as _io_a1
+import re as _re_a1
+import tokenize as _tok_a1
+
+# Quoted tab (interpolated '{NAME}' or a literal tab name with no braces),
+# then '!', then a column-ref run: a letter first (never a bare digit --
+# '{tab}'!1:1 is a header-row read, not a positional column reference, and is
+# deliberately not what this test targets), followed by any run of letters,
+# digits, or colons. Letters are matched case-insensitively (character class
+# covers both cases directly, not via re.IGNORECASE, so this file's other
+# uses of the same module stay unaffected) and there is no upper bound on the
+# column-letter run -- 1 to 3 letters covers every real column in this sheet,
+# but capping the regex at a fixed count would just reopen the gap the
+# original review found (2 -> 3 letters) the next time the sheet grows a
+# column past ZZ. The run stops the moment it hits anything that is not a
+# letter/digit/colon -- an interpolation brace, the closing quote, anything
+# -- which is what makes it catch a concatenated tail: f"'{_T}'!W" + str(x)
+# has nothing after 'W' inside the string but a closing quote, and the run
+# ends there instead of requiring a specific next character.
+_A1_LITERAL_RE = _re_a1.compile(
+    r"'(?:\{\w+\}|[^'{}]*)'!"      # quoted tab: interpolated or literal
+    r"[A-Za-z][A-Za-z0-9:]*"       # column-ref run, letter-anchored
+)
+
+
+def _docstring_line_spans(source):
+    """1-based (start, end) line spans of every module/class/function
+    docstring in `source`. NOT ordinary string literals -- only the first
+    statement of a module/class/function body when that statement is a bare
+    string expression, which is the actual docstring grammar rule."""
+    try:
+        tree = _ast_a1.parse(source)
+    except SyntaxError:
+        return []
+    spans = []
+    nodes = [tree] + [
+        n for n in _ast_a1.walk(tree)
+        if isinstance(n, (_ast_a1.FunctionDef, _ast_a1.AsyncFunctionDef, _ast_a1.ClassDef))
+    ]
+    for node in nodes:
+        body = getattr(node, "body", None)
+        if body and isinstance(body[0], _ast_a1.Expr):
+            val = body[0].value
+            if isinstance(val, _ast_a1.Constant) and isinstance(val.value, str):
+                spans.append((val.lineno, val.end_lineno))
+    return spans
+
+
+def _strip_comments_and_docstrings(source):
+    """Blank out COMMENT tokens and docstring line spans, line-count-
+    preserving so nothing downstream needs to renumber. Ordinary string
+    literals are deliberately left alone -- the A1 references this test
+    hunts for ARE string literals, and stripping strings generally would
+    blind the scan to the exact thing it exists to catch. This exists because
+    core.py's col_letter docstring spells out the literal text
+    'Comment_Review_Queue'!A215:[234 to document a real shipped bug, and that
+    prose must never itself become a frozen entry."""
+    lines = source.splitlines(keepends=True)
+    try:
+        for tok in _tok_a1.generate_tokens(_io_a1.StringIO(source).readline):
+            if tok.type == _tok_a1.COMMENT:
+                row, col = tok.start
+                if 1 <= row <= len(lines):
+                    line = lines[row - 1]
+                    tail = "\n" if line.endswith("\n") else ""
+                    lines[row - 1] = line[:col] + tail
+    except (_tok_a1.TokenError, IndentationError, SyntaxError):
+        pass  # best-effort: a file that fails to tokenize is scanned as-is
+    for lineno, end_lineno in _docstring_line_spans(source):
+        for ln in range(lineno, end_lineno + 1):
+            if 1 <= ln <= len(lines):
+                lines[ln - 1] = "\n"
+    return "".join(lines)
+
+
+def _scan_a1_literals(paths):
+    """(path, matched text, count) triples, formatted 'path::text::count' --
+    see the content-vs-line-number comment above for why. Counted per file:
+    the same literal text appearing N times in one file is ONE entry with
+    count N, not N entries, so a genuinely new Nth+1 occurrence changes the
+    count and is caught rather than silently folding into an existing line."""
+    counts = {}
+    for path in paths:
+        try:
+            source = open(path, encoding="utf-8").read()
+        except FileNotFoundError:
+            continue
+        sanitized = _strip_comments_and_docstrings(source)
+        norm = path.replace("\\", "/")  # glob returns OS-native separators
+                                        # (backslash on Windows); the frozen
+                                        # set below is written with '/' so the
+                                        # comparison is platform-independent.
+        for line in sanitized.splitlines():
+            for m in _A1_LITERAL_RE.finditer(line):
+                key = (norm, m.group(0))
+                counts[key] = counts.get(key, 0) + 1
+    return {f"{path}::{text}::{n}" for (path, text), n in counts.items()}
+
+
+def _uses_sheets_module(source):
+    """True if `source` binds the name `sheets` to src/sheets.py at module
+    level -- `from src import sheets`, `import sheets`, or a combined import
+    list like `from src import config as config_mod, sheets`
+    (measure_replenishment.py's actual shape). Matching only the exact phrase
+    `from src import sheets` would miss that combined form entirely."""
+    return _re_a1.search(r"(?m)^\s*(?:from src import\b.*\bsheets\b|import sheets\b)", source) is not None
+
+
+def _is_test_suite_file(name):
+    """tests_*.py (plural) are this repo's three actual test suites --
+    tests_logic.py, tests_main_integration.py, tests_run_stage3_5.py -- and
+    are excluded from the scan target list itself (scanning a test file for
+    A1-shaped literals would pick up this test's own frozen-set strings and
+    the dump_rows/reset_queue_decisions range assertions elsewhere in this
+    file). test_*.py (singular) is a DIFFERENT, deliberate non-match: those
+    are billed/live probe scripts (test_stem_ablation.py, test_caching.py),
+    not suites, and stay in scope -- they talk to the sheet like any ring
+    script. This scan only READS their text; it never runs them."""
+    return name.startswith("tests_")
+
+
+def _discover_ring_scripts():
+    """Self-maintaining Tier 2 path list: every root-level *.py that
+    references the sheets module, so a NEW operator script is scanned by
+    default instead of silently unscanned until someone remembers to add it
+    to a hardcoded list -- the exact failure mode a debt register exists to
+    avoid. Pulls test_stem_ablation.py and probe_generation.py into scope on
+    top of the four ring scripts commit 2 actually migrated; both reference
+    sheets and neither has an A1 literal today, so this adds no new frozen
+    entries -- if either grows one, this test is what notices."""
+    found = []
+    for path in sorted(_glob_a1.glob("*.py")):
+        if path == "run_suites.py" or _is_test_suite_file(path):
+            continue
+        try:
+            source = open(path, encoding="utf-8").read()
+        except FileNotFoundError:
+            continue
+        if _uses_sheets_module(source):
+            found.append(path)
+    return found
+
+
+_A1_SCAN_PATHS = sorted(_glob_a1.glob("src/*.py")) + _discover_ring_scripts()
+
+KNOWN_A1_LITERALS = frozenset({
+    # -- src/config.py: Config is a key/value tab, not columnar. It has no
+    # Schema by design (core.py's SCORED/QUEUE/ENGAGEMENT block says so
+    # explicitly), so nothing here migrates onto one.
+    "src/config.py::'{CONFIG_TAB}'!A2:B::1",   # load(): the whole key/value range
+    "src/config.py::'{CONFIG_TAB}'!A:A::1",    # set_value(): scanning for an existing key
+    "src/config.py::'{CONFIG_TAB}'!B::1",      # set_value(): the value cell for that key
+    # -- src/sheets.py: generic infra. `tab` is a function parameter here,
+    # any tab the caller names, not one of the three fixed Schema instances --
+    # there is nothing for these to bind to.
+    "src/sheets.py::'{tab}'!A:A::2",   # append_rows() + row_count(): column A is a
+                                        # Sheets API idiom here (append finds the next
+                                        # row itself; row_count counts populated ones),
+                                        # not a Schema-mapped column. Two sites, one text.
+    "src/sheets.py::'{tab}'!A1::3",    # ensure_tab() x2 (safe-widening + new-tab paths)
+                                        # + ensure_columns(): three separate header writes,
+                                        # same literal text -- ONE entry, count 3.
+    # -- smoke_sheets.py: live smoke test, itself in the "never run" list for
+    # this migration. Sites on CONFIG_TAB/SMOKE_TAB, neither of which has a
+    # Schema (Config by design; _smoke is a scratch tab holding no pipeline
+    # schema at all).
+    "smoke_sheets.py::'{tab}'!A1::1",          # _tab_exists(): A1 probe on an arbitrary tab
+    "smoke_sheets.py::'{CONFIG_TAB}'!A1:B1::1",  # Config read-happy-path check
+    "smoke_sheets.py::'{SMOKE_TAB}'!A1::1",      # _smoke scratch tab, write-roundtrip cell
+    "smoke_sheets.py::'{SMOKE_TAB}'!B::1",       # _smoke scratch tab, batch-write cells
+    # -- Run_Log-family sites, deliberately deferred to a later commit: no
+    # Run_Log Schema exists yet (core.py: "Run_Log has no column-name list
+    # anywhere in this repo yet"), so there is nothing to migrate onto.
+    "refresh_health.py::'{RUN_LOG_TAB}'!A1:Z::1",     # Run_Log read
+    "refresh_health.py::'{HEALTH_TAB}'!A1:H::1",      # HEALTH_TAB is also columnless
+    "measure_replenishment.py::'{RUN_LOG_TAB}'!A2:H::1",  # Run_Log read
+    "measure_frames.py::'{RESULTS_TAB}'!A1:P200::1",      # analysis tab, no Schema
+    "sheet_maintenance.py::'{tab}'!A1:Z200::1",  # generic per-tab probe read, `tab`
+                                                  # is a loop variable over several tabs
+})
+
+_a1_actual = _scan_a1_literals(_A1_SCAN_PATHS)
+_a1_new = sorted(_a1_actual - KNOWN_A1_LITERALS)
+_a1_stale = sorted(KNOWN_A1_LITERALS - _a1_actual)
+check("A1-literal enforcement: remaining hardcoded sites match the frozen "
+      "category-D set exactly",
+      _a1_actual == KNOWN_A1_LITERALS,
+      f"new/unexpected: {_a1_new}  |  stale/already-migrated: {_a1_stale}")
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

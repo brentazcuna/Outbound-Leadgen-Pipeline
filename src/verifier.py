@@ -59,7 +59,7 @@ from pathlib import Path
 from . import sheets
 from .claude_api import complete_json
 from .config import Config
-from .core import QUEUE_COLUMNS, QUEUE_TAB, rows_to_dicts
+from .core import QUEUE, QUEUE_COLUMNS, rows_to_dicts
 
 VERIFIER_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "verifier_system.md"
 
@@ -74,7 +74,7 @@ APPROVE = "Approve"
 
 
 def read_pending() -> list[dict]:
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:AA")
+    values = sheets.get_values(QUEUE.all())
     rows = rows_to_dicts(values, QUEUE_COLUMNS)
     return [
         dict(r, _sheet_row=i + 2)
@@ -135,7 +135,7 @@ def _plan_decisions(decisions: list[dict], cfg: Config, stamp: str) -> list[dict
     human's retrospective pass and a machine write would clobber it."""
     return [
         {
-            "range": f"'{QUEUE_TAB}'!Q{d['row']['_sheet_row']}:T{d['row']['_sheet_row']}",
+            "range": QUEUE.span("Reviewer_Decision", "Reviewed_At", d["row"]["_sheet_row"]),
             "values": [[APPROVE, d["note"], cfg.verifier_version, stamp]],
         }
         for d in decisions

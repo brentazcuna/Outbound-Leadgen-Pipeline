@@ -34,7 +34,19 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 786),  # 762 -> 786: review fix on the same commit --
+    ("tests_logic.py", 789),  # 786 -> 789: commit 2 of the sheet-address
+                              # migration -- call sites migrated onto
+                              # core.Schema, a written == 0 guard test for
+                              # scoring.write_rows's spot check, the
+                              # A1-literal enforcement test (frozen category-D
+                              # set keyed on content+count, not line number --
+                              # a cold review found the line-keyed original
+                              # porous to a literal tab name, a lowercase
+                              # column, and a concatenated tail), and a
+                              # dump_rows.py DUMP_FROM<2 guard test (that same
+                              # review found row 1 uncaught -- an uncaught
+                              # ValueError instead of a clean stderr exit).
+                              # 762 -> 786: review fix on the same commit --
                               # full-list ORDER assertions for all three column
                               # lists (the equivalence table alone pinned only
                               # the columns it named; transposing two unnamed
