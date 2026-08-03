@@ -22,7 +22,7 @@ risk** and converts three of the five blockers into evidence.
 | Offline suites | **629 / 74 / 11 PASS**, all floors met |
 | `surface_preflight.check_surfaces()` | **exactly the 2 known problems** — no new drift |
 | Queue schema | code expects 27 columns, sheet header has 27 — **`Human_Review_Notes` at AA landed** |
-| `verifier_version` | Config `verifier_v7` **matches** code |
+| `verifier_version` | **MISMATCHED as of 2026-08-03 (P75).** Config reads `verifier_v7`; the code default is now `verifier_v8`. The Config tab is authoritative at runtime, so rows the v8 prompt judges are stamped `verifier_v7`. Stage 4 is **not** gated by `generation_enabled` — its only gate is `verifier_enabled`, which is absent from Config and so defaults TRUE — meaning this is live the moment any row is pending, not deferred to un-pausing. **Hand-edit `verifier_version` to `verifier_v8` before merging P75.** |
 | Poster gate chain | layered and correctly ordered: `pipeline_enabled` → breaker latch → ET window → stale sentinel → daily cap → spacing → B2 |
 | Workflow credential hygiene | the absent-secret pattern holds across all 19 files — a job that must not spend does not get the key |
 

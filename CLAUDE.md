@@ -22,7 +22,7 @@ Measured 2026-08-02, run `30735963170`:
 | `generation_enabled` | `FALSE` | nothing is generated |
 | `daily_post_cap` | `0` | nothing is posted |
 | `verifier_enabled` | **absent** | falls back to the code default, `TRUE` |
-| `verifier_version` | `verifier_v7` | |
+| `verifier_version` | `verifier_v7` | **code default is now `verifier_v8` (P75) — see below** |
 | `breaker_tripped` | empty | no latch |
 
 - **`verifier_enabled` being absent means Stage 4 is NOT paused.** An operator
@@ -36,7 +36,11 @@ Measured 2026-08-02, run `30735963170`:
 - **The Config tab is authoritative at runtime and nothing keeps it in step
   with the code by itself.** `verifier_version` sat at `verifier_v5` through
   the v6 bump because `check_verifier_identity` compares the code default to
-  the prompt and cannot see the sheet.
+  the prompt and cannot see the sheet. **It is out of step again as of P75**
+  (sheet `verifier_v7`, code `verifier_v8`), and this one is not deferred by
+  the pause: Stage 4 is gated only by `verifier_enabled`, which is absent and
+  therefore TRUE, so any pending row gets stamped with a version that did not
+  judge it. Hand-edit the cell to `verifier_v8`.
 - **Stage 4 is ADVISORY as of P71.** It writes `Approve` for every comment
   unconditionally and returns a wording-reuse flag; it cannot kill a comment.
   Seven of its eight tests were duplicates of rules in

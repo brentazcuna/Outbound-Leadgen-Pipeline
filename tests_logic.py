@@ -2866,30 +2866,46 @@ def _vc_ok_stub(calls):
     return f
 
 _o_vc = _ver.complete_json
+# Boundary sizes are DERIVED from the constant, not hardcoded, so a deliberate
+# retune of VERIFIER_CHUNK_SIZE does not invalidate the boundary behaviour these
+# tests exist to pin. The constant's own value is pinned separately below, with
+# its reason, so a retune still has to be deliberate.
+_VCS = _ver.VERIFIER_CHUNK_SIZE
+# The VALUE is pinned so a retune costs an edit here and therefore has to be
+# deliberate. It is a token-budget number and nothing else: the recorded failure
+# put ~41 objects over max_tokens=4000, so >97 response tokens/object is the one
+# measured floor, and 15 x 150 = 2250 is ~56% of that budget. It is NOT tied to
+# calibrate_verifier.py's 18-row set -- that harness has been RETIRED since P71,
+# and an earlier version of this constant was 20 solely to accommodate it.
+check("VERIFIER_CHUNK_SIZE is 15 -- a token-budget number, not a calibration one",
+      _VCS == 15, str(_VCS))
 try:
-    # 41 pending -> 3 calls of 20/20/1, 41 decisions in original order.
+    # 41 pending -- the size of the recorded live failure -- must now split.
     _vc_calls = []
     _ver.complete_json = _vc_ok_stub(_vc_calls)
     _vc_pending = _vc_rows(41)
     _vc_dec = _ver.verify_batch(_vc_pending, None)
-    check("verify_batch: 41 pending -> exactly 3 calls",
-          len(_vc_calls) == 3, str(len(_vc_calls)))
-    check("verify_batch: chunk sizes are 20/20/1",
-          [len(c) for c in _vc_calls] == [20, 20, 1], str([len(c) for c in _vc_calls]))
+    check("verify_batch: 41 pending -> more than one call (the whole point)",
+          len(_vc_calls) == -(-41 // _VCS) > 1, str(len(_vc_calls)))
+    _vc_expect41 = [_VCS] * (41 // _VCS) + ([41 % _VCS] if 41 % _VCS else [])
+    check("verify_batch: 41 pending splits into full chunks plus the remainder",
+          [len(c) for c in _vc_calls] == _vc_expect41,
+          f"{[len(c) for c in _vc_calls]} != {_vc_expect41}")
     check("verify_batch: 41 decisions returned",
           len(_vc_dec) == 41, str(len(_vc_dec)))
     check("verify_batch: decisions preserve pending's original order",
           [d["row"]["Queue_ID"] for d in _vc_dec] == [str(i) for i in range(1, 42)],
           str([d["row"]["Queue_ID"] for d in _vc_dec][:5]) + "...")
 
-    # Exactly 20 pending -> 1 call (boundary: must NOT make a second, empty call).
+    # Exactly one chunk's worth -> 1 call (must NOT make a second, empty call).
     _vc_calls = []
     _ver.complete_json = _vc_ok_stub(_vc_calls)
-    _vc_dec20 = _ver.verify_batch(_vc_rows(20), None)
-    check("verify_batch: exactly 20 pending -> exactly 1 call (no trailing empty call)",
-          len(_vc_calls) == 1 and len(_vc_calls[0]) == 20, str(len(_vc_calls)))
-    check("verify_batch: exactly 20 pending -> 20 decisions",
-          len(_vc_dec20) == 20, str(len(_vc_dec20)))
+    _vc_decX = _ver.verify_batch(_vc_rows(_VCS), None)
+    check("verify_batch: exactly VERIFIER_CHUNK_SIZE pending -> exactly 1 call "
+          "(no trailing empty call)",
+          len(_vc_calls) == 1 and len(_vc_calls[0]) == _VCS, str(len(_vc_calls)))
+    check("verify_batch: exactly VERIFIER_CHUNK_SIZE pending -> that many decisions",
+          len(_vc_decX) == _VCS, str(len(_vc_decX)))
 
     # 0 pending -> 0 calls, [] returned. Must not depend on the caller (run())
     # short-circuiting first -- verify_batch is called directly here.
@@ -2900,20 +2916,22 @@ try:
           len(_vc_calls) == 0, str(len(_vc_calls)))
     check("verify_batch: 0 pending -> [] returned", _vc_dec0 == [], str(_vc_dec0))
 
-    # 21 pending -> 2 calls of 20/1.
+    # One over the boundary -> 2 calls, the second holding exactly 1.
     _vc_calls = []
     _ver.complete_json = _vc_ok_stub(_vc_calls)
-    _vc_dec21 = _ver.verify_batch(_vc_rows(21), None)
-    check("verify_batch: 21 pending -> exactly 2 calls of 20/1",
-          [len(c) for c in _vc_calls] == [20, 1], str([len(c) for c in _vc_calls]))
-    check("verify_batch: 21 pending -> 21 decisions in order",
-          [d["row"]["Queue_ID"] for d in _vc_dec21] == [str(i) for i in range(1, 22)])
+    _vc_dec1over = _ver.verify_batch(_vc_rows(_VCS + 1), None)
+    check("verify_batch: CHUNK_SIZE+1 pending -> 2 calls, the second holding 1",
+          [len(c) for c in _vc_calls] == [_VCS, 1], str([len(c) for c in _vc_calls]))
+    check("verify_batch: CHUNK_SIZE+1 pending -> that many decisions in order",
+          [d["row"]["Queue_ID"] for d in _vc_dec1over]
+          == [str(i) for i in range(1, _VCS + 2)])
 
     # A chunk returning the WRONG COUNT raises, and the message names the chunk.
-    _vc_pending25 = _vc_rows(25)
+    # CHUNK_SIZE+5 rows -> chunks of CHUNK_SIZE and 5.
+    _vc_pending25 = _vc_rows(_VCS + 5)
     def _vc_short_second(system, user, **kw):
         qids = _re_vc.findall(r"COMMENT (\S+):", user)
-        if len(qids) < 20:  # this is chunk 2 (5 comments) -- drop one
+        if len(qids) < _VCS:  # this is chunk 2 (5 comments) -- drop one
             qids = qids[:-1]
         return [{"queue_id": q, "wording_reuse": False, "note": ""} for q in qids]
     _ver.complete_json = _vc_short_second
@@ -2929,14 +2947,14 @@ try:
           _vc_wrongcount_msg)
 
     # A chunk returning a queue_id belonging to a DIFFERENT chunk raises. This
-    # is the per-chunk by_id scoping test: chunk 2 (ids 21-25) hands back id
-    # "1", which belongs to chunk 1. A GLOBAL by_id built once over all 25
+    # is the per-chunk by_id scoping test: chunk 2 hands back id "1", which
+    # belongs to chunk 1. A GLOBAL by_id built once over all the
     # pending rows would contain "1" and silently accept it, attaching a
     # decision to row 1 -- a row chunk 2's call never saw. Per-chunk scoping
     # must reject it instead.
     def _vc_cross_chunk(system, user, **kw):
         qids = _re_vc.findall(r"COMMENT (\S+):", user)
-        if qids and qids[0] == "21":  # chunk 2
+        if qids and qids[0] == str(_VCS + 1):  # chunk 2
             # swap the last id for one from chunk 1, keeping the count right
             qids = qids[:-1] + ["1"]
         return [{"queue_id": q, "wording_reuse": False, "note": ""} for q in qids]
@@ -2976,7 +2994,7 @@ try:
     # verify_batch itself) never sees chunk 1's decisions in this case.
     def _vc_fail_last(system, user, **kw):
         qids = _re_vc.findall(r"COMMENT (\S+):", user)
-        if len(qids) < 20:  # chunk 2, the last one
+        if len(qids) < _VCS:  # chunk 2, the last one
             return [{"queue_id": qids[0], "wording_reuse": False, "note": ""}]  # too short
         return [{"queue_id": q, "wording_reuse": False, "note": ""} for q in qids]
     _ver.complete_json = _vc_fail_last
@@ -3014,6 +3032,23 @@ try:
           "were actually covered",
           _vc_dup_exc is not None and "covering only" in str(_vc_dup_exc),
           str(_vc_dup_exc))
+
+    # ORDER PRESERVATION UNDER A PERMUTED RESPONSE. Every other stub here echoes
+    # ids back in prompt order, so none of them discriminates the reorder loop --
+    # a cold review demonstrated that appending in the MODEL's order instead of
+    # the chunk's survived all 846 tests. The claim was prose until this test.
+    # Blast radius is small (each decision carries its own _sheet_row, so the
+    # sheet write stays correct) but reject_detail reaches Run_Log in this order.
+    def _vc_reversed(system, user, **kw):
+        qids = _re_vc.findall(r"COMMENT (\S+):", user)
+        return [{"queue_id": q, "wording_reuse": False, "note": ""}
+                for q in reversed(qids)]
+    _ver.complete_json = _vc_reversed
+    _vc_perm = _ver.verify_batch(_vc_rows(5), None)
+    check("verify_batch: a permuted chunk response is reordered back to "
+          "pending's order, not the model's",
+          [d["row"]["Queue_ID"] for d in _vc_perm] == ["1", "2", "3", "4", "5"],
+          str([d["row"]["Queue_ID"] for d in _vc_perm]))
 finally:
     _ver.complete_json = _o_vc
 

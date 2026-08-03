@@ -79,14 +79,24 @@ APPROVE = "Approve"
 # back short, and the whole cycle aborted. This constant chunks verify_batch
 # so no single call scales with the queue depth.
 #
-# WHY 20 AND NOT SMALLER: calibrate_verifier.py runs the real verify_batch()
-# against an 18-row calibration set, and the standing baseline is 18/18 in a
-# SINGLE call (run 30181185754). Any chunk size below 18 would split that set
-# across two calls, and the baseline would stop being comparable to every
-# historical run of it. 20 keeps that calibration set in one call with a
-# little headroom, and at ~80-150 response tokens per object, 20 objects
-# stays well inside max_tokens=4000.
-VERIFIER_CHUNK_SIZE = 20
+# WHY 15. The only hard datum is the failure above: ~41 objects overran
+# max_tokens=4000, so real cost exceeded ~97 response tokens per object on that
+# batch -- and that is a floor, not an average, since the response was cut off.
+# Budget 150/object against the measured flag rate of 88-100% (register V2),
+# which means nearly every object carries a note, and the prompt requires the
+# note to quote the repeated string verbatim. 15 x 150 = 2250, about 56% of
+# 4000. That is headroom, not a squeeze.
+#
+# A FIRST VERSION OF THIS CONSTANT WAS 20, justified as keeping
+# calibrate_verifier.py's 18-row set in a single call. That was wrong twice
+# over and is recorded so nobody reinstates it: calibrate_verifier.py has been
+# RETIRED since P71 (read its first line), so it imposes no constraint at all;
+# and the skill that governs verifier changes says the calibration set GROWS,
+# so a floor of 18 was two rows from silently breaking anyway. If that harness
+# is ever rebuilt, its own spec says to score on whether the flag FIRES rather
+# than on per-comment verdicts -- at which point batch size becomes an input to
+# that design, not a constraint leaking backwards into this one.
+VERIFIER_CHUNK_SIZE = 15
 
 
 def read_pending() -> list[dict]:
@@ -102,11 +112,25 @@ def read_pending() -> list[dict]:
 def verify_batch(pending: list[dict], cfg: Config) -> list[dict]:
     """STATE THE PROXY: this test is run-level wording reuse, and chunking it
     means the model only ever sees comments WITHIN one chunk at a time. Reuse
-    between comment 19 (chunk 1) and comment 21 (chunk 2) is invisible to it --
-    the model that reads chunk 2 never saw chunk 1's text. This is a narrower
-    proxy for "reuse across the whole run" than a single call would be; it
-    catches reuse within VERIFIER_CHUNK_SIZE-sized windows of Queue_ID order
-    and knowingly misses reuse that spans a chunk boundary.
+    across a chunk boundary is invisible to it -- the model that reads chunk 2
+    never saw chunk 1's text. This is a narrower proxy for "reuse across the
+    whole run" than a single call would be.
+
+    THE WINDOW IS SHEET-ROW ORDER OF PENDING ROWS, NOT QUEUE_ID ORDER, and not
+    "this run's batch". read_pending() returns every row with a blank
+    Reviewer_Decision, oldest sheet row first, so the chunks are cut through
+    whatever happens to be undecided -- which need not be one run's output and
+    need not be contiguous in Queue_ID.
+
+    THE KNOWN-WORST CASE IS THE ONE THAT MOTIVATED THIS PATCH. When voided rows
+    re-enter read_pending() (reset_queue_decisions.py), the oldest chunks are
+    stale comments and the fresh batch lands in a fragment at the end -- so the
+    one test this stage owns runs mostly over old text and compares the new
+    batch only against part of itself. That is a real loss of signal in exactly
+    the scenario that produced the truncation failure. It is accepted because
+    the alternative is the stage aborting the cycle outright, and because the
+    flag rate is not a validated quality signal: register V2 records a human
+    reading the 94% batch and judging it fine.
 
     ATOMICITY OVER SALVAGE: every chunk is verified before write_decisions is
     ever called (write_decisions is invoked by run(), after this function
