@@ -2,8 +2,11 @@
 
   python -m src.main daily    -> Stages 0-5 + 7 (scrape, score, generate,
                                  verify, sync, log). Runs once per day.
-  python -m src.main post     -> Stage 6 wake. Runs every 30 min inside the
-                                 posting window; posts at most one comment.
+  python -m src.main post     -> Stage 6 wake. Runs every 15 min inside the
+                                 posting window; posts up to MAX_POSTS_PER_WAKE
+                                 comments per wake, bounded to
+                                 MAX_POSTS_PER_HOUR posts/hour overall
+                                 regardless of wake cadence (see poster.py).
 
 Stage order in `daily` deliberately runs QUEUE SYNC twice: once BEFORE
 generation (so yesterday's decisions gate today's eligibility, per the v1.7
@@ -283,8 +286,9 @@ def post() -> None:
     # inside it would write "Failed: ..." by position into the very tab whose
     # header is suspect, and feed B2), so a mismatch now propagates out of
     # run(). Without this, the only symptom is a red workflow, and poster.yml
-    # wakes 21x/day -- GitHub notifies on the first failure and then goes
-    # quiet. summary["failures"] cannot cover this: an exception never sets it.
+    # wakes 56x/day (*/15 across the scheduled cron span) -- GitHub notifies
+    # on the first failure and then goes quiet. summary["failures"] cannot
+    # cover this: an exception never sets it.
     try:
         summary = poster.run(cfg)
     except Exception as exc:  # noqa: BLE001 - alert, then fail the run loudly

@@ -1595,6 +1595,7 @@ finally:
 # Pure selection function; no network anywhere.
 from src import poster as _poster
 from src.core import PS_SKIPPED_EXPIRED as _PS_SKIP
+from src.core import PS_POSTED as _PS_POSTED
 from datetime import date as _date2
 
 def _qrow(qid, url, sheet_row, posted=""):
@@ -1652,6 +1653,30 @@ _cand = [r for r in [_qrow(1, "u", 2, posted=_PS_SKIP), _qrow(2, "https://x/fres
          if r["Reviewer_Decision"].strip() == "Approve"
          and r["Sync_Status"].strip() == "Synced" and not r["Posted_Status"].strip()]
 check("guard: a Skipped row leaves candidacy permanently", [r["Queue_ID"] for r in _cand] == [2])
+
+# 6. B2 with REALISTIC chronological Posted_At [2026-08-04] -- a success,
+#    then two failures, each with its own real (distinct, increasing)
+#    timestamp, the way run() writes them post-fix. This is the case test 4
+#    above did NOT cover: test 4 gives every row (success AND failures) the
+#    SAME literal timestamp, which never exercised the actual bug --
+#    run()'s failure path used to write Posted_Status only, leaving
+#    Posted_At BLANK on every Failed: row. A blank Posted_At sorts before
+#    every real timestamp, so reversed() always started at the most recent
+#    SUCCESS and broke immediately: this returned 0 whenever ANY successful
+#    post existed anywhere in the sheet, i.e. always, on a live queue. Two
+#    failures after a success must return 2.
+_b2_real = [
+    _qrow(1, "u", 2, posted=_PS_POSTED),
+]
+_b2_real[0]["Posted_At"] = "2026-07-22T09:00:00"
+_b2_real.append(_qrow(2, "u", 3, posted="Failed: boom"))
+_b2_real[-1]["Posted_At"] = "2026-07-22T09:15:00"
+_b2_real.append(_qrow(3, "u", 4, posted="Failed: boom again"))
+_b2_real[-1]["Posted_At"] = "2026-07-22T09:30:00"
+check("B2: two failures with real, distinct, chronological Posted_At after "
+      "a real success -> streak of 2 (the case a blank-Posted_At failure "
+      "path could never produce)",
+      _poster._consecutive_failures(_b2_real) == 2, str(_b2_real))
 
 # --- Unipile DSN scheme guard [2026-07-23]: the live secret lacks https://,
 # which killed the FIRST-EVER post attempt (QID 53) with "No connection
@@ -2585,7 +2610,11 @@ class _FakePostCfg:
     daily_post_cap = 0
 
 _pc = _ceil(_FakePostCfg())
-check("replen: ceiling derives 4-11/day from the shipped 540-min / 50-140 config",
+check("replen: ceiling derives 4-11/day from a 540-min / 50-140 config "
+      "[2026-08-04: no longer the shipped config -- see MAX_POSTS_PER_HOUR "
+      "and the 08:00-20:00 / 20-40 config now actually live -- this is a "
+      "pure-function check of posting_ceiling's arithmetic, not a claim "
+      "about what's deployed]",
       (_pc["lo"], _pc["hi"]) == (4, 11), f"{_pc['lo']}-{_pc['hi']}")
 
 class _WiderCfg(_FakePostCfg):
@@ -5405,10 +5434,20 @@ def _pw_eb(rows):
     # about the pacing loop, not the Phase B freshness guard.
     return {r["Post_URL"]: (_date2(2099, 1, 1), 900 + i) for i, r in enumerate(rows)}
 
-def _pw_run(cfg, rows, fail_on_post_n=None, gap=30):
+def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW):
     """Run poster.run() with sheets/network mocked at the same boundary the
     _p3_* header-check tests use. Returns (summary, writes, set_calls,
-    breaker_calls, eb_calls, post_calls)."""
+    breaker_calls, eb_calls, post_calls).
+
+    `wake_now` [2026-08-04]: lets a caller simulate a DIFFERENT wake (a
+    different `now_et()`) without touching the module-level _PW_NOW default,
+    for the multi-wake sequence test below. now_et() is mocked to this one
+    constant for the whole call -- both the wake-start `now` and every
+    per-post `post_now` -- which is a conservative approximation of a real
+    wake (posts within one wake really do land seconds apart, not the
+    minutes this harness can't easily simulate); see the dedicated
+    per-post-distinct-timestamps test for the case where that distinction
+    matters."""
     writes, set_calls, breaker_calls, eb_calls, post_calls = [], [], [], [], []
     orig = (
         _poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
@@ -5422,7 +5461,7 @@ def _pw_run(cfg, rows, fail_on_post_n=None, gap=30):
         _poster._queue_rows = lambda: rows
         _poster._inside_window = lambda c, n: True
         _poster._scored_eb_index = lambda: (eb_calls.append(1), eb)[1]
-        _poster.now_et = lambda: _PW_NOW
+        _poster.now_et = lambda: wake_now
         _poster.random.randint = lambda lo, hi: gap
         sheets.verify_schemas = lambda *s: None
         sheets.update_values = lambda *a, **k: writes.append(a)
@@ -5474,8 +5513,10 @@ check("poster.run: on schedule -> queue_id names the one row posted",
       _pw1_sum["queue_id"] == "1", str(_pw1_sum))
 
 # 2. Behind schedule by ~2 hours, 5 fresh candidates available -> posts,
-#    capped at MAX_POSTS_PER_WAKE (4), not more. Also: _scored_eb_index is
-#    called exactly ONCE for the whole wake, regardless of the post count.
+#    capped at MAX_POSTS_PER_WAKE (2), not more (well under
+#    MAX_POSTS_PER_HOUR (3), so this test isolates the per-wake cap). Also:
+#    _scored_eb_index is called exactly ONCE for the whole wake, regardless
+#    of the post count.
 _pw2_cfg = _PWCfg()
 _pw2_cfg.next_post_not_before = _PW_NOW - timedelta(hours=2)  # 10:00, still >= window_start
 _pw2_rows = [_pw_row(i, i + 1) for i in range(1, 6)]  # 5 candidates, Queue_ID 1..5
@@ -5483,8 +5524,8 @@ _pw2_sum, _pw2_writes, _pw2_set, _pw2_brk, _pw2_eb, _pw2_calls = _pw_run(
     _pw2_cfg, _pw2_rows, gap=30)
 check("poster.run: behind schedule -> multiple posts, capped at MAX_POSTS_PER_WAKE",
       _pw2_sum["posted"] == _poster.MAX_POSTS_PER_WAKE, str(_pw2_sum))
-check("poster.run: behind schedule -> a 5th fresh candidate exists but is NOT posted",
-      _pw2_sum["queue_id"] == "1,2,3,4", str(_pw2_sum))
+check("poster.run: behind schedule -> a 3rd fresh candidate exists but is NOT posted",
+      _pw2_sum["queue_id"] == "1,2", str(_pw2_sum))
 check("poster.run: _scored_eb_index is called exactly ONCE per wake, not once per post",
       len(_pw2_eb) == 1, str(_pw2_eb))
 
@@ -5505,7 +5546,8 @@ check("poster.run: daily cap binds mid-wake -> exactly 1 more post, not more",
 _pw4_cfg = _PWCfg()
 _pw4_cfg.next_post_not_before = _PW_NOW - timedelta(hours=1)  # behind schedule
 _pw4_rows = [_pw_row(1, 2), _pw_row(2, 3), _pw_row(3, 4)]
-_pw4_sum, _pw4_writes, *_ = _pw_run(_pw4_cfg, _pw4_rows, fail_on_post_n=2, gap=30)
+_pw4_sum, _pw4_writes, _pw4_set, _pw4_brk, _pw4_eb, _pw4_calls = _pw_run(
+    _pw4_cfg, _pw4_rows, fail_on_post_n=2, gap=30)
 check("poster.run: a failure on post 2 stops the wake -- exactly 1 post recorded",
       _pw4_sum["posted"] == 1, str(_pw4_sum))
 check("poster.run: a failure on post 2 -- the summary still names the row that "
@@ -5513,13 +5555,41 @@ check("poster.run: a failure on post 2 -- the summary still names the row that "
 check("poster.run: a failure on post 2 -- failures=1 and the error is recorded",
       _pw4_sum["failures"] == 1 and "boom" in _pw4_sum.get("error", ""), str(_pw4_sum))
 check("poster.run: a failure on post 2 -- the Failed: mark was written for "
-      "the row that failed, not a 3rd post attempted",
+      "the row that failed",
       any(_PS_FAIL2 in str(w) for w in _pw4_writes), str(_pw4_writes))
+# [2026-08-04] B2 fix: the Failed: write must carry a real Posted_At
+# alongside Posted_Status, not Posted_Status alone -- a blank Posted_At is
+# exactly the bug that made _consecutive_failures/B2 unable to ever trip on
+# a live queue (every Failed: row's sort key collided on "", sorting before
+# every real timestamp). This discriminates a MUTATION that reverts to the
+# single-cell write and passes silently (checked: reverting run()'s failure
+# handler to `QUEUE.cell(...)` / `[[PS_FAILED_PREFIX + ...]]` alone made
+# every OTHER poster.run test in this file still pass -- this is the only
+# check that catches it).
+_pw4_fail_write = next(
+    (w for w in _pw4_writes if w[1] and isinstance(w[1], list) and w[1][0]
+     and str(w[1][0][0]).startswith(_PS_FAIL2)),
+    None,
+)
+check("poster.run: a failure on post 2 -- the Failed: write includes a real "
+      "Posted_At timestamp, not Posted_Status alone",
+      _pw4_fail_write is not None and len(_pw4_fail_write[1][0]) == 2
+      and bool(_pw4_fail_write[1][0][1]), str(_pw4_fail_write))
+# [2026-08-04] The check below fixes a check whose NAME claimed "not a 3rd
+# post attempted" but whose body only ever asserted the Failed: write
+# happened -- nothing tested that half. resolve_social_id is called twice
+# per SUCCESSFUL post (before/after) and once per FAILED attempt (before
+# only -- the failure happens before the "after" resolve runs), so 1
+# success + 1 failure = 3 resolve calls total. A bug that let the loop try
+# a 3rd row would add a 4th resolve call (that row's "before").
+check("poster.run: a failure on post 2 -- genuinely no 3rd post attempted "
+      "(row 3 is never even resolved)",
+      len(_pw4_calls) == 3, str(_pw4_calls))
 
 # 5. Anchor clamp: next_post_not_before from 3 days ago must NOT let the wake
 #    burn through the daily cap / MAX_POSTS_PER_WAKE -- it clamps to today's
 #    window start, so the wake behaves as "on schedule from window start",
-#    posting exactly 1, not catastrophically bursting to 4.
+#    posting exactly 1, not catastrophically bursting to MAX_POSTS_PER_WAKE.
 _pw5_cfg = _PWCfg()
 _pw5_cfg.next_post_not_before = _PW_NOW - timedelta(days=3)  # stale, well before window_start
 _pw5_rows = [_pw_row(i, i + 1) for i in range(1, 6)]  # 5 candidates available
@@ -5527,6 +5597,134 @@ _pw5_sum, *_ = _pw_run(_pw5_cfg, _pw5_rows, gap=30)
 check("poster.run: a 3-day-stale next_post_not_before clamps to window start "
       "-> exactly 1 post, not a burst through the cap",
       _pw5_sum["posted"] == 1, str(_pw5_sum))
+
+# 6. MAX_POSTS_PER_HOUR: the rolling-hour bound [2026-08-04]. MAX_POSTS_PER_WAKE
+#    alone is not a rate limit -- see MAX_POSTS_PER_HOUR's comment in poster.py
+#    for the arithmetic. This isolates the bound within a SINGLE wake: 2 posts
+#    already landed within the trailing 60 minutes (wake-start snapshot), the
+#    wake is far behind schedule, MAX_POSTS_PER_WAKE (2) allows more, and 2
+#    fresh candidates are available -- but the rolling-hour cap (3) permits
+#    only ONE more before stopping.
+_pwh_cfg = _PWCfg()
+_pwh_cfg.next_post_not_before = _PW_NOW - timedelta(hours=2)  # far behind schedule
+_pwh_recent = [
+    _pw_row(100, 200, posted_status=_PS_POSTED2,
+            posted_at=(_PW_NOW - timedelta(minutes=10)).isoformat(timespec="seconds")),
+    _pw_row(101, 201, posted_status=_PS_POSTED2,
+            posted_at=(_PW_NOW - timedelta(minutes=30)).isoformat(timespec="seconds")),
+]
+_pwh_fresh = [_pw_row(1, 2), _pw_row(2, 3)]
+_pwh_sum, *_ = _pw_run(_pwh_cfg, _pwh_recent + _pwh_fresh, gap=30)
+check("poster.run: rolling-hour cap -- 2 recent posts already in the snapshot "
+      "-> exactly 1 more post this wake, not MAX_POSTS_PER_WAKE",
+      _pwh_sum["posted"] == 1, str(_pwh_sum))
+
+# 7. Multi-wake sequence [2026-08-04] -- the scenario the tests above (all
+#    single-wake) missed entirely, and the one CLAUDE.md's live-state notes
+#    say a same-day-stale npnb slips past the anchor clamp (npnb >=
+#    window_start is NOT clamped). Simulates 5 consecutive wakes, 15 min
+#    apart (matching poster.yml's real cron), starting from a same-day-stale
+#    next_post_not_before well behind the first wake's clock. Before
+#    MAX_POSTS_PER_HOUR, each wake independently believed it was "behind
+#    schedule" and posted up to MAX_POSTS_PER_WAKE regardless of what the
+#    PREVIOUS wake in this same hour had already posted -- the bug CLAUDE.md
+#    measured as 18 comments in 61 minutes. Assert the TOTAL posted across
+#    the whole hour-ish span is bounded near MAX_POSTS_PER_HOUR, not
+#    (wake count) x MAX_POSTS_PER_WAKE.
+_mw_rows: list[dict] = []          # accumulates real posted rows across wakes
+_mw_next_qid = 1
+_mw_npnb = _PW_WINDOW_START + timedelta(minutes=30)  # 08:30, same-day-stale
+_mw_total_posted = 0
+_mw_wake_times = [_PW_WINDOW_START + timedelta(hours=2, minutes=15 * i) for i in range(5)]
+# -> 10:00, 10:15, 10:30, 10:45, 11:00 ET: five wakes spanning one hour.
+for _mw_now in _mw_wake_times:
+    _mw_cfg = _PWCfg()
+    _mw_cfg.next_post_not_before = _mw_npnb
+    _mw_fresh = [_pw_row(_mw_next_qid + i, 1000 + _mw_next_qid + i) for i in range(4)]
+    _mw_next_qid += 4
+    _mw_sum, _mw_writes, _mw_set, *_ = _pw_run(
+        _mw_cfg, _mw_rows + _mw_fresh, gap=30, wake_now=_mw_now)
+    _mw_total_posted += _mw_sum["posted"]
+    for _mw_k, _mw_v in _mw_set:
+        if _mw_k == "next_post_not_before":
+            _mw_npnb = datetime.fromisoformat(_mw_v)
+    _mw_posted_qids = set((_mw_sum.get("queue_id") or "").split(",")) - {""}
+    for _mw_r in _mw_fresh:
+        if str(_mw_r["Queue_ID"]) in _mw_posted_qids:
+            _mw_rows.append(dict(_mw_r, Posted_Status=_PS_POSTED2,
+                                  Posted_At=_mw_now.isoformat(timespec="seconds")))
+check("poster.run: multi-wake sequence (5 wakes, 15 min apart, same-day-stale "
+      "npnb) -> total posted over the ~1hr span is bounded near "
+      "MAX_POSTS_PER_HOUR, not wake-count x MAX_POSTS_PER_WAKE",
+      0 < _mw_total_posted <= _poster.MAX_POSTS_PER_HOUR + 1,
+      f"total={_mw_total_posted}, would be up to "
+      f"{len(_mw_wake_times) * _poster.MAX_POSTS_PER_WAKE} pre-fix")
+
+# 8. Per-post distinct timestamps [2026-08-04]: Posted_At must be a FRESH
+#    now_et() per post, not the `now` frozen at wake start -- otherwise every
+#    post in a multi-post wake gets an IDENTICAL timestamp, which breaks
+#    MAX_POSTS_PER_HOUR's counting (every post this wake looks simultaneous
+#    instead of spread over however long the wake actually took).
+_pdt_cfg = _PWCfg()
+_pdt_cfg.next_post_not_before = _PW_NOW - timedelta(hours=1)  # behind -> 2 posts allowed
+_pdt_rows = [_pw_row(1, 2), _pw_row(2, 3)]
+_pdt_writes: list = []
+_pdt_now_calls = [0]
+
+
+def _pdt_now_et():
+    _pdt_now_calls[0] += 1
+    # 1st call is the wake-start `now`; every call after is a per-post
+    # timestamp -- advancing by 1 second per call is enough to prove they are
+    # NOT all the same value without needing real wall-clock time.
+    return _PW_NOW + timedelta(seconds=_pdt_now_calls[0])
+
+
+_pdt_orig = (
+    _poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
+    _poster.resolve_social_id, _poster.post_comment, _poster._set_actioned,
+    _poster._append_engagement_log, _poster.now_et, _poster.random.randint,
+    sheets.verify_schemas, sheets.update_values, sheets.batch_update_values,
+    _poster.config_mod.set_value, _poster.config_mod.trip_breaker,
+)
+_pdt_eb = _pw_eb(_pdt_rows)
+try:
+    _poster._queue_rows = lambda: _pdt_rows
+    _poster._inside_window = lambda c, n: True
+    _poster._scored_eb_index = lambda: _pdt_eb
+    _poster.now_et = _pdt_now_et
+    _poster.random.randint = lambda lo, hi: 30
+    sheets.verify_schemas = lambda *s: None
+    sheets.update_values = lambda *a, **k: _pdt_writes.append(a)
+    sheets.batch_update_values = lambda *a, **k: _pdt_writes.append(a)
+    _poster.config_mod.set_value = lambda k, v, note="": None
+    _poster.config_mod.trip_breaker = lambda bid, detail: None
+    _poster._set_actioned = lambda url: None
+    _poster._append_engagement_log = lambda row, now: None
+    _pdt_resolve_calls: list = []
+
+    def _pdt_resolve(url, acct):
+        _pdt_resolve_calls.append(url)
+        return ("sid", len(_pdt_resolve_calls))
+
+    _poster.resolve_social_id = _pdt_resolve
+    _poster.post_comment = lambda sid, acct, text: "cid"
+    _pdt_sum = _poster.run(_pdt_cfg)
+finally:
+    (_poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
+     _poster.resolve_social_id, _poster.post_comment, _poster._set_actioned,
+     _poster._append_engagement_log, _poster.now_et, _poster.random.randint,
+     sheets.verify_schemas, sheets.update_values, sheets.batch_update_values,
+     _poster.config_mod.set_value, _poster.config_mod.trip_breaker) = _pdt_orig
+
+_pdt_stamps = [
+    w[1][0][1] for w in _pdt_writes
+    if len(w) > 1 and isinstance(w[1], list) and w[1] and isinstance(w[1][0], list)
+    and len(w[1][0]) == 2 and w[1][0][0] == _PS_POSTED2
+]
+check("poster.run: per-post timestamps are distinct across a multi-post wake",
+      _pdt_sum["posted"] == 2 and len(_pdt_stamps) == 2 and _pdt_stamps[0] != _pdt_stamps[1],
+      str((_pdt_sum, _pdt_stamps)))
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

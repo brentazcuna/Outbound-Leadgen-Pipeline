@@ -34,9 +34,39 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 859),  # 848 -> 859: poster.py catch-up scheduling +
-                              # up-to-MAX_POSTS_PER_WAKE loop (dropped GitHub
-                              # Actions wakes no longer permanently forfeit
+    ("tests_logic.py", 865),  # 859 -> 865: poster.py rolling-hour rate bound
+                              # (MAX_POSTS_PER_WAKE alone was not a rate
+                              # limit -- the cron fires every 15 min, so
+                              # consecutive wakes each posting up to
+                              # MAX_POSTS_PER_WAKE stacked instead of
+                              # resetting; simulated 18 comments in 61
+                              # minutes). +5 net (7 added, 2 renamed in
+                              # place, not counted as new): the rolling-hour
+                              # cap binds within a single wake given recent
+                              # posts already in the snapshot, a 5-wake
+                              # 15-min-apart sequence against a same-day-stale
+                              # next_post_not_before (the case the anchor
+                              # clamp does NOT catch) stays bounded near
+                              # MAX_POSTS_PER_HOUR instead of wake-count x
+                              # MAX_POSTS_PER_WAKE, per-post timestamps are
+                              # distinct within a multi-post wake, B2's
+                              # _consecutive_failures returns 2 for two
+                              # failures with REAL chronological Posted_At
+                              # after a real success (the case a blank-
+                              # Posted_At failure path could never produce --
+                              # B2 could never trip on a live queue before
+                              # this fix), the "not a 3rd post attempted"
+                              # check now actually asserts that half instead
+                              # of only the Failed: write, and the Failed:
+                              # write itself is asserted to carry a real
+                              # Posted_At (mutation-verified: reverting to
+                              # Posted_Status-only passed every OTHER test in
+                              # this file silently -- this is the one check
+                              # that catches it).
+                              # Prior history: 848 -> 859: poster.py catch-up
+                              # scheduling + up-to-MAX_POSTS_PER_WAKE loop
+                              # (dropped GitHub Actions wakes no longer
+                              # permanently forfeit
                               # their slot). +11: on-schedule stays at 1 post
                               # even with a 2nd fresh candidate available,
                               # behind-schedule posts up to MAX_POSTS_PER_WAKE

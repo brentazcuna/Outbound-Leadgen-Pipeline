@@ -28,7 +28,7 @@
 
   <rect x="336" y="146" width="290" height="70" rx="7" fill="#fef2f2" stroke="#c0392b" stroke-width="2"/>
   <text x="350" y="170" font-size="14" font-weight="700" fill="#c0392b">cron */30 12-22 * * *</text>
-  <text x="350" y="190" font-size="12" fill="#334155">every 30 min, 22 wakes/day</text>
+  <text x="350" y="190" font-size="12" fill="#334155">every 15 min, 56 wakes/day</text>
   <text x="350" y="207" font-size="12" font-weight="600" fill="#0f172a">poster-wake — posts to LinkedIn</text>
 
   <rect x="642" y="146" width="290" height="70" rx="7" fill="#eff6ff" stroke="#1a3d6e" stroke-width="2"/>

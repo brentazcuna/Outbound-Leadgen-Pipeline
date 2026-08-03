@@ -114,7 +114,7 @@
   <text x="796" y="288" font-size="11" fill="#0b6e4f" font-style="italic">Plain English: every half hour, run the safety checklist;</text>
   <text x="796" y="306" font-size="11" fill="#0b6e4f" font-style="italic">only if ALL of it passes may ONE comment go out. Free.</text>
   <text x="796" y="328" font-size="11" fill="#333">1. <tspan font-family="Consolas, monospace">pipeline_enabled</tspan> · 2. no breaker latch</text>
-  <text x="796" y="347" font-size="11" fill="#333">3. inside ET posting window (08:30–17:30)</text>
+  <text x="796" y="347" font-size="11" fill="#333">3. inside ET posting window (08:00–20:00)</text>
   <text x="796" y="366" font-size="11" fill="#c0392b">4. <tspan font-weight="bold">■ stale "posting" sentinel</tspan> found → LATCH. A wake crashed</text>
   <text x="812" y="384" font-size="11" fill="#c0392b">mid-post; never blind-retry (double-post risk). Human</text>
   <text x="812" y="402" font-size="11" fill="#c0392b">verifies on LinkedIn, resolves the row, clears the latch.</text>
