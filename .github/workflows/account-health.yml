@@ -1,0 +1,28 @@
+name: Account health (read-only Unipile preflight)
+# Verifies unipile_account_id and the Unipile key against the live account
+# BEFORE anything tries to post with them -- a preflight a human runs before
+# unpausing, not a new automatic stage (see docs/handoff_2026-08-02.md open
+# item 1). Read-only throughout: one Config read, one Post_URL column read,
+# GET-only Unipile calls. Never writes to the sheet, never posts a comment.
+#
+# ANTHROPIC_API_KEY and APIFY_TOKEN are deliberately absent from the env, so a
+# billed model call or a scrape is impossible by construction -- the same
+# guarantee smoke-sheets.yml documents for its own live checks.
+on:
+  workflow_dispatch: {}
+jobs:
+  account-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Account health (read-only Sheets + Unipile GETs; no Anthropic/Apify key in env)
+        run: python check_account_health.py
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
+          UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}

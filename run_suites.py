@@ -34,7 +34,30 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 806),  # 811 -> 806: LOWERED DELIBERATELY. Schema.position()
+    ("tests_logic.py", 821),  # 816 -> 821: _pick_queue_url, which decides
+                              # WHICH queue row check 7 exercises the poster's
+                              # read path against. +5: lowest Queue_ID wins
+                              # (not sheet order), a row with Posted_Status is
+                              # not a candidate, a blank/non-numeric Queue_ID
+                              # is skipped instead of reaching int() in the
+                              # sort key (it raised ValueError and killed the
+                              # whole preflight on a traceback), the fallback
+                              # to any non-empty Post_URL, and None -> the
+                              # caller SKIPs.
+                              # 806 -> 816: check_account_health.assess() --
+                              # the pure interpretation of one Unipile
+                              # /accounts/{id} payload (shape, per-source
+                              # status, identity) behind the new read-only
+                              # account-health preflight. +10 tests: healthy
+                              # LINKEDIN/one-OK-source pass (x3 fields),
+                              # CREDENTIALS source names itself in the FAIL
+                              # message, ERROR on the SECOND of two sources
+                              # (loop does not stop at [0]), empty sources[]
+                              # is a FAIL not a vacuous pass, type='MAIL'
+                              # fails shape, missing 'object' fails shape,
+                              # and identity is still emitted with no
+                              # connection_params at all (no KeyError).
+                              # 811 -> 806: LOWERED DELIBERATELY. Schema.position()
                               # and Schema.header() were removed -- a two-axis
                               # review found neither had a caller outside this
                               # suite, i.e. they were tested because they existed,
