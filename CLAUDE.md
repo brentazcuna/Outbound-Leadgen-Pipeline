@@ -14,16 +14,28 @@ not silently disable a stage), so inferring live state from `src/config.py`
 gets it backwards. `sheet-maintenance.yml` with `mode=report` prints them and
 writes nothing — that is the cheap way to check.
 
-Measured 2026-08-02, run `30735963170`:
+**THE PIPELINE IS LIVE. It was paused when the 2026-08-02 handoff was written and
+it is not paused now.** Anything you read in `docs/handoff_2026-08-02.md`,
+`docs/go_live_readiness.md`, or an older session summary describing a paused
+pipeline is describing a state that ended. Measure before you repeat it.
+
+Measured 2026-08-03, run `30826244975`:
 
 | Key | Live | Note |
 |---|---|---|
 | `pipeline_enabled` | `TRUE` | |
-| `generation_enabled` | `FALSE` | nothing is generated |
-| `daily_post_cap` | `0` | nothing is posted |
+| `generation_enabled` | **`TRUE`** | **was FALSE on 08-02. Stage 3 is generating.** |
+| `daily_post_cap` | **`25`** | **was 0. The handoff asked for `3`; the on-record recommendation was `1-2` for the first week. Nobody has explained the 25.** |
+| `weekend_post_cap` | `3` | was 0 and marked "decide"; now decided |
 | `verifier_enabled` | **absent** | falls back to the code default, `TRUE` |
-| `verifier_version` | `verifier_v7` | **code default is now `verifier_v8` (P75) — see below** |
-| `breaker_tripped` | empty | no latch |
+| `verifier_version` | `verifier_v8` | hand-edited 2026-08-03; agrees with the code default as of P75 |
+| `breaker_tripped` | not printed by `mode=report` | **unknown — see open item 4; `dump_rows` still cannot read Config** |
+
+**Queue state, measured the same day (`dump-rows` run `30826515024`, Queue_IDs
+239-298): 42 rows `Approve` with a BLANK `Posted_Status`, 18 `Void_Diagnostic`.
+Nothing has posted yet.** Those 42 are what the next successful poster wake
+starts working through, at up to 25/day, into the account named below. Rows
+generated before 2026-08-03 carry `Reviewed_By = verifier_v7`.
 
 - **`verifier_enabled` being absent means Stage 4 is NOT paused.** An operator
   pause was built for it in July and never switched on; anything claiming
@@ -36,11 +48,10 @@ Measured 2026-08-02, run `30735963170`:
 - **The Config tab is authoritative at runtime and nothing keeps it in step
   with the code by itself.** `verifier_version` sat at `verifier_v5` through
   the v6 bump because `check_verifier_identity` compares the code default to
-  the prompt and cannot see the sheet. **It is out of step again as of P75**
-  (sheet `verifier_v7`, code `verifier_v8`), and this one is not deferred by
-  the pause: Stage 4 is gated only by `verifier_enabled`, which is absent and
-  therefore TRUE, so any pending row gets stamped with a version that did not
-  judge it. Hand-edit the cell to `verifier_v8`.
+  the prompt and cannot see the sheet. It went out of step again at P75 and was
+  hand-edited to `verifier_v8` on 2026-08-03; sheet and code now agree. The
+  identity check still cannot see the sheet, so this will drift again on the
+  next bump — the check is not a safety net for this.
 - **Stage 4 is ADVISORY as of P71.** It writes `Approve` for every comment
   unconditionally and returns a wording-reuse flag; it cannot kill a comment.
   Seven of its eight tests were duplicates of rules in
@@ -53,9 +64,13 @@ Measured 2026-08-02, run `30735963170`:
 - The account owner is **Derek Luebbe**. Decisions about his own voice are his,
   not ours — when a rule is a taste call rather than a defect, surface it,
   don't settle it. **Check `unipile_account_id` before claiming where a comment
-  would land:** as of 2026-08-02 it points at Brent Azcuna's testing account,
-  not Derek's. That changes the risk of any posting change and is a cell edit
-  away from changing back.
+  would land:** **measured 2026-08-03 (`account-health.yml`, run
+  `30826389396`), it resolves to Brent Azcuna's testing account, not Derek's** —
+  `comments would post as: Brent Azcuna (@Brent Azcuna)`. That is a measurement,
+  not an inference: dispatch that workflow rather than reasoning about the cell.
+  It is one edit away from becoming Derek's real account, and with
+  `daily_post_cap = 25` and 42 comments already approved, that edit is the
+  single highest-consequence cell in the sheet.
 
 ## Do not add a fifth surface
 
