@@ -132,6 +132,12 @@ def _confirmed_marks(planned: list[dict], response: dict) -> tuple[list[dict], l
 
 
 def run() -> dict:
+    # Both tabs this stage writes by derived position: SCORED (_plan_sync sets
+    # Comment_Status) and QUEUE (_confirmed_marks sets Sync_Status). Before the
+    # first read, so a drift aborts having written neither -- this stage's whole
+    # safety property is that the two writes are ordered and confirmed, and a
+    # half-applied sync against a drifted header is the state it exists to avoid.
+    sheets.verify_schemas(SCORED, QUEUE)
     queue = _read_queue()
     decided = [
         r for r in queue

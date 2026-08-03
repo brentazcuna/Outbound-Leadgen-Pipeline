@@ -802,6 +802,14 @@ def eligible_funnel(*, catch_fm1: bool = False) -> tuple[list[dict], dict]:
 
 
 def run(cfg: Config, limit: int | None = None) -> dict:
+    # Both tabs this stage writes by derived position. QUEUE is appended to
+    # (write_queue re-checks it there, immediately before the append). SCORED is
+    # OVERWRITTEN by position in two places -- mark_expired's W:X spans and
+    # write_queue's Comment_Status marks -- and had no check on any path: on the
+    # daily cycle queue_sync.run happens to verify SCORED first, but
+    # run_stage3_5.py --live calls generation.run() BEFORE either verifier.run
+    # or queue_sync.run, so those writes went out unverified there.
+    sheets.verify_schemas(SCORED, QUEUE)
     # catch_fm1=False: a same-day staleness halt must stop the cycle, not be
     # reported and stepped over.
     workable, funnel = eligible_funnel()

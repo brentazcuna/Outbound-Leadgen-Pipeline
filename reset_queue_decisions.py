@@ -182,6 +182,12 @@ def main() -> int:
         print("Nothing to do.")
         return 0
 
+    # DECISION_COL/NOTES_COL are derived from QUEUE_COLUMNS, so these writes are
+    # positional. The read-back below cannot substitute for this check: it
+    # re-maps through rows_to_dicts(after, QUEUE_COLUMNS), the same column list
+    # the write used, so a drifted header produces a read-back that confirms a
+    # consistently-wrong write. Verify against the LIVE header first.
+    sheets.verify_schemas(QUEUE)
     sheets.batch_update_values(updates)
     # Read back. The pipeline's own writes all read back; a manual fix does not
     # get to skip that (breaker-triage rails).

@@ -263,6 +263,16 @@ def run(cfg: Config) -> dict:
         summary["skipped_reason"] = "outside posting window"
         return summary
 
+    # Header check for all THREE tabs this stage writes by derived position:
+    # QUEUE (Posted_Status / Posted_At / Posted_Comment_ID), SCORED (the
+    # expiry sweep in _select_fresh_target and _set_actioned), and ENGAGEMENT
+    # (_append_engagement_log appends by position). Placed here on purpose:
+    # AFTER the cheap early returns, so a wake that will no-op anyway spends
+    # no reads, and BEFORE _queue_rows() and the try below, so a drift aborts
+    # having written nothing. Inside the try it would write "Failed: ..." by
+    # position into the very tab whose header is suspect, and count toward B2.
+    sheets.verify_schemas(QUEUE, SCORED, ENGAGEMENT)
+
     rows = _queue_rows()
 
     stale_sentinels = [r for r in rows if r["Posted_Status"].strip() == PS_POSTING]

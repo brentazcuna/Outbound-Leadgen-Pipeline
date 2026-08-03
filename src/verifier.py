@@ -162,6 +162,13 @@ def run(cfg: Config) -> dict:
     if not cfg.verifier_enabled:
         return {"pending": 0, "approved": 0, "rejected": 0, "kill_rate": 0.0,
                 "flagged": 0, "flag_rate": 0.0, "b1_tripped": False}
+    # Q:T is written by derived position, so the header has to match. Checked
+    # HERE rather than in write_decisions, and the difference is money: this
+    # sits above verify_batch, which is a LIVE BILLED model call. Checking at
+    # the write meant a drifted header aborted the run after paying for the
+    # batch it was about to throw away. Below the verifier_enabled gate on
+    # purpose -- a paused stage reads nothing and so verifies nothing.
+    sheets.verify_schemas(QUEUE)
     pending = read_pending()
     if not pending:
         return {"pending": 0, "approved": 0, "rejected": 0, "kill_rate": 0.0,

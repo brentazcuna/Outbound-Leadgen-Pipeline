@@ -752,13 +752,16 @@ check("P71: APPROVE constant matches the exact string queue_sync filters on",
 
 _seen = {"calls": 0, "data": None}
 _orig_bu = sheets.batch_update_values
+_orig_vs_ver = sheets.verify_schemas   # write_decisions now header-checks first
 sheets.batch_update_values = lambda data, **kw: (_seen.update(calls=_seen["calls"] + 1, data=data), {"totalUpdatedCells": len(data)})[1]
+sheets.verify_schemas = lambda *s: None
 try:
     _ver.write_decisions(_dec, _CfgStub())
     check("verifier write_decisions: exactly ONE batched write request", _seen["calls"] == 1, str(_seen["calls"]))
     check("verifier write_decisions: batch carries all rows", len(_seen["data"]) == 2, str(_seen["data"]))
 finally:
     sheets.batch_update_values = _orig_bu
+    sheets.verify_schemas = _orig_vs_ver
 
 # --- #3 batching, brick 3: generation.write_queue -> pure plans + ONE batchUpdate.
 # Both the 25-col row layout and the Comment_Status write-backs are pure plans,
@@ -858,7 +861,9 @@ check("qsync gate: empty response -> nothing marked (fail closed)",
 
 # Executor: exactly 1 batched read + 2 batched writes, and only confirmed rows marked.
 _calls = {"bg": 0, "bu": []}
-_oqs = (sheets.batch_get_values, sheets.batch_update_values, _qs._read_queue, _qs._scored_index)
+_oqs = (sheets.batch_get_values, sheets.batch_update_values, _qs._read_queue, _qs._scored_index,
+        sheets.verify_schemas)   # queue_sync.run now header-checks SCORED+QUEUE first
+sheets.verify_schemas = lambda *s: None
 sheets.batch_get_values = lambda ranges: (_calls.update(bg=_calls["bg"] + 1), [[["Queued"]], [["Queued"]]])[1]
 def _fake_bu(data, **kw):
     _calls["bu"].append(data)
@@ -880,7 +885,8 @@ try:
     check("qsync executor: undecided is 0 when every row already carries a decision",
           s["undecided"] == 0, str(s["undecided"]))
 finally:
-    sheets.batch_get_values, sheets.batch_update_values, _qs._read_queue, _qs._scored_index = _oqs
+    (sheets.batch_get_values, sheets.batch_update_values, _qs._read_queue,
+     _qs._scored_index, sheets.verify_schemas) = _oqs
 
 # ---- undecided count: the signal nothing previously surfaced ----
 # "decided" (line ~144 of queue_sync.py) has had zero consumers since it was
@@ -897,7 +903,9 @@ _mixed_rows = [
     dict(_qrow(3, 4, "https://x/c", ""), Sync_Status=""),
 ]
 _orig_rq = _qs._read_queue
+_orig_vs_qs = sheets.verify_schemas   # run() header-checks before its first read
 _qs._read_queue = lambda: _mixed_rows
+sheets.verify_schemas = lambda *s: None
 try:
     _s_mixed = _qs.run()
     check("qsync: undecided counts rows with a blank Reviewer_Decision",
@@ -906,6 +914,7 @@ try:
           _s_mixed["decided"] == 1 and _s_mixed["undecided"] == 2, str(_s_mixed))
 finally:
     _qs._read_queue = _orig_rq
+    sheets.verify_schemas = _orig_vs_qs
 
 # --- Regen guard + Layer 1 dual-keying (URL divergence).
 # normalize_url is string-level only, so two URL shapes for the SAME post do not
@@ -1012,8 +1021,9 @@ finally:
 # raises on a short array. The limit bounds the invocation; it does not repair
 # that defect, and the tests below pin the two ways a "bound" can be fake.
 _o_lim = (_gen.eligible_funnel, _gen.mark_expired, _gen.read_prior_closers,
-          _gen.generate_comments, _gen.write_queue)
+          _gen.generate_comments, _gen.write_queue, sheets.verify_schemas)
 try:
+    sheets.verify_schemas = lambda *s: None   # run() now header-checks first
     _lim_seen = {}
     _rows = [_srow(f"https://x/{i}") for i in range(10)]
     _expired = [_srow("https://x/dead", eb="2020-01-01")]
@@ -1074,7 +1084,7 @@ try:
               "B4" in str(_exc) and "of 4" in str(_exc), str(_exc)[:90])
 finally:
     (_gen.eligible_funnel, _gen.mark_expired, _gen.read_prior_closers,
-     _gen.generate_comments, _gen.write_queue) = _o_lim
+     _gen.generate_comments, _gen.write_queue, sheets.verify_schemas) = _o_lim
 
 # --- #2B: CS_EXPIRED terminal status. Dead rows are marked Expired (W:X, with
 # a Suppression_Reason audit note) so they leave the eligible pool instead of
@@ -1095,9 +1105,10 @@ check("#2B plan: Expired status + Engage_Before audit reason paired",
 
 # 2. run(): marks BEFORE generation, one batchUpdate, nothing when clean.
 _o_2b = (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
-         _gen.write_queue, sheets.batch_update_values)
+         _gen.write_queue, sheets.batch_update_values, sheets.verify_schemas)
 _2b_events = []
 try:
+    sheets.verify_schemas = lambda *s: None   # run() now header-checks first
     _gen.read_eligible = lambda: [dict(_srow("https://x/live"), _sheet_row=2),
                                   dict(_srow("https://x/dead", eb="2020-01-01"), _sheet_row=9)]
     _gen.read_inflight_keys = lambda: set()
@@ -1127,7 +1138,7 @@ try:
           str(_2b_events))
 finally:
     (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
-     _gen.write_queue, sheets.batch_update_values) = _o_2b
+     _gen.write_queue, sheets.batch_update_values, sheets.verify_schemas) = _o_2b
 
 # --- Apify retry policy (scrape stage). Fault classes mirror sheets.py:
 # idempotent GETs back off; the non-idempotent start retries a smaller set;
@@ -1389,9 +1400,10 @@ finally:
 
 # 6. B4 fires in run() AFTER write_queue: survivors queued, histogram in message.
 _o_b4 = (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
-         _gen.write_queue, sheets.batch_update_values)
+         _gen.write_queue, sheets.batch_update_values, sheets.verify_schemas)
 _b4_events = []
 try:
+    sheets.verify_schemas = lambda *s: None   # run() now header-checks first
     _gen.read_eligible = lambda: [dict(_srow(f"https://x/b4-{i}"), _sheet_row=2 + i) for i in range(4)]
     _gen.read_inflight_keys = lambda: set()
     _gen.read_prior_closers = lambda: ({}, [])
@@ -1422,7 +1434,7 @@ try:
           _sum_b4["dropped"] == ["A: P35.2 sentence over 20 words"], str(_sum_b4["dropped"]))
 finally:
     (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
-     _gen.write_queue, sheets.batch_update_values) = _o_b4
+     _gen.write_queue, sheets.batch_update_values, sheets.verify_schemas) = _o_b4
 
 # --- Per-batch failure isolation [2026-07-22]. One bad Anthropic batch must
 # not abort its siblings' paid work. Scoring: failed batches defer (records
@@ -1562,8 +1574,10 @@ finally:
     _gen.complete_json = _o_p36
 
 # 3. run() carries the note to the summary main.py reads.
-_o_p36r = (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments, _gen.write_queue)
+_o_p36r = (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
+           _gen.write_queue, sheets.verify_schemas)
 try:
+    sheets.verify_schemas = lambda *s: None   # run() now header-checks first
     _gen.read_eligible = lambda: [dict(_srow("https://x/p36run"), _sheet_row=2)]
     _gen.read_inflight_keys = lambda: set()
     _gen.read_prior_closers = lambda: ({}, [])
@@ -1573,7 +1587,8 @@ try:
     check("P36: run() summary exposes p36_note for Run_Log",
           "70-73" in _sum36["p36_note"], _sum36["p36_note"])
 finally:
-    (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments, _gen.write_queue) = _o_p36r
+    (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
+     _gen.write_queue, sheets.verify_schemas) = _o_p36r
 
 # --- Phase B freshness guard [2026-07-22]: the poster must never post an
 # approved comment onto a post past Engage_Before ("expired is expired").
@@ -2724,6 +2739,10 @@ class _VerifierGateCfg:
 
 _gv_calls = {"n": 0}
 _orig_get_values = sheets.get_values
+_orig_vs_gate = sheets.verify_schemas
+# run() header-checks below the gate now; stub it so this still counts ONLY
+# read_pending's read, which is what the assertions below are about.
+sheets.verify_schemas = lambda *s: None
 sheets.get_values = lambda rng: (_gv_calls.__setitem__("n", _gv_calls["n"] + 1), [])[1]
 try:
     _r_off = _ver.run(_VerifierGateCfg(False))
@@ -2740,6 +2759,7 @@ try:
           _gv_calls["n"] == 1, str(_gv_calls["n"]))
 finally:
     sheets.get_values = _orig_get_values
+    sheets.verify_schemas = _orig_vs_gate
 
 # ---- [P71] verify_batch parsing + B1 on the FLAG rate, against the real
 # verifier.run(). Same discipline as the gate test above: only the API call and
@@ -2752,9 +2772,12 @@ def _p71_rows(n):
             for i in range(n)]
 
 _p71_orig = (sheets.get_values, sheets.batch_update_values, _ver.complete_json,
-             _cfgmod.trip_breaker)
+             _cfgmod.trip_breaker, sheets.verify_schemas)
 _p71_breakers = []
 try:
+    # write_decisions header-checks first; get_values is stubbed to return queue
+    # ROWS here, not a header, so the real check would see a mismatch.
+    sheets.verify_schemas = lambda *s: None
     sheets.get_values = lambda rng: _p71_rows(4)
     sheets.batch_update_values = lambda data, **kw: {"totalUpdatedCells": len(data)}
     _cfgmod.trip_breaker = lambda code, msg: _p71_breakers.append((code, msg))
@@ -2817,7 +2840,7 @@ try:
               "unflagged", _raised, repr(_bad))
 finally:
     (sheets.get_values, sheets.batch_update_values, _ver.complete_json,
-     _cfgmod.trip_breaker) = _p71_orig
+     _cfgmod.trip_breaker, sheets.verify_schemas) = _p71_orig
 
 # ---- sheet_maintenance: safety guards ----
 # This script runs with live WRITE credentials against the production sheet.
@@ -4695,6 +4718,214 @@ check("A1-literal enforcement: remaining hardcoded sites match the frozen "
       "category-D set exactly",
       _a1_actual == KNOWN_A1_LITERALS,
       f"new/unexpected: {_a1_new}  |  stale/already-migrated: {_a1_stale}")
+
+# ---- verify_schemas: the header check on every stage that writes by position ----
+# Commit 3. generation.write_queue and scoring.write_rows already called
+# verify_header; poster, queue_sync and verifier did not, and all three write by
+# DERIVED position now. A drifted header means those writes land in the wrong
+# column, silently -- the API accepts any valid A1 range.
+from src import poster as _post3, queue_sync as _qs3, verifier as _ver3
+from src.core import SCORED as _SC3, QUEUE as _QU3, ENGAGEMENT as _EN3
+
+# THE TRAP THIS COMMIT EXISTS TO DISARM. Schema.columns is a TUPLE (commit 1,
+# so the order-of-truth cannot be mutated through a Schema). verify_header
+# compared a list to `expected` directly, and a list NEVER equals a tuple in
+# Python -- so verify_header(tab, SCHEMA.columns) raised "Header mismatch"
+# against a PERFECTLY CORRECT header, every call. Caught by an independent
+# review before it shipped; this test is what keeps it caught.
+_vh_orig_gv = sheets.get_values
+try:
+    sheets.get_values = lambda rng: [list(_QC)]        # the correct live header
+    _vh_ok = True
+    try:
+        sheets.verify_header(_QU3.tab, _QU3.columns)   # a TUPLE, as Schema holds it
+    except Exception:
+        _vh_ok = False
+    check("verify_header: accepts Schema.columns (a tuple) against a correct "
+          "header -- list != tuple would raise on every call", _vh_ok)
+    check("verify_header: still accepts a plain list, unchanged",
+          sheets.verify_header(_QU3.tab, list(_QC)) is None)
+    # ...and still RAISES on a genuinely drifted header, both ways.
+    sheets.get_values = lambda rng: [["Queue_ID", "WRONG"] + list(_QC[2:])]
+    check("verify_header: a drifted header still raises (tuple form)",
+          _raises(lambda: sheets.verify_header(_QU3.tab, _QU3.columns), RuntimeError))
+    # DRIFT AT THE LAST COLUMN of every schema. A cold review mutated
+    # `list(expected)` to `list(expected)[:5]` -- verify_header then compared
+    # only the first five names, so a drift in Reviewer_Decision, Posted_Status,
+    # Sync_Status, Closer_Move or Human_Review_Notes verified CLEAN -- and the
+    # whole suite still passed 802/802, because the only drift case above sits
+    # at index 1, inside every plausible truncation window. These kill that
+    # mutant: a check that ignores any tail cannot pass them.
+    for _sch3, _names3 in ((_QU3, _QC), (_SC3, _SPC), (_EN3, _ELC)):
+        _drift_last = list(_names3[:-1]) + ["WRONG_LAST"]
+        sheets.get_values = lambda rng, _d=_drift_last: [_d]
+        check(f"verify_header: drift at the LAST column of {_sch3.tab!r} raises "
+              f"(a truncating comparison would miss it)",
+              _raises(lambda s=_sch3: sheets.verify_header(s.tab, s.columns),
+                      RuntimeError))
+    # An empty column list would compare nothing and pass vacuously.
+    check("verify_header: an empty column list raises rather than passing vacuously",
+          _raises(lambda: sheets.verify_header("T", []), ValueError))
+finally:
+    sheets.get_values = _vh_orig_gv
+
+# verify_schemas checks each tab it is given, once, in order.
+_vs_seen = []
+_vs_orig = sheets.verify_header
+try:
+    sheets.verify_header = lambda tab, cols: _vs_seen.append((tab, tuple(cols)))
+    sheets.verify_schemas(_SC3, _QU3, _EN3)
+    check("verify_schemas: checks every schema it is handed, in order",
+          [t for t, _ in _vs_seen] == [_SC3.tab, _QU3.tab, _EN3.tab], str(_vs_seen))
+    check("verify_schemas: passes each schema's OWN column list",
+          [c for _, c in _vs_seen] == [_SC3.columns, _QU3.columns, _EN3.columns])
+    _vs_seen.clear()
+    sheets.verify_schemas()
+    check("verify_schemas: no schemas -> no checks, no error", _vs_seen == [])
+finally:
+    sheets.verify_header = _vs_orig
+
+# Each stage checks BEFORE its first read, and a drift stops it writing anything.
+# poster is the one that matters most: its `except Exception` handler writes
+# "Failed: ..." by position and counts toward B2, so a check inside that try
+# would write into the suspect tab AND latch the breaker.
+class _PostCfg3:
+    pipeline_enabled = True
+    breaker_tripped = ""
+    unipile_account_id = "acct"
+    daily_post_cap = 3
+    weekend_post_cap = 3
+    next_post_not_before = None
+    spacing_minutes = (35, 60)
+
+_p3_orig = (sheets.verify_schemas, _post3._queue_rows, sheets.update_values,
+            sheets.batch_update_values, _post3._inside_window, _post3._scored_eb_index)
+_p3_writes = []
+try:
+    _post3._inside_window = lambda cfg, now: True
+    sheets.update_values = lambda *a, **k: _p3_writes.append(a)
+    sheets.batch_update_values = lambda *a, **k: _p3_writes.append(a)
+    _p3_order = []
+    _post3._queue_rows = lambda: (_p3_order.append("read"), [])[1]
+    sheets.verify_schemas = lambda *s: _p3_order.append(tuple(x.tab for x in s))
+    _post3.run(_PostCfg3())
+    check("poster.run: header check runs BEFORE the first queue read",
+          _p3_order and _p3_order[0] != "read" and _p3_order[1] == "read", str(_p3_order))
+    check("poster.run: checks ALL THREE tabs it writes -- queue, scored AND "
+          "engagement log (the append nobody was guarding)",
+          set(_p3_order[0]) == {_QU3.tab, _SC3.tab, _EN3.tab}, str(_p3_order[0]))
+    # A drift must abort with nothing written -- not one cell, not a Failed: mark.
+    # The queue must contain a POSTABLE row for this to mean anything: with an
+    # empty queue, run() exits at "no approved unposted rows" having written
+    # nothing whether the check exists or not, and the assertion is vacuous.
+    # (It was, until a cold review pointed it out.) With a real candidate the
+    # stage would reach its writes, so `_p3_writes == []` now discriminates.
+    _p3_writes.clear()
+    _p3_order.clear()
+    _post3._queue_rows = lambda: [{
+        "Queue_ID": "1", "Post_URL": "https://x/expired", "_sheet_row": 2,
+        "Generated_Comment": "c", "Reviewer_Decision": "Approve",
+        "Sync_Status": "Synced", "Posted_Status": "", "Posted_At": "",
+    }]
+    # An EXPIRED row: _select_fresh_target emits skip_marks for it, which
+    # poster.run writes via batch_update_values BEFORE the try block and
+    # without any network. That gives a deterministic write on the happy path,
+    # which is what makes the "writes NOTHING" assertion below discriminating
+    # instead of vacuous.
+    _post3._scored_eb_index = lambda: {"https://x/expired": (_date2(2020, 1, 1), 50)}
+    _post3.run(_PostCfg3())
+    check("poster.run: the fixture DOES write when the check passes -- so the "
+          "'writes NOTHING' assertion below is not vacuous",
+          _p3_writes != [], str(_p3_writes))
+    _p3_writes.clear()
+    def _p3_boom(*s):
+        raise RuntimeError("Header mismatch on 'Comment_Review_Queue'.")
+    sheets.verify_schemas = _p3_boom
+    check("poster.run: a drifted header propagates -- it is NOT swallowed into "
+          "sheet state by the bare except that feeds B2",
+          _raises(lambda: _post3.run(_PostCfg3()), RuntimeError))
+    check("poster.run: a drifted header writes NOTHING at all -- not the "
+          "expiry sweep, not the sentinel, not a Failed: mark",
+          _p3_writes == [], str(_p3_writes))
+finally:
+    (sheets.verify_schemas, _post3._queue_rows, sheets.update_values,
+     sheets.batch_update_values, _post3._inside_window,
+     _post3._scored_eb_index) = _p3_orig
+
+_qs3_orig = (sheets.verify_schemas, _qs3._read_queue)
+try:
+    _qs3_order = []
+    _qs3._read_queue = lambda: (_qs3_order.append("read"), [])[1]
+    sheets.verify_schemas = lambda *s: _qs3_order.append(tuple(x.tab for x in s))
+    _qs3.run()
+    check("queue_sync.run: header check runs BEFORE the first read",
+          _qs3_order and _qs3_order[0] != "read", str(_qs3_order))
+    check("queue_sync.run: checks BOTH tabs it writes (scored and queue)",
+          set(_qs3_order[0]) == {_SC3.tab, _QU3.tab}, str(_qs3_order[0]))
+finally:
+    sheets.verify_schemas, _qs3._read_queue = _qs3_orig
+
+_v3_orig = (sheets.verify_schemas, sheets.batch_update_values)
+try:
+    _v3_order = []
+    sheets.batch_update_values = lambda *a, **k: (_v3_order.append("write"),
+                                                  {"totalUpdatedCells": 0})[1]
+    sheets.verify_schemas = lambda *s: _v3_order.append(tuple(x.tab for x in s))
+    _ver3.write_decisions([{"row": {"_sheet_row": 5}, "note": "n"}], _CfgStub())
+    check("verifier.write_decisions: does NOT re-check -- verifier.run checks "
+          "once, above the billed verify_batch call", _v3_order == ["write"],
+          str(_v3_order))
+finally:
+    sheets.verify_schemas, sheets.batch_update_values = _v3_orig
+
+# The verifier's check must sit ABOVE verify_batch: that is a live BILLED model
+# call, and checking at the write meant a drifted header aborted only after the
+# batch had been paid for.
+_v3b_orig = (sheets.verify_schemas, _ver3.read_pending, _ver3.verify_batch,
+             sheets.batch_update_values)
+try:
+    _v3b_order = []
+    sheets.verify_schemas = lambda *s: _v3b_order.append("check")
+    _ver3.read_pending = lambda: (_v3b_order.append("read"), [])[1]
+    _ver3.verify_batch = lambda p, c: (_v3b_order.append("BILLED"), [])[1]
+    sheets.batch_update_values = lambda *a, **k: {"totalUpdatedCells": 0}
+    class _V3Cfg:
+        verifier_enabled = True
+        verifier_version = "v7"
+        verifier_kill_rate_breaker = 0.4
+    _ver3.run(_V3Cfg())
+    check("verifier.run: header check runs BEFORE the billed verify_batch call",
+          _v3b_order[0] == "check" and "BILLED" not in _v3b_order[:1],
+          str(_v3b_order))
+    # A paused verifier reads nothing, so it must verify nothing.
+    _v3b_order.clear()
+    class _V3Paused(_V3Cfg):
+        verifier_enabled = False
+    _ver3.run(_V3Paused())
+    check("verifier.run: a PAUSED verifier does no header read at all",
+          _v3b_order == [], str(_v3b_order))
+finally:
+    (sheets.verify_schemas, _ver3.read_pending, _ver3.verify_batch,
+     sheets.batch_update_values) = _v3b_orig
+
+# generation.run writes SCORED by derived position (mark_expired's W:X spans and
+# write_queue's Comment_Status marks) and had no SCORED check on any path --
+# run_stage3_5.py --live calls it before verifier.run or queue_sync.run.
+_g3_orig = (sheets.verify_schemas, _gen.eligible_funnel)
+try:
+    _g3_order = []
+    sheets.verify_schemas = lambda *s: _g3_order.append(tuple(x.tab for x in s))
+    _gen.eligible_funnel = lambda **kw: (_g3_order.append("read"), ([], {}))[1]
+    try:
+        _gen.run(_CfgStub())
+    except Exception:
+        pass   # only the ORDER matters here; the funnel stub returns nothing usable
+    check("generation.run: header check runs BEFORE the eligibility read",
+          _g3_order and _g3_order[0] != "read", str(_g3_order))
+    check("generation.run: checks SCORED -- the tab it overwrites by position",
+          _g3_order and _SC3.tab in _g3_order[0], str(_g3_order[:1]))
+finally:
+    sheets.verify_schemas, _gen.eligible_funnel = _g3_orig
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

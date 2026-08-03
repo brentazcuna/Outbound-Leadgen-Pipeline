@@ -34,7 +34,14 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 789),  # 786 -> 789: commit 2 of the sheet-address
+    ("tests_logic.py", 811),  # 789 -> 811: commit 3 of the sheet-address
+                              # migration -- verify_header now normalizes its
+                              # `expected` to a list (Schema.columns is a
+                              # tuple, and list != tuple made it raise against
+                              # a CORRECT header on every call), plus
+                              # verify_schemas and its calls in poster.run,
+                              # queue_sync.run and verifier.write_decisions.
+                              # 786 -> 789: commit 2 of the sheet-address
                               # migration -- call sites migrated onto
                               # core.Schema, a written == 0 guard test for
                               # scoring.write_rows's spot check, the
