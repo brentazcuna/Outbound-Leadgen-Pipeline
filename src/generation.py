@@ -25,9 +25,9 @@ from . import sheets
 from .claude_api import complete_json
 from .config import Config
 from .core import (
-    CS_EXPIRED, CS_NOT_QUEUED, CS_QUEUED, QUEUE_COLUMNS, QUEUE_TAB, RUBRIC_VERSION,
-    SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB, extract_activity_id, normalize_url,
-    now_et, parse_date, rows_to_dicts,
+    CS_EXPIRED, CS_NOT_QUEUED, CS_QUEUED, QUEUE, QUEUE_COLUMNS, QUEUE_TAB,
+    RUBRIC_VERSION, SCORED, SCORED_POSTS_COLUMNS, extract_activity_id,
+    normalize_url, now_et, parse_date, rows_to_dicts,
 )
 from .mechanical_checks import (check_closer_families, check_closer_novelty,
                                 check_comment, check_family_budget,
@@ -101,7 +101,7 @@ def _rubric_for_model(text: str) -> tuple[str, str]:
 
 
 def read_eligible() -> list[dict]:
-    values = sheets.get_values(f"'{SCORED_POSTS_TAB}'!A2:X")
+    values = sheets.get_values(SCORED.all())
     rows = rows_to_dicts(values, SCORED_POSTS_COLUMNS)
     eligible = [
         dict(r, _sheet_row=i + 2)
@@ -198,7 +198,7 @@ def _inflight_keys(queue_rows: list[dict]) -> set[str]:
 
 def read_inflight_keys() -> set[str]:
     """One queue read -> the in-flight key set used by the regen guard."""
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:AA")
+    values = sheets.get_values(QUEUE.all())
     return _inflight_keys(rows_to_dicts(values, QUEUE_COLUMNS))
 
 
@@ -260,7 +260,7 @@ def read_prior_closers() -> tuple[dict[str, int], list[tuple[str, str]]]:
     and derived twice on purpose: two reads of the same range could observe
     different states if a cycle overlapped, and the two guards disagreeing about
     the corpus is precisely the class of bug this patch is cleaning up."""
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:AA")
+    values = sheets.get_values(QUEUE.all())
     rows = rows_to_dicts(values, QUEUE_COLUMNS)
     return _closer_counts(rows), _closer_texts(rows)
 
@@ -646,7 +646,7 @@ def _failure_histogram(dropped: list[str]) -> str:
 
 
 def next_queue_id() -> int:
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:A")
+    values = sheets.get_values(QUEUE.col("Queue_ID"))
     ids = [int(float(v[0])) for v in values if v and str(v[0]).strip().replace(".", "").isdigit()]
     return (max(ids) + 1) if ids else 1
 
@@ -690,7 +690,7 @@ def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> li
 def _plan_status_writes(entries: list[dict]) -> list[dict]:
     """PURE: batchUpdate payload marking each source row Comment_Status=Queued."""
     return [
-        {"range": f"'{SCORED_POSTS_TAB}'!W{e['row']['_sheet_row']}", "values": [[CS_QUEUED]]}
+        {"range": SCORED.cell("Comment_Status", e["row"]["_sheet_row"]), "values": [[CS_QUEUED]]}
         for e in entries
     ]
 
@@ -703,7 +703,7 @@ def _plan_expiry_writes(rows: list[dict]) -> list[dict]:
     empty -- suppression and expiry are mutually exclusive by the state machine."""
     reason = f"Past Engage_Before at generation {date.today().isoformat()}"
     return [
-        {"range": f"'{SCORED_POSTS_TAB}'!W{r['_sheet_row']}:X{r['_sheet_row']}",
+        {"range": SCORED.span("Comment_Status", "Suppression_Reason", r["_sheet_row"]),
          "values": [[CS_EXPIRED, reason]]}
         for r in rows
     ]
@@ -802,6 +802,14 @@ def eligible_funnel(*, catch_fm1: bool = False) -> tuple[list[dict], dict]:
 
 
 def run(cfg: Config, limit: int | None = None) -> dict:
+    # Both tabs this stage writes by derived position. QUEUE is appended to
+    # (write_queue re-checks it there, immediately before the append). SCORED is
+    # OVERWRITTEN by position in two places -- mark_expired's W:X spans and
+    # write_queue's Comment_Status marks -- and had no check on any path: on the
+    # daily cycle queue_sync.run happens to verify SCORED first, but
+    # run_stage3_5.py --live calls generation.run() BEFORE either verifier.run
+    # or queue_sync.run, so those writes went out unverified there.
+    sheets.verify_schemas(SCORED, QUEUE)
     # catch_fm1=False: a same-day staleness halt must stop the cycle, not be
     # reported and stepped over.
     workable, funnel = eligible_funnel()

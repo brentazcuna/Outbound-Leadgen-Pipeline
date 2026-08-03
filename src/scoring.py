@@ -28,7 +28,7 @@ from . import sheets
 from .claude_api import complete_json
 from .config import Config
 from .core import (
-    CS_NOT_QUEUED, CS_SUPPRESSED_AUTHOR,
+    CS_NOT_QUEUED, CS_SUPPRESSED_AUTHOR, SCORED,
     SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB, extract_activity_id, iso_week_key,
     normalize_url, parse_date, rows_to_dicts,
 )
@@ -94,7 +94,7 @@ def dedup(
 
 
 def read_existing_urls() -> tuple[set[str], set[str]]:
-    values = sheets.get_values(f"'{SCORED_POSTS_TAB}'!C2:C")
+    values = sheets.get_values(SCORED.col("Post_URL"))
     urls = {normalize_url(row[0]) for row in values if row and row[0]}
     if not urls:
         # B6: a sheet with ~200 rows returning zero URLs means the dedup read broke.
@@ -265,8 +265,17 @@ def write_rows(rows: list[dict]) -> int:
     after = sheets.row_count(SCORED_POSTS_TAB)
     if after != before + written:
         raise RuntimeError(f"Row-count verify failed: expected {before + written}, found {after}")
+    if written == 0:
+        # GUARD: written == 0 means max(2, after - written + 1) == after + 1,
+        # so the spot check below would ask for H{after+1}:H{after} -- lo > hi.
+        # Sheets previously normalized that reversed range silently and
+        # returned data anyway; SCORED.col_range raises ValueError on lo > hi
+        # instead. The check exists to verify rows just appended, so with none
+        # appended there is nothing to verify -- skip it rather than route a
+        # deliberately invalid range through Schema.
+        return written
     # Post-write Post_Text spot check (>=3 non-skip rows where available).
-    sample = sheets.get_values(f"'{SCORED_POSTS_TAB}'!H{max(2, after - written + 1)}:H{after}")
+    sample = sheets.get_values(SCORED.col_range("Post_Text", max(2, after - written + 1), after))
     flat = [r[0] for r in sample if r and r[0]]
     if flat and all(len(t) <= 400 for t in flat[:10]) and len(flat) >= 3:
         raise RuntimeError("Post-write Post_Text check FAILED: sampled cells all <=400 chars")

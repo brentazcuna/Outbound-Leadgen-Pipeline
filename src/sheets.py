@@ -190,8 +190,23 @@ def append_rows(tab: str, rows: list[list], expected_width: int) -> int:
     return written
 
 
-def verify_header(tab: str, expected: list[str]) -> None:
-    """Abort-before-write discipline: the header must match the schema exactly."""
+def verify_header(tab: str, expected) -> None:
+    """Abort-before-write discipline: the header must match the schema exactly.
+
+    `expected` is NORMALIZED to a list before comparing, and that is
+    load-bearing, not tidiness. A list never equals a tuple in Python, so
+    passing `Schema.columns` -- which is a tuple, deliberately, so the single
+    order-of-truth cannot be mutated through a Schema -- would raise
+    "Header mismatch" against a PERFECTLY CORRECT header, on every call. The
+    fix lives here rather than at the call sites because the trap is set for
+    every future caller, not just today's three."""
+    expected = list(expected)
+    if not expected:
+        # An empty schema would verify vacuously: actual_row[:0] == [] for ANY
+        # header, so the check would pass while comparing nothing. Refuse it --
+        # a caller reaching here with nothing to compare is a bug at the caller.
+        raise ValueError(f"verify_header on '{tab}' with an empty column list: "
+                         "nothing to compare, which would pass vacuously.")
     actual = get_values(f"'{tab}'!1:1")
     actual_row = actual[0] if actual else []
     if [c.strip() for c in actual_row[: len(expected)]] != expected:
@@ -199,6 +214,24 @@ def verify_header(tab: str, expected: list[str]) -> None:
             f"Header mismatch on '{tab}'.\nExpected: {expected}\nFound:    {actual_row}\n"
             "Aborting: never write blindly by position."
         )
+
+
+def verify_schemas(*schemas) -> None:
+    """verify_header for each Schema a stage writes to, before it writes any
+    of them. One call site per stage, listing every tab that stage touches.
+
+    Stages write by DERIVED position (core.Schema turns a column name into a
+    letter), so a header that has drifted from the column list means those
+    writes land in the wrong column -- silently, since the API accepts any
+    valid A1 range. This is the only thing that compares the code's idea of
+    the schema against the live sheet.
+
+    Call it BEFORE the stage's first read and outside any try/except that
+    turns an exception into sheet state: poster.run's handler writes
+    "Failed: ..." by position and counts toward B2, so a drift caught inside
+    it would both write into the suspect tab and latch the breaker."""
+    for schema in schemas:
+        verify_header(schema.tab, schema.columns)
 
 
 def ensure_tab(tab: str, header: list[str]) -> bool:

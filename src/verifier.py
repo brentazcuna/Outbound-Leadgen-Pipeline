@@ -59,7 +59,7 @@ from pathlib import Path
 from . import sheets
 from .claude_api import complete_json
 from .config import Config
-from .core import QUEUE_COLUMNS, QUEUE_TAB, rows_to_dicts
+from .core import QUEUE, QUEUE_COLUMNS, rows_to_dicts
 
 VERIFIER_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "verifier_system.md"
 
@@ -74,7 +74,7 @@ APPROVE = "Approve"
 
 
 def read_pending() -> list[dict]:
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:AA")
+    values = sheets.get_values(QUEUE.all())
     rows = rows_to_dicts(values, QUEUE_COLUMNS)
     return [
         dict(r, _sheet_row=i + 2)
@@ -135,7 +135,7 @@ def _plan_decisions(decisions: list[dict], cfg: Config, stamp: str) -> list[dict
     human's retrospective pass and a machine write would clobber it."""
     return [
         {
-            "range": f"'{QUEUE_TAB}'!Q{d['row']['_sheet_row']}:T{d['row']['_sheet_row']}",
+            "range": QUEUE.span("Reviewer_Decision", "Reviewed_At", d["row"]["_sheet_row"]),
             "values": [[APPROVE, d["note"], cfg.verifier_version, stamp]],
         }
         for d in decisions
@@ -162,6 +162,13 @@ def run(cfg: Config) -> dict:
     if not cfg.verifier_enabled:
         return {"pending": 0, "approved": 0, "rejected": 0, "kill_rate": 0.0,
                 "flagged": 0, "flag_rate": 0.0, "b1_tripped": False}
+    # Q:T is written by derived position, so the header has to match. Checked
+    # HERE rather than in write_decisions, and the difference is money: this
+    # sits above verify_batch, which is a LIVE BILLED model call. Checking at
+    # the write meant a drifted header aborted the run after paying for the
+    # batch it was about to throw away. Below the verifier_enabled gate on
+    # purpose -- a paused stage reads nothing and so verifies nothing.
+    sheets.verify_schemas(QUEUE)
     pending = read_pending()
     if not pending:
         return {"pending": 0, "approved": 0, "rejected": 0, "kill_rate": 0.0,

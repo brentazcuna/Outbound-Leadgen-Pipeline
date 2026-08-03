@@ -32,10 +32,10 @@ from . import config as config_mod
 from . import sheets
 from .config import Config
 from .core import (
-    CS_EXPIRED, ENGAGEMENT_LOG_COLUMNS, ENGAGEMENT_LOG_TAB, ET, PS_FAILED_PREFIX,
-    PS_POSTED, PS_POSTING, PS_SKIPPED_EXPIRED, QUEUE_COLUMNS, QUEUE_TAB,
-    SCORED_POSTS_TAB, extract_activity_id, normalize_url, now_et, parse_date,
-    rows_to_dicts,
+    CS_EXPIRED, ENGAGEMENT, ENGAGEMENT_LOG_COLUMNS, ENGAGEMENT_LOG_TAB, ET,
+    PS_FAILED_PREFIX, PS_POSTED, PS_POSTING, PS_SKIPPED_EXPIRED, QUEUE,
+    QUEUE_COLUMNS, SCORED, extract_activity_id, normalize_url, now_et,
+    parse_date, rows_to_dicts,
 )
 
 MIN_GAP_HARD_FLOOR_MIN = 35  # never 2 posts within 35 minutes, whatever the draw
@@ -69,7 +69,7 @@ def _todays_cap(cfg: Config, now: datetime) -> int:
 
 
 def _queue_rows() -> list[dict]:
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:AA")
+    values = sheets.get_values(QUEUE.all())
     rows = rows_to_dicts(values, QUEUE_COLUMNS)
     return [dict(r, _sheet_row=i + 2) for i, r in enumerate(rows) if str(r["Queue_ID"]).strip()]
 
@@ -99,8 +99,8 @@ def _scored_eb_index() -> dict[str, "object"]:
     Scored Posts (cols C, K). Same dual-key resolution the sync and dedup layers
     use. The ROW NUMBER is carried alongside the date [2026-07-26] so the expiry
     sweep can close the scored side too -- see _select_fresh_target."""
-    urls = sheets.get_values(f"'{SCORED_POSTS_TAB}'!C2:C")
-    ebs = sheets.get_values(f"'{SCORED_POSTS_TAB}'!K2:K")
+    urls = sheets.get_values(SCORED.col("Post_URL"))
+    ebs = sheets.get_values(SCORED.col("Engage_Before"))
     index: dict[str, object] = {}
     for i, row in enumerate(urls):
         if not (row and row[0]):
@@ -150,11 +150,11 @@ def _select_fresh_target(candidates: list[dict], eb_index: dict, today) -> tuple
         eb, scored_row = entry if entry is not None else (None, None)
         if eb is None or eb < today:
             skip_marks.append(
-                {"range": f"'{QUEUE_TAB}'!U{cand['_sheet_row']}", "values": [[PS_SKIPPED_EXPIRED]]}
+                {"range": QUEUE.cell("Posted_Status", cand["_sheet_row"]), "values": [[PS_SKIPPED_EXPIRED]]}
             )
             if scored_row is not None:
                 skip_marks.append(
-                    {"range": f"'{SCORED_POSTS_TAB}'!W{scored_row}:X{scored_row}",
+                    {"range": SCORED.span("Comment_Status", "Suppression_Reason", scored_row),
                      "values": [[CS_EXPIRED, reason]]}
                 )
             continue
@@ -200,7 +200,7 @@ def post_comment(social_id: str, account_id: str, text: str) -> str:
 
 
 def _next_lead_id() -> str:
-    values = sheets.get_values(f"'{ENGAGEMENT_LOG_TAB}'!A2:A")
+    values = sheets.get_values(ENGAGEMENT.col("Lead_ID"))
     nums = []
     for row in values:
         if row and row[0].strip().upper().startswith("L-"):
@@ -226,7 +226,7 @@ def _append_engagement_log(queue_row: dict, now: datetime) -> None:
         "Current_Status": "Commented (auto)",
     })
     # Join Author_LI_URL from Scored Posts (column F) by normalized URL.
-    urls = sheets.get_values(f"'{SCORED_POSTS_TAB}'!C2:F")
+    urls = sheets.get_values(SCORED.cols("Post_URL", "Author_LI_URL"))
     want = normalize_url(queue_row["Post_URL"])
     for vals in urls:
         if vals and normalize_url(vals[0]) == want and len(vals) >= 4:
@@ -240,11 +240,11 @@ def _append_engagement_log(queue_row: dict, now: datetime) -> None:
 
 
 def _set_actioned(post_url: str) -> None:
-    values = sheets.get_values(f"'{SCORED_POSTS_TAB}'!C2:C")
+    values = sheets.get_values(SCORED.col("Post_URL"))
     want = normalize_url(post_url)
     for i, row in enumerate(values):
         if row and normalize_url(row[0]) == want:
-            sheets.update_values(f"'{SCORED_POSTS_TAB}'!V{i + 2}", [["TRUE"]])
+            sheets.update_values(SCORED.cell("Actioned", i + 2), [["TRUE"]])
             return
     raise RuntimeError(f"Actioned write: no Scored Posts row for {post_url}")
 
@@ -262,6 +262,16 @@ def run(cfg: Config) -> dict:
     if not _inside_window(cfg, now):
         summary["skipped_reason"] = "outside posting window"
         return summary
+
+    # Header check for all THREE tabs this stage writes by derived position:
+    # QUEUE (Posted_Status / Posted_At / Posted_Comment_ID), SCORED (the
+    # expiry sweep in _select_fresh_target and _set_actioned), and ENGAGEMENT
+    # (_append_engagement_log appends by position). Placed here on purpose:
+    # AFTER the cheap early returns, so a wake that will no-op anyway spends
+    # no reads, and BEFORE _queue_rows() and the try below, so a drift aborts
+    # having written nothing. Inside the try it would write "Failed: ..." by
+    # position into the very tab whose header is suspect, and count toward B2.
+    sheets.verify_schemas(QUEUE, SCORED, ENGAGEMENT)
 
     rows = _queue_rows()
 
@@ -314,19 +324,19 @@ def run(cfg: Config) -> dict:
     sheet_row = target["_sheet_row"]
     try:
         social_id, count_before = resolve_social_id(target["Post_URL"], account_id)
-        sheets.update_values(f"'{QUEUE_TAB}'!U{sheet_row}", [[PS_POSTING]])  # sentinel
+        sheets.update_values(QUEUE.cell("Posted_Status", sheet_row), [[PS_POSTING]])  # sentinel
         comment_id = post_comment(social_id, account_id, target["Generated_Comment"])
         _, count_after = resolve_social_id(target["Post_URL"], account_id)
         if count_after <= count_before:
             sheets.update_values(
-                f"'{QUEUE_TAB}'!U{sheet_row}", [[PS_FAILED_PREFIX + "unverified (counter did not increment)"]]
+                QUEUE.cell("Posted_Status", sheet_row), [[PS_FAILED_PREFIX + "unverified (counter did not increment)"]]
             )
             config_mod.trip_breaker("B3", f"Queue_ID {target['Queue_ID']}: 201 returned but comment_counter did not increment")
             summary["failures"] = 1
             return summary
         stamp = now.isoformat(timespec="seconds")
-        sheets.update_values(f"'{QUEUE_TAB}'!U{sheet_row}:V{sheet_row}", [[PS_POSTED, stamp]])
-        sheets.update_values(f"'{QUEUE_TAB}'!X{sheet_row}", [[comment_id]])
+        sheets.update_values(QUEUE.span("Posted_Status", "Posted_At", sheet_row), [[PS_POSTED, stamp]])
+        sheets.update_values(QUEUE.cell("Posted_Comment_ID", sheet_row), [[comment_id]])
         _set_actioned(target["Post_URL"])
         _append_engagement_log(target, now)
         lo, hi = cfg.spacing_minutes
@@ -335,7 +345,7 @@ def run(cfg: Config) -> dict:
         summary["posted"] = 1
         summary["queue_id"] = target["Queue_ID"]
     except Exception as exc:  # noqa: BLE001 - every failure becomes sheet state
-        sheets.update_values(f"'{QUEUE_TAB}'!U{sheet_row}", [[PS_FAILED_PREFIX + str(exc)[:200]]])
+        sheets.update_values(QUEUE.cell("Posted_Status", sheet_row), [[PS_FAILED_PREFIX + str(exc)[:200]]])
         summary["failures"] = 1
         summary["error"] = str(exc)
     return summary

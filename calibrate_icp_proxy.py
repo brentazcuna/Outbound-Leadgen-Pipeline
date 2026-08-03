@@ -36,7 +36,7 @@ import sys
 
 sys.path.insert(0, ".")
 from src import sheets
-from src.core import SCORED_POSTS_TAB
+from src.core import SCORED, SCORED_POSTS_TAB
 
 ELIGIBLE = {"Engage", "Usually Engage"}
 
@@ -141,9 +141,9 @@ def _rate(hits: int, n: int) -> str:
 
 def main() -> int:
     # Row 2 onward; header is row 1.
-    headlines = _col(f"'{SCORED_POSTS_TAB}'!E2:E")
-    locations = _col(f"'{SCORED_POSTS_TAB}'!G2:G")
-    actions = _col(f"'{SCORED_POSTS_TAB}'!J2:J")
+    headlines = _col(SCORED.col("Author_Headline"))
+    locations = _col(SCORED.col("Author_Location"))
+    actions = _col(SCORED.col("ACTION"))
     n = _pad([headlines, locations, actions])
     headlines += [""] * (n - len(headlines))
     locations += [""] * (n - len(locations))

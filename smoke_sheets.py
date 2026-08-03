@@ -32,8 +32,8 @@ from googleapiclient.errors import HttpError
 
 from src import sheets
 from src.core import (
-    CONFIG_TAB, QUEUE_COLUMNS, QUEUE_TAB, SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB,
-    extract_activity_id, normalize_url,
+    CONFIG_TAB, QUEUE, QUEUE_COLUMNS, QUEUE_TAB, SCORED, SCORED_POSTS_COLUMNS,
+    SCORED_POSTS_TAB, extract_activity_id, normalize_url,
 )
 
 SMOKE_TAB = "_smoke"  # dedicated scratch tab; holds no pipeline data. Create once.
@@ -139,7 +139,7 @@ def main() -> int:
     #    URL-divergence pathology that strands a sync as unresolved -- catching it
     #    here on demand is cheaper than discovering it mid-cycle from an alert.
     try:
-        scored = sheets.get_values(f"'{SCORED_POSTS_TAB}'!C2:C")
+        scored = sheets.get_values(SCORED.col("Post_URL"))
         keys = set()
         for r in scored:
             if r and r[0]:
@@ -147,7 +147,7 @@ def main() -> int:
                 aid = extract_activity_id(r[0])
                 if aid is not None:
                     keys.add(f"aid:{aid}")
-        qurls = sheets.get_values(f"'{QUEUE_TAB}'!B2:B")
+        qurls = sheets.get_values(QUEUE.col("Post_URL"))
         orphans = []
         for i, r in enumerate(qurls):
             if not (r and r[0]):

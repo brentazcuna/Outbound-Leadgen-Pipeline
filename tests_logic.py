@@ -69,6 +69,29 @@ check("competitor suppression stays removed (no resurrect without a patch)",
 check("Run_Log schema stability: competitor_suppressed reported as literal 0",
       '"competitor_suppressed": 0' in open("src/scoring.py", encoding="utf-8").read())
 
+# ---- scoring.write_rows: written==0 guard skips the reversed-range spot check ----
+# max(2, after - written + 1) with written=0 reduces to after+1, so the spot
+# check's range would be H{after+1}:H{after} -- lo > hi. Sheets previously
+# normalized that reversed range silently and returned data; SCORED.col_range
+# raises ValueError on lo > hi instead, so write_rows must skip the check
+# explicitly rather than route it through Schema. Spies sheets.get_values to
+# prove the skip is real: written == 0 must return without ever asking for
+# the spot-check range (or any range at all).
+_o_vh, _o_rc, _o_ar, _o_gv2 = (sheets.verify_header, sheets.row_count,
+                               sheets.append_rows, sheets.get_values)
+_gv2_calls = []
+try:
+    sheets.verify_header = lambda tab, cols: None
+    sheets.row_count = lambda tab: 10          # before == after, written == 0
+    sheets.append_rows = lambda tab, rows, expected_width: 0
+    sheets.get_values = lambda rng: (_gv2_calls.append(rng) or [])
+    _wr_result = _scoring_mod.write_rows([])
+    check("write_rows: written==0 returns 0 without any spot-check read",
+          _wr_result == 0 and _gv2_calls == [], str(_gv2_calls))
+finally:
+    (sheets.verify_header, sheets.row_count, sheets.append_rows,
+     sheets.get_values) = (_o_vh, _o_rc, _o_ar, _o_gv2)
+
 # Patch 41 + Patch 30 enforcement
 obj = {"F1_Score":20,"F2_Score":20,"F3_Score":10,"F4_Score":14,"F5_Score":10,"Total_Score":70,"ACTION":"Engage","ICP_Unverified":"No","F1_Reason":""}
 _verify_scores(obj); check("P41 sum ok untouched", obj["Total_Score"] == 74 and "corrected" in obj["F1_Reason"])
@@ -729,13 +752,16 @@ check("P71: APPROVE constant matches the exact string queue_sync filters on",
 
 _seen = {"calls": 0, "data": None}
 _orig_bu = sheets.batch_update_values
+_orig_vs_ver = sheets.verify_schemas   # write_decisions now header-checks first
 sheets.batch_update_values = lambda data, **kw: (_seen.update(calls=_seen["calls"] + 1, data=data), {"totalUpdatedCells": len(data)})[1]
+sheets.verify_schemas = lambda *s: None
 try:
     _ver.write_decisions(_dec, _CfgStub())
     check("verifier write_decisions: exactly ONE batched write request", _seen["calls"] == 1, str(_seen["calls"]))
     check("verifier write_decisions: batch carries all rows", len(_seen["data"]) == 2, str(_seen["data"]))
 finally:
     sheets.batch_update_values = _orig_bu
+    sheets.verify_schemas = _orig_vs_ver
 
 # --- #3 batching, brick 3: generation.write_queue -> pure plans + ONE batchUpdate.
 # Both the 25-col row layout and the Comment_Status write-backs are pure plans,
@@ -835,7 +861,9 @@ check("qsync gate: empty response -> nothing marked (fail closed)",
 
 # Executor: exactly 1 batched read + 2 batched writes, and only confirmed rows marked.
 _calls = {"bg": 0, "bu": []}
-_oqs = (sheets.batch_get_values, sheets.batch_update_values, _qs._read_queue, _qs._scored_index)
+_oqs = (sheets.batch_get_values, sheets.batch_update_values, _qs._read_queue, _qs._scored_index,
+        sheets.verify_schemas)   # queue_sync.run now header-checks SCORED+QUEUE first
+sheets.verify_schemas = lambda *s: None
 sheets.batch_get_values = lambda ranges: (_calls.update(bg=_calls["bg"] + 1), [[["Queued"]], [["Queued"]]])[1]
 def _fake_bu(data, **kw):
     _calls["bu"].append(data)
@@ -857,7 +885,8 @@ try:
     check("qsync executor: undecided is 0 when every row already carries a decision",
           s["undecided"] == 0, str(s["undecided"]))
 finally:
-    sheets.batch_get_values, sheets.batch_update_values, _qs._read_queue, _qs._scored_index = _oqs
+    (sheets.batch_get_values, sheets.batch_update_values, _qs._read_queue,
+     _qs._scored_index, sheets.verify_schemas) = _oqs
 
 # ---- undecided count: the signal nothing previously surfaced ----
 # "decided" (line ~144 of queue_sync.py) has had zero consumers since it was
@@ -874,7 +903,9 @@ _mixed_rows = [
     dict(_qrow(3, 4, "https://x/c", ""), Sync_Status=""),
 ]
 _orig_rq = _qs._read_queue
+_orig_vs_qs = sheets.verify_schemas   # run() header-checks before its first read
 _qs._read_queue = lambda: _mixed_rows
+sheets.verify_schemas = lambda *s: None
 try:
     _s_mixed = _qs.run()
     check("qsync: undecided counts rows with a blank Reviewer_Decision",
@@ -883,6 +914,7 @@ try:
           _s_mixed["decided"] == 1 and _s_mixed["undecided"] == 2, str(_s_mixed))
 finally:
     _qs._read_queue = _orig_rq
+    sheets.verify_schemas = _orig_vs_qs
 
 # --- Regen guard + Layer 1 dual-keying (URL divergence).
 # normalize_url is string-level only, so two URL shapes for the SAME post do not
@@ -989,8 +1021,9 @@ finally:
 # raises on a short array. The limit bounds the invocation; it does not repair
 # that defect, and the tests below pin the two ways a "bound" can be fake.
 _o_lim = (_gen.eligible_funnel, _gen.mark_expired, _gen.read_prior_closers,
-          _gen.generate_comments, _gen.write_queue)
+          _gen.generate_comments, _gen.write_queue, sheets.verify_schemas)
 try:
+    sheets.verify_schemas = lambda *s: None   # run() now header-checks first
     _lim_seen = {}
     _rows = [_srow(f"https://x/{i}") for i in range(10)]
     _expired = [_srow("https://x/dead", eb="2020-01-01")]
@@ -1051,7 +1084,7 @@ try:
               "B4" in str(_exc) and "of 4" in str(_exc), str(_exc)[:90])
 finally:
     (_gen.eligible_funnel, _gen.mark_expired, _gen.read_prior_closers,
-     _gen.generate_comments, _gen.write_queue) = _o_lim
+     _gen.generate_comments, _gen.write_queue, sheets.verify_schemas) = _o_lim
 
 # --- #2B: CS_EXPIRED terminal status. Dead rows are marked Expired (W:X, with
 # a Suppression_Reason audit note) so they leave the eligible pool instead of
@@ -1072,9 +1105,10 @@ check("#2B plan: Expired status + Engage_Before audit reason paired",
 
 # 2. run(): marks BEFORE generation, one batchUpdate, nothing when clean.
 _o_2b = (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
-         _gen.write_queue, sheets.batch_update_values)
+         _gen.write_queue, sheets.batch_update_values, sheets.verify_schemas)
 _2b_events = []
 try:
+    sheets.verify_schemas = lambda *s: None   # run() now header-checks first
     _gen.read_eligible = lambda: [dict(_srow("https://x/live"), _sheet_row=2),
                                   dict(_srow("https://x/dead", eb="2020-01-01"), _sheet_row=9)]
     _gen.read_inflight_keys = lambda: set()
@@ -1104,7 +1138,7 @@ try:
           str(_2b_events))
 finally:
     (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
-     _gen.write_queue, sheets.batch_update_values) = _o_2b
+     _gen.write_queue, sheets.batch_update_values, sheets.verify_schemas) = _o_2b
 
 # --- Apify retry policy (scrape stage). Fault classes mirror sheets.py:
 # idempotent GETs back off; the non-idempotent start retries a smaller set;
@@ -1366,9 +1400,10 @@ finally:
 
 # 6. B4 fires in run() AFTER write_queue: survivors queued, histogram in message.
 _o_b4 = (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
-         _gen.write_queue, sheets.batch_update_values)
+         _gen.write_queue, sheets.batch_update_values, sheets.verify_schemas)
 _b4_events = []
 try:
+    sheets.verify_schemas = lambda *s: None   # run() now header-checks first
     _gen.read_eligible = lambda: [dict(_srow(f"https://x/b4-{i}"), _sheet_row=2 + i) for i in range(4)]
     _gen.read_inflight_keys = lambda: set()
     _gen.read_prior_closers = lambda: ({}, [])
@@ -1399,7 +1434,7 @@ try:
           _sum_b4["dropped"] == ["A: P35.2 sentence over 20 words"], str(_sum_b4["dropped"]))
 finally:
     (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
-     _gen.write_queue, sheets.batch_update_values) = _o_b4
+     _gen.write_queue, sheets.batch_update_values, sheets.verify_schemas) = _o_b4
 
 # --- Per-batch failure isolation [2026-07-22]. One bad Anthropic batch must
 # not abort its siblings' paid work. Scoring: failed batches defer (records
@@ -1539,8 +1574,10 @@ finally:
     _gen.complete_json = _o_p36
 
 # 3. run() carries the note to the summary main.py reads.
-_o_p36r = (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments, _gen.write_queue)
+_o_p36r = (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
+           _gen.write_queue, sheets.verify_schemas)
 try:
+    sheets.verify_schemas = lambda *s: None   # run() now header-checks first
     _gen.read_eligible = lambda: [dict(_srow("https://x/p36run"), _sheet_row=2)]
     _gen.read_inflight_keys = lambda: set()
     _gen.read_prior_closers = lambda: ({}, [])
@@ -1550,7 +1587,8 @@ try:
     check("P36: run() summary exposes p36_note for Run_Log",
           "70-73" in _sum36["p36_note"], _sum36["p36_note"])
 finally:
-    (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments, _gen.write_queue) = _o_p36r
+    (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
+     _gen.write_queue, sheets.verify_schemas) = _o_p36r
 
 # --- Phase B freshness guard [2026-07-22]: the poster must never post an
 # approved comment onto a post past Engage_Before ("expired is expired").
@@ -2701,6 +2739,10 @@ class _VerifierGateCfg:
 
 _gv_calls = {"n": 0}
 _orig_get_values = sheets.get_values
+_orig_vs_gate = sheets.verify_schemas
+# run() header-checks below the gate now; stub it so this still counts ONLY
+# read_pending's read, which is what the assertions below are about.
+sheets.verify_schemas = lambda *s: None
 sheets.get_values = lambda rng: (_gv_calls.__setitem__("n", _gv_calls["n"] + 1), [])[1]
 try:
     _r_off = _ver.run(_VerifierGateCfg(False))
@@ -2717,6 +2759,7 @@ try:
           _gv_calls["n"] == 1, str(_gv_calls["n"]))
 finally:
     sheets.get_values = _orig_get_values
+    sheets.verify_schemas = _orig_vs_gate
 
 # ---- [P71] verify_batch parsing + B1 on the FLAG rate, against the real
 # verifier.run(). Same discipline as the gate test above: only the API call and
@@ -2729,9 +2772,12 @@ def _p71_rows(n):
             for i in range(n)]
 
 _p71_orig = (sheets.get_values, sheets.batch_update_values, _ver.complete_json,
-             _cfgmod.trip_breaker)
+             _cfgmod.trip_breaker, sheets.verify_schemas)
 _p71_breakers = []
 try:
+    # write_decisions header-checks first; get_values is stubbed to return queue
+    # ROWS here, not a header, so the real check would see a mismatch.
+    sheets.verify_schemas = lambda *s: None
     sheets.get_values = lambda rng: _p71_rows(4)
     sheets.batch_update_values = lambda data, **kw: {"totalUpdatedCells": len(data)}
     _cfgmod.trip_breaker = lambda code, msg: _p71_breakers.append((code, msg))
@@ -2794,7 +2840,7 @@ try:
               "unflagged", _raised, repr(_bad))
 finally:
     (sheets.get_values, sheets.batch_update_values, _ver.complete_json,
-     _cfgmod.trip_breaker) = _p71_orig
+     _cfgmod.trip_breaker, sheets.verify_schemas) = _p71_orig
 
 # ---- sheet_maintenance: safety guards ----
 # This script runs with live WRITE credentials against the production sheet.
@@ -3115,7 +3161,7 @@ def _raises(fn, exc):
 # is 27 columns (Human_Review_Notes at AA, P71), so it emitted "[" and EVERY
 # queue dump failed with `Unable to parse range: ...!A215:[234`. Scored Posts is
 # 24 wide, so the only tab anyone had dumped never exposed it.
-from dump_rows import col_letter as _cl
+from src.core import col_letter as _cl
 from src.core import QUEUE_COLUMNS as _QC, SCORED_POSTS_COLUMNS as _SPC
 check("col_letter: 1 -> A", _cl(1) == "A")
 check("col_letter: 26 -> Z (last single letter)", _cl(26) == "Z")
@@ -3153,6 +3199,17 @@ try:
     _dr.main()
     check("dump_rows.main asks for the SCORED POSTS range (24 cols -> X)",
           _asked == [f"'{_dr.SCORED_POSTS_TAB}'!A957:X966"], str(_asked))
+    # DUMP_FROM=1 used to succeed (row 1 IS the header, so 'Scored Posts'!A1:X10
+    # was a real, if useless, request). Schema.rect refuses lo < 2 and raises
+    # ValueError -- uncaught, that is a traceback and a nonzero exit from an
+    # unhandled exception instead of the clean, worded stderr message this
+    # script's other bad-input branches give. The guard must catch it before
+    # Schema ever sees it, and never touch the sheet.
+    _asked.clear()
+    _os.environ.update({"DUMP_TAB": _dr.SCORED_POSTS_TAB, "DUMP_FROM": "1", "DUMP_TO": "10"})
+    _rc = _dr.main()
+    check("dump_rows.main: DUMP_FROM=1 (row 1 is the header) is refused, exit 2, no read",
+          _rc == 2 and _asked == [], f"rc={_rc} asked={_asked}")
 finally:
     _dr.sheets.get_values = _o_gv
     _os.environ.clear(); _os.environ.update(_o_env)
@@ -4224,6 +4281,646 @@ try:
 except Exception as _sm_exc:  # noqa: BLE001
     check("sheet_maintenance: module imports for pure inspection",
           False, f"{type(_sm_exc).__name__}: {_sm_exc}")
+
+# ---- src.core.Schema: A1 ranges DERIVED from column-name order ----
+# Commit 1 of the sheet-address migration. Schema is behaviour-neutral BY
+# CONSTRUCTION -- nothing in src/ calls it yet, this only proves it produces
+# the SAME ranges the call sites currently hardcode by hand.
+from src.core import SCORED as _SCORED, QUEUE as _QUEUE, ENGAGEMENT as _ENGAGEMENT
+
+check("Schema: SCORED_POSTS_COLUMNS is the live 24-column width",
+      len(_SPC) == 24, len(_SPC))
+check("Schema: QUEUE_COLUMNS is the live 27-column width",
+      len(_QC) == 27, len(_QC))
+
+# Full-list ORDER assertions. The equivalence table below pins the A1
+# FORMATTING (that Schema quotes, joins, and letters correctly) but only for
+# the columns it happens to name -- 10 of 24 on Scored Posts, 9 of 27 on
+# Queue, 1 of 14 on Engagement Log. Everything else was free to move: an
+# independent review confirmed that transposing F1_Score and F2_Score in
+# SCORED_POSTS_COLUMNS silently swaps those two scores on every scored row
+# the pipeline reads, and the full 762-test suite stayed green. These three
+# checks compare each list to its complete literal order, all names, so every
+# position is load-bearing, not just the ones the table happens to reference.
+from src.core import ENGAGEMENT_LOG_COLUMNS as _ELC
+check("Schema: SCORED_POSTS_COLUMNS full order is exactly the live header row",
+      _SPC == [
+          "Scrape_Date", "Post_Date", "Post_URL", "Author_Name", "Author_Headline",
+          "Author_LI_URL", "Author_Location", "Post_Text", "Total_Score", "ACTION",
+          "Engage_Before", "ICP_Unverified", "F1_Score", "F2_Score", "F3_Score",
+          "F4_Score", "F5_Score", "F4_Reason", "Comment_Suggestion",
+          "Auto_Skip_Triggered", "Auto_Skip_Reason", "Actioned", "Comment_Status",
+          "Suppression_Reason",
+      ], _SPC)
+check("Schema: QUEUE_COLUMNS full order is exactly the live header row",
+      _QC == [
+          "Queue_ID", "Post_URL", "Author_Name", "Author_Headline",
+          "Generated_Comment", "F1", "F2", "F3", "F4", "F5", "Total", "ACTION",
+          "Rubric_Version", "Auto_Check_Status", "Auto_Check_Detail",
+          "Escalation_Reason", "Reviewer_Decision", "Reviewer_Notes", "Reviewed_By",
+          "Reviewed_At", "Posted_Status", "Posted_At", "Sync_Status",
+          "Posted_Comment_ID", "Date_Added", "Closer_Move", "Human_Review_Notes",
+      ], _QC)
+check("Schema: ENGAGEMENT_LOG_COLUMNS full order is exactly the live header row",
+      _ELC == [
+          "Lead_ID", "Author_Name", "Author_LI_URL", "Post_URL",
+          "Initial_Engagement_Date", "Comment_Draft", "Comment_Final",
+          "Derek_Feedback", "Connection_Sent_Date", "Connected_Date", "Reply_Date",
+          "Current_Status", "SOC_Handoff_Date", "Notes",
+      ], _ELC)
+# _index uses list.index(), which returns the FIRST match -- a duplicate name
+# would resolve silently to the wrong column rather than raising. Nothing
+# catches that but the list staying duplicate-free, so assert it directly.
+check("Schema: SCORED_POSTS_COLUMNS has no duplicate names",
+      len(set(_SPC)) == len(_SPC))
+check("Schema: QUEUE_COLUMNS has no duplicate names",
+      len(set(_QC)) == len(_QC))
+check("Schema: ENGAGEMENT_LOG_COLUMNS has no duplicate names",
+      len(set(_ELC)) == len(_ELC))
+
+# The equivalence table. These are the ranges CURRENTLY hardcoded by hand at
+# call sites in src/generation.py, src/poster.py, src/queue_sync.py and
+# src/verifier.py, verified against the live sheet headers on 2026-08-03 (both
+# tabs an exact match). Written out LITERALLY, not computed from Schema --
+# computing the expected value from the thing under test would make this
+# assert the implementation against itself and prove nothing. If Schema ever
+# disagrees with one of these, the fix is almost certainly to Schema, not to
+# the literal: the literal is frozen to what the live sheet actually is.
+check("Schema: SCORED.all()", _SCORED.all() == "'Scored Posts'!A2:X")
+check("Schema: SCORED.cell(Comment_Status, 12)",
+      _SCORED.cell("Comment_Status", 12) == "'Scored Posts'!W12")
+check("Schema: SCORED.cell(Suppression_Reason, 12)",
+      _SCORED.cell("Suppression_Reason", 12) == "'Scored Posts'!X12")
+check("Schema: SCORED.cell(Actioned, 7)",
+      _SCORED.cell("Actioned", 7) == "'Scored Posts'!V7")
+check("Schema: SCORED.span(Comment_Status, Suppression_Reason, 12)",
+      _SCORED.span("Comment_Status", "Suppression_Reason", 12) == "'Scored Posts'!W12:X12")
+check("Schema: SCORED.col(Post_URL)",
+      _SCORED.col("Post_URL") == "'Scored Posts'!C2:C")
+check("Schema: SCORED.col(Engage_Before)",
+      _SCORED.col("Engage_Before") == "'Scored Posts'!K2:K")
+check("Schema: SCORED.col(Author_Headline)",
+      _SCORED.col("Author_Headline") == "'Scored Posts'!E2:E")
+check("Schema: SCORED.col(Author_Location)",
+      _SCORED.col("Author_Location") == "'Scored Posts'!G2:G")
+check("Schema: SCORED.col(ACTION)",
+      _SCORED.col("ACTION") == "'Scored Posts'!J2:J")
+check("Schema: SCORED.cols(Post_URL, Author_LI_URL)",
+      _SCORED.cols("Post_URL", "Author_LI_URL") == "'Scored Posts'!C2:F")
+# The one row NOT frozen from a prior literal: scoring.py's spot check built
+# H{max(2, after-written+1)}:H{after}, so there was no fixed string to freeze.
+# 5 and 40 are representative bounds; what is pinned is the SHAPE and column H.
+check("Schema: SCORED.col_range(Post_Text, 5, 40)",
+      _SCORED.col_range("Post_Text", 5, 40) == "'Scored Posts'!H5:H40")
+check("Schema: QUEUE.all()",
+      _QUEUE.all() == "'Comment_Review_Queue'!A2:AA")
+check("Schema: QUEUE.cell(Posted_Status, 9)",
+      _QUEUE.cell("Posted_Status", 9) == "'Comment_Review_Queue'!U9")
+check("Schema: QUEUE.cell(Posted_Comment_ID, 9)",
+      _QUEUE.cell("Posted_Comment_ID", 9) == "'Comment_Review_Queue'!X9")
+check("Schema: QUEUE.cell(Sync_Status, 9)",
+      _QUEUE.cell("Sync_Status", 9) == "'Comment_Review_Queue'!W9")
+check("Schema: QUEUE.cell(Reviewer_Decision, 9)",
+      _QUEUE.cell("Reviewer_Decision", 9) == "'Comment_Review_Queue'!Q9")
+check("Schema: QUEUE.cell(Human_Review_Notes, 9)",
+      _QUEUE.cell("Human_Review_Notes", 9) == "'Comment_Review_Queue'!AA9")
+check("Schema: QUEUE.span(Posted_Status, Posted_At, 9)",
+      _QUEUE.span("Posted_Status", "Posted_At", 9) == "'Comment_Review_Queue'!U9:V9")
+check("Schema: QUEUE.span(Reviewer_Decision, Reviewed_At, 9)",
+      _QUEUE.span("Reviewer_Decision", "Reviewed_At", 9) == "'Comment_Review_Queue'!Q9:T9")
+check("Schema: QUEUE.col(Queue_ID)",
+      _QUEUE.col("Queue_ID") == "'Comment_Review_Queue'!A2:A")
+check("Schema: QUEUE.col(Post_URL)",
+      _QUEUE.col("Post_URL") == "'Comment_Review_Queue'!B2:B")
+check("Schema: ENGAGEMENT.col(Lead_ID)",
+      _ENGAGEMENT.col("Lead_ID") == "'Engagement Log'!A2:A")
+
+# letter/rect -- a bare column identifier and an all-columns bounded range,
+# neither expressible as a single-column A1 string.
+# QUEUE.letter(Human_Review_Notes) is the past-Z case (AA); QUEUE.rect(215,
+# 234) is the exact range dump_rows.py's own test (tests_logic.py, the
+# dump_rows.main section above) asserts main() requests -- a real shape, not
+# a hypothetical one.
+check("Schema: SCORED.letter(Comment_Status)",
+      _SCORED.letter("Comment_Status") == "W")
+check("Schema: QUEUE.letter(Human_Review_Notes) -- the past-Z case",
+      _QUEUE.letter("Human_Review_Notes") == "AA")
+check("Schema: QUEUE.rect(215, 234) -- the exact dump_rows.py range",
+      _QUEUE.rect(215, 234) == "'Comment_Review_Queue'!A215:AA234")
+check("Schema: SCORED.rect(957, 966)",
+      _SCORED.rect(957, 966) == "'Scored Posts'!A957:X966")
+
+# ---- Schema validation: every bad call raises, nothing silently clamps ----
+check("Schema: unknown column via cell() raises",
+      _raises(lambda: _SCORED.cell("Nope", 5), ValueError))
+check("Schema: unknown column via span() raises",
+      _raises(lambda: _SCORED.span("Nope", "Post_URL", 5), ValueError))
+check("Schema: unknown column via col() raises",
+      _raises(lambda: _SCORED.col("Nope"), ValueError))
+check("Schema: unknown column via cols() raises",
+      _raises(lambda: _SCORED.cols("Nope", "Post_URL"), ValueError))
+check("Schema: unknown column via col_range() raises",
+      _raises(lambda: _SCORED.col_range("Nope", 5, 10), ValueError))
+# The cross-tab error the object shape exists to prevent: a Scored Posts
+# column name asked of the Queue schema must not resolve to SOME letter by
+# accident, it must raise.
+check("Schema: a Scored Posts column against QUEUE raises (cross-tab guard)",
+      _raises(lambda: _QUEUE.cell("Comment_Status", 5), ValueError))
+check("Schema: span with columns in reverse order raises",
+      _raises(lambda: _SCORED.span("Suppression_Reason", "Comment_Status", 12), ValueError))
+check("Schema: cols with columns in reverse order raises",
+      _raises(lambda: _SCORED.cols("Author_LI_URL", "Post_URL"), ValueError))
+check("Schema: row=1 raises (row 1 is the header)",
+      _raises(lambda: _SCORED.cell("Post_URL", 1), ValueError))
+check("Schema: row=0 raises",
+      _raises(lambda: _SCORED.cell("Post_URL", 0), ValueError))
+check("Schema: col_range with hi < lo raises",
+      _raises(lambda: _SCORED.col_range("Post_Text", 40, 5), ValueError))
+
+# letter/position/rect validation, same pattern as the methods above.
+check("Schema: unknown column via letter() raises",
+      _raises(lambda: _SCORED.letter("Nope"), ValueError))
+check("Schema: rect() with lo=1 raises (row 1 is the header)",
+      _raises(lambda: _SCORED.rect(1, 10), ValueError))
+check("Schema: rect() with hi < lo raises",
+      _raises(lambda: _SCORED.rect(40, 5), ValueError))
+
+# ---- Schema type validation: row/lo/hi must be int, bool excluded ----
+# cell("Post_URL", 5.0) used to return 'Scored Posts'!C5.0 -- a malformed A1
+# string, returned silently instead of raising. cell("Post_URL", "5") used to
+# raise TypeError, not the ValueError the class docstring promises, so a
+# caller writing `except ValueError` would not catch it. Both are now
+# ValueError, and bool (an int subclass) is rejected too -- True/False are
+# never a meaningful row number.
+check("Schema: a float row raises ValueError, not a malformed A1 string",
+      _raises(lambda: _SCORED.cell("Post_URL", 5.0), ValueError))
+check("Schema: a string row raises ValueError, not TypeError",
+      _raises(lambda: _SCORED.cell("Post_URL", "5"), ValueError))
+check("Schema: a bool row raises ValueError (bool is an int subclass)",
+      _raises(lambda: _SCORED.cell("Post_URL", True), ValueError))
+check("Schema: a float hi in col_range raises ValueError",
+      _raises(lambda: _SCORED.col_range("Post_Text", 5, 40.0), ValueError))
+check("Schema: a float hi in rect raises ValueError",
+      _raises(lambda: _SCORED.rect(5, 40.0), ValueError))
+check("Schema: a float lo in col_range raises ValueError",
+      _raises(lambda: _SCORED.col_range("Post_Text", 5.0, 40), ValueError))
+
+# ---- A1-literal enforcement: commit 2's call sites must STAY migrated ----
+# Commit 2 moved every Tier 1 (src/) and Tier 2 (operator ring) call site onto
+# Schema. This scans src/*.py and every sheets-talking root script for
+# anything that still looks like a hand-typed A1 column reference, and
+# asserts the result against a FROZEN set, by EQUALITY, not subset.
+#
+# Equality both ways is the point: a NEW hardcoded letter (someone reverting
+# the migration, or a future call site added the old way) fails the build,
+# and so does a frozen entry that gets migrated later and should have been
+# deleted from the list below. The list cannot rot in either direction.
+#
+# KEYED ON CONTENT, NOT LINE NUMBER. An earlier version of this test keyed
+# each entry on "path:line". That is fragile in a way that actively hides the
+# thing it exists to catch: any edit above a frozen line shifts every line
+# below it, the obvious repair is a rote renumber, and a rote renumber is
+# exactly the moment a genuinely new literal slides through unnoticed. Worse,
+# a migrated-away site and a newly-introduced site landing on the same line
+# number cancel out silently -- the set stays the same size and the check
+# stays green over a real regression. Keying on (path, matched text, COUNT)
+# instead means a line shift is invisible to this test (nothing to renumber),
+# while a genuine change in what's hardcoded -- new text, or a different
+# COUNT of an existing text -- changes the set and fails. The count matters
+# on its own: src/sheets.py has three separate '{tab}'!A1 header writes as one
+# line-shape; collapsing them to one text-only entry would stop noticing if a
+# fourth '{tab}'!A1 site appeared anywhere in that file.
+#
+# This is DEBT, not a pass mark -- modeled on KNOWN_SURFACE_PROBLEMS above.
+# Every entry names why it is legitimately positional rather than migrated:
+# generic sheets.py infra parameterized by an arbitrary `tab` (not a fixed
+# Schema instance), Config's key/value A:A scan (Config has no Schema by
+# design -- see core.py), or a Run_Log-family site deliberately deferred to a
+# later commit (no Run_Log Schema exists yet).
+#
+# WHAT THIS CANNOT CATCH -- said plainly so a future reader does not mistake
+# a green check here for a proof. The pattern below matches a quoted tab
+# (interpolated or literal) immediately followed by a run of column-ref
+# characters inside THE SAME string literal. It walks straight past:
+#   - .format() with empty braces: "'{}'!W{}".format(tab, row)
+#   - %-formatting: "'%s'!W%d" % (tab, row)
+#   - plain concatenation where the TAB itself is built from parts:
+#     "'" + tab + "'!" + letter + str(row)
+#   - an f-string where the COLUMN LETTER (not just the row) is external to
+#     the string: f"'{TAB}'!" + letter + str(row) -- nothing follows '!'
+#     inside the literal, so there is no column-ref text to match. (This is
+#     a deeper case than the concatenated-ROW shape this test DOES catch,
+#     e.g. f"'{_T}'!W" + str(target) -- there the letter is still inside the
+#     string, only the row is external, and the regex matches the '!W' part.)
+#   - the column letter held in a variable inside an f-string but produced by
+#     a call the regex cannot evaluate: f"'{TAB}'!{col_letter(n)}{row}"
+#   - an A1 string assembled across multiple lines or built up in a local
+#     variable before being passed to sheets.*
+# For src/ sites, the pre-existing range-pinning assertions and sheets-call
+# spies (e.g. the batch_update_values/batch_get_values spy above, the
+# dump_rows.main range-spy, the reset_queue_decisions Q217/AA217 assertions)
+# are the PRIMARY defence -- they exercise real call sites end to end. This
+# scan is a backstop aimed mainly at the operator ring, which has no
+# equivalent spy coverage. Treat it as a tripwire for the common, careless
+# case, not a guarantee.
+import ast as _ast_a1
+import glob as _glob_a1
+import io as _io_a1
+import re as _re_a1
+import tokenize as _tok_a1
+
+# Quoted tab (interpolated '{NAME}' or a literal tab name with no braces),
+# then '!', then a column-ref run: a letter first (never a bare digit --
+# '{tab}'!1:1 is a header-row read, not a positional column reference, and is
+# deliberately not what this test targets), followed by any run of letters,
+# digits, or colons. Letters are matched case-insensitively (character class
+# covers both cases directly, not via re.IGNORECASE, so this file's other
+# uses of the same module stay unaffected) and there is no upper bound on the
+# column-letter run -- 1 to 3 letters covers every real column in this sheet,
+# but capping the regex at a fixed count would just reopen the gap the
+# original review found (2 -> 3 letters) the next time the sheet grows a
+# column past ZZ. The run stops the moment it hits anything that is not a
+# letter/digit/colon -- an interpolation brace, the closing quote, anything
+# -- which is what makes it catch a concatenated tail: f"'{_T}'!W" + str(x)
+# has nothing after 'W' inside the string but a closing quote, and the run
+# ends there instead of requiring a specific next character.
+_A1_LITERAL_RE = _re_a1.compile(
+    r"'(?:\{\w+\}|[^'{}]*)'!"      # quoted tab: interpolated or literal
+    r"[A-Za-z][A-Za-z0-9:]*"       # column-ref run, letter-anchored
+)
+
+
+def _docstring_line_spans(source):
+    """1-based (start, end) line spans of every module/class/function
+    docstring in `source`. NOT ordinary string literals -- only the first
+    statement of a module/class/function body when that statement is a bare
+    string expression, which is the actual docstring grammar rule."""
+    try:
+        tree = _ast_a1.parse(source)
+    except SyntaxError:
+        return []
+    spans = []
+    nodes = [tree] + [
+        n for n in _ast_a1.walk(tree)
+        if isinstance(n, (_ast_a1.FunctionDef, _ast_a1.AsyncFunctionDef, _ast_a1.ClassDef))
+    ]
+    for node in nodes:
+        body = getattr(node, "body", None)
+        if body and isinstance(body[0], _ast_a1.Expr):
+            val = body[0].value
+            if isinstance(val, _ast_a1.Constant) and isinstance(val.value, str):
+                spans.append((val.lineno, val.end_lineno))
+    return spans
+
+
+def _strip_comments_and_docstrings(source):
+    """Blank out COMMENT tokens and docstring line spans, line-count-
+    preserving so nothing downstream needs to renumber. Ordinary string
+    literals are deliberately left alone -- the A1 references this test
+    hunts for ARE string literals, and stripping strings generally would
+    blind the scan to the exact thing it exists to catch. This exists because
+    core.py's col_letter docstring spells out the literal text
+    'Comment_Review_Queue'!A215:[234 to document a real shipped bug, and that
+    prose must never itself become a frozen entry."""
+    lines = source.splitlines(keepends=True)
+    try:
+        for tok in _tok_a1.generate_tokens(_io_a1.StringIO(source).readline):
+            if tok.type == _tok_a1.COMMENT:
+                row, col = tok.start
+                if 1 <= row <= len(lines):
+                    line = lines[row - 1]
+                    tail = "\n" if line.endswith("\n") else ""
+                    lines[row - 1] = line[:col] + tail
+    except (_tok_a1.TokenError, IndentationError, SyntaxError):
+        pass  # best-effort: a file that fails to tokenize is scanned as-is
+    for lineno, end_lineno in _docstring_line_spans(source):
+        for ln in range(lineno, end_lineno + 1):
+            if 1 <= ln <= len(lines):
+                lines[ln - 1] = "\n"
+    return "".join(lines)
+
+
+def _scan_a1_literals(paths):
+    """(path, matched text, count) triples, formatted 'path::text::count' --
+    see the content-vs-line-number comment above for why. Counted per file:
+    the same literal text appearing N times in one file is ONE entry with
+    count N, not N entries, so a genuinely new Nth+1 occurrence changes the
+    count and is caught rather than silently folding into an existing line."""
+    counts = {}
+    for path in paths:
+        try:
+            source = open(path, encoding="utf-8").read()
+        except FileNotFoundError:
+            continue
+        sanitized = _strip_comments_and_docstrings(source)
+        norm = path.replace("\\", "/")  # glob returns OS-native separators
+                                        # (backslash on Windows); the frozen
+                                        # set below is written with '/' so the
+                                        # comparison is platform-independent.
+        for line in sanitized.splitlines():
+            for m in _A1_LITERAL_RE.finditer(line):
+                key = (norm, m.group(0))
+                counts[key] = counts.get(key, 0) + 1
+    return {f"{path}::{text}::{n}" for (path, text), n in counts.items()}
+
+
+def _uses_sheets_module(source):
+    """True if `source` binds the name `sheets` to src/sheets.py at module
+    level -- `from src import sheets`, `import sheets`, or a combined import
+    list like `from src import config as config_mod, sheets`
+    (measure_replenishment.py's actual shape). Matching only the exact phrase
+    `from src import sheets` would miss that combined form entirely."""
+    return _re_a1.search(r"(?m)^\s*(?:from src import\b.*\bsheets\b|import sheets\b)", source) is not None
+
+
+def _is_test_suite_file(name):
+    """tests_*.py (plural) are this repo's three actual test suites --
+    tests_logic.py, tests_main_integration.py, tests_run_stage3_5.py -- and
+    are excluded from the scan target list itself (scanning a test file for
+    A1-shaped literals would pick up this test's own frozen-set strings and
+    the dump_rows/reset_queue_decisions range assertions elsewhere in this
+    file). test_*.py (singular) is a DIFFERENT, deliberate non-match: those
+    are billed/live probe scripts (test_stem_ablation.py, test_caching.py),
+    not suites, and stay in scope -- they talk to the sheet like any ring
+    script. This scan only READS their text; it never runs them."""
+    return name.startswith("tests_")
+
+
+def _discover_ring_scripts():
+    """Self-maintaining Tier 2 path list: every root-level *.py that
+    references the sheets module, so a NEW operator script is scanned by
+    default instead of silently unscanned until someone remembers to add it
+    to a hardcoded list -- the exact failure mode a debt register exists to
+    avoid. Pulls test_stem_ablation.py and probe_generation.py into scope on
+    top of the four ring scripts commit 2 actually migrated; both reference
+    sheets and neither has an A1 literal today, so this adds no new frozen
+    entries -- if either grows one, this test is what notices."""
+    found = []
+    for path in sorted(_glob_a1.glob("*.py")):
+        if path == "run_suites.py" or _is_test_suite_file(path):
+            continue
+        try:
+            source = open(path, encoding="utf-8").read()
+        except FileNotFoundError:
+            continue
+        if _uses_sheets_module(source):
+            found.append(path)
+    return found
+
+
+_A1_SCAN_PATHS = sorted(_glob_a1.glob("src/*.py")) + _discover_ring_scripts()
+
+KNOWN_A1_LITERALS = frozenset({
+    # -- src/config.py: Config is a key/value tab, not columnar. It has no
+    # Schema by design (core.py's SCORED/QUEUE/ENGAGEMENT block says so
+    # explicitly), so nothing here migrates onto one.
+    "src/config.py::'{CONFIG_TAB}'!A2:B::1",   # load(): the whole key/value range
+    "src/config.py::'{CONFIG_TAB}'!A:A::1",    # set_value(): scanning for an existing key
+    "src/config.py::'{CONFIG_TAB}'!B::1",      # set_value(): the value cell for that key
+    # -- src/sheets.py: generic infra. `tab` is a function parameter here,
+    # any tab the caller names, not one of the three fixed Schema instances --
+    # there is nothing for these to bind to.
+    "src/sheets.py::'{tab}'!A:A::2",   # append_rows() + row_count(): column A is a
+                                        # Sheets API idiom here (append finds the next
+                                        # row itself; row_count counts populated ones),
+                                        # not a Schema-mapped column. Two sites, one text.
+    "src/sheets.py::'{tab}'!A1::3",    # ensure_tab() x2 (safe-widening + new-tab paths)
+                                        # + ensure_columns(): three separate header writes,
+                                        # same literal text -- ONE entry, count 3.
+    # -- smoke_sheets.py: live smoke test, itself in the "never run" list for
+    # this migration. Sites on CONFIG_TAB/SMOKE_TAB, neither of which has a
+    # Schema (Config by design; _smoke is a scratch tab holding no pipeline
+    # schema at all).
+    "smoke_sheets.py::'{tab}'!A1::1",          # _tab_exists(): A1 probe on an arbitrary tab
+    "smoke_sheets.py::'{CONFIG_TAB}'!A1:B1::1",  # Config read-happy-path check
+    "smoke_sheets.py::'{SMOKE_TAB}'!A1::1",      # _smoke scratch tab, write-roundtrip cell
+    "smoke_sheets.py::'{SMOKE_TAB}'!B::1",       # _smoke scratch tab, batch-write cells
+    # -- Run_Log-family sites, deliberately deferred to a later commit: no
+    # Run_Log Schema exists yet (core.py: "Run_Log has no column-name list
+    # anywhere in this repo yet"), so there is nothing to migrate onto.
+    "refresh_health.py::'{RUN_LOG_TAB}'!A1:Z::1",     # Run_Log read
+    "refresh_health.py::'{HEALTH_TAB}'!A1:H::1",      # HEALTH_TAB is also columnless
+    "measure_replenishment.py::'{RUN_LOG_TAB}'!A2:H::1",  # Run_Log read
+    "measure_frames.py::'{RESULTS_TAB}'!A1:P200::1",      # analysis tab, no Schema
+    "sheet_maintenance.py::'{tab}'!A1:Z200::1",  # generic per-tab probe read, `tab`
+                                                  # is a loop variable over several tabs
+})
+
+_a1_actual = _scan_a1_literals(_A1_SCAN_PATHS)
+_a1_new = sorted(_a1_actual - KNOWN_A1_LITERALS)
+_a1_stale = sorted(KNOWN_A1_LITERALS - _a1_actual)
+check("A1-literal enforcement: remaining hardcoded sites match the frozen "
+      "category-D set exactly",
+      _a1_actual == KNOWN_A1_LITERALS,
+      f"new/unexpected: {_a1_new}  |  stale/already-migrated: {_a1_stale}")
+
+# ---- verify_schemas: the header check on every stage that writes by position ----
+# Commit 3. generation.write_queue and scoring.write_rows already called
+# verify_header; poster, queue_sync and verifier did not, and all three write by
+# DERIVED position now. A drifted header means those writes land in the wrong
+# column, silently -- the API accepts any valid A1 range.
+from src import poster as _post3, queue_sync as _qs3, verifier as _ver3
+from src.core import SCORED as _SC3, QUEUE as _QU3, ENGAGEMENT as _EN3
+
+# THE TRAP THIS COMMIT EXISTS TO DISARM. Schema.columns is a TUPLE (commit 1,
+# so the order-of-truth cannot be mutated through a Schema). verify_header
+# compared a list to `expected` directly, and a list NEVER equals a tuple in
+# Python -- so verify_header(tab, SCHEMA.columns) raised "Header mismatch"
+# against a PERFECTLY CORRECT header, every call. Caught by an independent
+# review before it shipped; this test is what keeps it caught.
+_vh_orig_gv = sheets.get_values
+try:
+    sheets.get_values = lambda rng: [list(_QC)]        # the correct live header
+    _vh_ok = True
+    try:
+        sheets.verify_header(_QU3.tab, _QU3.columns)   # a TUPLE, as Schema holds it
+    except Exception:
+        _vh_ok = False
+    check("verify_header: accepts Schema.columns (a tuple) against a correct "
+          "header -- list != tuple would raise on every call", _vh_ok)
+    check("verify_header: still accepts a plain list, unchanged",
+          sheets.verify_header(_QU3.tab, list(_QC)) is None)
+    # ...and still RAISES on a genuinely drifted header, both ways.
+    sheets.get_values = lambda rng: [["Queue_ID", "WRONG"] + list(_QC[2:])]
+    check("verify_header: a drifted header still raises (tuple form)",
+          _raises(lambda: sheets.verify_header(_QU3.tab, _QU3.columns), RuntimeError))
+    # DRIFT AT THE LAST COLUMN of every schema. A cold review mutated
+    # `list(expected)` to `list(expected)[:5]` -- verify_header then compared
+    # only the first five names, so a drift in Reviewer_Decision, Posted_Status,
+    # Sync_Status, Closer_Move or Human_Review_Notes verified CLEAN -- and the
+    # whole suite still passed 802/802, because the only drift case above sits
+    # at index 1, inside every plausible truncation window. These kill that
+    # mutant: a check that ignores any tail cannot pass them.
+    for _sch3, _names3 in ((_QU3, _QC), (_SC3, _SPC), (_EN3, _ELC)):
+        _drift_last = list(_names3[:-1]) + ["WRONG_LAST"]
+        sheets.get_values = lambda rng, _d=_drift_last: [_d]
+        check(f"verify_header: drift at the LAST column of {_sch3.tab!r} raises "
+              f"(a truncating comparison would miss it)",
+              _raises(lambda s=_sch3: sheets.verify_header(s.tab, s.columns),
+                      RuntimeError))
+    # An empty column list would compare nothing and pass vacuously.
+    check("verify_header: an empty column list raises rather than passing vacuously",
+          _raises(lambda: sheets.verify_header("T", []), ValueError))
+finally:
+    sheets.get_values = _vh_orig_gv
+
+# verify_schemas checks each tab it is given, once, in order.
+_vs_seen = []
+_vs_orig = sheets.verify_header
+try:
+    sheets.verify_header = lambda tab, cols: _vs_seen.append((tab, tuple(cols)))
+    sheets.verify_schemas(_SC3, _QU3, _EN3)
+    check("verify_schemas: checks every schema it is handed, in order",
+          [t for t, _ in _vs_seen] == [_SC3.tab, _QU3.tab, _EN3.tab], str(_vs_seen))
+    check("verify_schemas: passes each schema's OWN column list",
+          [c for _, c in _vs_seen] == [_SC3.columns, _QU3.columns, _EN3.columns])
+    _vs_seen.clear()
+    sheets.verify_schemas()
+    check("verify_schemas: no schemas -> no checks, no error", _vs_seen == [])
+finally:
+    sheets.verify_header = _vs_orig
+
+# Each stage checks BEFORE its first read, and a drift stops it writing anything.
+# poster is the one that matters most: its `except Exception` handler writes
+# "Failed: ..." by position and counts toward B2, so a check inside that try
+# would write into the suspect tab AND latch the breaker.
+class _PostCfg3:
+    pipeline_enabled = True
+    breaker_tripped = ""
+    unipile_account_id = "acct"
+    daily_post_cap = 3
+    weekend_post_cap = 3
+    next_post_not_before = None
+    spacing_minutes = (35, 60)
+
+_p3_orig = (sheets.verify_schemas, _post3._queue_rows, sheets.update_values,
+            sheets.batch_update_values, _post3._inside_window, _post3._scored_eb_index)
+_p3_writes = []
+try:
+    _post3._inside_window = lambda cfg, now: True
+    sheets.update_values = lambda *a, **k: _p3_writes.append(a)
+    sheets.batch_update_values = lambda *a, **k: _p3_writes.append(a)
+    _p3_order = []
+    _post3._queue_rows = lambda: (_p3_order.append("read"), [])[1]
+    sheets.verify_schemas = lambda *s: _p3_order.append(tuple(x.tab for x in s))
+    _post3.run(_PostCfg3())
+    check("poster.run: header check runs BEFORE the first queue read",
+          _p3_order and _p3_order[0] != "read" and _p3_order[1] == "read", str(_p3_order))
+    check("poster.run: checks ALL THREE tabs it writes -- queue, scored AND "
+          "engagement log (the append nobody was guarding)",
+          set(_p3_order[0]) == {_QU3.tab, _SC3.tab, _EN3.tab}, str(_p3_order[0]))
+    # A drift must abort with nothing written -- not one cell, not a Failed: mark.
+    # The queue must contain a POSTABLE row for this to mean anything: with an
+    # empty queue, run() exits at "no approved unposted rows" having written
+    # nothing whether the check exists or not, and the assertion is vacuous.
+    # (It was, until a cold review pointed it out.) With a real candidate the
+    # stage would reach its writes, so `_p3_writes == []` now discriminates.
+    _p3_writes.clear()
+    _p3_order.clear()
+    _post3._queue_rows = lambda: [{
+        "Queue_ID": "1", "Post_URL": "https://x/expired", "_sheet_row": 2,
+        "Generated_Comment": "c", "Reviewer_Decision": "Approve",
+        "Sync_Status": "Synced", "Posted_Status": "", "Posted_At": "",
+    }]
+    # An EXPIRED row: _select_fresh_target emits skip_marks for it, which
+    # poster.run writes via batch_update_values BEFORE the try block and
+    # without any network. That gives a deterministic write on the happy path,
+    # which is what makes the "writes NOTHING" assertion below discriminating
+    # instead of vacuous.
+    _post3._scored_eb_index = lambda: {"https://x/expired": (_date2(2020, 1, 1), 50)}
+    _post3.run(_PostCfg3())
+    check("poster.run: the fixture DOES write when the check passes -- so the "
+          "'writes NOTHING' assertion below is not vacuous",
+          _p3_writes != [], str(_p3_writes))
+    _p3_writes.clear()
+    def _p3_boom(*s):
+        raise RuntimeError("Header mismatch on 'Comment_Review_Queue'.")
+    sheets.verify_schemas = _p3_boom
+    check("poster.run: a drifted header propagates -- it is NOT swallowed into "
+          "sheet state by the bare except that feeds B2",
+          _raises(lambda: _post3.run(_PostCfg3()), RuntimeError))
+    check("poster.run: a drifted header writes NOTHING at all -- not the "
+          "expiry sweep, not the sentinel, not a Failed: mark",
+          _p3_writes == [], str(_p3_writes))
+finally:
+    (sheets.verify_schemas, _post3._queue_rows, sheets.update_values,
+     sheets.batch_update_values, _post3._inside_window,
+     _post3._scored_eb_index) = _p3_orig
+
+_qs3_orig = (sheets.verify_schemas, _qs3._read_queue)
+try:
+    _qs3_order = []
+    _qs3._read_queue = lambda: (_qs3_order.append("read"), [])[1]
+    sheets.verify_schemas = lambda *s: _qs3_order.append(tuple(x.tab for x in s))
+    _qs3.run()
+    check("queue_sync.run: header check runs BEFORE the first read",
+          _qs3_order and _qs3_order[0] != "read", str(_qs3_order))
+    check("queue_sync.run: checks BOTH tabs it writes (scored and queue)",
+          set(_qs3_order[0]) == {_SC3.tab, _QU3.tab}, str(_qs3_order[0]))
+finally:
+    sheets.verify_schemas, _qs3._read_queue = _qs3_orig
+
+_v3_orig = (sheets.verify_schemas, sheets.batch_update_values)
+try:
+    _v3_order = []
+    sheets.batch_update_values = lambda *a, **k: (_v3_order.append("write"),
+                                                  {"totalUpdatedCells": 0})[1]
+    sheets.verify_schemas = lambda *s: _v3_order.append(tuple(x.tab for x in s))
+    _ver3.write_decisions([{"row": {"_sheet_row": 5}, "note": "n"}], _CfgStub())
+    check("verifier.write_decisions: does NOT re-check -- verifier.run checks "
+          "once, above the billed verify_batch call", _v3_order == ["write"],
+          str(_v3_order))
+finally:
+    sheets.verify_schemas, sheets.batch_update_values = _v3_orig
+
+# The verifier's check must sit ABOVE verify_batch: that is a live BILLED model
+# call, and checking at the write meant a drifted header aborted only after the
+# batch had been paid for.
+_v3b_orig = (sheets.verify_schemas, _ver3.read_pending, _ver3.verify_batch,
+             sheets.batch_update_values)
+try:
+    _v3b_order = []
+    sheets.verify_schemas = lambda *s: _v3b_order.append("check")
+    _ver3.read_pending = lambda: (_v3b_order.append("read"), [])[1]
+    _ver3.verify_batch = lambda p, c: (_v3b_order.append("BILLED"), [])[1]
+    sheets.batch_update_values = lambda *a, **k: {"totalUpdatedCells": 0}
+    class _V3Cfg:
+        verifier_enabled = True
+        verifier_version = "v7"
+        verifier_kill_rate_breaker = 0.4
+    _ver3.run(_V3Cfg())
+    check("verifier.run: header check runs BEFORE the billed verify_batch call",
+          _v3b_order[0] == "check" and "BILLED" not in _v3b_order[:1],
+          str(_v3b_order))
+    # A paused verifier reads nothing, so it must verify nothing.
+    _v3b_order.clear()
+    class _V3Paused(_V3Cfg):
+        verifier_enabled = False
+    _ver3.run(_V3Paused())
+    check("verifier.run: a PAUSED verifier does no header read at all",
+          _v3b_order == [], str(_v3b_order))
+finally:
+    (sheets.verify_schemas, _ver3.read_pending, _ver3.verify_batch,
+     sheets.batch_update_values) = _v3b_orig
+
+# generation.run writes SCORED by derived position (mark_expired's W:X spans and
+# write_queue's Comment_Status marks) and had no SCORED check on any path --
+# run_stage3_5.py --live calls it before verifier.run or queue_sync.run.
+_g3_orig = (sheets.verify_schemas, _gen.eligible_funnel)
+try:
+    _g3_order = []
+    sheets.verify_schemas = lambda *s: _g3_order.append(tuple(x.tab for x in s))
+    _gen.eligible_funnel = lambda **kw: (_g3_order.append("read"), ([], {}))[1]
+    try:
+        _gen.run(_CfgStub())
+    except Exception:
+        pass   # only the ORDER matters here; the funnel stub returns nothing usable
+    check("generation.run: header check runs BEFORE the eligibility read",
+          _g3_order and _g3_order[0] != "read", str(_g3_order))
+    check("generation.run: checks SCORED -- the tab it overwrites by position",
+          _g3_order and _SC3.tab in _g3_order[0], str(_g3_order[:1]))
+finally:
+    sheets.verify_schemas, _gen.eligible_funnel = _g3_orig
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

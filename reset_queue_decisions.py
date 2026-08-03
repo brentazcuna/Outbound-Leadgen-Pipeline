@@ -73,14 +73,12 @@ from datetime import datetime
 
 sys.path.insert(0, ".")
 from src import sheets
-from src.core import QUEUE_COLUMNS, QUEUE_TAB, rows_to_dicts
+from src.core import QUEUE, QUEUE_COLUMNS, rows_to_dicts
 
-DECISION_COL = "Q"    # Reviewer_Decision
 # Any string that is neither blank nor "Approve"/"Reject" is inert to all four
-# consumers above. Self-describing on purpose: a human reading column Q should
-# not have to look this up.
+# consumers above. Self-describing on purpose: a human reading the
+# Reviewer_Decision column should not have to look this up.
 VOID_DECISION = "Void_Diagnostic"
-NOTES_COL = "AA"      # Human_Review_Notes
 MAX_ROWS = 60         # same ceiling as dump_rows: this is a surgical tool
 
 
@@ -124,9 +122,9 @@ def plan(rows: list[dict], lo: int, hi: int, reason: str, stamp: str
                 "unchanged otherwise, this post is NOT re-opened for "
                 "regeneration, and the comment can never post.")
         prior = str(r.get("Human_Review_Notes", "")).strip()
-        updates.append({"range": f"'{QUEUE_TAB}'!{DECISION_COL}{n}",
+        updates.append({"range": QUEUE.cell("Reviewer_Decision", n),
                         "values": [[VOID_DECISION]]})
-        updates.append({"range": f"'{QUEUE_TAB}'!{NOTES_COL}{n}",
+        updates.append({"range": QUEUE.cell("Human_Review_Notes", n),
                         "values": [[f"{prior}\n{note}".strip()]]})
     return updates, refusals
 
@@ -152,7 +150,7 @@ def main() -> int:
     apply = os.environ.get("RESET_APPLY", "").strip() == "1"
     stamp = datetime.now().isoformat(timespec="seconds")
 
-    values = sheets.get_values(f"'{QUEUE_TAB}'!A2:AA")
+    values = sheets.get_values(QUEUE.all())
     rows = [dict(r, _sheet_row=i + 2)
             for i, r in enumerate(rows_to_dicts(values, QUEUE_COLUMNS))]
     scoped = [r for r in rows
@@ -182,10 +180,16 @@ def main() -> int:
         print("Nothing to do.")
         return 0
 
+    # These ranges come from QUEUE.cell(), so the writes are positional. The
+    # read-back below cannot substitute for this check: it
+    # re-maps through rows_to_dicts(after, QUEUE_COLUMNS), the same column list
+    # the write used, so a drifted header produces a read-back that confirms a
+    # consistently-wrong write. Verify against the LIVE header first.
+    sheets.verify_schemas(QUEUE)
     sheets.batch_update_values(updates)
     # Read back. The pipeline's own writes all read back; a manual fix does not
     # get to skip that (breaker-triage rails).
-    after = sheets.get_values(f"'{QUEUE_TAB}'!A2:AA")
+    after = sheets.get_values(QUEUE.all())
     still = [r["Queue_ID"] for r in
              (dict(x, _sheet_row=i + 2)
               for i, x in enumerate(rows_to_dicts(after, QUEUE_COLUMNS)))

@@ -34,7 +34,47 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 726),  # 723 -> 726: B1 demoted to a reported metric --
+    ("tests_logic.py", 806),  # 811 -> 806: LOWERED DELIBERATELY. Schema.position()
+                              # and Schema.header() were removed -- a two-axis
+                              # review found neither had a caller outside this
+                              # suite, i.e. they were tested because they existed,
+                              # not because anything used them. The 5 tests that
+                              # went with them asserted nothing about pipeline
+                              # behaviour. No other assertion was dropped; the
+                              # coverage this floor exists to protect is intact.
+                              # 789 -> 811: commit 3 of the sheet-address
+                              # migration -- verify_header now normalizes its
+                              # `expected` to a list (Schema.columns is a
+                              # tuple, and list != tuple made it raise against
+                              # a CORRECT header on every call), plus
+                              # verify_schemas and its calls in poster.run,
+                              # queue_sync.run and verifier.write_decisions.
+                              # 786 -> 789: commit 2 of the sheet-address
+                              # migration -- call sites migrated onto
+                              # core.Schema, a written == 0 guard test for
+                              # scoring.write_rows's spot check, the
+                              # A1-literal enforcement test (frozen category-D
+                              # set keyed on content+count, not line number --
+                              # a cold review found the line-keyed original
+                              # porous to a literal tab name, a lowercase
+                              # column, and a concatenated tail), and a
+                              # dump_rows.py DUMP_FROM<2 guard test (that same
+                              # review found row 1 uncaught -- an uncaught
+                              # ValueError instead of a clean stderr exit).
+                              # 762 -> 786: review fix on the same commit --
+                              # full-list ORDER assertions for all three column
+                              # lists (the equivalence table alone pinned only
+                              # the columns it named; transposing two unnamed
+                              # ones passed the whole suite), no-duplicate-name
+                              # assertions, letter/position/header/rect
+                              # equivalence + validation, and int/bool type
+                              # validation on row/lo/hi.
+                              # 726 -> 762: src.core.Schema (A1-range builder)
+                              # plus the col_letter move from dump_rows.py --
+                              # commit 1 of the sheet-address migration, the
+                              # equivalence table pinning today's hardcoded
+                              # ranges plus validation coverage.
+                              # 723 -> 726: B1 demoted to a reported metric --
                               # tests now assert the ABSENCE of a trip, since an
                               # accidental reinstatement halts every cycle silently.
                               # 704 -> 723: P74 thesis-vocabulary recency gate.

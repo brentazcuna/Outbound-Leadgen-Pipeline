@@ -277,7 +277,19 @@ def daily() -> None:
 
 def post() -> None:
     cfg = config_mod.load()
-    summary = poster.run(cfg)
+    # poster.run's own `except Exception` turns per-post failures into sheet
+    # state, so this used to be unreachable in practice. It is not any more:
+    # the header check runs OUTSIDE that try (deliberately -- catching a drift
+    # inside it would write "Failed: ..." by position into the very tab whose
+    # header is suspect, and feed B2), so a mismatch now propagates out of
+    # run(). Without this, the only symptom is a red workflow, and poster.yml
+    # wakes 21x/day -- GitHub notifies on the first failure and then goes
+    # quiet. summary["failures"] cannot cover this: an exception never sets it.
+    try:
+        summary = poster.run(cfg)
+    except Exception as exc:  # noqa: BLE001 - alert, then fail the run loudly
+        run_log.alert("Post attempt ABORTED", f"{type(exc).__name__}: {exc}")
+        raise
     print(summary)
     if summary.get("failures"):
         run_log.alert("Post attempt failed", str(summary))
