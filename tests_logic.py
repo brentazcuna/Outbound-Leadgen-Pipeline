@@ -5002,6 +5002,7 @@ class _PostCfg3:
     weekend_post_cap = 3
     next_post_not_before = None
     spacing_minutes = (35, 60)
+    posting_window = ("08:00", "20:00")  # needed by the catch-up anchor clamp
 
 _p3_orig = (sheets.verify_schemas, _post3._queue_rows, sheets.update_values,
             sheets.batch_update_values, _post3._inside_window, _post3._scored_eb_index)
@@ -5366,6 +5367,166 @@ check("main: 401 -> exit 1 and the response body is shown (401 has three meaning
 _cah_m5 = _cah_run_main(env_missing="GOOGLE_SERVICE_ACCOUNT_JSON")
 check("main: missing GOOGLE_SERVICE_ACCOUNT_JSON fails under its own name",
       _cah_m5[0] == 1 and "GOOGLE_SERVICE_ACCOUNT_JSON present" in _cah_m5[1], _cah_m5[1])
+
+# ---- poster.run(): catch-up scheduling + up-to-MAX_POSTS_PER_WAKE loop
+# [2026-08-03] ---------------------------------------------------------
+# GitHub Actions drops a lot of scheduled wakes, and next_post_not_before was
+# always recomputed from `now`, so a dropped wake permanently forfeited its
+# slot. Now the anchor for the next gap is the PREVIOUS schedule (clamped to
+# today's window start) when behind schedule, and a single wake can post up
+# to MAX_POSTS_PER_WAKE times to catch up. Same mocking idiom as the
+# poster.run header-check tests above (_PostCfg3 / _p3_*): stub the sheet
+# I/O and network boundary, not the pure logic.
+from src.core import ET as _ET6
+from src.core import PS_POSTED as _PS_POSTED2, PS_FAILED_PREFIX as _PS_FAIL2
+
+_PW_NOW = datetime(2026, 8, 3, 12, 0, 0, tzinfo=_ET6)  # noon ET, Monday
+_PW_WINDOW_START = datetime(2026, 8, 3, 8, 0, 0, tzinfo=_ET6)
+_PW_TODAY = "2026-08-03"
+
+class _PWCfg:
+    pipeline_enabled = True
+    breaker_tripped = ""
+    unipile_account_id = "acct"
+    daily_post_cap = 25
+    weekend_post_cap = 25   # sidesteps the weekday branch of _todays_cap
+    next_post_not_before = None
+    spacing_minutes = (20, 40)
+    posting_window = ("08:00", "20:00")
+
+def _pw_row(qid, sheet_row, posted_status="", posted_at=""):
+    return {"Queue_ID": qid, "Post_URL": f"https://x/pw{qid}", "_sheet_row": sheet_row,
+            "Posted_Status": posted_status, "Posted_At": posted_at,
+            "Reviewer_Decision": "Approve", "Sync_Status": "Synced",
+            "Generated_Comment": "c", "Author_Name": "A"}
+
+def _pw_eb(rows):
+    # every candidate row's post resolves fresh forever -- these tests are
+    # about the pacing loop, not the Phase B freshness guard.
+    return {r["Post_URL"]: (_date2(2099, 1, 1), 900 + i) for i, r in enumerate(rows)}
+
+def _pw_run(cfg, rows, fail_on_post_n=None, gap=30):
+    """Run poster.run() with sheets/network mocked at the same boundary the
+    _p3_* header-check tests use. Returns (summary, writes, set_calls,
+    breaker_calls, eb_calls, post_calls)."""
+    writes, set_calls, breaker_calls, eb_calls, post_calls = [], [], [], [], []
+    orig = (
+        _poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
+        _poster.resolve_social_id, _poster.post_comment, _poster._set_actioned,
+        _poster._append_engagement_log, _poster.now_et, _poster.random.randint,
+        sheets.verify_schemas, sheets.update_values, sheets.batch_update_values,
+        _poster.config_mod.set_value, _poster.config_mod.trip_breaker,
+    )
+    eb = _pw_eb(rows)
+    try:
+        _poster._queue_rows = lambda: rows
+        _poster._inside_window = lambda c, n: True
+        _poster._scored_eb_index = lambda: (eb_calls.append(1), eb)[1]
+        _poster.now_et = lambda: _PW_NOW
+        _poster.random.randint = lambda lo, hi: gap
+        sheets.verify_schemas = lambda *s: None
+        sheets.update_values = lambda *a, **k: writes.append(a)
+        sheets.batch_update_values = lambda *a, **k: writes.append(a)
+        _poster.config_mod.set_value = lambda k, v, note="": set_calls.append((k, v))
+        _poster.config_mod.trip_breaker = lambda bid, detail: breaker_calls.append((bid, detail))
+        _poster._set_actioned = lambda url: None
+        _poster._append_engagement_log = lambda row, now: None
+
+        def _resolve_stub(url, acct):
+            # Monotonically increasing counter across ALL resolve_social_id
+            # calls (2 per successful post: before and after) -- guarantees
+            # count_after > count_before for every post, however many happen
+            # in this wake, without needing per-post bookkeeping here.
+            post_calls.append(url)
+            return ("sid", len(post_calls))
+
+        def _post_stub(sid, acct, text):
+            # A dedicated counter of POST attempts (not resolve calls), so
+            # fail_on_post_n names "the Nth comment we tried to post", matching
+            # how the tests below describe it.
+            _post_stub.calls += 1
+            if fail_on_post_n is not None and _post_stub.calls == fail_on_post_n:
+                raise RuntimeError("boom")
+            return f"cid-{_post_stub.calls}"
+        _post_stub.calls = 0
+
+        _poster.resolve_social_id = _resolve_stub
+        _poster.post_comment = _post_stub
+
+        summary = _poster.run(cfg)
+        return summary, writes, set_calls, breaker_calls, eb_calls, post_calls
+    finally:
+        (_poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
+         _poster.resolve_social_id, _poster.post_comment, _poster._set_actioned,
+         _poster._append_engagement_log, _poster.now_et, _poster.random.randint,
+         sheets.verify_schemas, sheets.update_values, sheets.batch_update_values,
+         _poster.config_mod.set_value, _poster.config_mod.trip_breaker) = orig
+
+# 1. On schedule (npnb ends up in the future after one post) -> exactly 1
+#    post, even though a second fresh candidate is available.
+_pw1_cfg = _PWCfg()
+_pw1_cfg.next_post_not_before = None
+_pw1_rows = [_pw_row(1, 2), _pw_row(2, 3)]
+_pw1_sum, *_ = _pw_run(_pw1_cfg, _pw1_rows)
+check("poster.run: on schedule -> exactly 1 post this wake",
+      _pw1_sum["posted"] == 1, str(_pw1_sum))
+check("poster.run: on schedule -> queue_id names the one row posted",
+      _pw1_sum["queue_id"] == "1", str(_pw1_sum))
+
+# 2. Behind schedule by ~2 hours, 5 fresh candidates available -> posts,
+#    capped at MAX_POSTS_PER_WAKE (4), not more. Also: _scored_eb_index is
+#    called exactly ONCE for the whole wake, regardless of the post count.
+_pw2_cfg = _PWCfg()
+_pw2_cfg.next_post_not_before = _PW_NOW - timedelta(hours=2)  # 10:00, still >= window_start
+_pw2_rows = [_pw_row(i, i + 1) for i in range(1, 6)]  # 5 candidates, Queue_ID 1..5
+_pw2_sum, _pw2_writes, _pw2_set, _pw2_brk, _pw2_eb, _pw2_calls = _pw_run(
+    _pw2_cfg, _pw2_rows, gap=30)
+check("poster.run: behind schedule -> multiple posts, capped at MAX_POSTS_PER_WAKE",
+      _pw2_sum["posted"] == _poster.MAX_POSTS_PER_WAKE, str(_pw2_sum))
+check("poster.run: behind schedule -> a 5th fresh candidate exists but is NOT posted",
+      _pw2_sum["queue_id"] == "1,2,3,4", str(_pw2_sum))
+check("poster.run: _scored_eb_index is called exactly ONCE per wake, not once per post",
+      len(_pw2_eb) == 1, str(_pw2_eb))
+
+# 3. Daily cap binds mid-wake: cap=25, 24 already posted today (sheet
+#    snapshot) -> exactly 1 more post, even though the schedule is behind
+#    (which alone would allow more, per test 2) and 2 fresh candidates exist.
+_pw3_cfg = _PWCfg()
+_pw3_cfg.next_post_not_before = _PW_NOW - timedelta(hours=1)  # behind schedule too
+_pw3_already = [_pw_row(100 + i, 200 + i, posted_status=_PS_POSTED2,
+                         posted_at=_PW_TODAY + "T09:00:00") for i in range(24)]
+_pw3_fresh = [_pw_row(1, 2), _pw_row(2, 3)]
+_pw3_sum, *_ = _pw_run(_pw3_cfg, _pw3_already + _pw3_fresh, gap=30)
+check("poster.run: daily cap binds mid-wake -> exactly 1 more post, not more",
+      _pw3_sum["posted"] == 1, str(_pw3_sum))
+
+# 4. A failure on the 2nd post attempt stops the wake immediately, and the
+#    summary still records the 1 post that succeeded before it (not lost).
+_pw4_cfg = _PWCfg()
+_pw4_cfg.next_post_not_before = _PW_NOW - timedelta(hours=1)  # behind schedule
+_pw4_rows = [_pw_row(1, 2), _pw_row(2, 3), _pw_row(3, 4)]
+_pw4_sum, _pw4_writes, *_ = _pw_run(_pw4_cfg, _pw4_rows, fail_on_post_n=2, gap=30)
+check("poster.run: a failure on post 2 stops the wake -- exactly 1 post recorded",
+      _pw4_sum["posted"] == 1, str(_pw4_sum))
+check("poster.run: a failure on post 2 -- the summary still names the row that "
+      "succeeded, not discarded", _pw4_sum.get("queue_id") == "1", str(_pw4_sum))
+check("poster.run: a failure on post 2 -- failures=1 and the error is recorded",
+      _pw4_sum["failures"] == 1 and "boom" in _pw4_sum.get("error", ""), str(_pw4_sum))
+check("poster.run: a failure on post 2 -- the Failed: mark was written for "
+      "the row that failed, not a 3rd post attempted",
+      any(_PS_FAIL2 in str(w) for w in _pw4_writes), str(_pw4_writes))
+
+# 5. Anchor clamp: next_post_not_before from 3 days ago must NOT let the wake
+#    burn through the daily cap / MAX_POSTS_PER_WAKE -- it clamps to today's
+#    window start, so the wake behaves as "on schedule from window start",
+#    posting exactly 1, not catastrophically bursting to 4.
+_pw5_cfg = _PWCfg()
+_pw5_cfg.next_post_not_before = _PW_NOW - timedelta(days=3)  # stale, well before window_start
+_pw5_rows = [_pw_row(i, i + 1) for i in range(1, 6)]  # 5 candidates available
+_pw5_sum, *_ = _pw_run(_pw5_cfg, _pw5_rows, gap=30)
+check("poster.run: a 3-day-stale next_post_not_before clamps to window start "
+      "-> exactly 1 post, not a burst through the cap",
+      _pw5_sum["posted"] == 1, str(_pw5_sum))
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

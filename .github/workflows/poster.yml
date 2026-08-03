@@ -1,10 +1,22 @@
 name: poster-wake
 on:
   schedule:
-    # Every 30 min, 12:00-22:30 UTC: covers the 08:30-17:30 ET window in both
-    # EDT and EST. The code gates precisely on ET; out-of-window wakes exit
-    # in seconds.
-    - cron: "*/30 12-22 * * *"
+    # Every 15 min, 12:00-01:00 UTC (wrapping past midnight): covers the
+    # 08:00-20:00 ET posting window in both EDT and EST. The code gates
+    # precisely on ET; out-of-window wakes exit in seconds.
+    #
+    # Catch-up throughput [2026-08-03]: GitHub Actions scheduled runs drop at
+    # a measured rate far above documentation -- 1 wake actually ran on
+    # 2026-08-03 and ~11 ran on 2026-08-02, against ~21 scheduled each day
+    # (the previous */30 cadence). That is why poster.py now anchors
+    # next_post_not_before from the previous schedule instead of `now` and
+    # posts up to MAX_POSTS_PER_WAKE per wake -- but catch-up logic only has
+    # something to catch up ON if wakes happen at all. Going to */15 roughly
+    # doubles the scheduled slot count (~48/day vs ~21/day), which gives
+    # enough margin that even ~50% GitHub Actions reliability still clears
+    # the 25 posts/day target, instead of the whole day depending on cron
+    # actually firing.
+    - cron: "*/15 12-23,0-1 * * *"
   workflow_dispatch: {}
 jobs:
   post:

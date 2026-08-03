@@ -34,7 +34,22 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 848),  # 846 -> 848: review fixes on P75. The
+    ("tests_logic.py", 859),  # 848 -> 859: poster.py catch-up scheduling +
+                              # up-to-MAX_POSTS_PER_WAKE loop (dropped GitHub
+                              # Actions wakes no longer permanently forfeit
+                              # their slot). +11: on-schedule stays at 1 post
+                              # even with a 2nd fresh candidate available,
+                              # behind-schedule posts up to MAX_POSTS_PER_WAKE
+                              # (4) with a 5th fresh candidate left untouched,
+                              # _scored_eb_index called exactly once per wake
+                              # regardless of post count, the daily cap binds
+                              # mid-wake even though the schedule alone would
+                              # allow more, a failure on the 2nd post stops
+                              # the wake immediately without losing the 1st
+                              # post from the summary, and a 3-day-stale
+                              # next_post_not_before clamps to today's window
+                              # start instead of bursting through the cap.
+                              # 846 -> 848: review fixes on P75. The
                               # order-preservation claim in verify_batch
                               # was PROSE -- a cold review appended in the
                               # model's response order instead of the

@@ -1,12 +1,15 @@
-"""Stage 6: the poster. Runs on its own schedule (every 30 min inside the
+"""Stage 6: the poster. Runs on its own schedule (every 15 min inside the
 posting window), stateless across wakes: all pacing state lives in Config.
 
-Per wake, at most ONE comment posts:
-1. Gate: pipeline_enabled, breaker latch clear, inside ET window, daily cap
-   not reached, now >= next_post_not_before.
-2. Pick the oldest Approved row with blank Posted_Status. A stale "posting"
-   sentinel from a crashed wake alerts and is never blindly retried
-   (retrying blind is how the same comment posts twice).
+Per wake, up to MAX_POSTS_PER_WAKE comments post (catch-up throughput,
+2026-08-03 -- see run()'s loop and the anchor-clamp comment for why):
+1. Gate, ONCE at wake start: pipeline_enabled, breaker latch clear, inside ET
+   window, verify_schemas, stale sentinel check, daily cap not reached,
+   now >= next_post_not_before, B2 (_consecutive_failures).
+2. Pick the oldest Approved row with blank Posted_Status, excluding rows
+   already posted (or marked expired) earlier in this same wake. A stale
+   "posting" sentinel from a crashed wake alerts and is never blindly
+   retried (retrying blind is how the same comment posts twice).
 3. Resolve the post via Unipile, read social_id FRESH off the response
    (urn:li:ugcPost:... and urn:li:activity:... both observed live; never
    derive from the URL).
@@ -17,7 +20,14 @@ Per wake, at most ONE comment posts:
    then Actioned=TRUE on Scored Posts, then append the Engagement Log row
    directly (the simple onEdit trigger does not fire on API writes; the two
    writer paths are disjoint, so no double-append).
-7. Draw the next spacing (uniform 50-140 min) and persist next_post_not_before.
+7. Draw the next spacing (uniform min/max_spacing_minutes) and persist
+   next_post_not_before, anchored from the previous schedule (not `now`) when
+   behind schedule, so a run of dropped wakes catches back up instead of
+   permanently forfeiting slots.
+
+The FIRST failure (an exception, or a B3 non-increment) stops the wake
+immediately -- no further posts are attempted even if capacity/schedule
+would otherwise allow more.
 
 B2: two consecutive Failed posts trip the latch."""
 from __future__ import annotations
@@ -38,7 +48,13 @@ from .core import (
     parse_date, rows_to_dicts,
 )
 
-MIN_GAP_HARD_FLOOR_MIN = 35  # never 2 posts within 35 minutes, whatever the draw
+MIN_GAP_HARD_FLOOR_MIN = 20  # never 2 posts within 20 minutes, whatever the draw
+
+# Catch-up throughput [2026-08-03]: up to this many posts in a single wake,
+# so a run of dropped GitHub Actions wakes can be recovered instead of
+# permanently forfeiting slots. See the loop in run() and the anchor-clamp
+# comment below for how this interacts with the daily cap and the schedule.
+MAX_POSTS_PER_WAKE = 4
 
 
 def _unipile_base() -> str:
@@ -57,9 +73,16 @@ def _headers() -> dict:
     return {"X-API-KEY": os.environ["UNIPILE_API_KEY"], "accept": "application/json"}
 
 
+def _window_start(cfg: Config, now: datetime) -> datetime:
+    """Today's date (from `now`, already ET) combined with posting_window_start.
+    Shared by _inside_window and the catch-up anchor clamp in run()."""
+    start_s, _end_s = cfg.posting_window
+    return now.replace(hour=int(start_s[:2]), minute=int(start_s[3:5]), second=0, microsecond=0)
+
+
 def _inside_window(cfg: Config, now: datetime) -> bool:
-    start_s, end_s = cfg.posting_window
-    start = now.replace(hour=int(start_s[:2]), minute=int(start_s[3:5]), second=0, microsecond=0)
+    _start_s, end_s = cfg.posting_window
+    start = _window_start(cfg, now)
     end = now.replace(hour=int(end_s[:2]), minute=int(end_s[3:5]), second=0, microsecond=0)
     return start <= now <= end
 
@@ -288,7 +311,8 @@ def run(cfg: Config) -> dict:
         return summary
 
     cap = _todays_cap(cfg, now)
-    if _posted_today(rows, now) >= cap:
+    posted_today_snapshot = _posted_today(rows, now)
+    if posted_today_snapshot >= cap:
         summary["skipped_reason"] = f"daily cap {cap} reached"
         return summary
     npnb = cfg.next_post_not_before
@@ -300,52 +324,126 @@ def run(cfg: Config) -> dict:
         summary["skipped_reason"] = "B2 tripped"
         return summary
 
-    candidates = [
-        r for r in rows
-        if r["Reviewer_Decision"].strip() == "Approve"
-        and r["Sync_Status"].strip() == "Synced"
-        and not r["Posted_Status"].strip()
-    ]
-    if not candidates:
-        summary["skipped_reason"] = "no approved unposted rows"
-        return summary
-    # Phase B freshness guard: mark expired/unverifiable candidates out of
-    # candidacy FIRST (durable even if this wake later crashes), then post the
-    # oldest fresh one.
-    target, skip_marks = _select_fresh_target(candidates, _scored_eb_index(), now.date())
-    if skip_marks:
-        sheets.batch_update_values(skip_marks)
-        summary["expired_skipped"] = len(skip_marks)
-    if target is None:
-        summary["skipped_reason"] = "no FRESH approved rows (expired ones marked)"
-        return summary
-
+    # _scored_eb_index() is an expensive sheet read (2 full-column fetches).
+    # Fetched lazily -- on the first iteration that actually has a candidate
+    # to evaluate -- but cached in this variable and reused across every
+    # remaining loop iteration, so a 4-post wake still reads it only once
+    # (not zero, and not four). A wake with no candidates at all never reads
+    # it, same as before this change.
+    eb_index: dict | None = None
+    window_start = _window_start(cfg, now)
     account_id = cfg.unipile_account_id
-    sheet_row = target["_sheet_row"]
-    try:
-        social_id, count_before = resolve_social_id(target["Post_URL"], account_id)
-        sheets.update_values(QUEUE.cell("Posted_Status", sheet_row), [[PS_POSTING]])  # sentinel
-        comment_id = post_comment(social_id, account_id, target["Generated_Comment"])
-        _, count_after = resolve_social_id(target["Post_URL"], account_id)
-        if count_after <= count_before:
-            sheets.update_values(
-                QUEUE.cell("Posted_Status", sheet_row), [[PS_FAILED_PREFIX + "unverified (counter did not increment)"]]
-            )
-            config_mod.trip_breaker("B3", f"Queue_ID {target['Queue_ID']}: 201 returned but comment_counter did not increment")
+
+    # `rows` (and posted_today_snapshot, taken from it above) is a wake-start
+    # snapshot and goes stale as we post within this wake -- posts_this_wake
+    # tracks what THIS wake has added, on top of that snapshot, for the cap
+    # comparison below. Neither is refetched mid-wake.
+    posts_this_wake = 0
+    posted_ids: list[str] = []
+    excluded_rows: set[int] = set()  # sheet rows posted or expiry-marked this wake
+
+    while True:
+        if posts_this_wake >= MAX_POSTS_PER_WAKE:
+            break
+        if posted_today_snapshot + posts_this_wake >= cap:
+            break
+        if npnb is not None and npnb > now:
+            # Caught up to schedule (or never behind) -- one post was enough
+            # for this wake, stop pacing normally rather than bursting.
+            break
+
+        candidates = [
+            r for r in rows
+            if r["Reviewer_Decision"].strip() == "Approve"
+            and r["Sync_Status"].strip() == "Synced"
+            and not r["Posted_Status"].strip()
+            and r["_sheet_row"] not in excluded_rows
+        ]
+        if not candidates:
+            if posts_this_wake == 0:
+                summary["skipped_reason"] = "no approved unposted rows"
+            break
+        # Phase B freshness guard: mark expired/unverifiable candidates out of
+        # candidacy FIRST (durable even if this wake later crashes), then post
+        # the oldest fresh one.
+        if eb_index is None:
+            eb_index = _scored_eb_index()
+        target, skip_marks = _select_fresh_target(candidates, eb_index, now.date())
+        if skip_marks:
+            sheets.batch_update_values(skip_marks)
+            summary["expired_skipped"] = summary.get("expired_skipped", 0) + len(skip_marks)
+            # `rows` is not refetched mid-wake, so without this the same
+            # expired candidates would be re-walked (and re-marked) on every
+            # remaining iteration of this loop.
+            excluded_rows |= {
+                cand["_sheet_row"] for cand in candidates
+                for mark in skip_marks
+                if mark["range"] == QUEUE.cell("Posted_Status", cand["_sheet_row"])
+            }
+        if target is None:
+            if posts_this_wake == 0:
+                summary["skipped_reason"] = "no FRESH approved rows (expired ones marked)"
+            break
+
+        sheet_row = target["_sheet_row"]
+        try:
+            social_id, count_before = resolve_social_id(target["Post_URL"], account_id)
+            sheets.update_values(QUEUE.cell("Posted_Status", sheet_row), [[PS_POSTING]])  # sentinel
+            comment_id = post_comment(social_id, account_id, target["Generated_Comment"])
+            _, count_after = resolve_social_id(target["Post_URL"], account_id)
+            if count_after <= count_before:
+                sheets.update_values(
+                    QUEUE.cell("Posted_Status", sheet_row), [[PS_FAILED_PREFIX + "unverified (counter did not increment)"]]
+                )
+                config_mod.trip_breaker("B3", f"Queue_ID {target['Queue_ID']}: 201 returned but comment_counter did not increment")
+                summary["failures"] = 1
+                break  # breaker just tripped -- `cfg` is stale in-memory and
+                # would not see it, so the loop must stop itself here.
+            stamp = now.isoformat(timespec="seconds")
+            sheets.update_values(QUEUE.span("Posted_Status", "Posted_At", sheet_row), [[PS_POSTED, stamp]])
+            sheets.update_values(QUEUE.cell("Posted_Comment_ID", sheet_row), [[comment_id]])
+            _set_actioned(target["Post_URL"])
+            _append_engagement_log(target, now)
+            lo, hi = cfg.spacing_minutes
+            gap = max(random.randint(lo, hi), MIN_GAP_HARD_FLOOR_MIN)
+            # Catch-up anchor [2026-08-03]: anchor from the PREVIOUS schedule
+            # (npnb), not `now`, whenever that previous schedule is still
+            # inside today's posting window. On schedule, npnb is already in
+            # the future or None/today-ish, so this is a no-op vs anchoring on
+            # `now`. Behind schedule (npnb <= now, which is why we're in this
+            # loop at all), anchoring on npnb rather than `now` keeps the
+            # accumulated gaps from a run of dropped wakes stacking up so the
+            # NEXT wake still looks "due" until the schedule is caught up,
+            # instead of every wake silently resetting the clock to `now` and
+            # permanently forfeiting the missed slots.
+            #
+            # The clamp to window_start is required, not cosmetic: if npnb is
+            # STALE (e.g. from days ago, because the pipeline was paused or
+            # every wake in between failed the earlier gates), anchoring on it
+            # unclamped would make the gap arithmetic think we are days behind
+            # schedule -- `now` would look "due" for many more gap-widths than
+            # actually elapsed today, and a single wake could burn straight
+            # through daily_post_cap in one burst instead of pacing across the
+            # rest of today's window. Clamping the anchor to max(npnb,
+            # window_start) means a stale npnb behaves as "on schedule from
+            # window start today", which is the correct fallback: caught up,
+            # not catastrophically behind.
+            anchor = npnb if (npnb is not None and npnb >= window_start) else now
+            npnb = anchor + timedelta(minutes=gap)
+            config_mod.set_value("next_post_not_before", npnb.isoformat())
+            posts_this_wake += 1
+            posted_ids.append(str(target["Queue_ID"]))
+            excluded_rows.add(sheet_row)
+        except Exception as exc:  # noqa: BLE001 - every failure becomes sheet state
+            sheets.update_values(QUEUE.cell("Posted_Status", sheet_row), [[PS_FAILED_PREFIX + str(exc)[:200]]])
             summary["failures"] = 1
-            return summary
-        stamp = now.isoformat(timespec="seconds")
-        sheets.update_values(QUEUE.span("Posted_Status", "Posted_At", sheet_row), [[PS_POSTED, stamp]])
-        sheets.update_values(QUEUE.cell("Posted_Comment_ID", sheet_row), [[comment_id]])
-        _set_actioned(target["Post_URL"])
-        _append_engagement_log(target, now)
-        lo, hi = cfg.spacing_minutes
-        gap = max(random.randint(lo, hi), MIN_GAP_HARD_FLOOR_MIN)
-        config_mod.set_value("next_post_not_before", (now + timedelta(minutes=gap)).isoformat())
-        summary["posted"] = 1
-        summary["queue_id"] = target["Queue_ID"]
-    except Exception as exc:  # noqa: BLE001 - every failure becomes sheet state
-        sheets.update_values(QUEUE.cell("Posted_Status", sheet_row), [[PS_FAILED_PREFIX + str(exc)[:200]]])
-        summary["failures"] = 1
-        summary["error"] = str(exc)
+            summary["error"] = str(exc)
+            break  # stop the wake on the first failure; do not attempt
+            # further posts even if capacity/schedule would otherwise allow
+            # more -- the summary above still reflects whatever posted
+            # successfully before this failure.
+
+    summary["posted"] = posts_this_wake
+    if posted_ids:
+        summary["queue_id"] = ",".join(posted_ids)
     return summary
