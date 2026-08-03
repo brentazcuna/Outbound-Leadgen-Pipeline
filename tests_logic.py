@@ -4922,6 +4922,241 @@ try:
 finally:
     sheets.verify_schemas, _gen.eligible_funnel = _g3_orig
 
+# ---- check_account_health.assess(): pure interpretation of one Unipile
+# /accounts/{id} payload, no network. ----
+import check_account_health as _cah
+
+def _cah_account(**overrides):
+    # SYNTHETIC. Deliberately not a real account name or handle: nothing here
+    # has been measured against live Unipile, and a plausible-looking fixture
+    # is how a fake fact gets quoted later as if it were one.
+    base = {
+        "object": "Account",
+        "type": "LINKEDIN",
+        "name": "Fixture Account",
+        "sources": [{"id": "src-1", "status": "OK"}],
+        "connection_params": {"im": {"username": "fixture-user", "publicIdentifier": "fixture-user"}},
+    }
+    base.update(overrides)
+    return base
+
+# LINKEDIN account, one OK source -> all pass (shape ok, sources ok; identity
+# is always reported ok=True).
+_cah_r1 = _cah.assess(_cah_account())
+check("assess: healthy LINKEDIN account with one OK source -- shape passes",
+      dict((n, ok) for ok, n, _ in _cah_r1)["shape"])
+check("assess: healthy LINKEDIN account with one OK source -- sources passes",
+      dict((n, ok) for ok, n, _ in _cah_r1)["sources"])
+check("assess: healthy LINKEDIN account with one OK source -- identity reported",
+      dict((n, ok) for ok, n, _ in _cah_r1)["identity"])
+
+# status: "CREDENTIALS" -> fails, and the message names CREDENTIALS -- the
+# rotated-key failure this script exists to catch.
+_cah_r2 = _cah.assess(_cah_account(sources=[{"id": "src-1", "status": "CREDENTIALS"}]))
+_cah_sources2 = next((ok, detail) for ok, n, detail in _cah_r2 if n == "sources")
+check("assess: source status CREDENTIALS -- sources fails",
+      not _cah_sources2[0])
+check("assess: source status CREDENTIALS -- message names CREDENTIALS",
+      "CREDENTIALS" in _cah_sources2[1], _cah_sources2[1])
+
+# status: "ERROR" on the SECOND of two sources -> fails (do not stop at [0]).
+_cah_r3 = _cah.assess(_cah_account(sources=[
+    {"id": "src-1", "status": "OK"}, {"id": "src-2", "status": "ERROR"},
+]))
+_cah_sources3 = next((ok, detail) for ok, n, detail in _cah_r3 if n == "sources")
+check("assess: ERROR on the SECOND of two sources -- sources fails "
+      "(loop does not stop at sources[0])",
+      not _cah_sources3[0] and "src-2" in _cah_sources3[1], _cah_sources3[1])
+
+# sources: [] -> fails (vacuity guard -- same trap as verify_header's empty
+# column list).
+_cah_r4 = _cah.assess(_cah_account(sources=[]))
+_cah_sources4 = next((ok, detail) for ok, n, detail in _cah_r4 if n == "sources")
+check("assess: empty sources[] fails -- not a vacuous pass",
+      not _cah_sources4[0], _cah_sources4[1])
+
+# type: "MAIL" -> fails. A MAIL or WHATSAPP account under this id would
+# resolve fine and post nothing.
+_cah_r5 = _cah.assess(_cah_account(type="MAIL"))
+_cah_shape5 = next((ok, detail) for ok, n, detail in _cah_r5 if n == "shape")
+check("assess: type='MAIL' -- shape fails", not _cah_shape5[0], _cah_shape5[1])
+
+# object missing -> fails.
+_cah_account6 = _cah_account()
+del _cah_account6["object"]
+_cah_r6 = _cah.assess(_cah_account6)
+_cah_shape6 = next((ok, detail) for ok, n, detail in _cah_r6 if n == "shape")
+check("assess: object missing -- shape fails", not _cah_shape6[0], _cah_shape6[1])
+
+# identity line is emitted for an account with no connection_params at all --
+# must not KeyError.
+_cah_account7 = _cah_account()
+del _cah_account7["connection_params"]
+try:
+    _cah_r7 = _cah.assess(_cah_account7)
+    _cah_identity7 = next((ok, detail) for ok, n, detail in _cah_r7 if n == "identity")
+    check("assess: no connection_params at all -- identity still emitted, no KeyError",
+          _cah_identity7[0] and "comments would post as:" in _cah_identity7[1],
+          _cah_identity7[1])
+except KeyError as exc:
+    check("assess: no connection_params at all -- identity still emitted, no KeyError",
+          False, f"KeyError: {exc}")
+
+# ---- check_account_health._pick_queue_url: which row check 7 exercises the
+# poster's read path against. Pure, no sheet. ----
+
+def _cah_row(qid="1", decision="Approve", posted="", url="https://x/posts/1"):
+    return {"Queue_ID": qid, "Reviewer_Decision": decision,
+            "Posted_Status": posted, "Post_URL": url}
+
+# Oldest Approved-and-unposted by QUEUE_ID, not by sheet order.
+check("_pick_queue_url: picks the lowest Queue_ID, not the first row",
+      _cah._pick_queue_url([
+          _cah_row("12", url="https://x/posts/twelve"),
+          _cah_row("3", url="https://x/posts/three"),
+      ]) == "https://x/posts/three")
+
+# A row with posting history is not a candidate.
+check("_pick_queue_url: skips an Approved row that already has Posted_Status",
+      _cah._pick_queue_url([
+          _cah_row("3", posted="Posted", url="https://x/posts/three"),
+          _cah_row("9", url="https://x/posts/nine"),
+      ]) == "https://x/posts/nine")
+
+# A blank or non-numeric Queue_ID on an OTHERWISE-QUALIFYING Approved row must
+# not reach int() inside the sort key. Before the guard this raised ValueError
+# and the whole preflight died on a traceback instead of printing FAILURES.
+_cah_malformed = [
+    _cah_row("", url="https://x/posts/blank"),
+    _cah_row("n/a", url="https://x/posts/nonnumeric"),
+    _cah_row("7", url="https://x/posts/seven"),
+]
+try:
+    _cah_picked = _cah._pick_queue_url(_cah_malformed)
+    check("_pick_queue_url: a blank/non-numeric Queue_ID does not raise, and is skipped",
+          _cah_picked == "https://x/posts/seven", repr(_cah_picked))
+except Exception as exc:  # noqa: BLE001
+    check("_pick_queue_url: a blank/non-numeric Queue_ID does not raise, and is skipped",
+          False, f"{type(exc).__name__}: {exc}")
+
+# Nothing Approved -> fall back to ANY non-empty Post_URL. The point of check 7
+# is to exercise resolve_social_id at all; any real post URL does that.
+check("_pick_queue_url: falls back to any non-empty Post_URL when none is Approved",
+      _cah._pick_queue_url([
+          _cah_row("3", decision="", url=""),
+          _cah_row("4", decision="Void_Diagnostic", url="https://x/posts/four"),
+      ]) == "https://x/posts/four")
+
+# No usable URL anywhere -> None, so the caller SKIPs. An empty queue is the
+# pipeline's normal paused state and must never read as a failure.
+check("_pick_queue_url: returns None when no row has a Post_URL (caller SKIPs)",
+      _cah._pick_queue_url([_cah_row("3", url=""), _cah_row("4", decision="", url="")]) is None)
+
+# POSTER PARITY. poster._select_fresh_target sorts on int(float(...)), which
+# accepts "3.0" -- and a numeric-formatted Queue_ID column renders exactly
+# that. If this selector rejected it, the Approved branch would empty and fall
+# silently through to the any-URL fallback, so check 7 would exercise a
+# different row than the poster would pick while still printing PASS.
+check("_pick_queue_url: accepts a float-rendered Queue_ID ('3.0'), as the poster does",
+      _cah._pick_queue_url([
+          _cah_row("12.0", url="https://x/posts/twelve"),
+          _cah_row("3.0", url="https://x/posts/three"),
+      ]) == "https://x/posts/three")
+
+# ---- check_account_health.main(): the status-code and payload branching.
+# Both wrong-verdict defects a cold review found lived HERE, not in the pure
+# functions -- an account payload that is not a JSON object must never end in
+# ALL PASS, and must never escape as a traceback with no FAILURES line. ----
+import contextlib as _cah_contextlib
+import io as _cah_io
+import os as _cah_os
+import types as _cah_types
+
+class _CahResp:
+    def __init__(self, status, body, text=""):
+        self.status_code, self._body, self.text = status, body, text
+    def json(self):
+        return self._body
+
+# A distinct sentinel for "caller did not pass a body", so that body=None can
+# mean an actual JSON null -- which is the payload the first defect turned on.
+_CAH_DEFAULT = object()
+
+def _cah_run_main(status=200, body=_CAH_DEFAULT, env_missing=None):
+    """Runs main() fully stubbed: no network, no sheet, no credentials.
+    Returns (exit_code, printed output). Restores every stub in finally."""
+    if body is _CAH_DEFAULT:
+        body = _cah_account()
+    orig = (_cah.requests, _cah.config_mod, _cah.sheets, _cah.poster, list(_cah.fails))
+    env = {"UNIPILE_DSN": "d", "UNIPILE_API_KEY": "k", "GOOGLE_SERVICE_ACCOUNT_JSON": "{}"}
+    if env_missing:
+        env.pop(env_missing)
+    orig_env = {k: _cah_os.environ.get(k) for k in
+                ("UNIPILE_DSN", "UNIPILE_API_KEY", "GOOGLE_SERVICE_ACCOUNT_JSON")}
+    try:
+        for k in orig_env:
+            _cah_os.environ.pop(k, None)
+        _cah_os.environ.update(env)
+        _cah.fails.clear()
+        _cah.requests = _cah_types.SimpleNamespace(get=lambda *a, **k: _CahResp(status, body, "body-text-here"))
+        _cah.config_mod = _cah_types.SimpleNamespace(
+            load=lambda: _cah_types.SimpleNamespace(unipile_account_id="acct-1"))
+        # Empty queue -> check 7 SKIPs, which is not a failure. That keeps
+        # these tests about the payload branching and nothing else.
+        _cah.sheets = _cah_types.SimpleNamespace(verify_schemas=lambda *a: None, get_values=lambda *a: [])
+        _cah.poster = _cah_types.SimpleNamespace(_unipile_base=lambda: "https://x", _headers=lambda: {})
+        buf = _cah_io.StringIO()
+        # An exception escaping main() is CONVERTED into a returned sentinel,
+        # never propagated. Letting it propagate kills this whole file before
+        # any FAIL prints, so a real regression greps as zero failures and only
+        # the run_suites floor notices -- the exact trap run_suites.py's
+        # docstring describes. Every assertion below tests an exit code, so an
+        # escape fails whichever named test triggered it.
+        try:
+            with _cah_contextlib.redirect_stdout(buf):
+                code = _cah.main()
+        except BaseException as exc:  # noqa: BLE001
+            return -1, buf.getvalue() + f"\nESCAPED: {type(exc).__name__}: {exc}"
+        return code, buf.getvalue()
+    finally:
+        _cah.requests, _cah.config_mod, _cah.sheets, _cah.poster = orig[:4]
+        _cah.fails[:] = orig[4]
+        for k, v in orig_env.items():
+            _cah_os.environ.pop(k, None)
+            if v is not None:
+                _cah_os.environ[k] = v
+
+_cah_m1 = _cah_run_main()
+check("main: healthy account + empty queue -> exit 0 and ALL PASS",
+      _cah_m1[0] == 0 and "ALL PASS" in _cah_m1[1], _cah_m1[1])
+check("main: healthy account -> the identity line is printed as INFO, not a check",
+      "INFO  IDENTITY" in _cah_m1[1], _cah_m1[1])
+
+# THE DEFECT: a 200 whose body is JSON null used to print PASS for
+# "account retrievable", SKIP everything downstream, and end in ALL PASS /
+# exit 0 having verified nothing.
+_cah_m2 = _cah_run_main(body=None)
+check("main: 200 with a JSON null body -> exit 1, never ALL PASS",
+      _cah_m2[0] == 1 and "ALL PASS" not in _cah_m2[1], _cah_m2[1])
+
+# THE OTHER DEFECT: a list body reached assess() and died on AttributeError
+# outside any try, so no FAILURES line was ever printed.
+_cah_m3 = _cah_run_main(body=[{"object": "Account"}])
+check("main: 200 with a list body -> exit 1 with a FAILURES line, not a traceback",
+      _cah_m3[0] == 1 and "FAILURES" in _cah_m3[1], _cah_m3[1])
+
+# 401 is ambiguous (bad key / expired credentials / disconnected account), so
+# the response body -- the only thing that separates them -- must be shown.
+_cah_m4 = _cah_run_main(status=401)
+check("main: 401 -> exit 1 and the response body is shown (401 has three meanings)",
+      _cah_m4[0] == 1 and "body-text-here" in _cah_m4[1], _cah_m4[1])
+
+# A missing Sheets credential must fail under its OWN name, not under a check
+# named for unipile_account_id -- that sends triage at the wrong system.
+_cah_m5 = _cah_run_main(env_missing="GOOGLE_SERVICE_ACCOUNT_JSON")
+check("main: missing GOOGLE_SERVICE_ACCOUNT_JSON fails under its own name",
+      _cah_m5[0] == 1 and "GOOGLE_SERVICE_ACCOUNT_JSON present" in _cah_m5[1], _cah_m5[1])
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

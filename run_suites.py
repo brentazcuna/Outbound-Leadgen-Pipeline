@@ -34,7 +34,53 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 806),  # 811 -> 806: LOWERED DELIBERATELY. Schema.position()
+    ("tests_logic.py", 828),  # 821 -> 828: check_account_health.main() itself,
+                              # after a cold review found BOTH of its
+                              # wrong-verdict defects living in main's
+                              # branching rather than in the pure functions --
+                              # the "checks 4-6 are pure and unit-tested"
+                              # structure is what made that gap look like
+                              # completeness. +7: a 200 with a JSON null body
+                              # (used to print PASS, SKIP everything, and end
+                              # in ALL PASS / exit 0 having verified nothing),
+                              # a list body (used to escape as an uncaught
+                              # AttributeError with no FAILURES line), the 401
+                              # body being shown (401 means bad key OR expired
+                              # credentials OR disconnected account, and only
+                              # the body separates them), GOOGLE_SERVICE_ACCOUNT_JSON
+                              # failing under its own name, the healthy path,
+                              # the identity line being INFO not a check, and
+                              # a float-rendered Queue_ID ("3.0") being
+                              # accepted as poster._select_fresh_target
+                              # accepts it. The main() harness converts an
+                              # escaping exception into a returned sentinel:
+                              # letting it propagate kills the whole file
+                              # before any FAIL prints, which is how a mutation
+                              # here first reported a false SURVIVED.
+                              # 816 -> 821: _pick_queue_url, which decides
+                              # WHICH queue row check 7 exercises the poster's
+                              # read path against. +5: lowest Queue_ID wins
+                              # (not sheet order), a row with Posted_Status is
+                              # not a candidate, a blank/non-numeric Queue_ID
+                              # is skipped instead of reaching int() in the
+                              # sort key (it raised ValueError and killed the
+                              # whole preflight on a traceback), the fallback
+                              # to any non-empty Post_URL, and None -> the
+                              # caller SKIPs.
+                              # 806 -> 816: check_account_health.assess() --
+                              # the pure interpretation of one Unipile
+                              # /accounts/{id} payload (shape, per-source
+                              # status, identity) behind the new read-only
+                              # account-health preflight. +10 tests: healthy
+                              # LINKEDIN/one-OK-source pass (x3 fields),
+                              # CREDENTIALS source names itself in the FAIL
+                              # message, ERROR on the SECOND of two sources
+                              # (loop does not stop at [0]), empty sources[]
+                              # is a FAIL not a vacuous pass, type='MAIL'
+                              # fails shape, missing 'object' fails shape,
+                              # and identity is still emitted with no
+                              # connection_params at all (no KeyError).
+                              # 811 -> 806: LOWERED DELIBERATELY. Schema.position()
                               # and Schema.header() were removed -- a two-axis
                               # review found neither had a caller outside this
                               # suite, i.e. they were tested because they existed,
