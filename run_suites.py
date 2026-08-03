@@ -34,7 +34,10 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 723),  # 704 -> 723: P74 thesis-vocabulary recency gate.
+    ("tests_logic.py", 726),  # 723 -> 726: B1 demoted to a reported metric --
+                              # tests now assert the ABSENCE of a trip, since an
+                              # accidental reinstatement halts every cycle silently.
+                              # 704 -> 723: P74 thesis-vocabulary recency gate.
                               # 19 tests incl. the STATED PROXY BOUNDARY (the
                               # synonyms it knowingly misses) and the shared-detector
                               # assertion, so report and gate cannot drift.
