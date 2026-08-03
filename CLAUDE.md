@@ -31,12 +31,32 @@ Measured 2026-08-03, run `30826244975`:
 | `verifier_version` | `verifier_v8` | hand-edited 2026-08-03; agrees with the code default as of P75 |
 | `breaker_tripped` | not printed by `mode=report` | **unknown — see open item 4; `dump_rows` still cannot read Config** |
 
-**Queue state, measured the same day (`dump-rows` run `30826515024`, Queue_IDs
-239-298): 42 rows `Approve` with a BLANK `Posted_Status`, 18 `Void_Diagnostic`.
-Nothing has posted yet.** Those 42 are what the next successful poster wake
-starts working through, at up to 25/day, into the account named below. Rows
-generated before 2026-08-03 carry `Reviewed_By = verifier_v7`.
+**Comments HAVE posted. Queue_IDs 175 and 176 read `Posted_Status = Posted`**
+(`dump-rows` run `30828130038`; QID 176 went out at 14:09 UTC on 2026-08-03,
+poster run `30821319484`). A window of QIDs 239-298 shows 42 `Approve` with a
+blank `Posted_Status` and 18 `Void_Diagnostic`, and reading only that window is
+how an earlier version of this note wrongly said nothing had posted — **the
+queue is long and posted rows are not at the end of it.** Also present in
+149-208: 26 rows `Skipped: superseded (P60 frame reset)`. Rows generated before
+2026-08-03 carry `Reviewed_By = verifier_v7`.
 
+- **`daily_post_cap` is not the binding constraint and never has been.** The
+  window is 08:30-17:30 ET (540 min) and spacing is a uniform 50-140 min draw
+  (`MIN_GAP_HARD_FLOOR_MIN = 35` under it), so throughput tops out near **6
+  posts/day expected, ~11 absolute best case**. A cap of 25 cannot bind; a cap
+  of 3 would. Do not read `daily_post_cap = 25` as "25 a day".
+- **Poster wakes fire far below the cron.** `poster.yml` asks for every 30 min
+  12:00-22:30 UTC (~21/day); observed 2026-08-03 was **1**, and 2026-08-02
+  about 11. GitHub drops scheduled runs under load. Never infer posting volume
+  from the cron.
+
+- **ALERTING HAS NEVER BEEN CONFIGURED.** All six `ALERT_*` secrets are empty
+  in the live env (read off poster run `30821319484`). `run_log.alert()` is
+  deliberately best-effort — unconfigured means it prints `[ALERT unconfigured]`
+  and returns — so **every alert this pipeline has ever raised went to an
+  Actions log nobody reads, and the run still exited 0 with a green check.** A
+  B2 latch, a stale posting sentinel, a poster abort: all silent. This is the
+  single largest gap between what the runbooks assume and what is true.
 - **`verifier_enabled` being absent means Stage 4 is NOT paused.** An operator
   pause was built for it in July and never switched on; anything claiming
   "Stage 4 is paused" is repeating an intention, not a measurement. Since P71
