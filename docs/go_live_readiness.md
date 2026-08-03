@@ -3,6 +3,16 @@
 **Run:** 2026-08-02 · **Against:** `origin/master` c85b3c2 + live Config
 (sheet-maintenance report, run `30758867013`)
 
+> **PARTLY SUPERSEDED — see `docs/handoff_2026-08-02.md` § 2 for current state.**
+> The staged path A–D at the foot of this file still holds and is still the
+> recommendation. What has moved since this was written: the rubric is **v1.22**
+> (not v1.20), the suites read **726 / 74 / 25** (not 629 / 74 / 11), Stage A has
+> since been run several times so blockers 3 and 4 are no longer unknowns, and
+> **B1 no longer latches at all** — it was demoted to a reported metric at PR #50
+> after the flag rate was shown not to track quality (register V2). Blocker 6 (no
+> feedback signal) is unchanged and is now the most load-bearing item on the list,
+> because with B1 demoted there is no automated quality signal of any kind.
+
 ## Verdict
 
 **No — not today.** Two of the blockers are credential problems that make "live"
