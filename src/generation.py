@@ -37,7 +37,7 @@ from .mechanical_checks import (check_closer_families, check_closer_novelty,
                                 closer_signature, family_allowance,
                                 family_share_report, uses_thesis_vocabulary)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_22.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_23.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 

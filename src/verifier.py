@@ -72,6 +72,22 @@ VERIFIER_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "verifier_syst
 # from code rather than leaving it to a human.
 APPROVE = "Approve"
 
+# [2026-08-03] Documented live failure (reset_queue_decisions.py's docstring):
+# voiding 30 rows made 30 comments pending again, and the next Stage 4 sent
+# ~41 comments in ONE call at max_tokens=4000 and raised "Verifier returned
+# malformed or incomplete results" -- the response truncated, the array came
+# back short, and the whole cycle aborted. This constant chunks verify_batch
+# so no single call scales with the queue depth.
+#
+# WHY 20 AND NOT SMALLER: calibrate_verifier.py runs the real verify_batch()
+# against an 18-row calibration set, and the standing baseline is 18/18 in a
+# SINGLE call (run 30181185754). Any chunk size below 18 would split that set
+# across two calls, and the baseline would stop being comparable to every
+# historical run of it. 20 keeps that calibration set in one call with a
+# little headroom, and at ~80-150 response tokens per object, 20 objects
+# stays well inside max_tokens=4000.
+VERIFIER_CHUNK_SIZE = 20
+
 
 def read_pending() -> list[dict]:
     values = sheets.get_values(QUEUE.all())
@@ -84,41 +100,86 @@ def read_pending() -> list[dict]:
 
 
 def verify_batch(pending: list[dict], cfg: Config) -> list[dict]:
+    """STATE THE PROXY: this test is run-level wording reuse, and chunking it
+    means the model only ever sees comments WITHIN one chunk at a time. Reuse
+    between comment 19 (chunk 1) and comment 21 (chunk 2) is invisible to it --
+    the model that reads chunk 2 never saw chunk 1's text. This is a narrower
+    proxy for "reuse across the whole run" than a single call would be; it
+    catches reuse within VERIFIER_CHUNK_SIZE-sized windows of Queue_ID order
+    and knowingly misses reuse that spans a chunk boundary.
+
+    ATOMICITY OVER SALVAGE: every chunk is verified before write_decisions is
+    ever called (write_decisions is invoked by run(), after this function
+    returns in full). A raise on a later chunk discards the billing already
+    spent on earlier chunks in this call -- that cost is accepted on purpose,
+    the same way the pre-chunking version accepted paying for a batch that
+    then failed validation. No partial-write recovery is added here.
+    """
+    if not pending:
+        return []
     system = VERIFIER_SYSTEM_PATH.read_text(encoding="utf-8")
-    numbered = "\n\n".join(
-        f"COMMENT {r['Queue_ID']}:\n{r['Generated_Comment']}" for r in pending
-    )
-    user = (
-        "Review the following finished comments for run-level WORDING reuse, "
-        "per your instructions. You are advisory: you do not decide whether "
-        "any comment ships. Return ONLY a JSON array, one object per comment: "
-        '[{"queue_id": <int>, "wording_reuse": true|false, '
-        '"note": "<what repeats and which comments share it, empty if false>"}]'
-        "\n\n" + numbered
-    )
-    result = complete_json(system, user, max_tokens=4000)
-    if not isinstance(result, list) or len(result) != len(pending):
-        raise RuntimeError("Verifier returned malformed or incomplete results")
-    by_id = {str(r["Queue_ID"]).strip(): r for r in pending}
+    chunks = [pending[i:i + VERIFIER_CHUNK_SIZE]
+              for i in range(0, len(pending), VERIFIER_CHUNK_SIZE)]
     decisions = []
-    for obj in result:
-        qid = str(obj.get("queue_id", "")).strip()
-        flagged = obj.get("wording_reuse")
-        # Strict on shape for the same reason the old decision parse was: a
-        # missing or non-boolean flag must raise, not silently read as
-        # "clean". A malformed response that degraded to unflagged would make
-        # B1 unfireable and look exactly like a healthy batch.
-        if qid not in by_id or not isinstance(flagged, bool):
-            raise RuntimeError(f"Verifier result malformed: {obj}")
-        decisions.append({
-            "row": by_id[qid],
-            # NOT parsed from the model. P71: this stage cannot reject, so the
-            # decision is a constant, not a response field. There is no input
-            # the verifier could return that changes it.
-            "decision": APPROVE,
-            "flagged": flagged,
-            "note": (obj.get("note", "") or "") if flagged else "",
-        })
+    for chunk_idx, chunk in enumerate(chunks, start=1):
+        numbered = "\n\n".join(
+            f"COMMENT {r['Queue_ID']}:\n{r['Generated_Comment']}" for r in chunk
+        )
+        user = (
+            "Review the following finished comments for run-level WORDING reuse, "
+            "per your instructions. You are advisory: you do not decide whether "
+            "any comment ships. Return ONLY a JSON array, one object per comment: "
+            '[{"queue_id": <int>, "wording_reuse": true|false, '
+            '"note": "<what repeats and which comments share it, empty if false>"}]'
+            "\n\n" + numbered
+        )
+        result = complete_json(system, user, max_tokens=4000)
+        if not isinstance(result, list) or len(result) != len(chunk):
+            raise RuntimeError(
+                f"Verifier returned malformed or incomplete results for chunk "
+                f"{chunk_idx} of {len(chunks)} ({len(chunk)} comments)")
+        # Scoped to THIS chunk, not built once over all of pending. A global
+        # by_id would let a chunk's response reference a queue_id it never
+        # actually saw (leaked from another chunk's prompt) and validate --
+        # silently attaching a decision to a row that call was never shown.
+        by_id = {str(r["Queue_ID"]).strip(): r for r in chunk}
+        decisions_by_id = {}
+        for obj in result:
+            qid = str(obj.get("queue_id", "")).strip()
+            flagged = obj.get("wording_reuse")
+            # Strict on shape for the same reason the old decision parse was: a
+            # missing or non-boolean flag must raise, not silently read as
+            # "clean". A malformed response that degraded to unflagged would make
+            # B1 unfireable and look exactly like a healthy batch.
+            if qid not in by_id or not isinstance(flagged, bool):
+                raise RuntimeError(
+                    f"Verifier result malformed in chunk {chunk_idx} of "
+                    f"{len(chunks)}: {obj}")
+            decisions_by_id[qid] = {
+                "row": by_id[qid],
+                # NOT parsed from the model. P71: this stage cannot reject, so the
+                # decision is a constant, not a response field. There is no input
+                # the verifier could return that changes it.
+                "decision": APPROVE,
+                "flagged": flagged,
+                "note": (obj.get("note", "") or "") if flagged else "",
+            }
+        # A response can satisfy the length check and still not cover the
+        # chunk: N objects where one queue_id appears twice and another is
+        # missing. Without this, the reorder below dies on a bare KeyError --
+        # an uncaught exception type nothing upstream expects, instead of the
+        # named "malformed" error every other shape failure here produces.
+        if len(decisions_by_id) != len(chunk):
+            raise RuntimeError(
+                f"Verifier result malformed in chunk {chunk_idx} of "
+                f"{len(chunks)}: {len(result)} objects covering only "
+                f"{len(decisions_by_id)} of {len(chunk)} comments (duplicate "
+                "queue_id)")
+        # Append in the CHUNK's pending order (not the model's response
+        # order), so the overall return preserves pending's order even if a
+        # chunk's response comes back permuted.
+        for r in chunk:
+            decisions.append(decisions_by_id[str(r["Queue_ID"]).strip()])
     return decisions
 
 

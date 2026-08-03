@@ -34,7 +34,30 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 828),  # 821 -> 828: check_account_health.main() itself,
+    ("tests_logic.py", 846),  # 844 -> 846: a chunk response can satisfy the
+                              # length check and still leave a comment
+                              # undecided -- N objects with one queue_id twice
+                              # and another missing. The reorder loop then died
+                              # on a bare KeyError, an exception type nothing
+                              # upstream expects, instead of the named
+                              # "malformed" error every other shape failure in
+                              # verify_batch produces. +2: the raised type is
+                              # RuntimeError, and the message says how many of
+                              # the chunk's comments were actually covered.  # 828 -> 844: verify_batch() chunking (fix for the
+                              # documented ~41-comment truncation failure
+                              # recorded in reset_queue_decisions.py's
+                              # docstring). +16 tests: 41 pending -> 3 calls of
+                              # 20/20/1 in original order, the 20-pending exact
+                              # boundary (no trailing empty call), 0 pending ->
+                              # 0 calls, 21 pending -> 2 calls of 20/1, a
+                              # wrong-count chunk raising and naming the chunk,
+                              # a cross-chunk queue_id raising as a clean
+                              # RuntimeError rather than a bare KeyError later
+                              # (the per-chunk by_id scoping a global by_id
+                              # would have missed, mutation-verified), a
+                              # non-bool wording_reuse still raising, and a
+                              # last-chunk raise returning nothing at all.
+                              # 821 -> 828: check_account_health.main() itself,
                               # after a cold review found BOTH of its
                               # wrong-verdict defects living in main's
                               # branching rather than in the pure functions --

@@ -2842,6 +2842,181 @@ finally:
     (sheets.get_values, sheets.batch_update_values, _ver.complete_json,
      _cfgmod.trip_breaker, sheets.verify_schemas) = _p71_orig
 
+# ---- [2026-08-03] verify_batch chunking. Documented live failure
+# (reset_queue_decisions.py's docstring): voiding 30 rows made 30 comments
+# pending again, and the next Stage 4 sent ~41 comments in ONE call at
+# max_tokens=4000 and raised "Verifier returned malformed or incomplete
+# results" -- truncated response, short array, whole cycle aborted.
+# verify_batch is exercised DIRECTLY here (not through run()) so each test
+# controls chunk boundaries precisely; only complete_json is stubbed.
+import re as _re_vc
+
+def _vc_rows(n, start=1):
+    return [{"Queue_ID": str(i), "Generated_Comment": f"comment {i}"}
+            for i in range(start, start + n)]
+
+def _vc_ok_stub(calls):
+    """Echoes back every queue_id seen in the prompt as wording_reuse=False.
+    calls collects the list of queue_ids per call, so tests can assert chunk
+    sizes without re-parsing the prompt text themselves."""
+    def f(system, user, **kw):
+        qids = _re_vc.findall(r"COMMENT (\S+):", user)
+        calls.append(qids)
+        return [{"queue_id": q, "wording_reuse": False, "note": ""} for q in qids]
+    return f
+
+_o_vc = _ver.complete_json
+try:
+    # 41 pending -> 3 calls of 20/20/1, 41 decisions in original order.
+    _vc_calls = []
+    _ver.complete_json = _vc_ok_stub(_vc_calls)
+    _vc_pending = _vc_rows(41)
+    _vc_dec = _ver.verify_batch(_vc_pending, None)
+    check("verify_batch: 41 pending -> exactly 3 calls",
+          len(_vc_calls) == 3, str(len(_vc_calls)))
+    check("verify_batch: chunk sizes are 20/20/1",
+          [len(c) for c in _vc_calls] == [20, 20, 1], str([len(c) for c in _vc_calls]))
+    check("verify_batch: 41 decisions returned",
+          len(_vc_dec) == 41, str(len(_vc_dec)))
+    check("verify_batch: decisions preserve pending's original order",
+          [d["row"]["Queue_ID"] for d in _vc_dec] == [str(i) for i in range(1, 42)],
+          str([d["row"]["Queue_ID"] for d in _vc_dec][:5]) + "...")
+
+    # Exactly 20 pending -> 1 call (boundary: must NOT make a second, empty call).
+    _vc_calls = []
+    _ver.complete_json = _vc_ok_stub(_vc_calls)
+    _vc_dec20 = _ver.verify_batch(_vc_rows(20), None)
+    check("verify_batch: exactly 20 pending -> exactly 1 call (no trailing empty call)",
+          len(_vc_calls) == 1 and len(_vc_calls[0]) == 20, str(len(_vc_calls)))
+    check("verify_batch: exactly 20 pending -> 20 decisions",
+          len(_vc_dec20) == 20, str(len(_vc_dec20)))
+
+    # 0 pending -> 0 calls, [] returned. Must not depend on the caller (run())
+    # short-circuiting first -- verify_batch is called directly here.
+    _vc_calls = []
+    _ver.complete_json = _vc_ok_stub(_vc_calls)
+    _vc_dec0 = _ver.verify_batch([], None)
+    check("verify_batch: 0 pending -> 0 model calls",
+          len(_vc_calls) == 0, str(len(_vc_calls)))
+    check("verify_batch: 0 pending -> [] returned", _vc_dec0 == [], str(_vc_dec0))
+
+    # 21 pending -> 2 calls of 20/1.
+    _vc_calls = []
+    _ver.complete_json = _vc_ok_stub(_vc_calls)
+    _vc_dec21 = _ver.verify_batch(_vc_rows(21), None)
+    check("verify_batch: 21 pending -> exactly 2 calls of 20/1",
+          [len(c) for c in _vc_calls] == [20, 1], str([len(c) for c in _vc_calls]))
+    check("verify_batch: 21 pending -> 21 decisions in order",
+          [d["row"]["Queue_ID"] for d in _vc_dec21] == [str(i) for i in range(1, 22)])
+
+    # A chunk returning the WRONG COUNT raises, and the message names the chunk.
+    _vc_pending25 = _vc_rows(25)
+    def _vc_short_second(system, user, **kw):
+        qids = _re_vc.findall(r"COMMENT (\S+):", user)
+        if len(qids) < 20:  # this is chunk 2 (5 comments) -- drop one
+            qids = qids[:-1]
+        return [{"queue_id": q, "wording_reuse": False, "note": ""} for q in qids]
+    _ver.complete_json = _vc_short_second
+    try:
+        _ver.verify_batch(_vc_pending25, None)
+        _vc_wrongcount_raised, _vc_wrongcount_msg = False, ""
+    except RuntimeError as e:
+        _vc_wrongcount_raised, _vc_wrongcount_msg = True, str(e)
+    check("verify_batch: a chunk returning the wrong count raises",
+          _vc_wrongcount_raised, _vc_wrongcount_msg)
+    check("verify_batch: the raise names which chunk (2 of 2) and its size (5 comments)",
+          "chunk 2 of 2" in _vc_wrongcount_msg and "5 comments" in _vc_wrongcount_msg,
+          _vc_wrongcount_msg)
+
+    # A chunk returning a queue_id belonging to a DIFFERENT chunk raises. This
+    # is the per-chunk by_id scoping test: chunk 2 (ids 21-25) hands back id
+    # "1", which belongs to chunk 1. A GLOBAL by_id built once over all 25
+    # pending rows would contain "1" and silently accept it, attaching a
+    # decision to row 1 -- a row chunk 2's call never saw. Per-chunk scoping
+    # must reject it instead.
+    def _vc_cross_chunk(system, user, **kw):
+        qids = _re_vc.findall(r"COMMENT (\S+):", user)
+        if qids and qids[0] == "21":  # chunk 2
+            # swap the last id for one from chunk 1, keeping the count right
+            qids = qids[:-1] + ["1"]
+        return [{"queue_id": q, "wording_reuse": False, "note": ""} for q in qids]
+    _ver.complete_json = _vc_cross_chunk
+    try:
+        _ver.verify_batch(_vc_pending25, None)
+        _vc_cross_raised, _vc_cross_type = False, None
+    except Exception as _vc_cross_e:  # noqa: BLE001 -- deliberately broad: the
+        # correct code raises a clean RuntimeError at validation time; a
+        # regression to a global by_id lets "1" validate and instead crashes
+        # LATER with a bare KeyError when chunk 2's own id "25" turns out
+        # to have no decision. Both are "raises"; only the exact TYPE tells
+        # them apart, so a broad except here is what proves the difference
+        # without also treating "raises" as false for the regressed case.
+        _vc_cross_raised, _vc_cross_type = True, type(_vc_cross_e)
+    check("verify_batch: a chunk returning a cross-chunk queue_id raises "
+          "(proves by_id is scoped per chunk, not global)", _vc_cross_raised)
+    check("verify_batch: the cross-chunk raise is a clean RuntimeError from "
+          "validation, not a bare KeyError from a missing decision later",
+          _vc_cross_type is RuntimeError, str(_vc_cross_type))
+
+    # A non-bool wording_reuse still raises, chunked or not.
+    def _vc_bad_bool(system, user, **kw):
+        qids = _re_vc.findall(r"COMMENT (\S+):", user)
+        return [{"queue_id": qids[0], "wording_reuse": "yes", "note": ""}] + [
+            {"queue_id": q, "wording_reuse": False, "note": ""} for q in qids[1:]]
+    _ver.complete_json = _vc_bad_bool
+    try:
+        _ver.verify_batch(_vc_rows(3), None)
+        _vc_badbool_raised = False
+    except RuntimeError:
+        _vc_badbool_raised = True
+    check("verify_batch: a non-bool wording_reuse raises", _vc_badbool_raised)
+
+    # A raise in the LAST chunk means no decisions are returned at all --
+    # nothing is half-built. write_decisions (called by run(), never by
+    # verify_batch itself) never sees chunk 1's decisions in this case.
+    def _vc_fail_last(system, user, **kw):
+        qids = _re_vc.findall(r"COMMENT (\S+):", user)
+        if len(qids) < 20:  # chunk 2, the last one
+            return [{"queue_id": qids[0], "wording_reuse": False, "note": ""}]  # too short
+        return [{"queue_id": q, "wording_reuse": False, "note": ""} for q in qids]
+    _ver.complete_json = _vc_fail_last
+    try:
+        _vc_dec_never = _ver.verify_batch(_vc_pending25, None)
+        _vc_lastfail_raised = False
+    except RuntimeError:
+        _vc_lastfail_raised = True
+        _vc_dec_never = None
+    check("verify_batch: a raise in the last chunk propagates -- no decisions "
+          "object is ever returned to the caller",
+          _vc_lastfail_raised and _vc_dec_never is None)
+
+    # A DUPLICATE queue_id satisfies the length check and still leaves a
+    # comment undecided. Without an explicit completeness check the reorder
+    # loop dies on a bare KeyError -- an exception type nothing upstream
+    # expects -- instead of the named "malformed" error every other shape
+    # failure here produces. Assert the TYPE, not just that it raised.
+    def _vc_dup(system, user, **kw):
+        qids = _re_vc.findall(r"COMMENT (\S+):", user)
+        # Same count as the chunk, but qids[0] twice and qids[-1] never.
+        return ([{"queue_id": qids[0], "wording_reuse": False, "note": ""}]
+                + [{"queue_id": q, "wording_reuse": False, "note": ""}
+                   for q in qids[:-1]])
+    _ver.complete_json = _vc_dup
+    try:
+        _ver.verify_batch(_vc_rows(4), None)
+        _vc_dup_exc = None
+    except Exception as exc:  # noqa: BLE001 - the TYPE is what is under test
+        _vc_dup_exc = exc
+    check("verify_batch: a duplicate queue_id raises RuntimeError, not a bare "
+          "KeyError from the reorder loop",
+          isinstance(_vc_dup_exc, RuntimeError), repr(_vc_dup_exc))
+    check("verify_batch: the duplicate-queue_id message says how many comments "
+          "were actually covered",
+          _vc_dup_exc is not None and "covering only" in str(_vc_dup_exc),
+          str(_vc_dup_exc))
+finally:
+    _ver.complete_json = _o_vc
+
 # ---- sheet_maintenance: safety guards ----
 # This script runs with live WRITE credentials against the production sheet.
 # Two things stand between a maintenance dispatch and damage, and both are
