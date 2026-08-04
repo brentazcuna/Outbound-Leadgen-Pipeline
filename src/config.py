@@ -83,16 +83,25 @@ class Config:
 
     @property
     def posting_window(self) -> tuple[str, str]:
+        # Catch-up throughput [2026-08-03], operator's explicit request:
+        # 08:00-20:00 (was 08:30-17:30) widens the window to 720 minutes so a
+        # ~30-minute mean spacing (see spacing_minutes below) clears ~25
+        # posts/day without needing an unrealistic gap.
         return (
-            self.raw.get("posting_window_start", "08:30"),
-            self.raw.get("posting_window_end", "17:30"),
+            self.raw.get("posting_window_start", "08:00"),
+            self.raw.get("posting_window_end", "20:00"),
         )
 
     @property
     def spacing_minutes(self) -> tuple[int, int]:
+        # Catch-up throughput [2026-08-03], operator's explicit request: this
+        # deliberately replaces the previous human-pacing posture (50-140 min
+        # gaps) with a tighter one sized to the throughput target, not to
+        # reading like a human: 720-minute window / mean 30-minute gap
+        # (mean of 20-40) ~= 24 gaps ~= 25 posts/day.
         return (
-            int(float(self.raw.get("min_spacing_minutes", "50"))),
-            int(float(self.raw.get("max_spacing_minutes", "140"))),
+            int(float(self.raw.get("min_spacing_minutes", "20"))),
+            int(float(self.raw.get("max_spacing_minutes", "40"))),
         )
 
     @property
