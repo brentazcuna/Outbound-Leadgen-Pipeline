@@ -34,7 +34,26 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 914),  # 905 -> 914: author_profile wired into map_record.
+    ("tests_logic.py", 926),  # 914 -> 926: rescore_sample.stratify() per-stratum
+                              # quota fix + the candidate-key guard. +12 on top of
+                              # the wiring floor below.
+                              # quota fix (dry-run found each priority stratum
+                              # taking ALL remaining budget, starving non_us,
+                              # concurrent_roles and random_remainder to zero on
+                              # the real 383-row dataset). +11, covering: quotas
+                              # respected on the measured 4/26/51/110/103/89
+                              # availability shape (realised == 4/26/10/8/6/6,
+                              # total exactly 60), available counts reported
+                              # alongside realised, non_us and random_remainder
+                              # non-zero (the exact starvation regression),
+                              # a starved stratum (2 available against a quota
+                              # of 10) does not steal budget and the slack lands
+                              # in random_remainder, total never exceeds n even
+                              # when the two None-quota strata are huge,
+                              # random_remainder is reproducible under the fixed
+                              # seed, and every sampled candidate carries a
+                              # 'stratum' key.
+                              # 902 -> 905: rescore_sample.py static safety
                               # +9, all offline: check_author_population returns
                               # [] on a clean batch and names the field, rate,
                               # floor and n when one drops below its floor;
