@@ -112,4 +112,5 @@ jobs:
             rescore_report.md
             rescore_report.raw.json
             rescore_report.stability.json
+            rescore_report.stability.md
           if-no-files-found: warn
