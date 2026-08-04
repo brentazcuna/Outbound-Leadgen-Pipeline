@@ -108,9 +108,24 @@ Run (stability sweep, dry run -- prints the plan and cost, calls nothing billed)
     python rescore_sample.py --stability 10
 Run (stability sweep, confirmed, spends money):
     RESCORE_CONFIRM=yes python rescore_sample.py --stability 10
+Run (EXTENDED contract, dry run -- prints which contract is in force, calls
+nothing billed):
+    python rescore_sample.py --extended
+Run (EXTENDED contract, confirmed, spends money):
+    RESCORE_CONFIRM=yes python rescore_sample.py --extended
+
+EXTENDED MODE. Opt-in only (RESCORE_EXTENDED=yes or --extended). Sends the full
+15-key contract a later PR will ship -- production's 12 keys PLUS
+AUTHOR_LOCATION, AUTHOR_CONCURRENT_COMPANIES and AUTHOR_DATA_GAPS, the three
+fields src/author_profile.AuthorProfile.as_rubric_fields() already exposes but
+production's prompt has never yet sent -- so those three can be measured
+before they go live. See extended_only_keys(), extended_post_block() and
+_extended_block_active() below. Default (no flag, no env) is unchanged:
+production's 12 keys, single-variable, exactly as before this mode existed.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import random
@@ -229,7 +244,63 @@ def production_emitted_keys() -> list[str]:
     return [line.split(":", 1)[0] for line in block.splitlines() if line]
 
 
-def build_fixed_record(item: dict) -> tuple[dict, dict, "author_profile.AuthorProfile"]:
+def extended_only_keys() -> list[str]:
+    """The keys the extended contract adds on top of production's 12, DERIVED
+    rather than hardcoded: whatever src/author_profile.AuthorProfile exposes via
+    as_rubric_fields() that _post_block does not already emit. Deriving it means
+    this harness cannot drift from the module it is testing -- if a GAP_* field
+    is renamed or a new author field appears, this list follows automatically
+    instead of silently measuring the wrong contract."""
+    rubric_keys = set(author_profile.build(None).as_rubric_fields().keys())
+    prod_keys = set(production_emitted_keys())
+    return sorted(rubric_keys - prod_keys)
+
+
+def extended_post_block(i: int, r: dict, scrape_time_iso: str) -> str:
+    """Production `_post_block(i, r, scrape_time_iso)` output, VERBATIM, with
+    one further line per key from `extended_only_keys()` appended in EXACTLY
+    the format `_post_block` uses for its own lines (`f"{k}: {json.dumps(v)
+    if isinstance(v, str) else v}"`). Reusing production's block for the first
+    12 keys is the point -- those 12 must be incapable of drifting, because
+    they ARE production's own output, not a reimplementation of it. `r` must
+    already carry the extended keys (build_fixed_record(..., extended=True)
+    puts them there)."""
+    base = _post_block(i, r, scrape_time_iso)
+    extra_lines = [
+        f"{k}: {json.dumps(r[k]) if isinstance(r[k], str) else r[k]}"
+        for k in extended_only_keys()
+    ]
+    return base + "\n" + "\n".join(extra_lines)
+
+
+@contextlib.contextmanager
+def _extended_block_active():
+    """Temporarily rebind src.scoring._post_block to extended_post_block for
+    the duration of an extended-mode score_batch() call, restoring the
+    original in a `finally` -- including when the body raises.
+
+    WHY A REBIND RATHER THAN REIMPLEMENTING score_batch() HERE: score_batch()
+    is not just "join some post blocks" -- it also enforces the Patch 18
+    batch-size guard, sets max_tokens, and calls _verify_scores() on every
+    result (Patch 41's arithmetic correction, Patch 30's ICP downgrade).
+    Reimplementing score_batch() in this file to swap in a different
+    user-message builder would have to reproduce every one of those, and the
+    day score_batch() changes and this copy does not, the run would silently
+    stop measuring production's scoring path and start measuring a stale
+    fork of it instead. Rebinding the one seam score_batch() uses to build
+    post blocks keeps EVERYTHING else -- batching, max_tokens, verification --
+    identical to production by construction, which is the entire point of
+    this experiment."""
+    import src.scoring as scoring_module
+    original = scoring_module._post_block
+    scoring_module._post_block = extended_post_block
+    try:
+        yield
+    finally:
+        scoring_module._post_block = original
+
+
+def build_fixed_record(item: dict, extended: bool = False) -> tuple[dict, dict, "author_profile.AuthorProfile"]:
     """One Apify item -> (fixed_record, production_record, profile).
 
     fixed_record starts as EXACTLY map_record(item) (production's own field
@@ -237,22 +308,32 @@ def build_fixed_record(item: dict) -> tuple[dict, dict, "author_profile.AuthorPr
     map_record() already emits -- AUTHOR_CONCURRENT_COMPANIES and
     AUTHOR_DATA_GAPS are in as_rubric_fields() but NOT in map_record()'s
     output, so the `if k in fixed_record` guard drops them automatically; they
-    are never sent, per the single-variable design in the module docstring."""
+    are never sent, per the single-variable design in the module docstring.
+
+    extended=True (default False) additionally KEEPS every key in
+    extended_only_keys() -- AUTHOR_LOCATION (already in map_record()'s output,
+    just never previously sent) plus AUTHOR_CONCURRENT_COMPANIES and
+    AUTHOR_DATA_GAPS (not in map_record()'s output at all) -- so extended mode
+    can send them. False leaves this function byte-identical to before
+    extended mode existed."""
     production_record = map_record(item)
     profile = author_profile.build(item.get("author"))
     author_fields = profile.as_rubric_fields()
     fixed_record = dict(production_record)
+    extra_keys = set(extended_only_keys()) if extended else set()
     for key, value in author_fields.items():
-        if key in fixed_record:
+        if key in fixed_record or key in extra_keys:
             fixed_record[key] = value
     # Explicit re-check, not a one-time assumption: the key SET must never
-    # move. If a later edit to this function (or to as_rubric_fields) ever
-    # adds a key map_record() does not already emit, this raises immediately
-    # instead of silently confounding every score in the run.
-    assert set(fixed_record.keys()) == set(production_record.keys()), (
-        f"single-variable violation: fixed_record key set "
-        f"{sorted(fixed_record.keys())} != production_record key set "
-        f"{sorted(production_record.keys())}"
+    # move except by the extra_keys this function itself declares. If a later
+    # edit to this function (or to as_rubric_fields) ever adds a key neither
+    # map_record() nor extended_only_keys() accounts for, this raises
+    # immediately instead of silently confounding every score in the run.
+    expected_keys = set(production_record.keys()) | extra_keys
+    assert set(fixed_record.keys()) == expected_keys, (
+        f"key-set violation (extended={extended}): fixed_record key set "
+        f"{sorted(fixed_record.keys())} != expected key set "
+        f"{sorted(expected_keys)}"
     )
     return fixed_record, production_record, profile
 
@@ -379,10 +460,26 @@ def estimate_cost(n_sampled: int, system_prompt: str, sample_user_len: int) -> d
     }
 
 
-def build_plan() -> dict | None:
+def _contract_line(extended: bool) -> str:
+    """One printable line stating which prompt contract is in force, for the
+    dry run, the confirmed run and the report header alike -- a reviewer
+    deciding whether to spend must be able to see which experiment they are
+    approving without reading source."""
+    prod_n = len(production_emitted_keys())
+    if extended:
+        extra = extended_only_keys()
+        return (f"CONTRACT: EXTENDED -- {prod_n + len(extra)} keys "
+                f"(production {prod_n} + {', '.join(extra)})")
+    return f"CONTRACT: PRODUCTION -- {prod_n} keys (single-variable)"
+
+
+def build_plan(extended: bool = False) -> dict | None:
     """Fetch, join to baseline, stratify. Shared by the dry run and the
     confirmed run so the plan they report is identical to the plan actually
-    scored. Returns None (after printing why) when there is nothing to do."""
+    scored. `extended` is threaded straight into build_fixed_record() and
+    carried on the returned plan so downstream reporting can see which
+    contract produced it. Returns None (after printing why) when there is
+    nothing to do."""
     print(f"Fetching items from Apify dataset '{RESCORE_DATASET_ID}' "
           f"(FREE read of an existing dataset -- no actor run)...")
     items = fetch_items(RESCORE_DATASET_ID)
@@ -402,7 +499,7 @@ def build_plan() -> dict | None:
     candidates: list[dict] = []
     no_baseline = 0
     for item in items:
-        fixed_record, production_record, profile = build_fixed_record(item)
+        fixed_record, production_record, profile = build_fixed_record(item, extended=extended)
         url_key = normalize_url(fixed_record.get("POST_URL", ""))
         baseline = baseline_by_url.get(url_key)
         if baseline is None:
@@ -428,6 +525,7 @@ def build_plan() -> dict | None:
         "sampled": sampled,
         "realised": realised,
         "available": available,
+        "extended": extended,
     }
 
 
@@ -439,6 +537,8 @@ def dry_run_report(plan: dict) -> str:
     lines: list[str] = []
     lines.append("DRY RUN. Nothing billed, nothing written anywhere -- this script never")
     lines.append("writes to the sheet in ANY mode.")
+    lines.append("")
+    lines.append(_contract_line(plan.get("extended", False)))
     lines.append("")
     lines.append(f"total items in dataset: {len(plan['items'])}")
     lines.append(f"items with a production baseline: {len(plan['candidates'])}")
@@ -481,8 +581,10 @@ def dry_run_report(plan: dict) -> str:
 
 
 def run_confirmed(plan: dict) -> str:
+    extended = plan.get("extended", False)
     emitted = production_emitted_keys()
     print(f"Production scoring prompt emits {len(emitted)} keys: {emitted}")
+    print(_contract_line(extended))
 
     scrape_time, scrape_time_source = _dataset_scrape_time(RESCORE_DATASET_ID)
     print(f"Scrape time for Post_Age_Hours/Engage_Before: {scrape_time.isoformat()} "
@@ -495,21 +597,27 @@ def run_confirmed(plan: dict) -> str:
 
     results: list[dict | None] = [None] * len(sampled)
     batch_failures: list[str] = []
-    for start in range(0, len(sampled), BATCH_SIZE):
-        batch = sampled[start:start + BATCH_SIZE]
-        records = [c["fixed_record"] for c in batch]
-        try:
-            batch_results = score_batch(records, scrape_time, system_prompt)
-        except Exception as exc:  # noqa: BLE001 -- one bad batch must not kill the whole rescore
-            msg = (f"batch {start // BATCH_SIZE + 1} "
-                  f"(posts {start + 1}-{start + len(batch)}): "
-                  f"{type(exc).__name__}: {exc}")
-            print(f"  BATCH FAILED: {msg}")
-            batch_failures.append(msg)
-            continue
-        for i, res in enumerate(batch_results):
-            results[start + i] = res
-        print(f"  batch {start // BATCH_SIZE + 1}: {len(batch_results)} scored")
+    # extended mode rebinds src.scoring._post_block for the ENTIRE scoring
+    # loop below (all batches, one rebind) and restores it afterward even if
+    # a batch raises -- see _extended_block_active()'s docstring for why a
+    # rebind rather than a reimplementation of score_batch().
+    block_ctx = _extended_block_active() if extended else contextlib.nullcontext()
+    with block_ctx:
+        for start in range(0, len(sampled), BATCH_SIZE):
+            batch = sampled[start:start + BATCH_SIZE]
+            records = [c["fixed_record"] for c in batch]
+            try:
+                batch_results = score_batch(records, scrape_time, system_prompt)
+            except Exception as exc:  # noqa: BLE001 -- one bad batch must not kill the whole rescore
+                msg = (f"batch {start // BATCH_SIZE + 1} "
+                      f"(posts {start + 1}-{start + len(batch)}): "
+                      f"{type(exc).__name__}: {exc}")
+                print(f"  BATCH FAILED: {msg}")
+                batch_failures.append(msg)
+                continue
+            for i, res in enumerate(batch_results):
+                results[start + i] = res
+            print(f"  batch {start // BATCH_SIZE + 1}: {len(batch_results)} scored")
 
     # Persist the RAW scores before building the report. Everything above this
     # line has already been paid for; build_full_report() is unbilled
@@ -520,6 +628,8 @@ def run_confirmed(plan: dict) -> str:
     raw_path = Path(RESCORE_REPORT_PATH).with_suffix(".raw.json")
     try:
         raw_path.write_text(json.dumps({
+            "contract": _contract_line(extended),
+            "extended": extended,
             "scrape_time_source": scrape_time_source,
             "batch_failures": batch_failures,
             "rows": [
@@ -540,6 +650,9 @@ def run_confirmed(plan: dict) -> str:
     return build_full_report(plan, results, batch_failures, scrape_time_source)
 
 
+
+
+
 def _parse_int(value) -> int | None:
     try:
         return int(str(value).strip())
@@ -555,6 +668,8 @@ def build_full_report(plan: dict, results: list[dict | None],
     lines.append("")
     lines.append(f"dataset: `{RESCORE_DATASET_ID}`  n_requested={RESCORE_N}  "
                  f"n_sampled={len(sampled)}  scrape_time_source={scrape_time_source}")
+    lines.append("")
+    lines.append(_contract_line(plan.get("extended", False)))
     lines.append("")
     lines.append("## Sample plan")
     lines.append("")
@@ -1053,6 +1168,18 @@ def _resolve_stability_k() -> tuple[bool, int]:
     return False, 0
 
 
+def _resolve_extended() -> bool:
+    """Whether the EXTENDED 15-key contract is in force. `--extended` in
+    sys.argv takes priority over RESCORE_EXTENDED (the workflow's plumbing),
+    same precedence rule as _resolve_stability_k(): an explicit CLI flag
+    should never be silently overridden by an env var. Default is False --
+    unset env, no flag -> production's 12 keys, unchanged from before this
+    mode existed."""
+    if "--extended" in sys.argv:
+        return True
+    return os.environ.get("RESCORE_EXTENDED", "").strip().lower() == "yes"
+
+
 def main() -> int:
     # Stability mode is dispatched FIRST and returns directly: it is a
     # different experiment, not a variant of the before/after flow, and it is
@@ -1068,13 +1195,17 @@ def main() -> int:
               f"Raise MAX_RESCORE_N deliberately if you really mean to score this many.")
         return 1
 
+    extended = _resolve_extended()
+
     print("RESCORE SAMPLE -- rescore a stratified sample with AUTHOR_CURRENT_COMPANY "
           "populated, diffed against the free production baseline.")
-    print(f"  dataset={RESCORE_DATASET_ID}  n={RESCORE_N}  confirm={RESCORE_CONFIRM!r}")
+    print(f"  dataset={RESCORE_DATASET_ID}  n={RESCORE_N}  confirm={RESCORE_CONFIRM!r}  "
+          f"extended={extended}")
     print(f"  report -> {RESCORE_REPORT_PATH}")
+    print(_contract_line(extended))
     print()
 
-    plan = build_plan()
+    plan = build_plan(extended=extended)
     if plan is None:
         return 2
 
