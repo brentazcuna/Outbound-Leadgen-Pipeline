@@ -5726,6 +5726,133 @@ check("poster.run: per-post timestamps are distinct across a multi-post wake",
       _pdt_sum["posted"] == 2 and len(_pdt_stamps) == 2 and _pdt_stamps[0] != _pdt_stamps[1],
       str((_pdt_sum, _pdt_stamps)))
 
+# --- run_log.alert: GitHub Issue alerting [2026-08-04] ----------------------
+# Before this, alert() had ZERO tests -- both integration suites monkeypatch it
+# away, so the SMTP body it replaced was never executed by anything. These
+# exercise the real function.
+import os as _al_os
+import io as _al_io
+import contextlib as _al_ctx
+from src import run_log as _al_rl
+
+
+class _AlResp:
+    def __init__(self, payload=None, boom=None):
+        self._payload = {} if payload is None else payload
+        self._boom = boom
+
+    def raise_for_status(self):
+        if self._boom is not None:
+            raise self._boom
+
+    def json(self):
+        return self._payload
+
+
+class _AlRequests:
+    """Stands in for the requests module inside run_log."""
+
+    def __init__(self, listing=None, get_boom=None, post_boom=None, number=99):
+        self.listing, self.get_boom = listing or [], get_boom
+        self.post_boom, self.number = post_boom, number
+        self.calls = []
+
+    def get(self, url, headers=None, params=None, timeout=None):
+        self.calls.append(("GET", url, None))
+        return _AlResp(self.listing, boom=self.get_boom)
+
+    def post(self, url, headers=None, json=None, timeout=None):
+        self.calls.append(("POST", url, json))
+        return _AlResp({"number": self.number}, boom=self.post_boom)
+
+
+_AL_ENV_KEYS = ("GITHUB_TOKEN", "GITHUB_REPOSITORY", "GITHUB_RUN_ID",
+                "GITHUB_SERVER_URL")
+
+
+def _al_run(env, fake):
+    """Run alert() with a stubbed requests and a controlled env; return output."""
+    saved_env = {k: _al_os.environ.pop(k, None) for k in _AL_ENV_KEYS}
+    saved_req = _al_rl.requests
+    _al_rl.requests = fake
+    try:
+        for k, v in env.items():
+            _al_os.environ[k] = v
+        buf = _al_io.StringIO()
+        with _al_ctx.redirect_stdout(buf):
+            _al_rl.alert("B2 tripped", "two consecutive failures")
+        return buf.getvalue()
+    finally:
+        _al_rl.requests = saved_req
+        for k in _AL_ENV_KEYS:
+            _al_os.environ.pop(k, None)
+        for k, v in saved_env.items():
+            if v is not None:
+                _al_os.environ[k] = v
+
+
+_AL_LIVE = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r"}
+
+_al_f = _AlRequests()
+_al_out = _al_run({}, _al_f)
+check("alert: no GITHUB_TOKEN -> unconfigured, and NO HTTP call is made",
+      "[ALERT unconfigured]" in _al_out and _al_f.calls == [], repr(_al_out))
+
+_al_f = _AlRequests()
+_al_out = _al_run({"GITHUB_TOKEN": "t"}, _al_f)
+check("alert: token without GITHUB_REPOSITORY is still unconfigured",
+      "[ALERT unconfigured]" in _al_out and _al_f.calls == [], repr(_al_out))
+
+_al_f = _AlRequests(number=1234)
+_al_out = _al_run(_AL_LIVE, _al_f)
+_al_posts = [c for c in _al_f.calls if c[0] == "POST"]
+check("alert: with no matching issue, POSTs a new issue with the prefixed title",
+      len(_al_posts) == 1
+      and _al_posts[0][1].endswith("/repos/o/r/issues")
+      and _al_posts[0][2]["title"] == "[HuddleUp pipeline] B2 tripped"
+      and "#1234" in _al_out,
+      str((_al_f.calls, _al_out)))
+
+_al_f = _AlRequests(listing=[{"number": 7,
+                              "title": "[HuddleUp pipeline] B2 tripped"}])
+_al_out = _al_run(_AL_LIVE, _al_f)
+_al_posts = [c for c in _al_f.calls if c[0] == "POST"]
+check("alert: an OPEN issue with the same title gets a COMMENT, not a duplicate",
+      len(_al_posts) == 1
+      and _al_posts[0][1].endswith("/repos/o/r/issues/7/comments")
+      and "recurred -> issue #7" in _al_out,
+      str((_al_f.calls, _al_out)))
+
+# A PR carries a "pull_request" key. Treating it as an issue would post every
+# future alert as a comment on that PR -- delivered-looking and invisible.
+_al_f = _AlRequests(listing=[{"number": 7, "pull_request": {"url": "x"},
+                              "title": "[HuddleUp pipeline] B2 tripped"}],
+                    number=8)
+_al_out = _al_run(_AL_LIVE, _al_f)
+_al_posts = [c for c in _al_f.calls if c[0] == "POST"]
+check("alert: a PULL REQUEST with a matching title is ignored, not commented on",
+      len(_al_posts) == 1 and _al_posts[0][1].endswith("/repos/o/r/issues")
+      and "#8" in _al_out,
+      str((_al_f.calls, _al_out)))
+
+_al_f = _AlRequests(number=5)
+_al_out = _al_run({**_AL_LIVE, "GITHUB_RUN_ID": "42"}, _al_f)
+_al_body = [c for c in _al_f.calls if c[0] == "POST"][0][2]["body"]
+check("alert: the issue body links back to the Actions run",
+      "https://github.com/o/r/actions/runs/42" in _al_body, _al_body)
+
+# The whole point of the rewrite: callers alert from inside except: blocks.
+_al_f = _AlRequests(get_boom=RuntimeError("api down"))
+_al_out = _al_run(_AL_LIVE, _al_f)
+check("alert: an API failure NEVER raises -- it prints [ALERT FAILED] instead",
+      "[ALERT FAILED" in _al_out and "api down" in _al_out, repr(_al_out))
+
+_al_f = _AlRequests(post_boom=RuntimeError("422 unprocessable"))
+_al_out = _al_run(_AL_LIVE, _al_f)
+check("alert: a failed POST also degrades to a print, and still logs the body",
+      "[ALERT FAILED" in _al_out and "two consecutive failures" in _al_out,
+      repr(_al_out))
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

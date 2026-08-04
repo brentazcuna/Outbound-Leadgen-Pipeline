@@ -34,7 +34,30 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 865),  # 859 -> 865: poster.py rolling-hour rate bound
+    ("tests_logic.py", 873),  # 865 -> 873: run_log.alert rewritten from SMTP to
+                              # GitHub Issues. +8, and they are the FIRST tests
+                              # this function has ever had -- both integration
+                              # suites monkeypatch alert() away, so the SMTP
+                              # body was dead code no test executed. Covers:
+                              # unconfigured makes no HTTP call at all, a new
+                              # issue is POSTed with the prefixed title, a
+                              # same-title OPEN issue gets a comment instead of
+                              # a duplicate (a latched breaker alerting on 25
+                              # wakes/day would otherwise open 25 issues), a
+                              # PULL REQUEST with a matching title is skipped
+                              # (/issues returns PRs; without the filter every
+                              # alert would post as a comment on that PR and
+                              # look delivered while being invisible), the body
+                              # links back to the Actions run, and an API
+                              # failure degrades to a print instead of raising.
+                              # That last one is the reason for the rewrite:
+                              # callers alert from inside except: blocks, so a
+                              # raise here replaces the failure being reported.
+                              # All three mutation-verified -- dropping the PR
+                              # filter, making dedupe always-miss, and narrowing
+                              # the blanket except each killed exactly one
+                              # named test.
+                              # Prior history: 859 -> 865: poster.py rolling-hour rate bound
                               # (MAX_POSTS_PER_WAKE alone was not a rate
                               # limit -- the cron fires every 15 min, so
                               # consecutive wakes each posting up to
