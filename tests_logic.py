@@ -6389,6 +6389,99 @@ check("rescore_sample.stratify: random_remainder is reproducible under the "
 check("rescore_sample.stratify: every sampled candidate carries a 'stratum' key",
       all("stratum" in c for c in _rs_sampled_a), [c.get("stratum") for c in _rs_sampled_a])
 
+# --- rescore_sample.py: --stability sweep -----------------------------------
+# Sizes how much of a per-row ACTION difference is the scoring model being
+# nondeterministic rather than the input changing. summarise_stability() is a
+# pure function over already-collected run results precisely so these tests can
+# drive it without a network call or a cent of spend.
+_ST_RECS = [{"post_url": f"https://x/{i}", "author": f"A{i}"} for i in range(4)]
+
+def _st_run(actions, totals=None, f1s=None, reasons=None):
+    """One run's worth of score_batch output, in fixed row order."""
+    return [{"ACTION": a,
+             "Total_Score": (totals or [50] * len(actions))[i],
+             "F1_Score": (f1s or [4] * len(actions))[i],
+             "F1_Reason": (reasons or [""] * len(actions))[i]}
+            for i, a in enumerate(actions)]
+
+# row 0 fully stable; row 1 flips ACTION but NOT eligible (Monitor<->Skip);
+# row 2 flips ELIGIBLE (Usually Engage <-> Monitor); row 3 stable+eligible.
+_ST_SUM = _rescore.summarise_stability(
+    [_st_run(["Skip", "Monitor", "Usually Engage", "Engage"], reasons=["", "r1", "r2", ""]),
+     _st_run(["Skip", "Skip", "Monitor", "Engage"], reasons=["", "r1b", "r2b", ""]),
+     _st_run(["Skip", "Monitor", "Usually Engage", "Engage"], reasons=["", "r1", "r2", ""])],
+    _ST_RECS)
+
+check("rescore_sample.summarise_stability: an identical row across runs is 'stable'",
+      _ST_SUM["rows"][0]["stable"] is True and _ST_SUM["rows"][3]["stable"] is True,
+      [_ST_SUM["rows"][0], _ST_SUM["rows"][3]])
+
+check("rescore_sample.summarise_stability: a row whose ACTION differs across "
+      "runs is NOT stable",
+      _ST_SUM["rows"][1]["stable"] is False and _ST_SUM["rows"][2]["stable"] is False,
+      [_ST_SUM["rows"][1]["actions"], _ST_SUM["rows"][2]["actions"]])
+
+# The distinction that matters for the funnel rates: ACTION can move inside the
+# ineligible set (Monitor<->Skip) without changing eligible supply at all.
+check("rescore_sample.summarise_stability: eligible_flip is INDEPENDENT of "
+      "action flip -- Monitor<->Skip flips ACTION but not ELIGIBLE",
+      _ST_SUM["rows"][1]["stable"] is False and _ST_SUM["rows"][1]["eligible_flip"] is False,
+      _ST_SUM["rows"][1])
+
+check("rescore_sample.summarise_stability: Usually Engage<->Monitor is counted "
+      "as an ELIGIBLE flip",
+      _ST_SUM["rows"][2]["eligible_flip"] is True, _ST_SUM["rows"][2])
+
+check("rescore_sample.summarise_stability: batch-level flip counts",
+      (_ST_SUM["action_flip_rows"], _ST_SUM["eligible_flip_rows"]) == (2, 1),
+      (_ST_SUM["action_flip_rows"], _ST_SUM["eligible_flip_rows"]))
+
+check("rescore_sample.summarise_stability: eligible count per run tracks the "
+      "eligible flip (2,1,2 across the three runs)",
+      _ST_SUM["eligible_counts"] == [2, 1, 2], _ST_SUM["eligible_counts"])
+
+# F1_Reason is retained only where it can be acted on -- calibrate_verifier's
+# docstring records that discarding failing_rule made an earlier flip-rate
+# measurement useless, because a rate without the rule that fired explains
+# nothing.
+check("rescore_sample.summarise_stability: F1_Reason is carried for flipping "
+      "rows and omitted for stable ones",
+      _ST_SUM["rows"][2]["f1_reasons_on_flip"] == ["r2", "r2b"]
+      and _ST_SUM["rows"][0]["f1_reasons_on_flip"] == [],
+      [_ST_SUM["rows"][2]["f1_reasons_on_flip"], _ST_SUM["rows"][0]["f1_reasons_on_flip"]])
+
+# A failed run must cost one sample, not corrupt every rate.
+_ST_SUM_FAIL = _rescore.summarise_stability(
+    [_st_run(["Skip"] * 4), None, _st_run(["Skip"] * 4)], _ST_RECS)
+check("rescore_sample.summarise_stability: a failed run (None) is dropped from "
+      "the sample rather than counted",
+      (_ST_SUM_FAIL["k_requested"], _ST_SUM_FAIL["k_ok"]) == (3, 2),
+      (_ST_SUM_FAIL["k_requested"], _ST_SUM_FAIL["k_ok"]))
+
+# Zero flips must be reported as a BOUND, not as proof of stability -- the
+# rule-of-three upper bound (3/K) is the honest statement.
+_ST_CLEAN = _rescore.summarise_stability([_st_run(["Skip"] * 4)] * 10, _ST_RECS)
+_ST_CLEAN_TXT = _rescore.render_stability_report(_ST_CLEAN)
+check("rescore_sample.render_stability_report: zero flips is reported as a "
+      "rule-of-three BOUND, never as proven stability",
+      _ST_CLEAN["action_flip_rows"] == 0
+      and "does not prove" in _ST_CLEAN_TXT
+      and "30" in _ST_CLEAN_TXT,   # 3/10 = 30% upper bound at K=10
+      _ST_CLEAN_TXT[:400])
+
+check("rescore_sample.stability_cost_guard: refuses K above the ceiling and "
+      "allows K at or below it",
+      _rescore.stability_cost_guard(26) is not None
+      and _rescore.stability_cost_guard(25) is None
+      and _rescore.stability_cost_guard(10) is None,
+      [_rescore.stability_cost_guard(26), _rescore.stability_cost_guard(25)])
+
+check("rescore_sample.stability_cost_guard: refuses a non-positive K rather "
+      "than crashing (the --stability parse failure path returns -1)",
+      _rescore.stability_cost_guard(-1) is not None
+      and _rescore.stability_cost_guard(0) is not None,
+      [_rescore.stability_cost_guard(-1), _rescore.stability_cost_guard(0)])
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

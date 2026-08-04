@@ -7,6 +7,18 @@ name: Rescore sample (manual, billed)
 # 2026-08-04 measured facts motivating it. This is the gate that decides
 # whether the wiring PR (PR3) ships.
 #
+# TWO MODES, one workflow. Leave `stability` blank for the before/after run
+# described above. Set `stability` to K to run the STABILITY SWEEP instead:
+# ONE fixed batch of 12 production records, scored K times at fixed
+# configuration (same batch, same order, every run), reporting per-row flip
+# rates. That answers a different question -- does the scoring model return the
+# same ACTION for the same post? -- and every single-pass funnel rate in
+# docs/architecture_review_measurements.md depends on the answer, because none
+# of them currently carries an error bar. Cost is ~$0.15 per run (measured, not
+# estimated: the 60-row gate run was 5 batches for $0.74), so K=10 is ~$1.50;
+# the script refuses K > 25. The two modes never run together -- stability is
+# dispatched first and returns.
+#
 # LIVE, BILLED ANTHROPIC CALLS when confirm=yes. Nothing runs unless confirm
 # is exactly "yes" -- the default is a dry run that prints the plan and exits
 # 0, having made ZERO Anthropic calls (see rescore_sample.py's estimate_cost()
@@ -42,6 +54,10 @@ on:
         description: 'Type "yes" to actually spend. Anything else is a dry run.'
         required: false
         default: "no"
+      stability:
+        description: 'STABILITY SWEEP instead of the before/after run: K = how many times to re-score ONE fixed batch of 12 at fixed configuration. Blank = normal mode. ~$0.15/run, so 10 ~= $1.50; refused above 25.'
+        required: false
+        default: ""
 jobs:
   rescore:
     runs-on: ubuntu-latest
@@ -64,6 +80,7 @@ jobs:
         env:
           RESCORE_N: ${{ inputs.rows }}
           RESCORE_CONFIRM: ${{ inputs.confirm }}
+          RESCORE_STABILITY_K: ${{ inputs.stability }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
@@ -78,4 +95,5 @@ jobs:
           path: |
             rescore_report.md
             rescore_report.raw.json
+            rescore_report.stability.json
           if-no-files-found: warn
