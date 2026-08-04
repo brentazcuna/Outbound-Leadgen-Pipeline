@@ -22,21 +22,26 @@ post sampled here was ALREADY scored by production with the field blank, and
 that score is sitting for free in the Scored Posts tab -- so this is a paired
 before/after on real posts, not a synthetic test.
 
-SINGLE-VARIABLE DISCIPLINE. The prompt sent to the model must contain EXACTLY
-the same 12 keys src/scoring.py:_post_block emits for a production record
-today -- no more, no fewer. The ONLY thing that differs from what production
-would have sent for these same posts is that AUTHOR_CURRENT_COMPANY (and
-AUTHOR_HEADLINE's "--" -> "" normalisation) come from
-src.author_profile.build() instead of the broken _dig() path. AUTHOR_LOCATION,
-AUTHOR_CONCURRENT_COMPANIES and AUTHOR_DATA_GAPS are deliberately never sent:
-sending them would require a rubric contract change that does not exist yet,
-and doing it here would confound the experiment -- a score change could then
-be caused by any of four new fields instead of the one this script exists to
-isolate. The fixed record is built by taking src.apify_client.map_record(item)
-(production's own field mapping) and overwriting ONLY the author-profile keys
-that map_record ALREADY emits, so the record's key set can never grow; an
-explicit assertion below re-checks that on every record rather than trusting
-the construction to stay correct as this file is edited later.
+SINGLE-VARIABLE DISCIPLINE -- UPDATED ON THIS BRANCH. Before Patches 52/53/54,
+normal mode sent EXACTLY the 12 keys production's _post_block emitted then, and
+AUTHOR_LOCATION/AUTHOR_CONCURRENT_COMPANIES/AUTHOR_DATA_GAPS were deliberately
+withheld because sending them would have required a rubric contract that did
+not exist yet. That contract now exists: Patches 52/53/54 shipped the 15-key
+scoring contract (src/scoring.py:_post_block, the rubric's Input format block,
+field_map.md) as production's OWN prompt, not an experimental add-on. Normal
+mode's single-variable discipline is therefore now about the FULL 15-key
+contract with the new Patch 52-54 rubric text, replacing the OLD 12-key
+contract with the OLD rubric -- that IS the experiment this script measures.
+Baseline rows already sitting in the sheet were scored under the old 12-key
+contract; a normal-mode run of this script rescopes those same posts under the
+new 15-key contract and diffs the two, exactly the same before/after shape this
+script always used for the AUTHOR_CURRENT_COMPANY fix, just with the input
+contract that changed grown from one field to three. The fixed record is built
+by taking src.apify_client.map_record(item) (production's own field mapping,
+now 17 keys) and overwriting ONLY the author-profile keys that map_record
+ALREADY emits, so the record's key set can never grow; an explicit assertion
+below re-checks that on every record rather than trusting the construction to
+stay correct as this file is edited later.
 
 STRATIFIED, NOT RANDOM. A uniform random sample of ~60 rows would likely draw
 almost entirely from the common case and say little about the edge cases the
@@ -114,14 +119,29 @@ nothing billed):
 Run (EXTENDED contract, confirmed, spends money):
     RESCORE_CONFIRM=yes python rescore_sample.py --extended
 
-EXTENDED MODE. Opt-in only (RESCORE_EXTENDED=yes or --extended). Sends the full
-15-key contract a later PR will ship -- production's 12 keys PLUS
-AUTHOR_LOCATION, AUTHOR_CONCURRENT_COMPANIES and AUTHOR_DATA_GAPS, the three
-fields src/author_profile.AuthorProfile.as_rubric_fields() already exposes but
-production's prompt has never yet sent -- so those three can be measured
-before they go live. See extended_only_keys(), extended_post_block() and
-_extended_block_active() below. Default (no flag, no env) is unchanged:
-production's 12 keys, single-variable, exactly as before this mode existed.
+EXTENDED MODE -- RETIRED AS OF PATCHES 52/53/54, KEPT IN CODE BUT REFUSES TO
+RUN. This mode used to send production's 12 keys PLUS AUTHOR_LOCATION,
+AUTHOR_CONCURRENT_COMPANIES and AUTHOR_DATA_GAPS, the three fields
+src/author_profile.AuthorProfile.as_rubric_fields() exposed but production's
+prompt had never yet sent -- so those three could be measured in isolation
+before they shipped. They have now shipped: production's own _post_block emits
+all three as part of the 15-key contract, so extended_only_keys() (defined as
+as_rubric_fields() keys minus production_emitted_keys()) computes to the EMPTY
+SET on this branch. Running extended mode today would silently send the exact
+same prompt as normal mode, twice, at real billed cost, with no experiment
+behind it. Rather than deleting --extended/RESCORE_EXTENDED (which would look
+like the option never existed to a reader of the run history) or letting it
+silently no-op (which would look like a working experiment that measured
+nothing), main() calls extended_refusal() right after resolving the flag and
+refuses to run with a nonzero exit before any fetch or spend happens -- same
+posture as the MAX_RESCORE_N guard just above it. The functions themselves
+(extended_only_keys(), extended_post_block(), _extended_block_active()) are
+left in place and still mechanically correct; they just now compute over an
+empty key set. If a future patch ever adds a NEW rubric-input field that
+production hasn't wired into _post_block yet, extended_only_keys() will
+automatically become non-empty again and extended_refusal() will let the mode
+run against whatever that new field is -- this machinery is retired for the
+three fields named above, not deleted as a mechanism.
 """
 from __future__ import annotations
 
@@ -188,14 +208,17 @@ CACHE_READ_PER_M = 0.50
 CHARS_PER_TOKEN_ESTIMATE = 4.0
 
 # Output tokens per scored post, UNMEASURED, derived from the output schema's
-# shape (rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched51.md's Output
+# shape (rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched54.md's Output
 # Schema block): 20 fields, several free-text *_Reason strings. Deliberately
 # generous so the dry-run estimate errs high rather than low.
 OUTPUT_TOKENS_PER_POST_ESTIMATE = 220
 
 # SAMPLING AID ONLY -- copied verbatim from the rubric's OWN published private-
-# school keyword list (rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched51.md,
-# line 64, "Private school — keyword match" auto-skip rule) so this script can
+# school keyword list (rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched54.md,
+# line 65 as of Patches 52/53/54 -- shifted from line 64 when the Input format
+# block and the new AUTHOR_LOCATION note grew the file above it; the keyword
+# list's CONTENT is unchanged by this patch, only its line number moved --
+# "Private school — keyword match" auto-skip rule) so this script can
 # choose WHICH rows to look at (the private_school_keyword stratum below). It
 # is NEVER used to score anything -- scoring happens entirely inside the real
 # score_batch() / build_system_prompt() call, which reads the rubric itself.
@@ -1168,6 +1191,40 @@ def _resolve_stability_k() -> tuple[bool, int]:
     return False, 0
 
 
+def extended_refusal(extended: bool, extra_keys: list[str]) -> str | None:
+    """Pure, offline decision: None if the run may proceed, else the refusal
+    message to print. Same house pattern as stability_cost_guard() just above
+    -- never itself prints or exits, so callers decide what to do with the
+    message and this stays testable without a subprocess. `extra_keys` is
+    passed in rather than read via a call to extended_only_keys() inside this
+    function, same reasoning stability_cost_guard() takes `k` as a parameter
+    instead of reading module globals: it keeps this function trivially
+    testable with a synthetic key list, independent of whatever the real repo's
+    contract currently is.
+
+    extended=False always returns None -- this function only ever refuses
+    extended-mode requests, never the normal path. extended=True with a
+    non-empty extra_keys also returns None: that is the shape a future rubric
+    patch would produce if it adds a new rubric-input field before wiring it
+    into production's _post_block, and extended mode should be allowed to run
+    in exactly that case. extended=True with an EMPTY extra_keys is the
+    current, real state of this branch as of Patches 52/53/54 -- refuse."""
+    if not extended:
+        return None
+    if extra_keys:
+        return None
+    return (
+        "--extended / RESCORE_EXTENDED requested, but there is nothing left to "
+        "isolate: Patches 52/53/54 shipped AUTHOR_LOCATION, "
+        "AUTHOR_CONCURRENT_COMPANIES and AUTHOR_DATA_GAPS into production's own "
+        "15-key scoring contract (src/scoring.py:_post_block), so "
+        "extended_only_keys() is now empty. Running extended mode today would "
+        "silently send the exact same prompt as normal mode, twice, at real "
+        "billed cost, measuring nothing. Refusing rather than running degenerate "
+        "-- use normal mode, which now IS the 15-key-contract experiment."
+    )
+
+
 def _resolve_extended() -> bool:
     """Whether the EXTENDED 15-key contract is in force. `--extended` in
     sys.argv takes priority over RESCORE_EXTENDED (the workflow's plumbing),
@@ -1196,6 +1253,10 @@ def main() -> int:
         return 1
 
     extended = _resolve_extended()
+    refusal = extended_refusal(extended, extended_only_keys())
+    if refusal:
+        print(refusal)
+        return 1
 
     print("RESCORE SAMPLE -- rescore a stratified sample with AUTHOR_CURRENT_COMPANY "
           "populated, diffed against the free production baseline.")
