@@ -160,7 +160,66 @@ let the review conclude anything about scraping volume until this is read.**
 
 ---
 
-## 4. The eligibility rate is suppressed by a defect, and the defect is fixable
+## 4. The ICP defect is real, is smaller than it looks, and cannot close the gap
+
+> **REVISED 2026-08-04, after measuring `Scored Posts` (1,256 rows).** The first
+> version of this section argued the `_dig` defect was suppressing the
+> eligibility rate and might be worth a lot. **Two of its steps were wrong.** The
+> corrected version is below; the original reasoning is kept underneath it,
+> marked, because the review should see which parts survived measurement.
+
+**First, a cross-check that validates everything else in this document.**
+`Scored Posts`, restricted to the seven steady-state lane-A days, gives
+**77 eligible over 7 days = 11.0/day.** `Run_Log`, an entirely separate
+instrument, gave 11.0/day. **Two independent sources agree exactly.** Section 1
+is solid.
+
+**What was wrong:**
+
+1. **`ICP_Unverified` is `Yes` on 39.3% of lane-A rows, not on nearly all of
+   them** (302 of 768). The rubric's escape at `:42` — a US district named in
+   the post text — fires often. The blank company field does not automatically
+   set the flag.
+2. **Patch 30 does not reduce supply at all.** It downgrades `Engage` to
+   `Usually Engage`, and **both are eligible** (`generation.py:109`). The
+   downgrade relabels inside the eligible set; it never pushes a row out of it.
+   The measured effect is stark and real — `ICP_Unverified = Yes` yields
+   **0 `Engage` out of 302 rows, ever** — but it costs zero throughput.
+
+**What survived:** the only route from this defect to lost supply is the
+**`F1 = 4` default**, which lowers totals and can drop a row below the
+`Usually Engage` floor of 45.
+
+**So here is the addressable pool, measured.** Rows that are `Monitor` **and**
+`ICP_Unverified = Yes` **and** `F1 = 4` — the only rows a company-field fix
+could possibly promote:
+
+**89 rows over 7 days = 12.7/day**, median total 33, max 45.
+
+| If the fix moves F1 | gap closed | rows converting | **per day** |
+|---|---|---|---|
+| 4 → 7 | +3 | 6 | **+0.9** |
+| 4 → 14 | +10 | 38 | **+5.4** |
+| 4 → 20 | +16 | 74 | **+10.6** |
+
+**Against a gap of ~12–14/day.** F1 = 20 is the top district-leadership tier and
+is not where most of these authors will land; 4 → 7 (consultant, vendor,
+specialist) is the likeliest destination for many. **Realistic upside is
+roughly +1 to +5/day. The ICP fix cannot close the gap.**
+
+**This flips the recommendation.** Fix it because a silently-blank field feeding
+a scoring branch is a correctness defect that will keep producing wrong
+decisions — not because it is the throughput answer. It is not.
+
+**One more measurement the review should weigh before adding lanes:** lane A
+(code 67) converts **worse** than the code-69 population it replaced —
+**16.4% eligible (126/768) against 23.6% (115/488)**. Code 67 buys far more
+volume at a lower eligible rate. More lanes of the same shape inherit that rate.
+
+<details>
+<summary>Original (pre-measurement) reasoning, kept for the review</summary>
+
+### The eligibility rate is suppressed by a defect, and the defect is fixable
 
 `ACTION` across the whole queue, all 307 rows:
 
@@ -201,6 +260,8 @@ scraped rows with `AUTHOR_CURRENT_COMPANY` populated from
 `author.experience[*].companyName` and compare the ACTION distribution. The
 dataset is already on Apify; only the scoring call is billed. Size it before
 building anything.
+
+</details>
 
 **Note for whoever fixes it:** picking the "current" company is a judgment call
 (`experience[0]` vs `endDate.text == "Present"` vs the `author.currentPosition`
@@ -311,10 +372,10 @@ review.
 
 Annualised scraping at the current config: **~$46/month, ~$560/year.**
 
-**Anthropic spend is NOT measured** and is the larger number. `Run_Log` records
-no cost column, and `estimate_stage3_5_cost.py` exists but was not run. **The
-review cannot do cost/benefit on generation without this**, and it is the single
-biggest hole in this document.
+**Anthropic spend is NOT measured, and is deliberately out of scope** — Brent,
+2026-08-04, asked and confirmed. `Run_Log` has no cost column and
+`estimate_stage3_5_cost.py` was not run. Noted here only so nobody later reads
+its absence as an oversight.
 
 Note the shape: scraping cost is fixed per cycle, so **cost per eligible post
 falls as the eligible rate rises.** If section 4's defect is suppressing
@@ -329,8 +390,8 @@ Ranked by measured evidence, not by appeal.
 
 | Intervention | Effect on the 25/day goal | Evidence |
 |---|---|---|
-| **Fix `AUTHOR_CURRENT_COMPANY`** (§4) | Unknown, plausibly large. Only lever that raises supply without more spend. | Defect confirmed; magnitude unmeasured |
-| **Add scrape lanes** (code 69, code 105) | ~2.3× fresh needed to reach 25 eligible/day. ~+$1.5/day per lane. | fresh→eligible 17.5% measured |
+| **Add scrape lanes** (code 69, code 105) | **The only lever that can close a 12–14/day gap.** ~2.3× fresh needed. ~+$1.5/day per lane. Note code 69 converted at 23.6% vs code 67's 16.4%. | fresh→eligible measured both eras |
+| **Fix `AUTHOR_CURRENT_COMPANY`** (§4) | **+1 to +5/day realistically** (bounded: +0.9 at F1 4→7, +5.4 at 4→14, +10.6 at 4→20). Correctness work, not the throughput answer. | 89-row addressable pool measured |
 | **Move `daily_cycle` earlier** (§7) | Removes a latent morning starvation. Free. | 8/8 runs late, measured |
 | **`maxTotalChargeUsd`** | No throughput effect. Caps blast radius of a config error. Free. | Spec; exercised on the test run |
 | Tighten `max_spacing_minutes` 40→36 | Makes the cap bind reliably — **on capacity we do not have.** | Supply is 11/day |
@@ -343,20 +404,41 @@ The bottom three are the ones the pipeline has been spending its attention on.
 
 ## 10. Still unmeasured — the review's real open list
 
-1. **Anthropic cost per cycle.** §8. Biggest hole.
-2. **Is replenishment seasonal or decaying?** §3. Free to settle on 08-05.
-3. **What the ICP fix is worth.** §4. Needs one sampled re-score.
-4. **Post-age distribution in the backlog.** §5. Decides whether the buffer is
-   83 or 51.
-5. **`author.experience` population rate** across the 383 rows. One row proved
-   the mechanism, not the recovery size.
-6. **The 08-02 discrepancy.** `Run_Log` records `Comments_Generated = 0` for
-   2026-08-02, but **58 queue rows carry `Date_Added = 2026-08-02`.** Either a
-   manual stage-3-5 run wrote rows without a `Run_Log` entry, or `Date_Added`
-   does not mean what it appears to. **Resolve before trusting either column as
-   a funnel measurement** — one of them is lying, and both are used above.
-7. **Whether `Monitor` rows are genuinely near-miss** or structurally different.
-   Decides whether §4's fix can convert them.
+**One item genuinely blocks a decision:**
+
+1. **Is replenishment seasonal or decaying?** §3. **Blocks the add-lanes
+   decision**, which is now the primary lever. Free to settle after the 08-05
+   cycle — re-run `measure-replenishment.yml`.
+
+**Everything else is a refinement, not a blocker:**
+
+2. **Post-age distribution in the backlog.** §5. Decides whether the buffer is
+   83 rows or 51. Changes the timeline by ~a day, not the conclusion.
+3. **`author.experience` population rate** across the 383 rows. Bounds §4's
+   already-bounded upside slightly tighter.
+4. **Anthropic cost per cycle.** §8. **Explicitly descoped by Brent, 2026-08-04**
+   — not needed for this review.
+
+### Closed since the first draft
+
+- ~~What the ICP fix is worth~~ — **bounded at +1 to +5/day.** §4.
+- ~~Are `Monitor` rows near-miss?~~ — **measured.** Median total 33 against a
+  floor of 45; only 12 rows in seven days sat within 1 point. The `Monitor` pool
+  is **not** a near-miss population, which is exactly why §4's upside is small.
+- ~~The 08-02 discrepancy~~ — **resolved, and neither column was lying.**
+  **Five successful manual `run-stage3-5` dispatches ran on 2026-08-02**
+  (17:35, 17:42, 17:44, 18:11, 19:20 UTC, plus three failures). That workflow
+  calls `generation.run() → verifier.run() → queue_sync.run()` directly and
+  **never reaches `run_log.append`, which lives only in the `main.daily` path
+  (`src/main.py:251`)**. So the 08-02 cycle row correctly says 0 generated, and
+  58 queue rows correctly carry that date.
+  - **The architectural finding is bigger than the discrepancy.** `Run_Log` is
+    the only instrument this pipeline has for its own funnel, and **one of the
+    two write paths bypasses it entirely** — spending Anthropic money and
+    writing queue rows with no trace in the log. Every rate in this document is
+    derived from `Run_Log` and is therefore an **undercount** whenever manual
+    dispatches are used. On 08-02 that hid 58 generated comments and five billed
+    runs. **This belongs on the review's agenda as an instrumentation defect.**
 
 ---
 
