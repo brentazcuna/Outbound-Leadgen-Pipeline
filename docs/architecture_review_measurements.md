@@ -212,13 +212,15 @@ let the review conclude anything about scraping volume until this is read.**
 >    and scope."* The fix is not breaking anything; it is letting an existing
 >    rule finally see the data it was written for.
 > 3. **Per-row `ACTION` is NOT deterministic, and this run measured it by
->    accident.** The dataset contains duplicate posts: 4 URLs appeared 2–3 times,
->    and **2 of those 4 groups scored differently against identical input inside
->    the same job** (`['Usually Engage','Monitor','Monitor']` and
->    `['Monitor','Skip']`), one of them flipping eligible-vs-not. **A ±1 delta is
->    inside the noise floor.** Read the result as *no measurable effect*, not as
->    a small negative — and never treat a small `ACTION` delta from a single
->    scoring pass as signal.
+>    accident.** The raw dataset carries duplicate posts (10.7% of it — see §10
+>    item 5, where this is measured and closed), and `rescore_sample.py` does not
+>    dedup, so 4 URLs were scored 2–3 times. **2 of those 4 groups scored
+>    differently against identical input inside the same job**
+>    (`['Usually Engage','Monitor','Monitor']` and `['Monitor','Skip']`), one of
+>    them flipping eligible-vs-not. **A ±1 delta is inside the noise floor.**
+>    Read the result as *no measurable effect*, not as a small negative — and
+>    never treat a small `ACTION` delta from a single scoring pass as signal.
+>    (The de-duplicated net delta is also −1, so the headline is unaffected.)
 >
 > **What this changes:** ship the fix for **correctness and defensibility**, and
 > do not let a PR title claim throughput. Adding scrape lanes is the only
@@ -497,11 +499,32 @@ The bottom three are the ones the pipeline has been spending its attention on.
    batch K times, the way `calibrate_verifier.py --stability K` already does for
    the verifier — and until someone does, **treat single-digit differences
    between any two cycles as noise.**
-5. **The scrape dataset contains duplicate posts.** 4 of 55 distinct URLs in a
-   60-row sample appeared 2–3 times (**~15% of sampled rows**). Whether the
-   duplicates survive dedup into `Scored Posts`, and whether they are being
-   scored — and billed — more than once, is unmeasured. This is a scraping-stage
-   defect independent of everything else in this section.
+5. ~~**The scrape dataset contains duplicate posts** — are they scored and
+   billed twice?~~ **CLOSED the same day, and the answer is no.** Measured
+   directly against all 383 raw `linkedinUrl` values: **342 distinct URLs, 36
+   duplicated, 41 redundant rows (10.7%)**. `normalize_url()` and
+   `extract_activity_id()` agree exactly, so it is genuine duplication, not a
+   URL-shape artifact.
+   - **41 is the same number this document already recorded at §2** as the
+     cycle's `xquery` count. Two independent instruments — `Run_Log`'s logged
+     `xquery_dupes` and a direct URL analysis of the dataset — agree exactly.
+   - **Nothing downstream is affected.** `scoring.dedup()` Layer 1 removes them
+     before scoring, so no Anthropic money is spent on them, and
+     `measure_replenishment.py:160` already computes
+     `fresh = scraped − xquery − xrun`, so **no rate in this document was ever
+     inflated by them.** The concern that replenishment might be overcounting
+     was unfounded.
+   - **The only real cost is the Apify scrape fee** for rows that are then
+     thrown away: 41 × ($0.002 Post + $0.002 Main profile) ≈ **$0.16/cycle,
+     ~10.7% of the $1.53 Apify spend**, ~$4.90/month. It is inherent to running
+     several search queries that can match the same post, not a defect — the
+     dedup is working exactly as designed. Recorded as a priced cost, not a bug.
+   - **One place it does bite: `rescore_sample.py` does not dedup**, so the gate
+     run scored 60 rows covering only **55 distinct posts** — ~$0.06 of the
+     $0.74 spent on redundant rows. Harmless to the result (the de-duplicated
+     net delta is also −1), and it is what produced item 4's nondeterminism
+     evidence for free. A future run should dedup but deliberately retain a few
+     repeats as a noise probe.
 
 ### Closed since the first draft
 
