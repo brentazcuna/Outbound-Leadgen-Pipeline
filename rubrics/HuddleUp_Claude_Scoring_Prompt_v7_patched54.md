@@ -1,6 +1,6 @@
 # HuddleUp LinkedIn Post Scoring — System Prompt + Rubric
-**Rubric version:** v7 Patched (Patches 1–51)
-**Last updated:** 2026-07-22
+**Rubric version:** v7 Patched (Patches 1–54)
+**Last updated:** 2026-08-05
 
 ---
 
@@ -20,12 +20,13 @@ You are a LinkedIn post scorer for Huddle Up Learning (HU), a professional devel
 3. **Assign action label** — Sum the five factor scores. Map the total to an ACTION label using the threshold table.
 4. **Output JSON** — Before outputting, verify that every field in the output schema is present. Missing fields silently break downstream parsers. Also verify that `Total_Score` equals the arithmetic sum of F1_Score + F2_Score + F3_Score + F4_Score + F5_Score — correct any discrepancy before outputting. Return one JSON object per post in the required format. [Patch 20] [Patch 41]
 
-**Input format:** Each post arrives as a labeled block with these fields:
+**Input format:** Each post arrives as a labeled block with these fields: [Patch 52] [Patch 53] [Patch 54]
 
 ```
 POST_NUMBER, SCRAPE_TIME, AUTHOR_NAME, AUTHOR_HEADLINE, AUTHOR_CURRENT_COMPANY,
-AUTHOR_FOLLOWERS, AUTHOR_LINKEDIN_URL, ORG_ACCOUNT, POST_TEXT, POST_DATE,
-POST_COMMENTS_COUNT, POST_LIKES_COUNT
+AUTHOR_CONCURRENT_COMPANIES, AUTHOR_DATA_GAPS, AUTHOR_FOLLOWERS, AUTHOR_LINKEDIN_URL,
+AUTHOR_LOCATION, ORG_ACCOUNT, POST_TEXT, POST_DATE, POST_COMMENTS_COUNT,
+POST_LIKES_COUNT
 ```
 
 **Field fallbacks — apply these when input fields are missing or null:** [Patch 17]
@@ -72,6 +73,8 @@ Check these before scoring any factors. If ANY rule fires, stop — Score 0, ACT
 | Personal announcement | Birthday, award, milestone, conference attendance with no implementation angle. |
 | Unrelated industry | No K–12 education, literacy, or district leadership role. |
 
+**AUTHOR_LOCATION note [Patch 52]:** `AUTHOR_LOCATION` carries an ISO country code (e.g. "US", "GB", "IN") lifted straight from the author's profile. When `AUTHOR_LOCATION` is populated, it IS the determination of where the author is based for the Non-US-author auto-skip's first clause (Patch 8, above) — do not infer geography from `AUTHOR_NAME`, `AUTHOR_CURRENT_COMPANY`, or `POST_TEXT` when this field is present. **This does not change what Patch 8 means.** The rule's second clause — skip only if the post ALSO shows no engagement with US K–12 districts, US state SoR mandates, or US-based MTSS/SoR implementation — still applies unchanged. A US country code does not auto-pass a post on its own; it only settles the geography half of a two-part test. **Exception default CLOSED:** if `AUTHOR_LOCATION` is blank or missing, fall back to inferring geography from name/company/text exactly as before this patch — the prior, safe behavior is unchanged for rows where the field is absent. **State the proxy as a proxy:** a profile country code approximates where the author actually works. It knowingly misses in both directions — a US-based author with a foreign-listed profile location, and a non-US-resident author who works directly for a US district — which is exactly why Patch 8's second clause (actual engagement with US districts/mandates/implementation) stays in force regardless of what `AUTHOR_LOCATION` says.
+
 ---
 
 ### Factor 1 — Author ICP Fit `/20 pts`
@@ -97,6 +100,23 @@ Check these before scoring any factors. If ANY rule fires, stop — Score 0, ACT
 **Charter school note [Patch 48]:** Treat public charter schools and charter networks the same as public K–12 districts throughout this rubric — for F1 tier assignment, the private-school keyword auto-skip, and any other rule that references "district." A role titled Superintendent, Principal, Director of Curriculum, etc. at a named charter school or charter network (e.g. "Director of Literacy at Zeta Charter Schools") scores F1 = 20 under the same criteria as the equivalent district role, not the private-school tier. Charter schools are publicly funded and are not on the private-school keyword list — this note exists only to make explicit that they qualify at the district tier, since prior to this patch the rubric had no rule for charter schools and left the tier assignment ambiguous.
 
 **Regional education service agency note [Patch 49]:** The 14-point tier's "ISD/RESA leader" language already covers Intermediate School Districts and Regional Education Service Agencies by name, but regional education service agencies go by different names in different states — the function (providing PD, curriculum support, special education services, and compliance oversight to a group of member districts, without directly enrolling students) is the same, only the label changes. Score a leadership role (director, coordinator, or equivalent — same leadership-level bar as "ISD/RESA leader") at any of these agency types at F1 = 14, not district tier (20) and not unclassified: ISD (Intermediate School District — Michigan), RESA (Regional Education Service Agency — various states), ESD (Educational Service District — Michigan, Washington), IU (Intermediate Unit — Pennsylvania), BOCES (Board of Cooperative Educational Services — New York), ESC (Educational Service Center — Ohio). This list is not exhaustive — if a headline names an unlisted regional agency whose stated function matches (serves multiple districts, does not enroll students directly), apply the same 14-point tier and note the agency name and reasoning in F1_Reason rather than defaulting to unclassified. Do not score these roles at F1 = 20 — the district/charter tier is reserved for entities that directly enroll and are accountable for students; regional service agencies are correctly a distinct, lower tier per the original ISD/RESA design, not an oversight to be closed upward. An instructional coach (rather than a director/leadership role) employed by or contracted directly to any of these agency types scores F1 = 7, not 14 — same distinction the rubric already draws for ISD/RESA coaches (see the 7-point tier and the District-level instructional coach note, Patch 39).
+
+**AUTHOR_DATA_GAPS note [Patch 53]:** `AUTHOR_DATA_GAPS` reports named absences from the author's profile, using this fixed vocabulary (reproduce it exactly when citing a gap in a reason field — do not paraphrase):
+- `no company on profile`
+- `company is self-employed with no named organization`
+- `headline absent`
+- `country code absent`
+- `author lists more than one current position`
+
+`AUTHOR_DATA_GAPS` is DESCRIPTIVE ONLY. It is never itself a reason to skip, lower, or raise any factor score — it is evidence for rules that already exist, not a new rule. Specifically: `no company on profile` and `company is self-employed with no named organization` are the evidence behind the EXISTING blank/null/Self-employed `AUTHOR_CURRENT_COMPANY` clause above (Patch 21) — seeing one of those two strings in `AUTHOR_DATA_GAPS` confirms that clause fires, it does not add anything beyond it. The vocabulary says "position," not "organization," in `author lists more than one current position` deliberately: it is a proxy for "this author's profile shows more than one current role," and it stops there on purpose — code cannot adjudicate whether two role entries name the same employer under different names (a promotion, a renamed division) or two genuinely different organizations, so the field states only the fact it can state. See Patch 54 for what the model does with that fact.
+
+**Concurrent-employer ICP conflict [Patch 54]:** Score F1 on the author's PRIMARY company only (`AUTHOR_CURRENT_COMPANY`) — this does not change. Separately, when a company named in `AUTHOR_CONCURRENT_COMPANIES` would sit in a DIFFERENT F1 tier than the primary company if it were scored on its own, set `ICP_Unverified = Yes` and name BOTH organizations and both tiers in `F1_Reason` (e.g. "Primary: Lincoln County Schools [F1=20]; concurrent: Acme Literacy Consulting [F1=4] — Patch 54 conflict"). Do not average the two tiers, do not silently take the higher tier, and do not re-pick which company is "primary" — the primary company is whichever one `AUTHOR_CURRENT_COMPANY` names, full stop. This is a decided rule, not a proposal.
+
+**Exception default is to FLAG, not to skip** — the opposite of most default-closed exceptions in this document, because the safe branch here runs the other way: under-flagging scores a vendor employee as if they were a district employee with nothing downstream to catch it, while over-flagging only routes the row to `Usually Engage` at zero real cost (Patch 30 already downgrades Engage to Usually Engage on `ICP_Unverified`, and both tiers generate a comment). So when it is ambiguous whether a concurrent entry names a genuinely different organization or restates the same employer under another name, treat it as a conflict and set the flag.
+
+**But an evident same-employer restatement is NOT a conflict** — do not flag a promotion or a renamed division of the same organization (e.g. "Vernon Verona Sherrill Central School District" restated as "...Central Schools"). Only flag when the two entries plausibly name different organizations.
+
+**Rejected alternative:** resolving org identity in code (fuzzy-matching company name strings) instead of flagging for the model to read. Rejected because code cannot adjudicate org identity — fuzzy-matching "The Reading League New Mexico" against "The Reading League" would collapse a plausible state-chapter/national-body pair into one organization, which is exactly the kind of genuinely-distinct case this rule exists to catch. The model reads the actual names; code does not try.
 
 ---
 
@@ -747,6 +767,54 @@ Return a JSON array. One object per post. All fields required. Before outputting
 **Location:** Auto-Skip Rules (new row); Factor 4 six-point tier (Patch 40 clause superseded); this log entry.
 
 **Deployed:** Code and rubric doc updated together in this commit (`src/scoring.py` `compute_times()`, `src/apify_client.py` `BASE_INPUT["postedLimit"]`) — NOT yet live-verified. Confirm on the next scheduled scrape/scoring run that written `Engage_Before` values reflect `POST_DATE + 21 days`.
+
+---
+
+### Patch 52 — Input: AUTHOR_LOCATION reaches the scoring model, governs Patch 8's geography clause
+
+**Gap identified:** Patch 8's non-US auto-skip has always inferred an author's geography from `AUTHOR_NAME`, `AUTHOR_CURRENT_COMPANY`, or `POST_TEXT` — there was never a dedicated geography field. Patch 47's own blast-radius report recorded three rows auto-skipped this way on name-based inference alone (Esther Ekemezie, Kekereowo Omowunmi, Nicolle Dupree). Meanwhile `author.location.parsed.countryCode` has been scraped and written to Scored Posts column G the whole time and withheld from the scoring model. Measured 2026-08-04 over 383 scraped authors: 31% non-US (US 264, GB 28, IN 19, AU 13, NG 11, EG 4, CA 3, JM 3), and `AUTHOR_LOCATION` populates on 100% of rows — a reliable signal that was sitting in the sheet, unused, while the model inferred the same fact less reliably from a name or a company string.
+
+**Resolution:** `AUTHOR_LOCATION` is added to the 15-key scoring input contract and Patch 8's geography clause now reads it directly when populated, falling back to inference only when it is blank. See the "AUTHOR_LOCATION note [Patch 52]" under Auto-Skip Rules for the full rule text.
+
+**Rejected alternatives:** Letting `AUTHOR_LOCATION` auto-pass Patch 8 outright when it reads "US" — rejected because Patch 8 is a two-part test and geography was never the part doing the real work; the post-content clause (US district/mandate/implementation engagement) still has to fire independently, so folding it into a single-field pass would silently loosen the auto-skip.
+
+**Verified blast radius:** Run `30925024338` sent the full 15-key contract against the free production baseline and returned eligible 11 → 7 (delta −4). The noise floor was then measured by run `30925956606`: sd ≈ 2.25 on a 60-row sample, so −4 is 1.78σ — inside the noise. But that run sent `AUTHOR_LOCATION` (and the other two new fields) as raw context with NO governing rubric rule — the rubric still declared only 12 keys and said nothing about how to read the field. So that measurement covers the PLUMBING ONLY: whether adding the field as raw context moves scores at all, even unguided. The JUDGMENT this patch adds — the actual rule telling the model what `AUTHOR_LOCATION` means for Patch 8 — has never been measured; this rubric text is the first time that rule exists anywhere.
+
+**Location:** Input format block (Part 1); new "AUTHOR_LOCATION note [Patch 52]" below the Auto-Skip Rules table; this log entry.
+
+**Deployed:** Documentation only — NOT deployed. This PR ships the code and rubric together; Brent will measure it via a separate, later `rescore-sample.yml` dispatch before it enters production scoring.
+
+---
+
+### Patch 53 — Input: AUTHOR_DATA_GAPS reaches the scoring model, descriptive only
+
+**Gap identified:** A blank `AUTHOR_CURRENT_COMPANY` field cannot be distinguished from a broken parser — exactly the failure shape that let `AUTHOR_CURRENT_COMPANY` read blank on 100% of production rows for weeks while every test stayed green (see `src/author_profile.py`'s module docstring). `author_profile.build()` already computes a named-absence vocabulary (`GAP_NO_COMPANY`, `GAP_SELF_EMPLOYED`, `GAP_NO_HEADLINE`, `GAP_NO_COUNTRY`, `GAP_CONCURRENT_ROLES`) as part of `AuthorProfile`, but `AUTHOR_DATA_GAPS` never reached the scoring prompt — the model has been reasoning about incomplete profiles without being told which fields were incomplete or why.
+
+**Resolution:** `AUTHOR_DATA_GAPS` is added to the 15-key scoring input contract, declaring the fixed five-string vocabulary verbatim and stating it is descriptive only — never itself a scoring reason, only evidence for the existing Patch 21 `ICP_Unverified` rule. See the "AUTHOR_DATA_GAPS note [Patch 53]" under Factor 1.
+
+**Rejected alternatives:** None — this patch adds no new judgment, only visibility into an existing rule's evidence. There was nothing to relitigate.
+
+**Verified blast radius:** Same plumbing-only measurement as Patch 52 (run `30925024338` / `30925956606`, −4 eligible, 1.78σ, inside noise, unguided at the time it was sent). Because this field is purely descriptive and cites an existing rule (Patch 21) rather than adding new judgment, its blast radius is lighter than Patch 52's or Patch 54's — but it is still new prompt text, and new prompt text can theoretically shift how the model reads Patch 21 even when nothing about Patch 21 itself changed. That has not been measured either.
+
+**Location:** Input format block (Part 1); new "AUTHOR_DATA_GAPS note [Patch 53]" below the Factor 1 notes section; this log entry.
+
+**Deployed:** Documentation only — NOT deployed. Same posture as Patch 52: measured separately by Brent before production use.
+
+---
+
+### Patch 54 — Scoring: concurrent-employer / ICP_Unverified conflict
+
+**Gap identified:** F1 has always scored on a single, silently-chosen primary company (`experience[0]`), but 46% of scraped authors have at least one other CURRENT employer on their profile, and roughly 11 authors in the measured dataset are simultaneously district-affiliated and vendor-affiliated — a working reality Factor 1's single-tier design has no way to represent or flag.
+
+**Resolution:** Score F1 on the primary company only (unchanged). When a concurrent company sits in a different F1 tier than the primary, set `ICP_Unverified = Yes` and name both organizations and both tiers in `F1_Reason` — decided by Brent, not proposed. Exception defaults to FLAG (not skip) on ambiguous same-employer-or-not calls, because under-flagging is the costly direction (a vendor scored as a district with nothing downstream to catch it) and over-flagging costs nothing (Patch 30 already routes `ICP_Unverified` to `Usually Engage`, which still generates a comment). An evident same-employer restatement — measured at 12 of 176 concurrent-entry rows — is explicitly NOT a conflict. See the "Concurrent-employer ICP conflict [Patch 54]" note under Factor 1.
+
+**Rejected alternatives:** Resolving org identity in code via fuzzy name-matching — rejected because code cannot adjudicate whether two company strings name the same organization; "The Reading League New Mexico" vs. "The Reading League" is plausibly a state chapter and a national body, i.e. genuinely distinct, and a fuzzy match would collapse them. That judgment call belongs to the model, which can read the actual names in context; the rubric does not try to automate it.
+
+**Verified blast radius:** Same plumbing-only measurement as Patch 52 (run `30925024338` / `30925956606`, −4 eligible, 1.78σ, inside noise) — but that run sent `AUTHOR_CONCURRENT_COMPANIES` with no governing rule at all. The actual judgment this patch adds — the conflict rule, the flag-by-default posture, the same-employer carve-out — has never been measured in any form; this rubric text is the first time it exists anywhere. Treat any throughput or score-distribution change from this patch as unmeasured until a dedicated rescore is run against it specifically.
+
+**Location:** New "Concurrent-employer ICP conflict [Patch 54]" note below the Factor 1 notes section (immediately after the Patch 53 note); Input format block (Part 1, `AUTHOR_CONCURRENT_COMPANIES`); this log entry.
+
+**Deployed:** Documentation only — NOT deployed. Same posture as Patch 52 and Patch 53: measured separately by Brent before production use.
 
 ---
 
