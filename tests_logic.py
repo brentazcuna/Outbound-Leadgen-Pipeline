@@ -6560,6 +6560,51 @@ check("rescore_sample._extended_block_active: swaps src.scoring._post_block "
       (_ext_swapped_during is _rescore.extended_post_block,
        _scoring_mod._post_block is _ext_before))
 
+# --- the DEFAULT posting window must describe a non-empty interval ----------
+# [2026-08-04] _inside_window builds `end` from TODAY's date and tests
+# start <= now <= end, with no midnight wrap. An end of "00:00" therefore makes
+# the window unsatisfiable at every instant of every day: the poster exits every
+# wake as out-of-window and posts nothing -- silently, with a green check,
+# alerting nothing, because an out-of-window exit is a normal exit. Every other
+# poster test in this file STUBS posting_window, so before these checks the
+# shipped default was read by no test at all and 00:00 would have gone green.
+from src.config import Config as _PwdConfig
+
+class _PwdCfg:
+    def __init__(self, window):
+        self.posting_window = window
+
+def _pwd_minutes_inside(window):
+    """Minutes of a single day that satisfy the real _inside_window."""
+    base = _PW_NOW
+    return sum(
+        1
+        for h in range(24)
+        for m in range(60)
+        if _poster._inside_window(
+            _PwdCfg(window), base.replace(hour=h, minute=m, second=0, microsecond=0)
+        )
+    )
+
+_pwd_default = _PwdConfig(raw={}).posting_window
+_pwd_default_min = _pwd_minutes_inside(_pwd_default)
+
+check("config default posting_window is a NON-EMPTY interval under the real "
+      "_inside_window (an end of 00:00 silently zeroes it)",
+      _pwd_default_min > 0, (_pwd_default, _pwd_default_min))
+
+check("config default posting_window reaches ~midnight ET (>= 950 min) after "
+      "the 2026-08-04 extension",
+      _pwd_default_min >= 950, (_pwd_default, _pwd_default_min))
+
+# Pins the limitation the 23:59 default exists to dodge. This documents current
+# behaviour, it does not endorse it: if _inside_window is ever made wrap-aware,
+# this check SHOULD fail and be deleted in the same commit.
+check("_inside_window has NO midnight wrap: end 00:00 yields an empty window "
+      "for the entire day (this is why config.py uses 23:59, not 00:00)",
+      _pwd_minutes_inside(("08:00", "00:00")) == 0,
+      _pwd_minutes_inside(("08:00", "00:00")))
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

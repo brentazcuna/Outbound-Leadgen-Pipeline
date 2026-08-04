@@ -1,8 +1,8 @@
 name: poster-wake
 on:
   schedule:
-    # Every 15 min, 12:00-01:00 UTC (wrapping past midnight): covers the
-    # 08:00-20:00 ET posting window in both EDT and EST. The code gates
+    # Every 15 min, 12:00-05:00 UTC (wrapping past midnight): covers the
+    # 08:00-23:59 ET posting window in both EDT and EST. The code gates
     # precisely on ET; out-of-window wakes exit in seconds.
     #
     # Catch-up throughput [2026-08-03]: GitHub Actions scheduled runs drop at
@@ -39,7 +39,21 @@ on:
     # what the spacing config says. The real fix, if this is still short, is
     # to drive the poster from workflow_dispatch via an external scheduler,
     # since manually-dispatched runs are not subject to the drop policy at all.
-    - cron: "7,22,37,52 12-23,0-1 * * *"
+    # HOURS EXTENDED 12-23,0-1 -> 12-23,0-4 [2026-08-04], paired with
+    # posting_window_end moving 20:00 -> 23:59 ET. These two MUST move
+    # together: the old span covered 12:00-01:59 UTC, which under EDT (UTC-4)
+    # is 08:00-21:59 ET, so the two new hours of window (22:00-23:59 ET) would
+    # have had zero wakes scheduled in them and the window extension would
+    # have been half-inert -- no error, no alert, just a quiet dead tail.
+    # 0-4 rather than 0-3 so the span also covers EST (UTC-5), where 23:59 ET
+    # is 04:59 UTC. In-window slots go ~48/day -> ~64/day.
+    #
+    # No date-rollover hazard from the post-midnight-UTC hours: every gate
+    # (_window_start, _inside_window, _posted_today, _todays_cap) works off
+    # ET-local `now`, and the ET date rolls at 04:00 UTC, after the last
+    # in-window slot. A 03:00 UTC wake is 23:00 ET the SAME ET day and counts
+    # against that day's cap correctly.
+    - cron: "7,22,37,52 12-23,0-4 * * *"
   workflow_dispatch: {}
 concurrency:
   # cancel-in-progress: false is deliberate. A multi-post wake makes several
