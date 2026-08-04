@@ -34,7 +34,17 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 873),  # 865 -> 873: run_log.alert rewritten from SMTP to
+    ("tests_logic.py", 879),  # 873 -> 879: check_scoring_input_contract added
+                              # (src/surface_preflight.py). +6, covering: the
+                              # real repo is clean, the synthetic fixtures used
+                              # to prove drift-detection are themselves clean,
+                              # a rubric missing an emitted key is reported, a
+                              # rubric declaring an extra key is reported, an
+                              # unmarked field_map row for a sheet-only field
+                              # (AUTHOR_LOCATION) is reported, and the two
+                              # orchestrator-synthesized fields (POST_NUMBER,
+                              # SCRAPE_TIME) do not need a field_map row.
+                              # Prior history: 865 -> 873: run_log.alert rewritten from SMTP to
                               # GitHub Issues. +8, and they are the FIRST tests
                               # this function has ever had -- both integration
                               # suites monkeypatch alert() away, so the SMTP
