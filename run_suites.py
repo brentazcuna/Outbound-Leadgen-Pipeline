@@ -34,7 +34,28 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 879),  # 873 -> 879: check_scoring_input_contract added
+    ("tests_logic.py", 902),  # 879 -> 902: src/author_profile.py added (PR2,
+                              # no wiring). +23, covering: primary company
+                              # from LIST-shaped experience (the regression
+                              # the whole arc exists for), empty/absent
+                              # experience -> GAP_NO_COMPANY with no crash,
+                              # author=None and author=[] (non-dict) -> no
+                              # crash / all-empty profile, headline "--"
+                              # sentinel normalises to "" with GAP_NO_HEADLINE,
+                              # a real headline suppresses that gap,
+                              # "Self-employed" -> GAP_SELF_EMPLOYED not
+                              # GAP_NO_COMPANY, a Christopher-Brewer-modeled
+                              # fixture (dateless summary row as primary, a
+                              # Present consultancy, and a duplicate Present
+                              # entry at the primary district that must NOT
+                              # reappear in concurrent_companies), case/
+                              # punctuation dedup ("Mastery Map Ltd" vs
+                              # "Mastery Map"), country_code extraction and
+                              # its gap, is_org_account for "company" vs
+                              # "profile", as_rubric_fields' exact nine keys
+                              # and its "none"/joined AUTHOR_DATA_GAPS, and
+                              # that AuthorProfile is genuinely frozen.
+                              # Prior history: 873 -> 879: check_scoring_input_contract added
                               # (src/surface_preflight.py). +6, covering: the
                               # real repo is clean, the synthetic fixtures used
                               # to prove drift-detection are themselves clean,
