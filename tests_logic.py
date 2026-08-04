@@ -4173,6 +4173,7 @@ try:
         check_rubric_substitution, check_scoring_input_contract,
         check_scoring_calibration_heading, check_surfaces,
         check_threshold_parity, check_verifier_identity, check_version_pins,
+        SCORING_PROMPT_PATH,
     )
 
     # --- check_rubric_substitution ---
@@ -4408,6 +4409,35 @@ try:
     check("surface_preflight scoring_input_contract: synthesized fields don't need a field_map row",
           check_scoring_input_contract(_sic_synth_emitted, _sic_synth_rubric, _sic_synth_field_map) == [],
           str(check_scoring_input_contract(_sic_synth_emitted, _sic_synth_rubric, _sic_synth_field_map)))
+
+    # --- _post_block: 15-key contract (Patches 52/53/54) ---
+    # Same call shape check_scoring_input_contract itself uses: call the real
+    # function, split on ":", derive keys from what it actually returns.
+    from collections import defaultdict as _sic_defaultdict
+    _pb_block = _scoring_mod._post_block(1, _sic_defaultdict(str), "2026-01-01 00:00 UTC")
+    _pb_keys = [line.split(":", 1)[0] for line in _pb_block.splitlines() if line]
+    check("_post_block: emits exactly 15 keys",
+          len(_pb_keys) == 15, sorted(_pb_keys))
+    check("_post_block: emitted key set includes AUTHOR_LOCATION, "
+          "AUTHOR_CONCURRENT_COMPANIES, AUTHOR_DATA_GAPS (Patches 52/53/54)",
+          {"AUTHOR_LOCATION", "AUTHOR_CONCURRENT_COMPANIES", "AUTHOR_DATA_GAPS"}
+          <= set(_pb_keys), sorted(_pb_keys))
+
+    # --- GAP_* vocabulary: rubric declares the fixed strings VERBATIM ---
+    # Both sides derived from source, never hardcoded, so a future rename of a
+    # GAP_* string on either side still gets caught here.
+    import src.author_profile as _sic_authprof
+    _sic_rubric_live_text = SCORING_PROMPT_PATH.read_text(encoding="utf-8")
+    _GAP_ATTR_NAMES = [
+        "GAP_NO_COMPANY", "GAP_SELF_EMPLOYED", "GAP_NO_HEADLINE",
+        "GAP_NO_COUNTRY", "GAP_CONCURRENT_ROLES",
+    ]
+    for _gap_attr in _GAP_ATTR_NAMES:
+        _gap_value = getattr(_sic_authprof, _gap_attr)
+        check(f"scoring rubric declares {_gap_attr} verbatim ({_gap_value!r})",
+              _gap_value in _sic_rubric_live_text,
+              f"{_gap_attr} = {_gap_value!r} not found verbatim in "
+              f"{SCORING_PROMPT_PATH.name}")
 
     # --- frozen baseline: problems known to exist in the tree as of this
     # commit. This set is DEBT, not a pass mark: shrink it as each is fixed.
@@ -6214,22 +6244,35 @@ check("map_record: author.experience as a LIST yields a non-empty "
       _pop_mapped["AUTHOR_CURRENT_COMPANY"] == "Test District",
       _pop_mapped["AUTHOR_CURRENT_COMPANY"])
 
-# map_record's output key set is UNCHANGED by the author_profile wiring: still
-# exactly the 15 keys it produced before, AUTHOR_CONCURRENT_COMPANIES and
-# AUTHOR_DATA_GAPS absent (those are as_rubric_fields()-only, dropped by the
-# `if key in record` guard).
+# map_record's output key set GREW by two as of Patches 52/53/54: the
+# `if key in record` guard used to drop AUTHOR_CONCURRENT_COMPANIES and
+# AUTHOR_DATA_GAPS because they weren't seeded in the initial `record` dict.
+# They now are, so the guard passes them through -- 17 keys, both present.
 _pop_expected_keys = {
     "AUTHOR_NAME", "AUTHOR_HEADLINE", "AUTHOR_FOLLOWERS", "AUTHOR_LINKEDIN_URL",
     "ORG_ACCOUNT", "AUTHOR_LOCATION", "AUTHOR_CURRENT_COMPANY",
+    "AUTHOR_CONCURRENT_COMPANIES", "AUTHOR_DATA_GAPS",
     "POST_TEXT_FULL", "POST_TEXT_SCORING", "POST_DATE", "POST_LIKES_COUNT",
     "POST_COMMENTS_COUNT", "POST_URL", "QUERY", "TYPE",
 }
-check("map_record: output key set is exactly the 15 pre-existing keys, "
-      "AUTHOR_CONCURRENT_COMPANIES / AUTHOR_DATA_GAPS absent",
+check("map_record: output key set is exactly 17 keys (was 15), "
+      "AUTHOR_CONCURRENT_COMPANIES / AUTHOR_DATA_GAPS now present",
       set(_pop_mapped.keys()) == _pop_expected_keys
-      and "AUTHOR_CONCURRENT_COMPANIES" not in _pop_mapped
-      and "AUTHOR_DATA_GAPS" not in _pop_mapped,
+      and "AUTHOR_CONCURRENT_COMPANIES" in _pop_mapped
+      and "AUTHOR_DATA_GAPS" in _pop_mapped,
       sorted(set(_pop_mapped.keys()) ^ _pop_expected_keys))
+
+# _pop_list_item's single experience entry has no experience[1:], so
+# AUTHOR_CONCURRENT_COMPANIES is empty and AUTHOR_DATA_GAPS is "none" (no
+# gaps fire: company/headline/country are all populated and there is no
+# second current position).
+check("map_record: AUTHOR_CONCURRENT_COMPANIES is empty for a single-entry "
+      "experience list",
+      _pop_mapped["AUTHOR_CONCURRENT_COMPANIES"] == "",
+      repr(_pop_mapped["AUTHOR_CONCURRENT_COMPANIES"]))
+check("map_record: AUTHOR_DATA_GAPS is 'none' when no gap fires",
+      _pop_mapped["AUTHOR_DATA_GAPS"] == "none",
+      repr(_pop_mapped["AUTHOR_DATA_GAPS"]))
 
 # A "--" headline arrives normalised to "" through map_record (author_profile's
 # sentinel handling, now reached via the map_record wiring).
@@ -6482,19 +6525,23 @@ check("rescore_sample.stability_cost_guard: refuses a non-positive K rather "
       and _rescore.stability_cost_guard(0) is not None,
       [_rescore.stability_cost_guard(-1), _rescore.stability_cost_guard(0)])
 
-# --- rescore_sample.py: EXTENDED contract (15-key) ---------------------------
-# Opt-in mode that sends production's 12 keys PLUS the three fields
-# src.author_profile.AuthorProfile.as_rubric_fields() already exposes but the
-# production prompt has never yet sent: AUTHOR_LOCATION,
-# AUTHOR_CONCURRENT_COMPANIES, AUTHOR_DATA_GAPS. These checks are entirely
-# offline: extended_only_keys()/extended_post_block() are pure, and
-# _extended_block_active() only swaps a module attribute -- no network call.
+# --- rescore_sample.py: EXTENDED contract (RETIRED as of Patches 52/53/54) ---
+# Extended mode used to send production's 12 keys PLUS the three fields
+# src.author_profile.AuthorProfile.as_rubric_fields() exposed but the
+# production prompt had never yet sent: AUTHOR_LOCATION,
+# AUTHOR_CONCURRENT_COMPANIES, AUTHOR_DATA_GAPS. Those three now ship in
+# production's own 15-key _post_block (Patches 52/53/54), so
+# extended_only_keys() (as_rubric_fields() keys minus production_emitted_keys())
+# is now the EMPTY set -- there is nothing left for extended mode to add. These
+# checks are entirely offline: extended_only_keys()/extended_post_block() are
+# pure, and _extended_block_active() only swaps a module attribute -- no
+# network call.
 
-check("rescore_sample.extended_only_keys: derives exactly the three fields "
-      "as_rubric_fields() exposes that production's 12-key _post_block does not",
-      _rescore.extended_only_keys() == [
-          "AUTHOR_CONCURRENT_COMPANIES", "AUTHOR_DATA_GAPS", "AUTHOR_LOCATION",
-      ], _rescore.extended_only_keys())
+check("rescore_sample.extended_only_keys: now returns [] -- Patches 52/53/54 "
+      "made AUTHOR_LOCATION/AUTHOR_CONCURRENT_COMPANIES/AUTHOR_DATA_GAPS "
+      "production-native, so there is nothing left outside production's own "
+      "15-key _post_block for extended mode to isolate",
+      _rescore.extended_only_keys() == [], _rescore.extended_only_keys())
 
 _ext_fixed_record = {
     "AUTHOR_NAME": "Jane Doe", "AUTHOR_HEADLINE": "Teacher", "AUTHOR_FOLLOWERS": 100,
@@ -6509,12 +6556,14 @@ _ext_fixed_record = {
 _ext_base = _rescore._post_block(1, _ext_fixed_record, "2026-01-01 00:00 UTC")
 _ext_block = _rescore.extended_post_block(1, _ext_fixed_record, "2026-01-01 00:00 UTC")
 _ext_extra_lines = _ext_block[len(_ext_base):].strip("\n").splitlines()
-check("rescore_sample.extended_post_block: starts with production's "
-      "_post_block output VERBATIM (prefix check) and adds exactly 3 further "
-      "lines, one per extended_only_keys()",
+check("rescore_sample.extended_post_block: with extended_only_keys() now "
+      "empty, the function is a degenerate no-op wrapper -- starts with "
+      "production's _post_block output VERBATIM (prefix check) and appends "
+      "ZERO further lines, proving the mechanics still work correctly even "
+      "though the practical effect is now nothing",
       _ext_block.startswith(_ext_base)
-      and len(_ext_extra_lines) == 3
-      and [ln.split(":", 1)[0] for ln in _ext_extra_lines] == _rescore.extended_only_keys(),
+      and len(_ext_extra_lines) == 0
+      and _ext_block.strip("\n") == _ext_base.strip("\n"),
       (_ext_block[:200], _ext_extra_lines))
 
 _ext_item = {
@@ -6541,7 +6590,11 @@ check("rescore_sample.build_fixed_record(extended=False): key set == "
 _ext_rec_on, _, _ = _rescore.build_fixed_record(_ext_item, extended=True)
 _ext_expected_on = _ext_prod_keys | set(_rescore.extended_only_keys())
 check("rescore_sample.build_fixed_record(extended=True): key set == "
-      "production keys plus the three extended_only_keys()",
+      "production keys plus extended_only_keys() -- now trivially equal to "
+      "production keys alone, since extended_only_keys() is empty; the "
+      "assertion is kept because it still proves the construction doesn't "
+      "silently drop or duplicate a key, even though the +extra_keys clause "
+      "adds nothing today",
       set(_ext_rec_on.keys()) == _ext_expected_on,
       sorted(set(_ext_rec_on.keys()) ^ _ext_expected_on))
 
@@ -6604,6 +6657,31 @@ check("_inside_window has NO midnight wrap: end 00:00 yields an empty window "
       "for the entire day (this is why config.py uses 23:59, not 00:00)",
       _pwd_minutes_inside(("08:00", "00:00")) == 0,
       _pwd_minutes_inside(("08:00", "00:00")))
+# --- rescore_sample.extended_refusal: extended mode refuses loudly instead ---
+# --- of silently no-opping now that extended_only_keys() is empty -----------
+check("rescore_sample.extended_refusal: extended=False never refuses, "
+      "regardless of extra_keys -- this function only ever gates the "
+      "--extended/RESCORE_EXTENDED path",
+      _rescore.extended_refusal(False, []) is None
+      and _rescore.extended_refusal(False, ["SOMETHING"]) is None,
+      (_rescore.extended_refusal(False, []), _rescore.extended_refusal(False, ["SOMETHING"])))
+
+_ext_refusal_now = _rescore.extended_refusal(True, _rescore.extended_only_keys())
+check("rescore_sample.extended_refusal: refuses with a non-None message in the "
+      "REAL current state of this branch (extended_only_keys() empty), naming "
+      "the patches that made the fields production-native",
+      _ext_refusal_now is not None
+      and "Patch" in _ext_refusal_now
+      and "52" in _ext_refusal_now and "53" in _ext_refusal_now and "54" in _ext_refusal_now,
+      _ext_refusal_now)
+
+check("rescore_sample.extended_refusal: does NOT refuse when extra_keys is "
+      "non-empty (proves this is a real discriminating check, not an "
+      "unconditional refusal) -- the shape a future rubric patch would "
+      "produce if it added a new rubric-input field before wiring it into "
+      "production's _post_block",
+      _rescore.extended_refusal(True, ["SOME_NEW_FIELD"]) is None,
+      _rescore.extended_refusal(True, ["SOME_NEW_FIELD"]))
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
