@@ -2,7 +2,7 @@
 
 **Read:** 2026-08-02 · **Source:** Drive → `GTM Knowledge Base`
 (`1zBcmqfe07s8YQymEosjbRDCii_5204JA`) · **Compared against:**
-`rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched51.md`
+`rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched54.md`
 
 Third in the series. `scoring_review_957-966.md` is what the model did;
 `scoring_mechanism_map.md` is how the stage works; this is **what it was supposed

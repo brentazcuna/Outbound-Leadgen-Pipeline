@@ -351,7 +351,7 @@ That is not a coincidence, and it connects directly to finding B in
 1. `AUTHOR_CURRENT_COMPANY` is blank on **every row ever scraped**, because
    `_dig` bails when `author.experience` turns out to be a list
    (`apify_client.py:340`). **Confirmed 2026-08-04.**
-2. The scoring rubric, `HuddleUp_Claude_Scoring_Prompt_v7_patched51.md:42`,
+2. The scoring rubric, `HuddleUp_Claude_Scoring_Prompt_v7_patched54.md:42`,
    says a blank `AUTHOR_CURRENT_COMPANY` sets `ICP_Unverified = Yes` and
    **defaults `F1 = 4`** unless the post text names a US district.
 3. Patch 30 (`:43`, re-enforced in code at `scoring.py:147`) then **downgrades

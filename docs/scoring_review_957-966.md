@@ -1,6 +1,6 @@
 # Scoring review — Scored Posts rows 957–966
 
-**Reviewed:** 2026-08-02 · **Scoring rubric:** `HuddleUp_Claude_Scoring_Prompt_v7_patched51.md`
+**Reviewed:** 2026-08-02 · **Scoring rubric:** `HuddleUp_Claude_Scoring_Prompt_v7_patched54.md`
 · **Reviewer:** Brent's session · **For:** Derek, 2026-08-03
 
 Derek's brief: *"go through 10 names/posts and ask yourself if the model is acting
@@ -10,7 +10,7 @@ questions would you want to ask me, as the founder, to consider changing it)."*
 ## Scope — read this before reacting
 
 These ten rows are **scoring** decisions, not comment decisions. Different model,
-different rubric (`v7_patched51`), different stage. **None of the 2026-08-02 work
+different rubric (`v7_patched54`), different stage. **None of the 2026-08-02 work
 (P70 mirror exception, P71 advisory verifier, P72 patch-log strip) touches any of
 it.** Every finding below is upstream of the comment rubric and wants its own
 patch line, not a fold-in.

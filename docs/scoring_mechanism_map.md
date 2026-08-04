@@ -1,7 +1,7 @@
 # The scoring mechanism — what decides what, and where you can turn it
 
 **Written:** 2026-08-02 · **Covers:** Stage 1 (scrape) → Stage 2 (scoring) → the
-gate into Stage 3 (generation) · **Rubric:** `HuddleUp_Claude_Scoring_Prompt_v7_patched51.md`
+gate into Stage 3 (generation) · **Rubric:** `HuddleUp_Claude_Scoring_Prompt_v7_patched54.md`
 
 Companion to `docs/scoring_review_957-966.md`, which is the evidence. This one is
 the machine. Read it to decide what to change; read that one for what went wrong.
@@ -17,7 +17,7 @@ Stage 2  DEDUP       normalized URL  OR  activity id · within-run, then vs shee
                          ↓  fresh records only
          NULL GUARD  empty post body → audit-trail Skip row, never scored
                          ↓
-         SCORE       one Claude call per 12 posts · rubric v7_patched51
+         SCORE       one Claude call per 12 posts · rubric v7_patched54
                          ↓  JSON per post
          CODE FIXUP  arithmetic re-check · ICP downgrade re-check
                          ↓
