@@ -1,5 +1,5 @@
 # HuddleUp Pipeline Field Map
-**Last synced:** 2026-08-04
+**Last synced:** 2026-08-05
 
 ## PATCH LOG
 
@@ -11,6 +11,7 @@
 | v1.3 | 2026-07-22 | **Date_Added appended to Comment_Review_Queue (col Y, 24→25 cols)** per Derek's request. Semantics: the date the queue row was CREATED (generation time, ET date), NOT the post's Scrape_Date — backlog and manually-reset rows generate days after scraping, and conflating the two would misdate them. Written by `_plan_queue_rows` at append; all four queue readers widened A2:X→A2:Y; `verify_header` now requires the 25-col header. One-time backfill of Queue_ID 1–71 from Run_Log generation dates (6–37: 2026-07-20; 38–52: 2026-07-21; 53–71: 2026-07-22; 1–5 are chat-era calibration rows with no Run_Log record — backfilled "pre-2026-07-19" rather than a fabricated date). Old 24-cell rows read safely under the 25-col schema (`rows_to_dicts` pads). Derek's companion ask — "Post Date once live" — already exists as `Posted_At` (col V), poster-written. |
 | v1.4 | 2026-07-22 | **Competitor suppression REMOVED entirely (Derek's decision, full code removal chosen over config-empty).** `Comment_Status` loses a writable value: `Suppressed_Competitor` is RETIRED — no code path writes it anymore; historical Scored Posts rows retain it and `read_eligible` never admits it, so the constant stays in core.py marked retired. Deleted: `apply_competitor_suppression` (scoring), `Config.competitor_terms` (config), `COMPETITOR_ALIASES` (core). The Config tab `competitor_list` key is now ignored (cell cleared at deploy). Run_Log column N (`Suppressed_Competitor`) keeps its position, reported as literal 0, so the append mapping never shifts. Consequences accepted at sign-off: competitor authors score and flow normally, can reach the queue, and — once Phase B raises the cap — get public comments; the per-author weekly cap still limits each to 1/week. Companion sheet ops: still-eligible `Suppressed_Competitor` rows manually reset to `Not_Queued` (TRIAGE-logged), out-of-window rows left as history. |
 | v1.5 | 2026-08-04 | **Mapping table now distinguishes rubric inputs from sheet-only columns, and the split is mechanically enforced.** **Gap identified:** the `## Apify field → Rubric field` table listed `AUTHOR_LOCATION`, `POST_URL` and `QUERY` identically to genuine rubric inputs, but none of the three has ever reached the scoring prompt — `src/scoring.py:_post_block` emits 12 keys and none of them is among these. Only the `type` row was hand-annotated as internal. Triggering case: **Patch 8's non-US geography auto-skip.** That rule tells the model to skip when "author or org is based outside the US" — and per the Patch 47 blast-radius report it genuinely fires (Esther Ekemezie, Kekereowo Omowunmi, Nicolle Dupree "remain auto-skipped on the independent non-US geography rule"). The model performs that auto-skip by inferring geography from names and post text, while `author.location.parsed.countryCode` — an exact country code this pipeline already scrapes and writes to Scored Posts column G — is withheld from it. A reader of this file could not have detected that, because the table presented the field as a rubric input. **Resolution:** unmarked rows are rubric inputs; `[sheet-only]` rows reach the sheet and never the scoring prompt; a legend under the heading states the convention and names the enforcing check. New `src.surface_preflight.check_scoring_input_contract()` asserts exact set equality on two legs — the rubric's own `**Input format:**` fenced block vs. what `_post_block` emits, and this table's unmarked rows vs. that same emitted set minus `POST_NUMBER`/`SCRAPE_TIME` (orchestrator-synthesized, no Apify source row). Emitted keys are obtained by CALLING `_post_block`, not by regexing its body, so the check cannot drift from what is actually sent. **Rejected alternative:** deleting the three rows outright — they are real mappings that produce real sheet columns, and deleting them would trade a misleading table for an incomplete one. **Verified blast radius — class 1, codifies existing practice: no rescore needed.** Nothing the scoring model receives changes; this patch only makes the existing contract checkable. Preflight returns the same two long-standing baseline problems, unchanged, and `KNOWN_SURFACE_PROBLEMS` was NOT touched. Mutation-verified: removing the `[sheet-only]` marker from the `AUTHOR_LOCATION` row fails two named tests. **Withholding the country code from the prompt is NOT fixed here** — that is a deliberate follow-up, and this patch is what will force the rubric and this table to move together when it lands. **Deployed:** code + docs only, live-verified 2026-08-04 by running the preflight and the full offline suite; no pipeline behavior change to verify against a live run. |
+| v1.6 | 2026-08-05 | **Three measured-false claims in this document corrected; `AUTHOR_CURRENT_COMPANY` now actually populates.** **Gap identified:** (a) the mapping table gave the source path as `author.experience.companyName`, but `experience` is a **LIST**, so `_dig` bailed on the first hop and the field read `""` on **100% of every row this pipeline has ever scored**; (b) the "Known gaps" section blamed the scraper — *"frequently null or missing from the toon output"* — which sent every previous reader looking in the wrong place; (c) the Patch 18 override claimed scoring "happens in-context, not via API. No batch limit", which was true of the chat-era pipeline and false of this one — `src/scoring.py` has batched to the Messages API at `BATCH_SIZE = 12` throughout, and its own docstring said so. Triggering case: the whole 383-row dataset. **Resolution:** source path corrected to `author.experience[0].companyName` and flagged as a list; the Known-gaps entry replaced with the measurement (**99.0% recoverable** across dataset `ZCnLAn19TGz0qr1Gc`, with the genuine residue being **4 rows / 1.0%** that carry no `experience` array at all); the Patch 18 override marked RETIRED with the code named as the authority. `map_record` now sources its seven author fields from `src/author_profile.py` rather than `_dig`. **Rejected alternative:** teach `_dig` to index into lists. Rejected — "which element" is a LinkedIn-career domain rule with no business inside a generic dict walker used by nine other call sites; it would move the complexity rather than concentrate it. **Verified blast radius — class 3, and the measurement is the point.** Two re-scores of 60 posts against the free production baseline (runs `30907366409`, `30925024338`) returned −1 and −4 eligible; a stability sweep (`30925956606`) then measured the noise floor at **sd ≈ 2.25 on 60 rows**, putting both inside it (0.44σ, 1.78σ). **So the effect is below what the measurement can resolve — which excludes a large effect but is NOT the same as zero.** Ship for correctness, never for throughput. Qualitatively the fix is a clear win: the private-school auto-skip fires on rows it should and costs zero eligible supply, and Patch 43's consultant gate finally sees real company names. Full write-up in `docs/architecture_review_measurements.md` §4 and §10 item 4. **No scoring-rubric change ships with this** — the prompt's key set is unchanged at 12, so `check_scoring_input_contract` needed no update; `AUTHOR_LOCATION` and `AUTHOR_CONCURRENT_COMPANIES` stay `[sheet-only]`/unsent until the rubric rules that govern them ship alongside them. **Deployed:** code + docs, live-verified 2026-08-05 by running `map_record` over all 383 production rows (company 99.0%, headline 97.7%, location 100%, key set unchanged at 15) and the full offline suite; the next daily cycle is the first to score with the field populated. |
 | — | 2026-07-20 | **Manual data backfill (not a rubric/code patch):** Engage_Before backfilled to POST_DATE+21 days on 2026-07-20 to align existing rows with Patch 50 (ratified 2026-07-19). Does not confirm the live scrape cycle is applying Patch 50 correctly — verify separately. Scope: all 64 ACTION-eligible (Engage/Usually Engage, Actioned≠TRUE, Comment_Status blank/Not_Queued) rows in Scored Posts as of 2026-07-20, both the 21 "fresh" rows and the 43-row pre-Patch-50 backlog. All 64 values changed. Result: 46 of 64 now fall inside the 21-day window from 2026-07-20, 18 remain outside (their POST_DATE was already >21 days old, so even the new formula doesn't bring them back into eligibility). |
 
 ---
@@ -30,7 +31,7 @@ author.followerCount               → AUTHOR_FOLLOWERS
 author.linkedinUrl                 → AUTHOR_LINKEDIN_URL
 author.type                        → ORG_ACCOUNT (company=True, profile=False)
 author.location.parsed.countryCode → AUTHOR_LOCATION  [sheet-only]
-author.experience.companyName      → AUTHOR_CURRENT_COMPANY
+author.experience[0].companyName   → AUTHOR_CURRENT_COMPANY   ⚠️ `experience` is a LIST — see v1.6
 content                            → POST_TEXT   ⚠️ see "POST_TEXT write contract" below — sheet gets RAW content, not the scoring string
 postedAt.date                      → POST_DATE
 engagement.likes                   → POST_LIKES_COUNT
@@ -83,20 +84,39 @@ and link-only shares return null content even when the post exists). When
 
 ## Known gaps from this scraper
 
-AUTHOR_CURRENT_COMPANY: author.experience.companyName is frequently
-null or missing from the toon output. When null, treat as blank and
-apply the rubric's ICP_Unverified fallback — infer role from
-AUTHOR_HEADLINE only. Do not block scoring.
+AUTHOR_CURRENT_COMPANY: **this entry was wrong and is corrected at v1.6.**
+It claimed the field is "frequently null or missing from the toon output."
+Measured 2026-08-04 over all 383 rows of production dataset
+`ZCnLAn19TGz0qr1Gc`: a company name is recoverable on **99.0%** of rows. The
+field read blank on ~100% of scored rows only because `_dig` walked
+`author.experience` as a dict when it is a **list** — a code defect, not a
+gap in the scraper. Fixed; `src/author_profile.py` now reads it.
+
+The genuine residue is small: **4 rows (1.0%)** carry no `experience` array at
+all. Those are the only ones where the rubric's `ICP_Unverified` fallback is
+doing what this section originally described.
 
 CONTENT FIELD NAME: the harvestapi output field is `content` (confirmed
 via live run 2026-07-13). Do not confuse with `article.description` or
 `header.text`, which are separate fields for newsletter/repost headers and
 are NOT the post body. Map only `content` → POST_TEXT.
 
-## Patch 18 override (batch size)
-Patch 18 in the rubric sets a 10–15 post batch limit for API calls.
-This does NOT apply in this pipeline — scoring happens in-context,
-not via API. No batch limit on scoring.
+## Patch 18 batch size — this override is RETIRED [v1.6]
+
+Patch 18 in the rubric sets a 10–15 post batch limit for API calls. This
+section used to say the limit "does NOT apply in this pipeline — scoring
+happens in-context, not via API. No batch limit on scoring."
+
+**That was true of the chat-era pipeline and is false of this one.** Scoring is
+an API call: `src/scoring.py:score_batch()` sends batches to the Messages API,
+and that file's own module docstring has said so all along — *"Patch 18 batch
+limit (12/call) applies: this is API scoring, exactly the case the patch was
+written for. The field_map override covered in-context scoring only."*
+
+**The code is right and this document was wrong.** The live limit is
+`BATCH_SIZE = 12` in `src/scoring.py`. Two surfaces disagreed for months with
+no check between them; the code annotated the contradiction rather than
+resolving it, which is why it survived.
 
 ## SCRAPE_TIME source
 Use the Apify run result's finishedAt field (ISO timestamp).
