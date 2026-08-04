@@ -495,10 +495,26 @@ The bottom three are the ones the pipeline has been spending its attention on.
 4. **Scoring is nondeterministic and nobody has sized it.** §4's third finding
    caught 2 of 4 duplicate posts scoring differently on identical input in one
    job. Every single-pass funnel rate in this document inherits that variance,
-   and no rate here carries an error bar. Sizing it is cheap — re-score one
-   batch K times, the way `calibrate_verifier.py --stability K` already does for
-   the verifier — and until someone does, **treat single-digit differences
-   between any two cycles as noise.**
+   and no rate here carries an error bar. Until someone measures it, **treat
+   single-digit differences between any two cycles as noise.**
+   - **The harness exists and is ready — do not rebuild it.**
+     `rescore_sample.py --stability K` (or the `stability` input on
+     `rescore-sample.yml`) scores ONE fixed batch of 12 production records K
+     times at fixed configuration and reports per-row flip rates, per-run
+     eligible counts, and the `F1_Reason` strings behind any flip. Built,
+     tested and dry-run clean 2026-08-04; **deliberately not run** — Brent held
+     the spend. ~$0.15/run, so K=10 ≈ $1.50, K=25 ≈ $3.75; refused above 25.
+   - **The interpretation is pre-declared in the script's docstring** so the
+     result cannot be bent afterwards (the row-14 lesson from
+     `calibrate_verifier.py`). In particular, **zero flips would not mean the
+     gate's observation was wrong** — it would point at a batch
+     composition/position effect, because those duplicates sat at different
+     positions in different batches and this sweep holds that fixed. That is a
+     different and more interesting finding, needing its own experiment.
+   - **Do not pool the gate's 2-of-4 with whatever the sweep returns.** It is
+     the sample that prompted the measurement, and pooling the sample that made
+     you look biases the rate upward — the same point `calibrate_verifier.py`
+     makes about its own K=10 versus K=25 sweeps.
 5. ~~**The scrape dataset contains duplicate posts** — are they scored and
    billed twice?~~ **CLOSED the same day, and the answer is no.** Measured
    directly against all 383 raw `linkedinUrl` values: **342 distinct URLs, 36
