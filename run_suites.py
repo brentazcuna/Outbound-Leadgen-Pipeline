@@ -34,7 +34,23 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 905),  # 902 -> 905: rescore_sample.py static safety
+    ("tests_logic.py", 914),  # 905 -> 914: author_profile wired into map_record.
+                              # +9, all offline: check_author_population returns
+                              # [] on a clean batch and names the field, rate,
+                              # floor and n when one drops below its floor;
+                              # returns [] below MIN_RECORDS_FOR_POPULATION_CHECK
+                              # even when every field is empty (a small batch
+                              # cannot tell a collapse from a quiet day);
+                              # AUTHOR_FOLLOWERS=0 counts as populated but None
+                              # does not; map_record on a LIST-shaped
+                              # author.experience finally yields a non-empty
+                              # AUTHOR_CURRENT_COMPANY (the regression the whole
+                              # arc exists for); map_record's key set is
+                              # UNCHANGED at exactly 15 with neither
+                              # AUTHOR_CONCURRENT_COMPANIES nor AUTHOR_DATA_GAPS
+                              # leaking into it; and a "--" headline arrives
+                              # normalised to "" through map_record.
+                              # Prior history: 902 -> 905: rescore_sample.py static safety
                               # scan added (this is the PR2/PR3 gate script --
                               # untracked, but its source is scanned the same
                               # way tests_logic.py's own P72 RUBRIC_PATH scan

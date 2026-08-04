@@ -12,8 +12,15 @@ Load-bearing quirks kept from the live pipeline:
   and count what actually arrived.
 - `content` can be null (image-only, some reposts, link-only shares).
   Null content is an auto-skip downstream, never the string "null".
-- author.experience.companyName (AUTHOR_CURRENT_COMPANY) is structurally
-  absent. Treat missing as blank, apply ICP_Unverified fallback downstream.
+- author.experience is a LIST, not a dict -- AUTHOR_CURRENT_COMPANY is NOT
+  structurally absent. Measured 2026-08-04 over the full 383-row production
+  dataset ZCnLAn19TGz0qr1Gc: recoverable on 99.0% of rows via
+  `experience[0].companyName`. It read blank on ~100% of rows before this
+  fix only because `_dig` walked `author.experience` as a dict, which it
+  never is; `map_record` now sources the 7 author fields from
+  `author_profile.build(...).as_rubric_fields()`, which reads the list
+  correctly (see src/author_profile.py for the experience[0]-as-primary-role
+  proxy and what it misses).
 - SCRAPE_TIME = the run's finishedAt, never wall clock. With more than one lane
   it is the MAX finishedAt across the lanes that ran (main.py), because an
   earlier clock understates Age_Hours and misdates Scrape_Date.
@@ -24,6 +31,8 @@ import os
 import time
 
 import requests
+
+from . import author_profile
 
 APIFY_BASE = "https://api.apify.com/v2"
 ACTOR_ID = "harvestapi~linkedin-post-search"
@@ -149,11 +158,19 @@ BASE_INPUT = {
     "authorsIndustryId": ["67"],
     # Set 2026-07-19 per Derek: 3-week universal window for scraping and
     # response eligibility, may tighten to 2 weeks later as this becomes a
-    # recurring automation. The actor's postedLimit only accepts fixed
-    # buckets (any/1h/24h/week/month/3months/6months/year) — no 21-day
-    # option exists. "month" intentionally overshoots the 21-day target;
-    # safer to overshoot scrape volume than undershoot and miss eligible
-    # posts.
+    # recurring automation. "month" intentionally overshoots the 21-day
+    # target; safer to overshoot scrape volume than undershoot and miss
+    # eligible posts.
+    #
+    # CORRECTED 2026-08-04 (docs/apify_capability_map.md finding A): an
+    # exact-date option DOES exist -- `postedLimitDate` takes an ISO/epoch-ms
+    # cutoff ("scrape posts from now up to and including this date"), so
+    # `now - 21d` could match the 21-day window exactly instead of
+    # overshooting via the "month" bucket. Not switched to it here: whether
+    # to spend the extra bucket precision is a separate call from whether it
+    # exists, and the overshoot has not been quantified (how many scraped
+    # posts currently fail the age filter downstream). "month" stays the
+    # live setting until that measurement is taken.
     "postedLimit": "month",
     "sortBy": "date",
     "maxPosts": 20,
@@ -352,14 +369,19 @@ def map_record(item: dict, query_fallback: str = "") -> dict:
     scoring = None
     if full is not None:
         scoring = full if len(full) <= 400 else full[:400] + "[...]"
-    return {
-        "AUTHOR_NAME": _dig(item, "author", "name", default=""),
-        "AUTHOR_HEADLINE": _dig(item, "author", "headline", default=""),
-        "AUTHOR_FOLLOWERS": _dig(item, "author", "followerCount"),
-        "AUTHOR_LINKEDIN_URL": _dig(item, "author", "linkedinUrl", default=""),
-        "ORG_ACCOUNT": str(_dig(item, "author", "type", default="")).lower() == "company",
-        "AUTHOR_LOCATION": _dig(item, "author", "location", "parsed", "countryCode", default=""),
-        "AUTHOR_CURRENT_COMPANY": _dig(item, "author", "experience", "companyName", default="") or "",
+    record = {
+        # 7 author fields, placeholder values overwritten below by
+        # author_profile.build(...).as_rubric_fields() -- kept here so the
+        # key SET (what downstream, the sheet writer and _post_block, see)
+        # is defined in one place, independent of what the profile builder
+        # returns.
+        "AUTHOR_NAME": "",
+        "AUTHOR_HEADLINE": "",
+        "AUTHOR_FOLLOWERS": None,
+        "AUTHOR_LINKEDIN_URL": "",
+        "ORG_ACCOUNT": False,
+        "AUTHOR_LOCATION": "",
+        "AUTHOR_CURRENT_COMPANY": "",
         "POST_TEXT_FULL": full,          # raw content -> the sheet (5000 cap at write)
         "POST_TEXT_SCORING": scoring,    # 400-char cut -> scoring ONLY, never the sheet
         "POST_DATE": _dig(item, "postedAt", "date", default=""),
@@ -369,3 +391,67 @@ def map_record(item: dict, query_fallback: str = "") -> dict:
         "QUERY": _dig(item, "query", "search", default=query_fallback),
         "TYPE": item.get("type", ""),
     }
+    # The 7 author fields come from author_profile.build(), not _dig(): _dig
+    # is dict-only and author.experience is a LIST (see module docstring),
+    # which is why AUTHOR_CURRENT_COMPANY used to read blank on ~100% of
+    # rows. as_rubric_fields() returns 9 keys; AUTHOR_CONCURRENT_COMPANIES
+    # and AUTHOR_DATA_GAPS are deliberately dropped here by the `if key in
+    # record` guard -- they are not part of map_record()'s existing key set,
+    # and this record feeds both the sheet writer and _post_block, so adding
+    # keys would be a schema change that is out of scope for this fix.
+    # rescore_sample.build_fixed_record() uses the identical guard shape for
+    # the same reason.
+    author_fields = author_profile.build(item.get("author")).as_rubric_fields()
+    for key, value in author_fields.items():
+        if key in record:
+            record[key] = value
+    return record
+
+
+# Measured 2026-08-04 over the full 383-row production dataset ZCnLAn19TGz0qr1Gc:
+# AUTHOR_NAME 100.0%, AUTHOR_HEADLINE 97.7% (after the "--" normalisation),
+# AUTHOR_CURRENT_COMPANY 99.0%, AUTHOR_LOCATION 100.0%, AUTHOR_FOLLOWERS 100.0%.
+# The floors below sit far under those on purpose: this exists to catch a
+# COLLAPSE (Apify renaming or dropping a field), not ordinary variation. No unit
+# test can catch that -- the payload changes on someone else's schedule, and the
+# last time it happened the field read "" on 100% of rows for weeks with every
+# test still green.
+AUTHOR_FIELD_FLOORS = {
+    "AUTHOR_NAME": 0.90,
+    "AUTHOR_HEADLINE": 0.80,
+    "AUTHOR_CURRENT_COMPANY": 0.80,
+    "AUTHOR_LOCATION": 0.80,
+    "AUTHOR_FOLLOWERS": 0.80,
+}
+MIN_RECORDS_FOR_POPULATION_CHECK = 20
+
+
+def check_author_population(records: list[dict]) -> list[str]:
+    """PURE: no I/O, no alerting -- returns human-readable problem strings,
+    empty list means clean. Caller decides what to do with a non-empty
+    result (main.py alerts and continues; see the comment there for why this
+    reports rather than halts).
+
+    Returns [] when len(records) < MIN_RECORDS_FOR_POPULATION_CHECK: a small
+    batch cannot distinguish a real collapse from an ordinarily quiet day, so
+    there is nothing this check can say with any confidence below that size.
+
+    A field counts as populated when its value is truthy, EXCEPT
+    AUTHOR_FOLLOWERS, which counts when it is not None -- 0 followers is a
+    real, populated value, not a gap."""
+    n = len(records)
+    if n < MIN_RECORDS_FOR_POPULATION_CHECK:
+        return []
+    problems = []
+    for field, floor in AUTHOR_FIELD_FLOORS.items():
+        if field == "AUTHOR_FOLLOWERS":
+            populated = sum(1 for r in records if r.get(field) is not None)
+        else:
+            populated = sum(1 for r in records if r.get(field))
+        rate = populated / n
+        if rate < floor:
+            problems.append(
+                f"{field}: populated on {rate:.1%} of {n} records, "
+                f"below floor {floor:.0%}"
+            )
+    return problems
