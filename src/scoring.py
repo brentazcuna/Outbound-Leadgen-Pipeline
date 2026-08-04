@@ -33,7 +33,7 @@ from .core import (
     normalize_url, parse_date, rows_to_dicts,
 )
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_v7_patched51.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_v7_patched54.md"
 POST_TEXT_SHEET_CAP = 5000
 F4_REASON_CAP = 2000
 BRACKET_SUMMARY_RE = re.compile(r"\[Post about", re.IGNORECASE)
@@ -113,6 +113,9 @@ def _post_block(i: int, r: dict, scrape_time_iso: str) -> str:
         "AUTHOR_CURRENT_COMPANY": r["AUTHOR_CURRENT_COMPANY"],
         "AUTHOR_FOLLOWERS": r["AUTHOR_FOLLOWERS"],
         "AUTHOR_LINKEDIN_URL": r["AUTHOR_LINKEDIN_URL"],
+        "AUTHOR_LOCATION": r["AUTHOR_LOCATION"],
+        "AUTHOR_CONCURRENT_COMPANIES": r["AUTHOR_CONCURRENT_COMPANIES"],
+        "AUTHOR_DATA_GAPS": r["AUTHOR_DATA_GAPS"],
         "ORG_ACCOUNT": "Yes" if r["ORG_ACCOUNT"] else "No",
         "POST_TEXT": r["POST_TEXT_SCORING"],  # 400-char string, scoring ONLY
         "POST_DATE": r["POST_DATE"],
