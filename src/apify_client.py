@@ -382,6 +382,8 @@ def map_record(item: dict, query_fallback: str = "") -> dict:
         "ORG_ACCOUNT": False,
         "AUTHOR_LOCATION": "",
         "AUTHOR_CURRENT_COMPANY": "",
+        "AUTHOR_CONCURRENT_COMPANIES": "",
+        "AUTHOR_DATA_GAPS": "",
         "POST_TEXT_FULL": full,          # raw content -> the sheet (5000 cap at write)
         "POST_TEXT_SCORING": scoring,    # 400-char cut -> scoring ONLY, never the sheet
         "POST_DATE": _dig(item, "postedAt", "date", default=""),
@@ -394,13 +396,26 @@ def map_record(item: dict, query_fallback: str = "") -> dict:
     # The 7 author fields come from author_profile.build(), not _dig(): _dig
     # is dict-only and author.experience is a LIST (see module docstring),
     # which is why AUTHOR_CURRENT_COMPANY used to read blank on ~100% of
-    # rows. as_rubric_fields() returns 9 keys; AUTHOR_CONCURRENT_COMPANIES
-    # and AUTHOR_DATA_GAPS are deliberately dropped here by the `if key in
-    # record` guard -- they are not part of map_record()'s existing key set,
+    # rows. as_rubric_fields() returns 9 keys and record now carries all 9 of
+    # those keys up front, so map_record()'s output key set is 17 (was 15).
+    #
+    # Historically (through Patch 51) AUTHOR_CONCURRENT_COMPANIES and
+    # AUTHOR_DATA_GAPS were deliberately dropped here by the `if key in
+    # record` guard: they were not part of map_record()'s existing key set,
     # and this record feeds both the sheet writer and _post_block, so adding
-    # keys would be a schema change that is out of scope for this fix.
-    # rescore_sample.build_fixed_record() uses the identical guard shape for
-    # the same reason.
+    # keys was treated as a schema change out of scope for that fix.
+    # Patches 52/53/54 shipped the 15-key scoring contract that needs both
+    # fields, so that reasoning has expired -- both are now seeded above and
+    # pass the guard like every other author field.
+    # rescore_sample.build_fixed_record() still has the same `if key in
+    # fixed_record or key in extra_keys` guard shape, but as of this patch
+    # its normal (non-extended) path is unaffected by the distinction: since
+    # map_record() itself now carries all 17 keys, `key in fixed_record` is
+    # already true for AUTHOR_CONCURRENT_COMPANIES/AUTHOR_DATA_GAPS before
+    # `extra_keys` is even consulted. `extended_only_keys()` -- the source of
+    # `extra_keys` -- now computes to the empty set for the same reason this
+    # comment describes, and extended mode is retired (see rescore_sample.py's
+    # module docstring).
     author_fields = author_profile.build(item.get("author")).as_rubric_fields()
     for key, value in author_fields.items():
         if key in record:
