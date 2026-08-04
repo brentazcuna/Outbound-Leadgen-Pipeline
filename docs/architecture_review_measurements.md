@@ -19,12 +19,18 @@ end to end, so the review argues from measurements instead of intentions.
 | `Comment_Review_Queue`, all 307 data rows | queue state, counted in code, not by eye |
 | Apify run history, 34 runs | cost and item counts |
 | `gh run list`, `daily_cycle` + `poster` | scheduling reality |
-| `rescore_sample.yml`, run `30907366409` | **§4's re-score. The one billed call behind this document — ~$0.74.** Read-only on the sheet; the "before" side was free, because production had already scored those posts. |
+| `rescore-sample.yml`, run `30907366409` | §4's first re-score, 12-key contract — ~$0.74 |
+| `rescore-sample.yml`, run `30925024338` | §4's second re-score, 15-key extended contract — ~$0.74 |
+| `rescore-sample.yml`, run `30925956606` | §10 item 4's stability sweep, K=10 — ~$1.50. **The one that bounds the other two.** |
 
-**One billed API call stands behind this document**, added 2026-08-04: the §4
-re-score above. Everything else here is read-only. The separate $0.01 Apify run
-belongs to `apify_capability_map.md`. (This paragraph previously read "No billed
-API call was made for this document"; that was true until the gate ran.)
+**Three billed API calls stand behind this document**, all on 2026-08-04/05 and
+totalling **~$2.98**: two re-scores and the stability sweep that turned out to
+be the one that mattered, because it showed both re-scores were inside the
+noise. Every other source here is read-only, and each re-score's "before" side
+was free because production had already scored those posts. The separate $0.01
+Apify run belongs to `apify_capability_map.md`. (This paragraph once read "No
+billed API call was made for this document"; that was true until the first gate
+ran, and the count has been corrected each time rather than left to rot.)
 
 ---
 
@@ -165,11 +171,45 @@ let the review conclude anything about scraping volume until this is read.**
 
 ## 4. The ICP defect is real, is smaller than it looks, and cannot close the gap
 
+> **READ THIS FIRST — 2026-08-05. Both gate numbers below are inside the noise
+> floor, and the noise floor has now been measured.** The re-score sweep
+> (`--stability 10`, run `30925956606`; full result at §10 item 4) found **4 of
+> 12 rows flipping ELIGIBLE across ten runs at fixed configuration**, giving
+> **sd ≈ 2.25 on a 60-row sample.** So:
+>
+> | | delta | in sd | |
+> |---|---|---|---|
+> | gate 1, 12-key contract (`30907366409`) | −1 | 0.44σ | not detectable |
+> | gate 2, 15-key contract (`30925024338`) | −4 | 1.78σ | not detectable |
+> | difference between the two contracts | −3 | 1.33σ | not detectable |
+>
+> **The conclusion for shipping does not change, but its justification does.**
+> This is not "we measured the ICP fix at roughly zero" — it is **"the effect is
+> below what a 60-row sample can resolve (~±4.5 eligible rows)."** A large
+> effect *is* excluded, which disfavours the top of the old +1 to +5/day
+> projection without excluding the bottom of it. **Ship the fix for correctness
+> and defensibility; do not quote either gate delta as a measured effect size.**
+>
+> **Gate 2 also carried a limitation worth stating:** it sent the three new
+> fields (`AUTHOR_LOCATION`, `AUTHOR_CONCURRENT_COMPANIES`, `AUTHOR_DATA_GAPS`)
+> against an **unmodified rubric** — the four rubric edits PR3 proposes did not
+> exist yet. It measured fields without rules, which is not what PR3 ships, and
+> it therefore clears neither of the two rules-dependent patches.
+>
+> Qualitatively, the 15-key contract moved rows in both directions and the
+> reasoning read as competent each time — e.g. Chien Nee `Skip → Monitor`
+> (*"District Systemic Improvement Specialist… systems-level district leadership
+> role scores F1=20"*) and Megan Kenley `Skip → Monitor` (Patch 48's public-
+> charter override firing correctly for the first time). Those are correctness
+> wins that the noise floor prevents us from scoring.
+
 > **REVISED AGAIN 2026-08-04, and this time it is not an estimate.** Everything
 > below this banner reasoned about what the fix *might* be worth from an
 > addressable pool. It has now been **directly measured by re-scoring**, and the
 > measurement lands *below* the bottom of the predicted range. The estimate said
-> **+1 to +5/day**; the measurement says **no detectable gain**. Section 9's row
+> **+1 to +5/day**; the measurement says **no detectable gain** — and the
+> 2026-08-05 banner above sharpens that further to *below the resolution of a
+> 60-row sample*, which is a weaker claim than "zero". Section 9's row
 > and section 10's closed-item are updated to match. The estimate is kept below
 > because the review should see that a carefully bounded projection still came
 > out on the wrong side of zero.
@@ -272,11 +312,12 @@ specialist) is the likeliest destination for many. **Realistic upside is
 roughly +1 to +5/day. The ICP fix cannot close the gap.**
 
 > **⚠ SUPERSEDED — this paragraph is the estimate, not the answer.** The
-> re-score at the top of this section measured **no detectable gain (−1 on 60
-> rows, a ceiling)**, i.e. *below* the bottom of the +1 to +5/day range
-> projected here. Kept because the reasoning was sound and still came out on the
-> wrong side of zero — which is the argument for measuring rather than
-> projecting. **Do not quote the +1 to +5/day figure.**
+> re-scores at the top of this section returned **−1 and −4 on 60 rows, both
+> inside a measured noise floor of sd ≈ 2.25** — so the honest statement is
+> *below the resolution of this sample*, not "zero", and certainly not the
+> +1 to +5/day range projected here. Kept because the reasoning was sound and
+> still came out on the wrong side of zero — which is the argument for measuring
+> rather than projecting. **Do not quote the +1 to +5/day figure.**
 
 **This flips the recommendation.** Fix it because a silently-blank field feeding
 a scoring branch is a correctness defect that will keep producing wrong
@@ -464,7 +505,7 @@ Ranked by measured evidence, not by appeal.
 | Intervention | Effect on the 25/day goal | Evidence |
 |---|---|---|
 | **Add scrape lanes** (code 69, code 105) | **The only lever that can close a 12–14/day gap.** ~2.3× fresh needed. ~+$1.5/day per lane. Note code 69 converted at 23.6% vs code 67's 16.4%. | fresh→eligible measured both eras |
-| **Fix `AUTHOR_CURRENT_COMPANY`** (§4) | **Nothing measurable. −1 eligible on 60 re-scored rows**, on a sample oversampled toward the cases it should help most — so that is a *ceiling* on the benefit. Ship it for correctness and defensibility, not throughput. | **direct re-score**, run `30907366409` (supersedes the +1 to +5/day estimate) |
+| **Fix `AUTHOR_CURRENT_COMPANY`** (§4) | **Below the measurable floor.** Two re-scores returned −1 and −4 eligible on 60 rows; the measured noise is sd ≈ 2.25 at that sample size, so both are inside it (0.44σ, 1.78σ). A *large* effect is excluded; a small one cannot be resolved. Ship for correctness and defensibility, never for throughput, and do not quote either delta as an effect size. | two re-scores (`30907366409`, `30925024338`) **plus the stability sweep that bounds them** (`30925956606`) |
 | **Move `daily_cycle` earlier** (§7) | Removes a latent morning starvation. Free. | 8/8 runs late, measured |
 | **`maxTotalChargeUsd`** | No throughput effect. Caps blast radius of a config error. Free. | Spec; exercised on the test run |
 | Tighten `max_spacing_minutes` 40→36 | Makes the cap bind reliably — **on capacity we do not have.** | Supply is 11/day |
@@ -490,31 +531,39 @@ The bottom three are the ones the pipeline has been spending its attention on.
 3. **Anthropic cost per cycle.** §8. **Explicitly descoped by Brent, 2026-08-04**
    — not needed for this review.
 
-**Two new items this measurement created — one still open, one already closed:**
+**Two items the 2026-08-04 measurement created — BOTH now closed, and one of
+them closed loudly enough to create a third:**
 
-4. **Scoring is nondeterministic and nobody has sized it.** §4's third finding
-   caught 2 of 4 duplicate posts scoring differently on identical input in one
-   job. Every single-pass funnel rate in this document inherits that variance,
-   and no rate here carries an error bar. Until someone measures it, **treat
-   single-digit differences between any two cycles as noise.**
-   - **The harness exists and is ready — do not rebuild it.**
-     `rescore_sample.py --stability K` (or the `stability` input on
-     `rescore-sample.yml`) scores ONE fixed batch of 12 production records K
-     times at fixed configuration and reports per-row flip rates, per-run
-     eligible counts, and the `F1_Reason` strings behind any flip. Built,
-     tested and dry-run clean 2026-08-04; **deliberately not run** — Brent held
-     the spend. ~$0.15/run, so K=10 ≈ $1.50, K=25 ≈ $3.75; refused above 25.
-   - **The interpretation is pre-declared in the script's docstring** so the
-     result cannot be bent afterwards (the row-14 lesson from
-     `calibrate_verifier.py`). In particular, **zero flips would not mean the
-     gate's observation was wrong** — it would point at a batch
-     composition/position effect, because those duplicates sat at different
-     positions in different batches and this sweep holds that fixed. That is a
-     different and more interesting finding, needing its own experiment.
-   - **Do not pool the gate's 2-of-4 with whatever the sweep returns.** It is
-     the sample that prompted the measurement, and pooling the sample that made
-     you look biases the rate upward — the same point `calibrate_verifier.py`
-     makes about its own K=10 versus K=25 sweeps.
+4. ~~**Scoring is nondeterministic and nobody has sized it.**~~ **MEASURED
+   2026-08-05, run `30925956606`** (`--stability 10`, ~$1.50). It is large, and
+   it invalidates both gate results in §4.
+   - **7 of 12 rows flip `ACTION` across 10 runs at fixed configuration. 4 of
+     12 flip `ELIGIBLE`.** Same batch, same order, same prompt, identical input.
+   - **The number the funnel rates depend on:** eligible count on that fixed
+     12-row batch came back `[3, 5, 5, 3, 5, 4, 4, 6, 3, 5]` — **sd 1.00 on 12
+     rows, scaling to sd ≈ 2.25 on 60** (sd grows as √n; the *range* does not
+     scale linearly, and an earlier working note that scaled it that way was
+     wrong).
+   - **Both gates were inside the noise.** Gate 1's −1 is **0.44 sd**; gate 2's
+     −4 is **1.78 sd**; the difference between the two contracts is **1.33 sd**.
+     None is detectable. **At n=60 this instrument cannot resolve anything
+     smaller than about ±4.5 eligible rows.**
+   - **The mechanism is a threshold, not confusion about the author.** For
+     **6 of the 7** flipping rows, `F1` is *identical in all ten runs* — ICP
+     identification is stable. What moves is `Total_Score`, by up to 15 points,
+     and it moves rows across the **`Usually Engage` floor of 45**: row 9
+     ranged 39–45, row 11 35–45, row 1 39–53. Rows far from 45 never flipped
+     (`Skip:10`, `Usually Engage:10`). Tracy Cannella's ten `F1_Reason` strings
+     say the same thing ten times in ten different sentences.
+   - **What it does NOT say.** "Below resolution" is not "measured at zero." A
+     large effect is excluded — it would have moved the sample by more than
+     ~4.5 — which disfavours the top of the old +1 to +5/day projection but
+     does not exclude the bottom of it.
+   - The pre-declared interpretation held: ≥1 eligible flip meant *"the gate's
+     delta is confirmed noise and every single-pass funnel rate needs an error
+     bar."* The gate's motivating 2-of-4 duplicate observation is **not pooled**
+     into any rate above.
+
 5. ~~**The scrape dataset contains duplicate posts** — are they scored and
    billed twice?~~ **CLOSED the same day, and the answer is no.** Measured
    directly against all 383 raw `linkedinUrl` values: **342 distinct URLs, 36
@@ -542,11 +591,25 @@ The bottom three are the ones the pipeline has been spending its attention on.
      evidence for free. A future run should dedup but deliberately retain a few
      repeats as a noise probe.
 
+**One new open item this created:**
+
+6. **The `Usually Engage` floor of 45 sits exactly where the scoring variance
+   lives.** §10 item 4's mechanism means daily eligible counts carry a
+   structural wobble of roughly ±2 per 12 scored posts that no upstream work
+   removes — it is a property of a hard threshold cutting through a noisy
+   score, not of supply. Whether the boundary should be softened (a band, a
+   tie-break, or scoring stability as an explicit input) is a **rubric
+   question for Derek**, not a code fix, and it should not be patched around
+   without him. Recorded, not actioned.
+
 ### Closed since the first draft
 
-- ~~What the ICP fix is worth~~ — **measured, not estimated: no detectable gain
-  (−1 on 60 re-scored rows, a ceiling).** §4. This closes the item your project
-  notes flagged as "must be measured, do not guess in either direction."
+- ~~What the ICP fix is worth~~ — **bounded, not measured: the effect is below
+  what a 60-row sample can resolve (~±4.5 eligible rows).** Two re-scores gave
+  −1 and −4; the measured noise is sd ≈ 2.25 at n=60, so both sit inside it.
+  §4. This closes the item the project notes flagged as "must be measured, do
+  not guess in either direction" — the honest answer turned out to be *"a large
+  effect is excluded; a small one is unresolvable at this sample size."*
 - ~~`author.experience` population rate across the 383 rows~~ — **measured:
   99.0%** recoverable, `about` 88.3%, tenure 94.8%, and `currentPosition` empty
   on **all 383 rows**. See `docs/apify_capability_map.md` and
