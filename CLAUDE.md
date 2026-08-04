@@ -31,7 +31,7 @@ Measured 2026-08-03, run `30826244975`:
 | `pipeline_enabled` | `TRUE` | |
 | `generation_enabled` | **`TRUE`** | **was FALSE on 08-02. Stage 3 is generating.** |
 | `daily_post_cap` | **`25`** | was 0. **DELIBERATE — Brent, 2026-08-03**, asked and confirmed. It reads high against the handoff's `3` and P71's `1-2`, and it is fine because of the row below: 25/day into a testing account is a throughput choice, not an exposure one. **The two cells are a pair. If `unipile_account_id` ever moves to Derek's account, this number stops being safe and has to be re-decided in the same breath.** |
-| `weekend_post_cap` | `3` | was 0 and marked "decide"; now decided |
+| `weekend_post_cap` | **`25`** | was 0, then 3; **raised to 25 on 2026-08-04 (Brent, asked and confirmed)** so weekends match weekdays |
 | `verifier_enabled` | **absent** | falls back to the code default, `TRUE` |
 | `verifier_version` | `verifier_v8` | hand-edited 2026-08-03; agrees with the code default as of P75 |
 | `breaker_tripped` | **empty — NOT tripped** | measured 2026-08-04 by reading the Config tab directly. Was recorded "unknown" because `mode=report` does not print it; that was a tooling limit, not a real unknown. `dump_rows` still cannot read Config |
@@ -64,10 +64,15 @@ queue is long and posted rows are not at the end of it.** Also present in
   opposite ("a cap of 25 cannot bind"); that was true at 540 min / 50-140 and is
   now wrong. **A pacing change silently rewrites what every cap in this table
   means — re-derive, do not carry the old sentence forward.**
-- **`weekend_post_cap = 3` is unchanged and still applies.** Saturday and Sunday
-  deliver 3, not 25 (`src/poster.py:68` swaps the cap on `weekday() >= 5`). The
-  25/day target is a **weekday** number. This is easy to miss because nothing
-  about the weekday config hints at it.
+- **`weekend_post_cap` is `25` as of 2026-08-04 — 25/day is now an EVERY-day
+  number, not a weekday one.** It was `3` for most of 2026-08-04 and this file
+  said so; Brent raised it the same afternoon, asked and confirmed.
+  `src/poster.py:68` still swaps the cap on `weekday() >= 5`, it just swaps to
+  the same number now — so **the key no longer encodes any weekend/weekday
+  difference.** If weekends should ever differ again, this is the cell, and the
+  swap logic is already there waiting for it. Both caps are BLOCKED keys:
+  `sheet_maintenance.py` refuses them in either mode, so either one moving is
+  always a deliberate hand edit, never drift.
 - **Poster wakes fire far below the cron — this is the binding constraint, not
   any config value.** Observed 2026-08-03: **1 wake fired** against ~21
   scheduled (~5%); 2026-08-02 about 11. GitHub drops scheduled runs under
