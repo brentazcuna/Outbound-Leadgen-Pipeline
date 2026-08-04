@@ -4161,7 +4161,7 @@ try:
         _extract_generation_closer_families, _extract_verifier_closer_families,
         _normalize_closer_family_name,
         check_banned_vocab_parity, check_closer_family_names,
-        check_rubric_substitution,
+        check_rubric_substitution, check_scoring_input_contract,
         check_scoring_calibration_heading, check_surfaces,
         check_threshold_parity, check_verifier_identity, check_version_pins,
     )
@@ -4318,6 +4318,87 @@ try:
     check("surface_preflight closer_family_names: contraction mismatch ('what is' vs 'what's') is reported",
           len(_r9) == 1 and "family 8" in _r9[0]
           and "what is missing" in _r9[0] and "what's missing" in _r9[0], str(_r9))
+
+    # --- check_scoring_input_contract ---
+    _SIC_EMITTED = [
+        "POST_NUMBER", "SCRAPE_TIME", "AUTHOR_NAME", "AUTHOR_HEADLINE",
+        "AUTHOR_CURRENT_COMPANY", "AUTHOR_FOLLOWERS", "AUTHOR_LINKEDIN_URL",
+        "ORG_ACCOUNT", "POST_TEXT", "POST_DATE", "POST_COMMENTS_COUNT",
+        "POST_LIKES_COUNT",
+    ]
+    _SIC_RUBRIC_TEXT = (
+        "**Input format:** Each post arrives as a labeled block with these fields:\n\n"
+        "```\n"
+        "POST_NUMBER, SCRAPE_TIME, AUTHOR_NAME, AUTHOR_HEADLINE, AUTHOR_CURRENT_COMPANY,\n"
+        "AUTHOR_FOLLOWERS, AUTHOR_LINKEDIN_URL, ORG_ACCOUNT, POST_TEXT, POST_DATE,\n"
+        "POST_COMMENTS_COUNT, POST_LIKES_COUNT\n"
+        "```\n"
+    )
+    _SIC_FIELD_MAP_TEXT = (
+        "## Apify field → Rubric field\n"
+        "author.name                        → AUTHOR_NAME\n"
+        "author.headline                    → AUTHOR_HEADLINE\n"
+        "author.followerCount               → AUTHOR_FOLLOWERS\n"
+        "author.linkedinUrl                 → AUTHOR_LINKEDIN_URL\n"
+        "author.type                        → ORG_ACCOUNT (company=True, profile=False)\n"
+        "author.location.parsed.countryCode → AUTHOR_LOCATION  [sheet-only]\n"
+        "author.experience.companyName      → AUTHOR_CURRENT_COMPANY\n"
+        "content                            → POST_TEXT\n"
+        "postedAt.date                      → POST_DATE\n"
+        "engagement.likes                   → POST_LIKES_COUNT\n"
+        "engagement.comments                → POST_COMMENTS_COUNT\n"
+        "linkedinUrl                        → POST_URL  [sheet-only]\n"
+        "query.search                       → QUERY  [sheet-only]\n"
+        "type                                → (internal, not passed to rubric)\n"
+        "\n## Next section\nirrelevant\n"
+    )
+
+    # Clean case, real repo: after the field_map [sheet-only] markers land,
+    # the check must report nothing against the actual files.
+    check("surface_preflight scoring_input_contract: real repo is clean",
+          check_scoring_input_contract() == [], str(check_scoring_input_contract()))
+
+    # Clean case, synthetic fixtures: sanity that the fixtures above are
+    # actually clean before mutating them to prove drift is caught.
+    check("surface_preflight scoring_input_contract: synthetic fixtures clean",
+          check_scoring_input_contract(_SIC_EMITTED, _SIC_RUBRIC_TEXT, _SIC_FIELD_MAP_TEXT) == [],
+          str(check_scoring_input_contract(_SIC_EMITTED, _SIC_RUBRIC_TEXT, _SIC_FIELD_MAP_TEXT)))
+
+    # Rubric drift: a key _post_block emits is missing from the rubric's
+    # declared Input format block.
+    _sic_rubric_missing = _SIC_RUBRIC_TEXT.replace("AUTHOR_HEADLINE, ", "")
+    _r_sic1 = check_scoring_input_contract(_SIC_EMITTED, _sic_rubric_missing, _SIC_FIELD_MAP_TEXT)
+    check("surface_preflight scoring_input_contract: rubric missing a key is reported",
+          any("AUTHOR_HEADLINE" in p and "does not declare" in p for p in _r_sic1), str(_r_sic1))
+
+    # Rubric drift: the rubric declares a key _post_block never emits.
+    _sic_rubric_extra = _SIC_RUBRIC_TEXT.replace(
+        "POST_LIKES_COUNT\n```", "POST_LIKES_COUNT, FOO_EXTRA\n```"
+    )
+    _r_sic2 = check_scoring_input_contract(_SIC_EMITTED, _sic_rubric_extra, _SIC_FIELD_MAP_TEXT)
+    check("surface_preflight scoring_input_contract: rubric extra key is reported",
+          any("FOO_EXTRA" in p and "never emits them" in p for p in _r_sic2), str(_r_sic2))
+
+    # field_map drift: AUTHOR_LOCATION unmarked (no [sheet-only]) makes it
+    # look like a rubric input the check must flag as never actually emitted.
+    _sic_fm_unmarked = _SIC_FIELD_MAP_TEXT.replace(
+        "AUTHOR_LOCATION  [sheet-only]", "AUTHOR_LOCATION"
+    )
+    _r_sic3 = check_scoring_input_contract(_SIC_EMITTED, _SIC_RUBRIC_TEXT, _sic_fm_unmarked)
+    check("surface_preflight scoring_input_contract: unmarked sheet-only field_map row is reported",
+          any("AUTHOR_LOCATION" in p and "never emits them" in p for p in _r_sic3), str(_r_sic3))
+
+    # Synthesized fields (POST_NUMBER, SCRAPE_TIME) must NOT trigger a
+    # field_map problem even though neither ever appears in the mapping table.
+    _sic_synth_emitted = ["POST_NUMBER", "SCRAPE_TIME"]
+    _sic_synth_rubric = (
+        "**Input format:** Each post arrives as a labeled block with these fields:\n\n"
+        "```\nPOST_NUMBER, SCRAPE_TIME\n```\n"
+    )
+    _sic_synth_field_map = "## Apify field → Rubric field\n(no rows)\n"
+    check("surface_preflight scoring_input_contract: synthesized fields don't need a field_map row",
+          check_scoring_input_contract(_sic_synth_emitted, _sic_synth_rubric, _sic_synth_field_map) == [],
+          str(check_scoring_input_contract(_sic_synth_emitted, _sic_synth_rubric, _sic_synth_field_map)))
 
     # --- frozen baseline: problems known to exist in the tree as of this
     # commit. This set is DEBT, not a pass mark: shrink it as each is fixed.

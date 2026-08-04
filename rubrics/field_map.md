@@ -1,5 +1,5 @@
 # HuddleUp Pipeline Field Map
-**Last synced:** 2026-07-22
+**Last synced:** 2026-08-04
 
 ## PATCH LOG
 
@@ -10,6 +10,7 @@
 | v1.2 | 2026-07-19 | ENGAGE_BEFORE changed from SCRAPE_DATE + 2 calendar days to POST_DATE + 21 calendar days — universal 3-week window for scraping and comment eligibility, per Derek. Set 2026-07-19 per Derek: may tighten to 2 weeks later as this becomes a recurring automation. |
 | v1.3 | 2026-07-22 | **Date_Added appended to Comment_Review_Queue (col Y, 24→25 cols)** per Derek's request. Semantics: the date the queue row was CREATED (generation time, ET date), NOT the post's Scrape_Date — backlog and manually-reset rows generate days after scraping, and conflating the two would misdate them. Written by `_plan_queue_rows` at append; all four queue readers widened A2:X→A2:Y; `verify_header` now requires the 25-col header. One-time backfill of Queue_ID 1–71 from Run_Log generation dates (6–37: 2026-07-20; 38–52: 2026-07-21; 53–71: 2026-07-22; 1–5 are chat-era calibration rows with no Run_Log record — backfilled "pre-2026-07-19" rather than a fabricated date). Old 24-cell rows read safely under the 25-col schema (`rows_to_dicts` pads). Derek's companion ask — "Post Date once live" — already exists as `Posted_At` (col V), poster-written. |
 | v1.4 | 2026-07-22 | **Competitor suppression REMOVED entirely (Derek's decision, full code removal chosen over config-empty).** `Comment_Status` loses a writable value: `Suppressed_Competitor` is RETIRED — no code path writes it anymore; historical Scored Posts rows retain it and `read_eligible` never admits it, so the constant stays in core.py marked retired. Deleted: `apply_competitor_suppression` (scoring), `Config.competitor_terms` (config), `COMPETITOR_ALIASES` (core). The Config tab `competitor_list` key is now ignored (cell cleared at deploy). Run_Log column N (`Suppressed_Competitor`) keeps its position, reported as literal 0, so the append mapping never shifts. Consequences accepted at sign-off: competitor authors score and flow normally, can reach the queue, and — once Phase B raises the cap — get public comments; the per-author weekly cap still limits each to 1/week. Companion sheet ops: still-eligible `Suppressed_Competitor` rows manually reset to `Not_Queued` (TRIAGE-logged), out-of-window rows left as history. |
+| v1.5 | 2026-08-04 | **Mapping table now distinguishes rubric inputs from sheet-only columns, and the split is mechanically enforced.** **Gap identified:** the `## Apify field → Rubric field` table listed `AUTHOR_LOCATION`, `POST_URL` and `QUERY` identically to genuine rubric inputs, but none of the three has ever reached the scoring prompt — `src/scoring.py:_post_block` emits 12 keys and none of them is among these. Only the `type` row was hand-annotated as internal. Triggering case: **Patch 8's non-US geography auto-skip.** That rule tells the model to skip when "author or org is based outside the US" — and per the Patch 47 blast-radius report it genuinely fires (Esther Ekemezie, Kekereowo Omowunmi, Nicolle Dupree "remain auto-skipped on the independent non-US geography rule"). The model performs that auto-skip by inferring geography from names and post text, while `author.location.parsed.countryCode` — an exact country code this pipeline already scrapes and writes to Scored Posts column G — is withheld from it. A reader of this file could not have detected that, because the table presented the field as a rubric input. **Resolution:** unmarked rows are rubric inputs; `[sheet-only]` rows reach the sheet and never the scoring prompt; a legend under the heading states the convention and names the enforcing check. New `src.surface_preflight.check_scoring_input_contract()` asserts exact set equality on two legs — the rubric's own `**Input format:**` fenced block vs. what `_post_block` emits, and this table's unmarked rows vs. that same emitted set minus `POST_NUMBER`/`SCRAPE_TIME` (orchestrator-synthesized, no Apify source row). Emitted keys are obtained by CALLING `_post_block`, not by regexing its body, so the check cannot drift from what is actually sent. **Rejected alternative:** deleting the three rows outright — they are real mappings that produce real sheet columns, and deleting them would trade a misleading table for an incomplete one. **Verified blast radius — class 1, codifies existing practice: no rescore needed.** Nothing the scoring model receives changes; this patch only makes the existing contract checkable. Preflight returns the same two long-standing baseline problems, unchanged, and `KNOWN_SURFACE_PROBLEMS` was NOT touched. Mutation-verified: removing the `[sheet-only]` marker from the `AUTHOR_LOCATION` row fails two named tests. **Withholding the country code from the prompt is NOT fixed here** — that is a deliberate follow-up, and this patch is what will force the rubric and this table to move together when it lands. **Deployed:** code + docs only, live-verified 2026-08-04 by running the preflight and the full offline suite; no pipeline behavior change to verify against a live run. |
 | — | 2026-07-20 | **Manual data backfill (not a rubric/code patch):** Engage_Before backfilled to POST_DATE+21 days on 2026-07-20 to align existing rows with Patch 50 (ratified 2026-07-19). Does not confirm the live scrape cycle is applying Patch 50 correctly — verify separately. Scope: all 64 ACTION-eligible (Engage/Usually Engage, Actioned≠TRUE, Comment_Status blank/Not_Queued) rows in Scored Posts as of 2026-07-20, both the 21 "fresh" rows and the 43-row pre-Patch-50 backlog. All 64 values changed. Result: 46 of 64 now fall inside the 21-day window from 2026-07-20, 18 remain outside (their POST_DATE was already >21 days old, so even the new formula doesn't bring them back into eligibility). |
 
 ---
@@ -17,19 +18,25 @@
 Bridges Apify output → Rubric input fields
 
 ## Apify field → Rubric field
+
+Unmarked rows are rubric inputs — they are part of the field set sent to the
+scoring prompt. `[sheet-only]` rows are written to the Scored Posts sheet but
+never reach the scoring prompt. `src.surface_preflight.check_scoring_input_contract`
+enforces this split against what `src/scoring.py:_post_block` actually emits.
+
 author.name                        → AUTHOR_NAME
 author.headline                    → AUTHOR_HEADLINE
 author.followerCount               → AUTHOR_FOLLOWERS
 author.linkedinUrl                 → AUTHOR_LINKEDIN_URL
 author.type                        → ORG_ACCOUNT (company=True, profile=False)
-author.location.parsed.countryCode → AUTHOR_LOCATION
+author.location.parsed.countryCode → AUTHOR_LOCATION  [sheet-only]
 author.experience.companyName      → AUTHOR_CURRENT_COMPANY
 content                            → POST_TEXT   ⚠️ see "POST_TEXT write contract" below — sheet gets RAW content, not the scoring string
 postedAt.date                      → POST_DATE
 engagement.likes                   → POST_LIKES_COUNT
 engagement.comments                → POST_COMMENTS_COUNT
-linkedinUrl                        → POST_URL
-query.search                       → QUERY
+linkedinUrl                        → POST_URL  [sheet-only]
+query.search                       → QUERY  [sheet-only]
 type                               → (internal, not passed to rubric)
 
 ## POST_TEXT write contract [v1.1 — READ THIS]
