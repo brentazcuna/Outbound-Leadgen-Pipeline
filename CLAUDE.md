@@ -11,8 +11,13 @@ The comment rules themselves are NOT here and must never be copied here — see
 **Read these from the sheet's Config tab, not from the code.** The code defaults
 are deliberately the OPPOSITE direction (fail-open: a missing Config row must
 not silently disable a stage), so inferring live state from `src/config.py`
-gets it backwards. `sheet-maintenance.yml` with `mode=report` prints them and
-writes nothing — that is the cheap way to check.
+gets it backwards. `sheet-maintenance.yml` with `mode=report` writes nothing and
+is the cheap way to check — but **it prints only the five BLOCKED keys**
+(`pipeline_enabled`, `generation_enabled`, `daily_post_cap`, `weekend_post_cap`,
+`verifier_enabled`). It cannot show you pacing, `breaker_tripped`, or
+`unipile_account_id`. **Reading the Config tab directly is the only way to see
+the whole thing**, and on 2026-08-04 that mattered: the pacing keys were
+silently overriding the code defaults a PR was busy changing (see below).
 
 **THE PIPELINE IS LIVE. It was paused when the 2026-08-02 handoff was written and
 it is not paused now.** Anything you read in `docs/handoff_2026-08-02.md`,
@@ -29,7 +34,16 @@ Measured 2026-08-03, run `30826244975`:
 | `weekend_post_cap` | `3` | was 0 and marked "decide"; now decided |
 | `verifier_enabled` | **absent** | falls back to the code default, `TRUE` |
 | `verifier_version` | `verifier_v8` | hand-edited 2026-08-03; agrees with the code default as of P75 |
-| `breaker_tripped` | not printed by `mode=report` | **unknown — see open item 4; `dump_rows` still cannot read Config** |
+| `breaker_tripped` | **empty — NOT tripped** | measured 2026-08-04 by reading the Config tab directly. Was recorded "unknown" because `mode=report` does not print it; that was a tooling limit, not a real unknown. `dump_rows` still cannot read Config |
+
+Pacing, **changed 2026-08-04 (Brent), read directly off the Config tab:**
+
+| Key | Was | Now |
+|---|---|---|
+| `posting_window_start` | `08:30` | **`08:00`** |
+| `posting_window_end` | `17:30` | **`20:00`** |
+| `min_spacing_minutes` | `50` | **`20`** |
+| `max_spacing_minutes` | `140` | **`40`** |
 
 **Comments HAVE posted. Queue_IDs 175 and 176 read `Posted_Status = Posted`**
 (`dump-rows` run `30828130038`; QID 176 went out at 14:09 UTC on 2026-08-03,
@@ -40,15 +54,37 @@ queue is long and posted rows are not at the end of it.** Also present in
 149-208: 26 rows `Skipped: superseded (P60 frame reset)`. Rows generated before
 2026-08-03 carry `Reviewed_By = verifier_v7`.
 
-- **`daily_post_cap` is not the binding constraint and never has been.** The
-  window is 08:30-17:30 ET (540 min) and spacing is a uniform 50-140 min draw
-  (`MIN_GAP_HARD_FLOOR_MIN = 35` under it), so throughput tops out near **6
-  posts/day expected, ~11 absolute best case**. A cap of 25 cannot bind; a cap
-  of 3 would. Do not read `daily_post_cap = 25` as "25 a day".
-- **Poster wakes fire far below the cron.** `poster.yml` asks for every 30 min
-  12:00-22:30 UTC (~21/day); observed 2026-08-03 was **1**, and 2026-08-02
-  about 11. GitHub drops scheduled runs under load. Never infer posting volume
-  from the cron.
+- **`daily_post_cap` BINDS now, as of 2026-08-04 — it never did before.** The
+  window is 08:00-20:00 ET (720 min) and spacing is a uniform 20-40 min draw
+  (`MIN_GAP_HARD_FLOOR_MIN = 20` under it), so throughput is **~25 posts/day
+  expected** — exactly the cap, with no headroom. That last part matters: the
+  cap is sitting *on* the mean, not above it, so **roughly half of all days land
+  under 25 from spacing draws alone.** If you need 25 reliably, capacity has to
+  exceed 25 so the cap does the trimming. Until 2026-08-04 this bullet said the
+  opposite ("a cap of 25 cannot bind"); that was true at 540 min / 50-140 and is
+  now wrong. **A pacing change silently rewrites what every cap in this table
+  means — re-derive, do not carry the old sentence forward.**
+- **`weekend_post_cap = 3` is unchanged and still applies.** Saturday and Sunday
+  deliver 3, not 25 (`src/poster.py:68` swaps the cap on `weekday() >= 5`). The
+  25/day target is a **weekday** number. This is easy to miss because nothing
+  about the weekday config hints at it.
+- **Poster wakes fire far below the cron — this is the binding constraint, not
+  any config value.** Observed 2026-08-03: **1 wake fired** against ~21
+  scheduled (~5%); 2026-08-02 about 11. GitHub drops scheduled runs under
+  scheduler load. Never infer posting volume from the cron.
+  - Throughput ≈ `min(25 from spacing, wakes_fired × MAX_POSTS_PER_WAKE,
+    12h × MAX_POSTS_PER_HOUR)`. With `MAX_POSTS_PER_WAKE = 2` and
+    `MAX_POSTS_PER_HOUR = 3`, **the curve knees around 25-30% reliability** —
+    above that you get ~25/day, below it the day starves regardless of what the
+    Config tab says.
+  - The cron is `7,22,37,52 12-23,0-1` as of 2026-08-04 (was `*/30 12-22`, then
+    briefly `*/15`). **The offset minutes are deliberate:** `*/15` put all four
+    hourly wakes on `:00/:15/:30/:45`, the most contended minutes on GitHub's
+    scheduler, which is exactly when runs get dropped. This is **mitigation, not
+    a fix** — it lowers the drop rate, it does not make scheduled runs reliable.
+  - **The real fix, if throughput is still short, is `workflow_dispatch` driven
+    by an external scheduler.** Manually-dispatched runs are not subject to the
+    drop policy at all. Not built.
 
 - **ALERTING HAS NEVER BEEN CONFIGURED.** All six `ALERT_*` secrets are empty
   in the live env (read off poster run `30821319484`). `run_log.alert()` is
@@ -57,6 +93,13 @@ queue is long and posted rows are not at the end of it.** Also present in
   Actions log nobody reads, and the run still exited 0 with a green check.** A
   B2 latch, a stale posting sentinel, a poster abort: all silent. This is the
   single largest gap between what the runbooks assume and what is true.
+  **This got sharper on 2026-08-04:** #54 fixed B2, which until then **could
+  never trip on a live queue** (`_consecutive_failures` sorted by `Posted_At`
+  while the failure path wrote only `Posted_Status`, so every `Failed:` row
+  sorted to the front on the `""` key and the function returned 0 whenever any
+  post had ever succeeded). So a breaker that was previously dead is now live —
+  and it fires into an Actions log nobody reads, on a pipeline whose posting
+  rate went up the same day.
 - **`verifier_enabled` being absent means Stage 4 is NOT paused.** An operator
   pause was built for it in July and never switched on; anything claiming
   "Stage 4 is paused" is repeating an intention, not a measurement. Since P71
@@ -72,6 +115,15 @@ queue is long and posted rows are not at the end of it.** Also present in
   hand-edited to `verifier_v8` on 2026-08-03; sheet and code now agree. The
   identity check still cannot see the sheet, so this will drift again on the
   next bump — the check is not a safety net for this.
+- **Changing a `raw.get()` default in `src/config.py` is a NO-OP for any key the
+  sheet defines.** The sheet wins, always. PR #54 shipped new pacing defaults
+  (`08:00`/`20:00`/`20`/`40`) while the Config tab defined all four of those keys
+  at the old values — merged alone it would have been **completely inert while
+  its title claimed ~25/day**, and the tests would all have passed, because no
+  test can see the sheet. Caught 2026-08-04 only by reading the Config tab
+  directly. **Before merging anything that edits a default: read the sheet and
+  check whether that key exists there.** If it does, the code change is
+  documentation and the sheet edit is the actual change.
 - **Stage 4 is ADVISORY as of P71.** It writes `Approve` for every comment
   unconditionally and returns a wording-reuse flag; it cannot kill a comment.
   Seven of its eight tests were duplicates of rules in
