@@ -45,14 +45,32 @@ Pacing, **changed 2026-08-04 (Brent), read directly off the Config tab:**
 | `min_spacing_minutes` | `50` | **`20`** |
 | `max_spacing_minutes` | `140` | **`40`** |
 
-**Comments HAVE posted. Queue_IDs 175 and 176 read `Posted_Status = Posted`**
-(`dump-rows` run `30828130038`; QID 176 went out at 14:09 UTC on 2026-08-03,
-poster run `30821319484`). A window of QIDs 239-298 shows 42 `Approve` with a
-blank `Posted_Status` and 18 `Void_Diagnostic`, and reading only that window is
-how an earlier version of this note wrongly said nothing had posted — **the
-queue is long and posted rows are not at the end of it.** Also present in
-149-208: 26 rows `Skipped: superseded (P60 frame reset)`. Rows generated before
-2026-08-03 carry `Reviewed_By = verifier_v7`.
+**EIGHT comments have posted, not two.** Read straight off `Comment_Review_Queue`
+column U/V on 2026-08-04:
+
+| Queue_ID | Posted_At (ET) |
+|---|---|
+| ~52, ~53, ~55 | 2026-07-23 11:29, 14:09, 15:52 — launch day |
+| 175 | 2026-08-02 17:14 |
+| 176, 178, 179, 180 | 2026-08-03 10:09, 12:43, 14:30, 16:11 |
+
+**This corrects a claim that has now been wrong twice, in opposite directions.**
+`docs/handoff_2026-08-04.md` and an earlier version of this file said 175 and 176
+were "the only comments this pipeline has ever posted." Both misses came from the
+same habit — **treating a point-in-time read as a permanent fact**:
+
+- `dump-rows` run `30828130038` ran at **15:34 UTC on 08-03**, before 178/179/180
+  went out. Its output was correct at that instant and stale within the hour.
+- The three 2026-07-23 rows sit ~120 rows above 175 and were simply never in the
+  window anyone looked at.
+
+**Timestamp any queue claim with when it was measured, or do not write it down.**
+The queue is long, posted rows are not at the end of it, and it changes under you
+while you read.
+
+QIDs 239-298 still show 42 `Approve` with blank `Posted_Status` and 18
+`Void_Diagnostic`; 149-208 hold 26 rows `Skipped: superseded (P60 frame reset)`.
+Rows generated before 2026-08-03 carry `Reviewed_By = verifier_v7`.
 
 - **`daily_post_cap` BINDS now, as of 2026-08-04 — it never did before.** The
   window is 08:00-20:00 ET (720 min) and spacing is a uniform 20-40 min draw
@@ -73,23 +91,44 @@ queue is long and posted rows are not at the end of it.** Also present in
   swap logic is already there waiting for it. Both caps are BLOCKED keys:
   `sheet_maintenance.py` refuses them in either mode, so either one moving is
   always a deliberate hand edit, never drift.
-- **Poster wakes fire far below the cron — this is the binding constraint, not
-  any config value.** Observed 2026-08-03: **1 wake fired** against ~21
-  scheduled (~5%); 2026-08-02 about 11. GitHub drops scheduled runs under
-  scheduler load. Never infer posting volume from the cron.
+- **Poster wakes fire at roughly 27-45% of the cron. That is NOT the binding
+  constraint — spacing was.** Counted 2026-08-04 over ten days of
+  `gh run list --workflow=poster.yml`, against the old `*/30 12-22` cron
+  (22 scheduled/day):
+
+  | Date | Wakes fired | Rate |
+  |---|---|---|
+  | 07-25, 07-26 | 10, 10 | 45% |
+  | 07-27, 07-28 | 6, 7 | 27-32% |
+  | 07-29, 07-30, 07-31 | 8, 7, 7 | 32-36% |
+  | 08-01, 08-02 | 10, 10 | 45% |
+  | 08-03 | 6 | 27% |
+
+  **Mean ~37%, and it has never once been near 5%.** An earlier version of this
+  bullet said "1 wake fired on 08-03 (~5%)" and called wake reliability the
+  binding constraint. Both were wrong. The `1` was a count taken **mid-afternoon
+  on 08-03** — true for the hours elapsed, then written down as a full day. Same
+  point-in-time-read error as the posted-count above, made the same day.
+  - **What this changes:** at ~37% we sit **above** the ~25-30% knee where the
+    day starves, so throughput was governed by the old 50-140 spacing in a
+    540-min window (~6/day expected), not by dropped wakes. 08-03 delivered 4
+    posts against ~6 expected — wake drops cost ~2/day, they did not cause the
+    2-comments-ever picture. **That picture was itself a measurement artifact.**
   - Throughput ≈ `min(25 from spacing, wakes_fired × MAX_POSTS_PER_WAKE,
     12h × MAX_POSTS_PER_HOUR)`. With `MAX_POSTS_PER_WAKE = 2` and
-    `MAX_POSTS_PER_HOUR = 3`, **the curve knees around 25-30% reliability** —
-    above that you get ~25/day, below it the day starves regardless of what the
-    Config tab says.
+    `MAX_POSTS_PER_HOUR = 3`, ~37% reliability on the new 56-slot cron gives
+    ~21 wakes → ample capacity for 25. Still never infer posting volume from the
+    cron; count actual runs.
   - The cron is `7,22,37,52 12-23,0-1` as of 2026-08-04 (was `*/30 12-22`, then
     briefly `*/15`). **The offset minutes are deliberate:** `*/15` put all four
     hourly wakes on `:00/:15/:30/:45`, the most contended minutes on GitHub's
-    scheduler, which is exactly when runs get dropped. This is **mitigation, not
-    a fix** — it lowers the drop rate, it does not make scheduled runs reliable.
-  - **The real fix, if throughput is still short, is `workflow_dispatch` driven
-    by an external scheduler.** Manually-dispatched runs are not subject to the
-    drop policy at all. Not built.
+    scheduler, which is when runs get dropped. Mitigation, not a fix. **It was
+    justified by the bogus 5% figure — it is probably still a small win, but it
+    was not the emergency it was sold as.**
+  - **An external `workflow_dispatch` scheduler is NOT needed and should not be
+    built on current evidence.** Manually-dispatched runs do dodge the drop
+    policy, so keep it as a contingency if measured reliability ever falls below
+    ~25% — but at ~37% it would be solving a problem that is not there.
 
 - **ALERTING HAS NEVER BEEN CONFIGURED.** All six `ALERT_*` secrets are empty
   in the live env (read off poster run `30821319484`). `run_log.alert()` is
