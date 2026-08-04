@@ -40,7 +40,7 @@ from src.core import SCORED, SCORED_POSTS_TAB
 
 ELIGIBLE = {"Engage", "Usually Engage"}
 
-# Tiers from rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched51.md, most
+# Tiers from rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched54.md, most
 # valuable first. A headline matching several tiers takes the highest.
 #
 # Acronym care: IU / ESC / ESD are short enough to false-positive inside
