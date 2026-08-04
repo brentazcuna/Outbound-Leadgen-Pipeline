@@ -34,11 +34,28 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 937),  # 926 -> 937: rescore_sample --stability sweep.
-                              # Rebased onto the wiring merge, so the chain
-                              # below reads 905 -> 914 (author_profile wired)
-                              # -> 926 (stratify quota fix + candidate-key
-                              # guard) -> 937 (this).
+    ("tests_logic.py", 942),  # 937 -> 942: rescore_sample EXTENDED (15-key)
+                              # contract mode. Full chain after the rebase onto
+                              # the wiring merge: 905 -> 914 (author_profile
+                              # wired into map_record) -> 926 (stratify quota
+                              # fix + candidate-key guard) -> 937 (--stability
+                              # sweep) -> 942 (this).
+                              # contract mode. +5, all offline: extended_only_keys()
+                              # derives exactly the three fields
+                              # as_rubric_fields() exposes that production's
+                              # 12-key _post_block does not send yet
+                              # (AUTHOR_LOCATION, AUTHOR_CONCURRENT_COMPANIES,
+                              # AUTHOR_DATA_GAPS); extended_post_block() starts
+                              # with production's own _post_block output
+                              # VERBATIM and appends exactly those 3 lines;
+                              # build_fixed_record(extended=False) stays
+                              # byte-identical to pre-extended-mode behaviour;
+                              # build_fixed_record(extended=True) keeps exactly
+                              # production keys plus the three extended ones;
+                              # _extended_block_active() restores
+                              # src.scoring._post_block afterward, INCLUDING
+                              # when the body raises.
+                              # Prior history: 917 -> 928: rescore_sample --stability sweep. +11,
                               # all pure: summarise_stability() is a plain
                               # function over already-collected run results, so
                               # the flip-rate aggregation is testable without a
@@ -430,6 +447,10 @@ SUITES = [
                               # caught by a named test.
                               # quota fix + the candidate-key guard. +12 on top of
                               # the wiring floor below.
+                              # Rebased onto the wiring merge, so the chain
+                              # below reads 905 -> 914 (author_profile wired)
+                              # -> 926 (stratify quota fix + candidate-key
+                              # guard) -> 937 (this).
     ("tests_main_integration.py", 74),
     ("tests_run_stage3_5.py", 25),  # 22 -> 25: p36/family/vp notes pinned to stdout
                                     # (generation.run returned them; this script dropped them).

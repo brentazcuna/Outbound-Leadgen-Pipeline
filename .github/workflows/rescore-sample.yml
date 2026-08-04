@@ -19,6 +19,17 @@ name: Rescore sample (manual, billed)
 # the script refuses K > 25. The two modes never run together -- stability is
 # dispatched first and returns.
 #
+# EXTENDED CONTRACT (`extended` input, before/after mode only). Blank (default)
+# sends production's current 12-key prompt, single-variable, unchanged. Type
+# "yes" to send the full 15-key contract a later PR will ship instead --
+# production's 12 keys plus AUTHOR_LOCATION, AUTHOR_CONCURRENT_COMPANIES and
+# AUTHOR_DATA_GAPS, the three fields src/author_profile.py already exposes but
+# the production prompt has never yet sent -- so those three can be measured
+# before they go live. See rescore_sample.py's EXTENDED MODE docstring
+# section. Every run's dry-run output and report header state which contract
+# was used, so a reviewer can tell which experiment they are approving before
+# spending anything.
+#
 # LIVE, BILLED ANTHROPIC CALLS when confirm=yes. Nothing runs unless confirm
 # is exactly "yes" -- the default is a dry run that prints the plan and exits
 # 0, having made ZERO Anthropic calls (see rescore_sample.py's estimate_cost()
@@ -58,6 +69,10 @@ on:
         description: 'STABILITY SWEEP instead of the before/after run: K = how many times to re-score ONE fixed batch of 12 at fixed configuration. Blank = normal mode. ~$0.15/run, so 10 ~= $1.50; refused above 25.'
         required: false
         default: ""
+      extended:
+        description: 'Type "yes" to send the full 15-key contract (production''s 12 + AUTHOR_LOCATION, AUTHOR_CONCURRENT_COMPANIES, AUTHOR_DATA_GAPS) instead of the current 12-key single-variable prompt. Blank = production contract.'
+        required: false
+        default: ""
 jobs:
   rescore:
     runs-on: ubuntu-latest
@@ -81,6 +96,7 @@ jobs:
           RESCORE_N: ${{ inputs.rows }}
           RESCORE_CONFIRM: ${{ inputs.confirm }}
           RESCORE_STABILITY_K: ${{ inputs.stability }}
+          RESCORE_EXTENDED: ${{ inputs.extended }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}

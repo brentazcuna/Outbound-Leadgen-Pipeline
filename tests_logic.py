@@ -6482,6 +6482,84 @@ check("rescore_sample.stability_cost_guard: refuses a non-positive K rather "
       and _rescore.stability_cost_guard(0) is not None,
       [_rescore.stability_cost_guard(-1), _rescore.stability_cost_guard(0)])
 
+# --- rescore_sample.py: EXTENDED contract (15-key) ---------------------------
+# Opt-in mode that sends production's 12 keys PLUS the three fields
+# src.author_profile.AuthorProfile.as_rubric_fields() already exposes but the
+# production prompt has never yet sent: AUTHOR_LOCATION,
+# AUTHOR_CONCURRENT_COMPANIES, AUTHOR_DATA_GAPS. These checks are entirely
+# offline: extended_only_keys()/extended_post_block() are pure, and
+# _extended_block_active() only swaps a module attribute -- no network call.
+
+check("rescore_sample.extended_only_keys: derives exactly the three fields "
+      "as_rubric_fields() exposes that production's 12-key _post_block does not",
+      _rescore.extended_only_keys() == [
+          "AUTHOR_CONCURRENT_COMPANIES", "AUTHOR_DATA_GAPS", "AUTHOR_LOCATION",
+      ], _rescore.extended_only_keys())
+
+_ext_fixed_record = {
+    "AUTHOR_NAME": "Jane Doe", "AUTHOR_HEADLINE": "Teacher", "AUTHOR_FOLLOWERS": 100,
+    "AUTHOR_LINKEDIN_URL": "https://li/jane", "ORG_ACCOUNT": False,
+    "POST_TEXT_SCORING": "hello", "POST_DATE": "2026-08-01",
+    "POST_COMMENTS_COUNT": 1, "POST_LIKES_COUNT": 2,
+    "AUTHOR_CURRENT_COMPANY": "Acme Elementary",
+    "AUTHOR_LOCATION": "US",
+    "AUTHOR_CONCURRENT_COMPANIES": "Second Co",
+    "AUTHOR_DATA_GAPS": "none",
+}
+_ext_base = _rescore._post_block(1, _ext_fixed_record, "2026-01-01 00:00 UTC")
+_ext_block = _rescore.extended_post_block(1, _ext_fixed_record, "2026-01-01 00:00 UTC")
+_ext_extra_lines = _ext_block[len(_ext_base):].strip("\n").splitlines()
+check("rescore_sample.extended_post_block: starts with production's "
+      "_post_block output VERBATIM (prefix check) and adds exactly 3 further "
+      "lines, one per extended_only_keys()",
+      _ext_block.startswith(_ext_base)
+      and len(_ext_extra_lines) == 3
+      and [ln.split(":", 1)[0] for ln in _ext_extra_lines] == _rescore.extended_only_keys(),
+      (_ext_block[:200], _ext_extra_lines))
+
+_ext_item = {
+    "author": {
+        "name": "Jane Doe", "headline": "Teacher", "followerCount": 100,
+        "linkedinUrl": "https://li/jane", "type": "person",
+        "location": {"parsed": {"countryCode": "US"}},
+        "experience": [
+            {"companyName": "Acme Elementary", "endDate": {"text": "Present"}},
+            {"companyName": "Second Co", "endDate": {"text": "Present"}},
+        ],
+    },
+    "content": "hello", "postedAt": {"date": "2026-08-01"},
+    "engagement": {"likes": 2, "comments": 1},
+    "linkedinUrl": "https://post/1", "type": "post",
+}
+_ext_prod_keys = set(_rescore.map_record(_ext_item).keys())
+_ext_rec_off, _, _ = _rescore.build_fixed_record(_ext_item, extended=False)
+check("rescore_sample.build_fixed_record(extended=False): key set == "
+      "production key set, unchanged behaviour",
+      set(_ext_rec_off.keys()) == _ext_prod_keys,
+      sorted(set(_ext_rec_off.keys()) ^ _ext_prod_keys))
+
+_ext_rec_on, _, _ = _rescore.build_fixed_record(_ext_item, extended=True)
+_ext_expected_on = _ext_prod_keys | set(_rescore.extended_only_keys())
+check("rescore_sample.build_fixed_record(extended=True): key set == "
+      "production keys plus the three extended_only_keys()",
+      set(_ext_rec_on.keys()) == _ext_expected_on,
+      sorted(set(_ext_rec_on.keys()) ^ _ext_expected_on))
+
+_ext_before = _scoring_mod._post_block
+_ext_swapped_during = None
+try:
+    with _rescore._extended_block_active():
+        _ext_swapped_during = _scoring_mod._post_block
+        raise RuntimeError("deliberate -- proving the finally restores on raise")
+except RuntimeError:
+    pass
+check("rescore_sample._extended_block_active: swaps src.scoring._post_block "
+      "during the block and restores it afterward, INCLUDING when the body raises",
+      _ext_swapped_during is _rescore.extended_post_block
+      and _scoring_mod._post_block is _ext_before,
+      (_ext_swapped_during is _rescore.extended_post_block,
+       _scoring_mod._post_block is _ext_before))
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
