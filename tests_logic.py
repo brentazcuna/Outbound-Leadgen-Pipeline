@@ -15,6 +15,15 @@ from src.scoring import apply_weekly_cap, _verify_scores, compute_times, dedup
 from src.generation import staleness_filter
 from src import sheets
 from src.core import CS_NOT_QUEUED
+from src.author_profile import (
+    build as ap_build,
+    GAP_NO_COMPANY,
+    GAP_SELF_EMPLOYED,
+    GAP_NO_HEADLINE,
+    GAP_NO_COUNTRY,
+    GAP_CONCURRENT_ROLES,
+)
+from dataclasses import FrozenInstanceError
 
 fails = []
 def check(name, cond, detail=""):
@@ -5933,6 +5942,169 @@ _al_out = _al_run(_AL_LIVE, _al_f)
 check("alert: a failed POST also degrades to a print, and still logs the body",
       "[ALERT FAILED" in _al_out and "two consecutive failures" in _al_out,
       repr(_al_out))
+
+# --- author_profile.build: pure Apify-author-dict -> AuthorProfile ---------
+# PR2. No wiring yet (that's PR3): these tests exercise the module in
+# isolation. The whole arc exists because AUTHOR_CURRENT_COMPANY read
+# `author.experience.companyName` as if experience were a dict, when it is a
+# LIST -- see src/apify_client.py's docstring note and CLAUDE.md. The first
+# check below is that regression, made concrete.
+
+_ap_full_experience_author = {
+    "name": "Jane Author",
+    "headline": "VP of Curriculum",
+    "followerCount": 4200,
+    "linkedinUrl": "https://www.linkedin.com/in/jane-author",
+    "type": "profile",
+    "location": {"parsed": {"countryCode": "US"}},
+    "experience": [{"companyName": "Acme Learning", "endDate": {"text": "Present"}}],
+}
+_ap_p = ap_build(_ap_full_experience_author)
+check("author_profile: primary company from LIST-shaped experience",
+      _ap_p.primary_company == "Acme Learning", _ap_p.primary_company)
+check("author_profile: name/headline/followers/url/location pass through",
+      (_ap_p.name, _ap_p.headline, _ap_p.followers, _ap_p.linkedin_url,
+       _ap_p.country_code)
+      == ("Jane Author", "VP of Curriculum", 4200,
+          "https://www.linkedin.com/in/jane-author", "US"))
+check("author_profile: no gaps on a complete profile",
+      _ap_p.data_gaps == (), str(_ap_p.data_gaps))
+
+# empty / absent experience -> GAP_NO_COMPANY, no crash
+_ap_p2 = ap_build({"name": "No Company", "experience": []})
+check("author_profile: experience=[] -> primary_company blank, GAP_NO_COMPANY",
+      _ap_p2.primary_company == "" and GAP_NO_COMPANY in _ap_p2.data_gaps,
+      str(_ap_p2.data_gaps))
+
+_ap_p3 = ap_build({"name": "No Experience Key"})
+check("author_profile: experience absent entirely -> GAP_NO_COMPANY, no crash",
+      _ap_p3.primary_company == "" and GAP_NO_COMPANY in _ap_p3.data_gaps,
+      str(_ap_p3.data_gaps))
+
+# author=None and author=[] (non-dict) -> no crash, all-empty profile
+_ap_none = ap_build(None)
+check("author_profile: author=None -> all-empty profile, no crash",
+      _ap_none.name == "" and _ap_none.primary_company == ""
+      and _ap_none.concurrent_companies == () and _ap_none.followers is None
+      and _ap_none.linkedin_url == "" and _ap_none.is_org_account is False
+      and _ap_none.country_code == "")
+
+_ap_list = ap_build([1, 2, 3])
+check("author_profile: author=[...] (non-dict) -> all-empty profile, no crash",
+      _ap_list.name == "" and _ap_list.primary_company == "")
+
+# headline "--" sentinel -> normalised to "" AND GAP_NO_HEADLINE present
+_ap_dashes = ap_build({"name": "Dash Head", "headline": "--"})
+check("author_profile: headline '--' normalises to '' with GAP_NO_HEADLINE",
+      _ap_dashes.headline == "" and GAP_NO_HEADLINE in _ap_dashes.data_gaps,
+      str((_ap_dashes.headline, _ap_dashes.data_gaps)))
+
+# headline present -> no GAP_NO_HEADLINE
+_ap_hl = ap_build({"name": "Has Head", "headline": "Teacher"})
+check("author_profile: real headline -> no GAP_NO_HEADLINE",
+      GAP_NO_HEADLINE not in _ap_hl.data_gaps, str(_ap_hl.data_gaps))
+
+# "Self-employed" primary -> GAP_SELF_EMPLOYED and NOT GAP_NO_COMPANY
+_ap_se = ap_build({
+    "name": "Solo Consultant",
+    "experience": [{"companyName": "Self-employed", "endDate": {"text": "Present"}}],
+})
+check("author_profile: 'Self-employed' -> GAP_SELF_EMPLOYED, not GAP_NO_COMPANY",
+      GAP_SELF_EMPLOYED in _ap_se.data_gaps and GAP_NO_COMPANY not in _ap_se.data_gaps,
+      str(_ap_se.data_gaps))
+
+# Christopher Brewer-modeled fixture: experience[0] is a dateless summary row
+# for a school district, a later entry is Present at a consultancy, and
+# another entry is Present at the SAME district under a different title --
+# that duplicate must not show up in concurrent_companies.
+_ap_brewer = {
+    "name": "Christopher Brewer",
+    "experience": [
+        {"companyName": "Riverside Unified School District", "endDate": None},
+        {"companyName": "Underline Education Consulting",
+         "endDate": {"text": "Present"}},
+        {"companyName": "Riverside Unified School District",
+         "endDate": {"text": "Present"}},
+    ],
+}
+_ap_brw = ap_build(_ap_brewer)
+check("author_profile: brewer-modeled primary is the district",
+      _ap_brw.primary_company == "Riverside Unified School District",
+      _ap_brw.primary_company)
+check("author_profile: brewer-modeled consultancy appears in concurrent_companies",
+      "Underline Education Consulting" in _ap_brw.concurrent_companies,
+      str(_ap_brw.concurrent_companies))
+check("author_profile: brewer-modeled duplicate district NOT in concurrent_companies",
+      "Riverside Unified School District" not in _ap_brw.concurrent_companies,
+      str(_ap_brw.concurrent_companies))
+check("author_profile: brewer-modeled -> GAP_CONCURRENT_ROLES present",
+      GAP_CONCURRENT_ROLES in _ap_brw.data_gaps, str(_ap_brw.data_gaps))
+
+# case/punctuation dedup: "Mastery Map Ltd" vs "Mastery Map" collapse to one
+_ap_dedup = ap_build({
+    "name": "Dedup Case",
+    "experience": [
+        {"companyName": "Mastery Map", "endDate": None},
+        {"companyName": "Mastery Map Ltd", "endDate": {"text": "present"}},
+        {"companyName": "Other Org", "endDate": {"text": "Present"}},
+    ],
+})
+check("author_profile: 'Mastery Map Ltd' vs 'Mastery Map' collapse to one entry",
+      _ap_dedup.concurrent_companies.count("Mastery Map Ltd") == 1
+      and "Mastery Map" not in _ap_dedup.concurrent_companies
+      and "Other Org" in _ap_dedup.concurrent_companies,
+      str(_ap_dedup.concurrent_companies))
+
+# country_code extracted; missing location -> "" and GAP_NO_COUNTRY
+_ap_cc = ap_build({"name": "Has Country",
+                    "location": {"parsed": {"countryCode": "CA"}}})
+check("author_profile: country_code extracted from location.parsed.countryCode",
+      _ap_cc.country_code == "CA", _ap_cc.country_code)
+
+_ap_nocc = ap_build({"name": "No Country"})
+check("author_profile: missing location -> country_code '' and GAP_NO_COUNTRY",
+      _ap_nocc.country_code == "" and GAP_NO_COUNTRY in _ap_nocc.data_gaps,
+      str(_ap_nocc.data_gaps))
+
+# is_org_account true for type "company", false for "profile"
+_ap_org = ap_build({"name": "Acme Inc", "type": "company"})
+_ap_person = ap_build({"name": "A Person", "type": "profile"})
+check("author_profile: type 'company' -> is_org_account True",
+      _ap_org.is_org_account is True)
+check("author_profile: type 'profile' -> is_org_account False",
+      _ap_person.is_org_account is False)
+
+# as_rubric_fields returns exactly the nine documented keys; AUTHOR_DATA_GAPS
+# is "none" for a complete profile
+_ap_fields = _ap_p.as_rubric_fields()
+check("author_profile: as_rubric_fields has exactly the nine documented keys",
+      set(_ap_fields.keys()) == {
+          "AUTHOR_NAME", "AUTHOR_HEADLINE", "AUTHOR_FOLLOWERS",
+          "AUTHOR_LINKEDIN_URL", "ORG_ACCOUNT", "AUTHOR_LOCATION",
+          "AUTHOR_CURRENT_COMPANY", "AUTHOR_CONCURRENT_COMPANIES",
+          "AUTHOR_DATA_GAPS",
+      }, str(sorted(_ap_fields.keys())))
+check("author_profile: as_rubric_fields AUTHOR_DATA_GAPS is 'none' when complete",
+      _ap_fields["AUTHOR_DATA_GAPS"] == "none", _ap_fields["AUTHOR_DATA_GAPS"])
+
+_ap_onegap = ap_build({
+    "name": "Just Missing Company",
+    "headline": "Teacher",
+    "location": {"parsed": {"countryCode": "US"}},
+})
+_ap_gapfields = _ap_onegap.as_rubric_fields()
+check("author_profile: as_rubric_fields AUTHOR_DATA_GAPS is '; '-joined when gaps exist",
+      _ap_gapfields["AUTHOR_DATA_GAPS"] == "no company on profile",
+      _ap_gapfields["AUTHOR_DATA_GAPS"])
+
+# profile is genuinely frozen
+_ap_frozen_raised = False
+try:
+    _ap_p.name = "changed"
+except FrozenInstanceError:
+    _ap_frozen_raised = True
+check("author_profile: AuthorProfile is genuinely frozen (assignment raises)",
+      _ap_frozen_raised)
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
