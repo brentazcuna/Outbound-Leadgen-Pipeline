@@ -72,6 +72,18 @@ def daily() -> None:
         if scrape_time is None:
             raise RuntimeError("No scrape completed")
 
+        # Author-field population check. DELIBERATELY DOES NOT HALT, same
+        # reasoning as B7 immediately below: a population collapse means the
+        # SCORES built from these records will be wrong (a blank
+        # AUTHOR_CURRENT_COMPANY degrades scoring the same way it did before
+        # this field was fixed), but halting here destroys the batch that is
+        # the only evidence of what actually collapsed and why. Report and
+        # let scoring/queueing continue; state stays truthful.
+        population_problems = apify_client.check_author_population(records)
+        if population_problems:
+            run_log.alert("Author field population below floor",
+                          "\n".join(population_problems))
+
         # B7 volume anomaly. The ceiling is DERIVED from the lane config
         # (apify_client.b7_ceiling()), so adding queries cannot silently arm the
         # breaker -- see the derivation comment in apify_client.

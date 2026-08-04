@@ -6140,6 +6140,106 @@ check("rescore_sample.py: references RESCORE_CONFIRM (the spend gate exists "
       "and nothing runs billed work without it)",
       "RESCORE_CONFIRM" in _rs_src)
 
+# --- check_author_population (apify_client) + map_record's author_profile wiring.
+# Offline, inline fixtures -- no Apify call, no network.
+
+def _pop_record(name="A", headline="H", company="C", location="US", followers=10):
+    return {
+        "AUTHOR_NAME": name, "AUTHOR_HEADLINE": headline,
+        "AUTHOR_CURRENT_COMPANY": company, "AUTHOR_LOCATION": location,
+        "AUTHOR_FOLLOWERS": followers,
+    }
+
+_pop_clean = [_pop_record() for _ in range(20)]
+check("check_author_population: [] for a clean batch, all fields at floor or above",
+      _ap.check_author_population(_pop_clean) == [],
+      _ap.check_author_population(_pop_clean))
+
+# AUTHOR_CURRENT_COMPANY floor is 0.80; drop it below that on a 20-row batch
+# (14/20 = 0.70) and leave every other field clean, so exactly one problem
+# fires and it names the right field.
+_pop_low_company = [_pop_record(company=("C" if i < 14 else "")) for i in range(20)]
+_pop_low_result = _ap.check_author_population(_pop_low_company)
+check("check_author_population: flags exactly the field whose rate falls "
+      "below its floor",
+      len(_pop_low_result) == 1 and "AUTHOR_CURRENT_COMPANY" in _pop_low_result[0],
+      _pop_low_result)
+check("check_author_population: the message names field, rate, floor and n",
+      "70.0%" in _pop_low_result[0] and "80%" in _pop_low_result[0]
+      and "20" in _pop_low_result[0],
+      _pop_low_result)
+
+# Below MIN_RECORDS_FOR_POPULATION_CHECK: [] even when every field is empty --
+# a small batch cannot distinguish a collapse from a quiet day.
+_pop_tiny_empty = [
+    {"AUTHOR_NAME": "", "AUTHOR_HEADLINE": "", "AUTHOR_CURRENT_COMPANY": "",
+     "AUTHOR_LOCATION": "", "AUTHOR_FOLLOWERS": None}
+    for _ in range(_ap.MIN_RECORDS_FOR_POPULATION_CHECK - 1)
+]
+check("check_author_population: [] below MIN_RECORDS_FOR_POPULATION_CHECK "
+      "even when every field is empty",
+      _ap.check_author_population(_pop_tiny_empty) == [],
+      _ap.check_author_population(_pop_tiny_empty))
+
+# AUTHOR_FOLLOWERS: 0 counts as populated, None does not.
+_pop_followers = [_pop_record(followers=0) for _ in range(20)]
+check("check_author_population: AUTHOR_FOLLOWERS=0 counts as populated "
+      "(0 followers is a real value)",
+      _ap.check_author_population(_pop_followers) == [],
+      _ap.check_author_population(_pop_followers))
+
+_pop_no_followers = [_pop_record(followers=None) for _ in range(20)]
+_pop_nf_result = _ap.check_author_population(_pop_no_followers)
+check("check_author_population: AUTHOR_FOLLOWERS=None does NOT count as populated",
+      len(_pop_nf_result) == 1 and "AUTHOR_FOLLOWERS" in _pop_nf_result[0],
+      _pop_nf_result)
+
+# map_record on an item whose author.experience is a LIST -- the regression
+# this whole arc exists for. Before the author_profile wiring,
+# AUTHOR_CURRENT_COMPANY read "" here because _dig walked the list as a dict.
+_pop_list_item = {
+    "author": {
+        "name": "Jane Doe", "headline": "Reading Specialist",
+        "experience": [{"companyName": "Test District", "endDate": {"text": "Present"}}],
+        "location": {"parsed": {"countryCode": "US"}},
+        "followerCount": 10, "type": "person", "linkedinUrl": "https://li/jane",
+    },
+    "content": "hello", "postedAt": {"date": "2026-08-01"},
+    "engagement": {"likes": 1, "comments": 0},
+    "linkedinUrl": "https://post/1", "type": "post",
+}
+_pop_mapped = _ap.map_record(_pop_list_item)
+check("map_record: author.experience as a LIST yields a non-empty "
+      "AUTHOR_CURRENT_COMPANY",
+      _pop_mapped["AUTHOR_CURRENT_COMPANY"] == "Test District",
+      _pop_mapped["AUTHOR_CURRENT_COMPANY"])
+
+# map_record's output key set is UNCHANGED by the author_profile wiring: still
+# exactly the 15 keys it produced before, AUTHOR_CONCURRENT_COMPANIES and
+# AUTHOR_DATA_GAPS absent (those are as_rubric_fields()-only, dropped by the
+# `if key in record` guard).
+_pop_expected_keys = {
+    "AUTHOR_NAME", "AUTHOR_HEADLINE", "AUTHOR_FOLLOWERS", "AUTHOR_LINKEDIN_URL",
+    "ORG_ACCOUNT", "AUTHOR_LOCATION", "AUTHOR_CURRENT_COMPANY",
+    "POST_TEXT_FULL", "POST_TEXT_SCORING", "POST_DATE", "POST_LIKES_COUNT",
+    "POST_COMMENTS_COUNT", "POST_URL", "QUERY", "TYPE",
+}
+check("map_record: output key set is exactly the 15 pre-existing keys, "
+      "AUTHOR_CONCURRENT_COMPANIES / AUTHOR_DATA_GAPS absent",
+      set(_pop_mapped.keys()) == _pop_expected_keys
+      and "AUTHOR_CONCURRENT_COMPANIES" not in _pop_mapped
+      and "AUTHOR_DATA_GAPS" not in _pop_mapped,
+      sorted(set(_pop_mapped.keys()) ^ _pop_expected_keys))
+
+# A "--" headline arrives normalised to "" through map_record (author_profile's
+# sentinel handling, now reached via the map_record wiring).
+_pop_dash_item = dict(_pop_list_item, author=dict(_pop_list_item["author"], headline="--"))
+_pop_dash_mapped = _ap.map_record(_pop_dash_item)
+check("map_record: a '--' headline is normalised to '' (author_profile sentinel)",
+      _pop_dash_mapped["AUTHOR_HEADLINE"] == "",
+      repr(_pop_dash_mapped["AUTHOR_HEADLINE"]))
+
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
