@@ -19,9 +19,12 @@ end to end, so the review argues from measurements instead of intentions.
 | `Comment_Review_Queue`, all 307 data rows | queue state, counted in code, not by eye |
 | Apify run history, 34 runs | cost and item counts |
 | `gh run list`, `daily_cycle` + `poster` | scheduling reality |
+| `rescore_sample.yml`, run `30907366409` | **§4's re-score. The one billed call behind this document — ~$0.74.** Read-only on the sheet; the "before" side was free, because production had already scored those posts. |
 
-No billed API call was made for this document. The one $0.01 Apify run belongs
-to `apify_capability_map.md`.
+**One billed API call stands behind this document**, added 2026-08-04: the §4
+re-score above. Everything else here is read-only. The separate $0.01 Apify run
+belongs to `apify_capability_map.md`. (This paragraph previously read "No billed
+API call was made for this document"; that was true until the gate ran.)
 
 ---
 
@@ -162,6 +165,65 @@ let the review conclude anything about scraping volume until this is read.**
 
 ## 4. The ICP defect is real, is smaller than it looks, and cannot close the gap
 
+> **REVISED AGAIN 2026-08-04, and this time it is not an estimate.** Everything
+> below this banner reasoned about what the fix *might* be worth from an
+> addressable pool. It has now been **directly measured by re-scoring**, and the
+> measurement lands *below* the bottom of the predicted range. The estimate said
+> **+1 to +5/day**; the measurement says **no detectable gain**. Section 9's row
+> and section 10's closed-item are updated to match. The estimate is kept below
+> because the review should see that a carefully bounded projection still came
+> out on the wrong side of zero.
+>
+> **Run `30907366409`** (`rescore_sample.py`, the gate for the wiring PR; ~$0.74,
+> 5 batches of 12, 0 failures). 60 posts re-scored with `AUTHOR_CURRENT_COMPANY`
+> populated from `src/author_profile.py`, diffed against the free production
+> baseline those same posts already have in `Scored Posts`. **Single-variable:**
+> the prompt carried exactly the 12 keys `_post_block` emits today — the only
+> difference from production was the recovered company (and the `"--"` headline
+> normalisation).
+>
+> | stratum | n | eligible before → after |
+> |---|---|---|
+> | private_school_keyword | 26 | 2 → 2 (**0**) |
+> | district_signal | 10 | 4 → 5 (**+1**) |
+> | concurrent_roles | 6 | 3 → 1 (**−2**) |
+> | non_us / no_experience / random control | 18 | no change |
+> | **total** | **60** | **11 → 10 (−1)** |
+>
+> 17 of 60 rows changed `ACTION`; 43 did not. Mean F1 delta **−0.73**.
+> **Engage ↔ Usually Engage moves: 0**, consistent with Patch 30 costing zero
+> throughput.
+>
+> **The sample was deliberately oversampled toward the cases the fix should help
+> most** (all 26 private-school rows, 10 of 50 district rows), so **−1 is a
+> ceiling on the benefit, not a pessimistic reading.** Stratified counts are not
+> population rates.
+>
+> **Three findings worth more than the headline number:**
+>
+> 1. **The private-school auto-skip fires 11 times and costs ZERO eligible
+>    supply.** It kills rows already sitting at `Monitor`/`Skip`. The stratum
+>    that looked most dangerous — the only near-irreversible scoring outcome, and
+>    the reason all 26 rows were sampled — is throughput-neutral.
+> 2. **The eligibility losses are the consultant gate working correctly.** Given
+>    a real company name the model identifies *Core Plus Coaching and Consulting*
+>    and *The Science of Reading Formula* as consultants and applies the Patch 43
+>    vendor cap — its own words: *"Consultant gate fails on followers (<2,000)
+>    and scope."* The fix is not breaking anything; it is letting an existing
+>    rule finally see the data it was written for.
+> 3. **Per-row `ACTION` is NOT deterministic, and this run measured it by
+>    accident.** The dataset contains duplicate posts: 4 URLs appeared 2–3 times,
+>    and **2 of those 4 groups scored differently against identical input inside
+>    the same job** (`['Usually Engage','Monitor','Monitor']` and
+>    `['Monitor','Skip']`), one of them flipping eligible-vs-not. **A ±1 delta is
+>    inside the noise floor.** Read the result as *no measurable effect*, not as
+>    a small negative — and never treat a small `ACTION` delta from a single
+>    scoring pass as signal.
+>
+> **What this changes:** ship the fix for **correctness and defensibility**, and
+> do not let a PR title claim throughput. Adding scrape lanes is the only
+> remaining measured supply lever.
+
 > **REVISED 2026-08-04, after measuring `Scored Posts` (1,256 rows).** The first
 > version of this section argued the `_dig` defect was suppressing the
 > eligibility rate and might be worth a lot. **Two of its steps were wrong.** The
@@ -207,9 +269,18 @@ is not where most of these authors will land; 4 → 7 (consultant, vendor,
 specialist) is the likeliest destination for many. **Realistic upside is
 roughly +1 to +5/day. The ICP fix cannot close the gap.**
 
+> **⚠ SUPERSEDED — this paragraph is the estimate, not the answer.** The
+> re-score at the top of this section measured **no detectable gain (−1 on 60
+> rows, a ceiling)**, i.e. *below* the bottom of the +1 to +5/day range
+> projected here. Kept because the reasoning was sound and still came out on the
+> wrong side of zero — which is the argument for measuring rather than
+> projecting. **Do not quote the +1 to +5/day figure.**
+
 **This flips the recommendation.** Fix it because a silently-blank field feeding
 a scoring branch is a correctness defect that will keep producing wrong
 decisions — not because it is the throughput answer. It is not.
+**The re-score only strengthens this paragraph** — it is the one conclusion in
+this section that survived measurement intact.
 
 **One more measurement the review should weigh before adding lanes:** lane A
 (code 67) converts **worse** than the code-69 population it replaced —
@@ -391,7 +462,7 @@ Ranked by measured evidence, not by appeal.
 | Intervention | Effect on the 25/day goal | Evidence |
 |---|---|---|
 | **Add scrape lanes** (code 69, code 105) | **The only lever that can close a 12–14/day gap.** ~2.3× fresh needed. ~+$1.5/day per lane. Note code 69 converted at 23.6% vs code 67's 16.4%. | fresh→eligible measured both eras |
-| **Fix `AUTHOR_CURRENT_COMPANY`** (§4) | **+1 to +5/day realistically** (bounded: +0.9 at F1 4→7, +5.4 at 4→14, +10.6 at 4→20). Correctness work, not the throughput answer. | 89-row addressable pool measured |
+| **Fix `AUTHOR_CURRENT_COMPANY`** (§4) | **Nothing measurable. −1 eligible on 60 re-scored rows**, on a sample oversampled toward the cases it should help most — so that is a *ceiling* on the benefit. Ship it for correctness and defensibility, not throughput. | **direct re-score**, run `30907366409` (supersedes the +1 to +5/day estimate) |
 | **Move `daily_cycle` earlier** (§7) | Removes a latent morning starvation. Free. | 8/8 runs late, measured |
 | **`maxTotalChargeUsd`** | No throughput effect. Caps blast radius of a config error. Free. | Spec; exercised on the test run |
 | Tighten `max_spacing_minutes` 40→36 | Makes the cap bind reliably — **on capacity we do not have.** | Supply is 11/day |
@@ -414,14 +485,33 @@ The bottom three are the ones the pipeline has been spending its attention on.
 
 2. **Post-age distribution in the backlog.** §5. Decides whether the buffer is
    83 rows or 51. Changes the timeline by ~a day, not the conclusion.
-3. **`author.experience` population rate** across the 383 rows. Bounds §4's
-   already-bounded upside slightly tighter.
-4. **Anthropic cost per cycle.** §8. **Explicitly descoped by Brent, 2026-08-04**
+3. **Anthropic cost per cycle.** §8. **Explicitly descoped by Brent, 2026-08-04**
    — not needed for this review.
+
+**Two new open items this measurement created:**
+
+4. **Scoring is nondeterministic and nobody has sized it.** §4's third finding
+   caught 2 of 4 duplicate posts scoring differently on identical input in one
+   job. Every single-pass funnel rate in this document inherits that variance,
+   and no rate here carries an error bar. Sizing it is cheap — re-score one
+   batch K times, the way `calibrate_verifier.py --stability K` already does for
+   the verifier — and until someone does, **treat single-digit differences
+   between any two cycles as noise.**
+5. **The scrape dataset contains duplicate posts.** 4 of 55 distinct URLs in a
+   60-row sample appeared 2–3 times (**~15% of sampled rows**). Whether the
+   duplicates survive dedup into `Scored Posts`, and whether they are being
+   scored — and billed — more than once, is unmeasured. This is a scraping-stage
+   defect independent of everything else in this section.
 
 ### Closed since the first draft
 
-- ~~What the ICP fix is worth~~ — **bounded at +1 to +5/day.** §4.
+- ~~What the ICP fix is worth~~ — **measured, not estimated: no detectable gain
+  (−1 on 60 re-scored rows, a ceiling).** §4. This closes the item your project
+  notes flagged as "must be measured, do not guess in either direction."
+- ~~`author.experience` population rate across the 383 rows~~ — **measured:
+  99.0%** recoverable, `about` 88.3%, tenure 94.8%, and `currentPosition` empty
+  on **all 383 rows**. See `docs/apify_capability_map.md` and
+  `src/author_profile.py`'s docstring.
 - ~~Are `Monitor` rows near-miss?~~ — **measured.** Median total 33 against a
   floor of 45; only 12 rows in seven days sat within 1 point. The `Monitor` pool
   is **not** a near-miss population, which is exactly why §4's upside is small.
