@@ -6370,9 +6370,14 @@ _rs_cands_a = _rs_build_candidates()
 _rs_sampled_a, _rs_realised_a, _rs_available_a = _rescore.stratify(_rs_cands_a, 60)
 check("rescore_sample.stratify: quotas respected on measured availability "
       "(4/26/51/110/103/89 available, n=60)",
+      # Reweighted 2026-08-05 for Patches 52/53/54 -- see STRATUM_QUOTAS'
+      # comment. non_us and concurrent_roles carry the only judgment those
+      # patches add, and now hold 36 of 60 rows between them; the
+      # private-school stratum drops to a regression check because gate run
+      # 30907366409 already settled it at zero eligible cost.
       _rs_realised_a == {
-          "no_experience": 4, "private_school_keyword": 26,
-          "district_signal": 10, "non_us": 8, "concurrent_roles": 6,
+          "no_experience": 4, "private_school_keyword": 8,
+          "district_signal": 6, "non_us": 20, "concurrent_roles": 16,
           "random_remainder": 6,
       }, str(_rs_realised_a))
 check("rescore_sample.stratify: total sampled is exactly n (60)",
@@ -6403,7 +6408,7 @@ check("rescore_sample.stratify: starved stratum realises only what's available",
       _rs_realised_b["district_signal"] == 2, _rs_realised_b["district_signal"])
 check("rescore_sample.stratify: starved stratum's unclaimed quota does not "
       "vanish -- the slack lands in random_remainder",
-      _rs_realised_b["random_remainder"] == 60 - (4 + 26 + 2 + 8 + 6),
+      _rs_realised_b["random_remainder"] == 60 - (4 + 8 + 2 + 20 + 16),
       str(_rs_realised_b))
 check("rescore_sample.stratify: total still exactly n when a stratum is starved",
       len(_rs_sampled_b) == 60, len(_rs_sampled_b))
@@ -6413,8 +6418,8 @@ _rs_cands_c = _rs_build_candidates(no_experience=200, private_school=200,
                                    district=0, non_us=0, concurrent=0,
                                    remainder=0)
 _rs_sampled_c, _rs_realised_c, _ = _rescore.stratify(_rs_cands_c, 60)
-check("rescore_sample.stratify: total sampled never exceeds n even when "
-      "None-quota strata (no_experience/private_school_keyword) are huge",
+check("rescore_sample.stratify: total sampled never exceeds n even when the "
+      "None-quota stratum (no_experience) is huge",
       len(_rs_sampled_c) == 60, len(_rs_sampled_c))
 
 # random_remainder is reproducible under the fixed seed
