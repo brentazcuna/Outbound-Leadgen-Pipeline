@@ -9,6 +9,9 @@ on:
 jobs:
   daily:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read      # checkout
+      issues: write       # run_log.alert opens/comments on alert issues
     # Raised 90 -> 180 on 2026-07-27 with the code-67 lane. Before it, a cycle ran
     # ~8 minutes on ONE scoring call (12 fresh posts of 190 scraped); after it,
     # ~25-29 scoring calls plus ~40 generation calls, each a separate Opus request
@@ -41,9 +44,8 @@ jobs:
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
           UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
-          ALERT_SMTP_HOST: ${{ secrets.ALERT_SMTP_HOST }}
-          ALERT_SMTP_PORT: ${{ secrets.ALERT_SMTP_PORT }}
-          ALERT_SMTP_USER: ${{ secrets.ALERT_SMTP_USER }}
-          ALERT_SMTP_PASS: ${{ secrets.ALERT_SMTP_PASS }}
-          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
-          ALERT_EMAIL_FROM: ${{ secrets.ALERT_EMAIL_FROM }}
+          # Alerting opens a GitHub Issue (run_log.alert). No secret needed --
+          # GITHUB_TOKEN is injected per-run and scoped by the permissions
+          # block above. Without `issues: write` there the token is read-only
+          # and every alert degrades to a printed [ALERT FAILED] line.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

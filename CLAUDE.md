@@ -130,20 +130,36 @@ Rows generated before 2026-08-03 carry `Reviewed_By = verifier_v7`.
     policy, so keep it as a contingency if measured reliability ever falls below
     ~25% — but at ~37% it would be solving a problem that is not there.
 
-- **ALERTING HAS NEVER BEEN CONFIGURED.** All six `ALERT_*` secrets are empty
-  in the live env (read off poster run `30821319484`). `run_log.alert()` is
-  deliberately best-effort — unconfigured means it prints `[ALERT unconfigured]`
-  and returns — so **every alert this pipeline has ever raised went to an
-  Actions log nobody reads, and the run still exited 0 with a green check.** A
-  B2 latch, a stale posting sentinel, a poster abort: all silent. This is the
-  single largest gap between what the runbooks assume and what is true.
-  **This got sharper on 2026-08-04:** #54 fixed B2, which until then **could
-  never trip on a live queue** (`_consecutive_failures` sorted by `Posted_At`
-  while the failure path wrote only `Posted_Status`, so every `Failed:` row
-  sorted to the front on the `""` key and the function returned 0 whenever any
-  post had ever succeeded). So a breaker that was previously dead is now live —
-  and it fires into an Actions log nobody reads, on a pipeline whose posting
-  rate went up the same day.
+- **Alerting opens a GitHub ISSUE as of 2026-08-04. It is no longer silent, and
+  it needs no secret.** `run_log.alert()` posts to
+  `/repos/{GITHUB_REPOSITORY}/issues` using the per-run `GITHUB_TOKEN`; both
+  workflows grant `issues: write`. **Watch the repo and you get the mail.**
+  - **The history matters, because it was the largest gap in this project.**
+    For ~3 weeks live, all six `ALERT_*` SMTP secrets were unset — five never
+    existed at all. Every alert went to an Actions log nobody reads while the
+    run exited 0 with a green check: a B2 latch, a stale posting sentinel, a
+    poster abort, all invisible. SMTP was never going to be configured, so it
+    was replaced rather than filled in.
+  - **`alert()` must never raise, and the blanket `except` is load-bearing.**
+    Callers alert from inside `except:` blocks (`main.daily`'s handler,
+    `main.py:291`'s abort path). The old SMTP path could raise
+    `SMTPAuthenticationError` from there and **replace the failure being
+    reported** — so a misconfigured mail server would have been worse than no
+    mail server. Every branch prints, so the Actions log stays complete.
+  - **Recurrences comment on the existing open issue, they do not open a new
+    one.** A latched breaker alerts on every wake; at 25 wakes/day that is 25
+    identical issues burying the one that matters.
+  - **`/issues` returns pull requests too.** The `pull_request` filter in
+    `_open_alert_issue` is not defensive noise: without it a PR whose title
+    matched would swallow every later alert as a comment on itself, and the
+    alert would look delivered while being invisible. Mutation-verified.
+  - **`ALERT_EMAIL_TO` was set on 2026-08-04 and then deleted** when the design
+    changed to Issues. If you see it referenced anywhere, that doc is stale.
+  - **What has NOT changed:** #54 fixed B2, which until then **could never trip
+    on a live queue** (`_consecutive_failures` sorted by `Posted_At` while the
+    failure path wrote only `Posted_Status`, so every `Failed:` row sorted to
+    the front on the `""` key and the function returned 0 whenever any post had
+    ever succeeded). B2 is newly live — it now has somewhere to fire.
 - **`verifier_enabled` being absent means Stage 4 is NOT paused.** An operator
   pause was built for it in July and never switched on; anything claiming
   "Stage 4 is paused" is repeating an intention, not a measurement. Since P71
