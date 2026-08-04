@@ -50,7 +50,7 @@ column U/V on 2026-08-04:
 
 | Queue_ID | Posted_At (ET) |
 |---|---|
-| ~52, ~53, ~55 | 2026-07-23 11:29, 14:09, 15:52 — launch day |
+| 53, 54, 56 | 2026-07-23 11:29, 14:09, 15:52 — launch day (exact IDs read 2026-08-04; previously recorded as "~52, ~53, ~55") |
 | 175 | 2026-08-02 17:14 |
 | 176, 178, 179, 180 | 2026-08-03 10:09, 12:43, 14:30, 16:11 |
 
@@ -70,7 +70,24 @@ while you read.
 
 QIDs 239-298 still show 42 `Approve` with blank `Posted_Status` and 18
 `Void_Diagnostic`; 149-208 hold 26 rows `Skipped: superseded (P60 frame reset)`.
-Rows generated before 2026-08-03 carry `Reviewed_By = verifier_v7`.
+All three re-verified 2026-08-04 against all 307 rows. **But 239-298 is a
+WINDOW, not the backlog: whole-queue there are 83 `Approve` + blank
+`Posted_Status`** (07-25: 20, 07-26: 12, 08-02: 17, 08-03: 34), 205 `Approve`,
+46 `Reject`, 41 `Void_Diagnostic`, 15 `Superseded`.
+
+**`Reviewed_By` is NOT uniformly `verifier_v7` — 32 of those 83 carry
+`verifier_v5` at rubric `v1.8`** (07-25/26 rows, QIDs 181-215), against 51 at
+`verifier_v7` (v1.21/v1.22). Current is v1.23/verifier_v8. **Those 32 predate
+the P59, P60 and P61 resets and escaped the sweeps by falling outside the QID
+windows they covered** — they are marked `Approve` and the poster will treat
+them as postable. Whether they should still ship is a live question for the
+architecture review, not a settled one. An earlier version of this line said
+everything before 08-03 was `verifier_v7`; that was never measured.
+
+**The whole measured funnel is in `docs/architecture_review_measurements.md`.
+Read it before proposing any throughput change.** Its headline: eligible supply
+is **~11/day against a posting capacity of ~25**, so supply — not pacing, not
+caps, not wake reliability — is the binding constraint as of 2026-08-04.
 
 - **`daily_post_cap` BINDS now, as of 2026-08-04 — it never did before.** The
   window is 08:00-20:00 ET (720 min) and spacing is a uniform 20-40 min draw
