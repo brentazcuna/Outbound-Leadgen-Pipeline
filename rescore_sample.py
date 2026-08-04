@@ -238,21 +238,45 @@ DISTRICT_SIGNAL_KEYWORDS = [
     "intermediate unit", "board of education",
 ]
 
-# Per-stratum share of the sample. None = take every available row, used only
-# for the two strata where the population is small AND the outcome is
-# consequential: the 4 authors with no experience array at all, and the ~26
-# rows the rubric's private-school keyword auto-skip fires on (an auto-skip is
-# the only near-irreversible scoring outcome, so none of those rows may be
-# left unexamined). Everything else is a FRACTION OF n so the shape holds as n
-# changes. Whatever is left over goes to random_remainder, which is the
-# unbiased control -- without it every sampled row is one this script
-# deliberately found interesting, and the diff has nothing to be compared to.
+# Per-stratum share of the sample. None = take every available row. Everything
+# else is a FRACTION OF n so the shape holds as n changes. Whatever is left
+# over goes to random_remainder, which is the unbiased control -- without it
+# every sampled row is one this script deliberately found interesting, and the
+# diff has nothing to be compared to.
+#
+# REWEIGHTED 2026-08-05 for Patches 52/53/54, and the reweight is the point.
+# The original shape was built for a different question -- does populating
+# AUTHOR_CURRENT_COMPANY move scores -- and it oversampled
+# private_school_keyword because an auto-skip was the only near-irreversible
+# outcome in play. That question is answered: gate run 30907366409 measured the
+# private-school auto-skip firing 11 times and costing ZERO eligible supply,
+# because it kills rows already sitting at Monitor/Skip. Continuing to spend 26
+# of 60 rows there would be paying to re-measure a settled result.
+#
+# The live risk is now elsewhere. Patch 52 hands the model an exact ISO country
+# code on a population that is 31% non-US, where the failure mode is the
+# geography auto-skip firing far more often than it used to; that shows up in
+# `non_us` and nowhere else. Patch 54 adds the concurrent-employer conflict
+# rule, which can only fire on `concurrent_roles`. Those two strata carry the
+# only judgment these patches add, and at the old weights they got 8 and 6 rows
+# out of 60. So they get the budget:
+#
+#   no_experience           4  (all -- the parser-gap population, and tiny)
+#   private_school_keyword  8  (a regression check, no longer the experiment)
+#   non_us                 20  (Patch 52)
+#   concurrent_roles       16  (Patch 54)
+#   district_signal         6
+#   random_remainder        6  (unbiased control, never zero)
+#
+# private_school_keyword stops being None for the same reason: taking all 26
+# was a floor that made sense when it was the question, and is now just a tax
+# on the strata that are.
 STRATUM_QUOTAS: dict[str, float | None] = {
     "no_experience": None,
-    "private_school_keyword": None,
-    "district_signal": 0.17,
-    "non_us": 0.13,
-    "concurrent_roles": 0.10,
+    "private_school_keyword": 0.13,
+    "district_signal": 0.10,
+    "non_us": 0.33,
+    "concurrent_roles": 0.27,
 }
 
 
