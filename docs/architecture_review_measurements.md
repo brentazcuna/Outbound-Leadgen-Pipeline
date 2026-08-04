@@ -490,7 +490,7 @@ The bottom three are the ones the pipeline has been spending its attention on.
 3. **Anthropic cost per cycle.** §8. **Explicitly descoped by Brent, 2026-08-04**
    — not needed for this review.
 
-**Two new open items this measurement created:**
+**Two new items this measurement created — one still open, one already closed:**
 
 4. **Scoring is nondeterministic and nobody has sized it.** §4's third finding
    caught 2 of 4 duplicate posts scoring differently on identical input in one
