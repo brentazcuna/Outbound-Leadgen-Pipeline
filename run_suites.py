@@ -34,9 +34,33 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 945),  # 942 -> 945: posting-window default guards
+    ("tests_logic.py", 957), # 945 + 968 both rebased onto one file: 945 came
+                              # from #70's posting-window guards, 968 from
+                              # Patches 52/53/54. The two sets are disjoint, but
+                              # the floor was still RECOUNTED from `grep -c
+                              # '^PASS'` rather than added -- adding two floors
+                              # is how a rebase silently lowers coverage.
+                              #
+                              # 942 -> 945: posting-window default guards
                               # (non-empty interval; >=950 min; the 00:00
-                              # no-wrap trap pinned) [2026-08-04]
+                              # no-wrap trap pinned) [2026-08-04, #70]
+                              #
+                              # 942 -> 954: Patches 52/53/54, the 15-key scoring
+                              # contract (AUTHOR_LOCATION, AUTHOR_CONCURRENT_COMPANIES,
+                              # AUTHOR_DATA_GAPS added to _post_block/rubric/field_map).
+                              # +12: map_record 17-key inversion (2 new assertions
+                              # replacing the old 15-key/absent check, +2 more for the
+                              # concurrent-companies/data-gaps values on the fixture);
+                              # _post_block 15-key emission tests (+2); GAP_* verbatim-
+                              # vocabulary parity, both sides derived from source (+5);
+                              # rescore_sample.extended_only_keys()/extended_post_block()/
+                              # build_fixed_record(extended=True) updated in place for the
+                              # now-empty extended contract (no net count change, same
+                              # assertions); extended_refusal() new tests (+3), net -2 from
+                              # the removed 3-key extended_post_block line-count assertion
+                              # replaced by a 0-line one. check_scoring_input_contract()
+                              # against the real repo continues to assert [] (pre-existing
+                              # test, unchanged count contribution).
                               # 937 -> 942: rescore_sample EXTENDED (15-key)
                               # contract mode. Full chain after the rebase onto
                               # the wiring merge: 905 -> 914 (author_profile
