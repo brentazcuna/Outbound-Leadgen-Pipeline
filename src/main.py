@@ -286,7 +286,8 @@ def post() -> None:
     # inside it would write "Failed: ..." by position into the very tab whose
     # header is suspect, and feed B2), so a mismatch now propagates out of
     # run(). Without this, the only symptom is a red workflow, and poster.yml
-    # wakes 56x/day (*/15 across the scheduled cron span) -- GitHub notifies
+    # wakes 56x/day (4/hour at minutes 7,22,37,52 across the scheduled cron
+    # span) -- GitHub notifies
     # on the first failure and then goes quiet. summary["failures"] cannot
     # cover this: an exception never sets it.
     try:

@@ -24,12 +24,28 @@ on:
     # target, instead of the whole day depending on cron actually firing.
     # See MAX_POSTS_PER_HOUR in poster.py for the actual rate ceiling this
     # throughput is now bounded by.
-    - cron: "*/15 12-23,0-1 * * *"
+    #
+    # OFFSET MINUTES, NOT */15 [2026-08-04]: GitHub drops scheduled runs under
+    # scheduler load, and load is concentrated on the round minutes -- :00 is
+    # the worst, with :15/:30/:45 next, because that is where nearly every
+    # hand-written cron in the world lands. */15 puts all four of our daily
+    # wakes on exactly those four contended minutes. 7,22,37,52 keeps the same
+    # cadence (4/hour, ~48 in-window, ~56 total) while moving every wake off
+    # the contended slots. This is mitigation, not a fix: it lowers the drop
+    # rate, it does not make scheduled runs reliable. The measured rate that
+    # motivated it was 1 wake fired of ~21 scheduled (2026-08-03, ~5%), and
+    # throughput needs roughly one wake per hour to survive -- see the
+    # reliability-vs-throughput curve: below ~25% the day is starved no matter
+    # what the spacing config says. The real fix, if this is still short, is
+    # to drive the poster from workflow_dispatch via an external scheduler,
+    # since manually-dispatched runs are not subject to the drop policy at all.
+    - cron: "7,22,37,52 12-23,0-1 * * *"
   workflow_dispatch: {}
 concurrency:
   # cancel-in-progress: false is deliberate. A multi-post wake makes several
   # Unipile calls (timeout=60) plus ~9 Sheets calls per post against a
-  # */15 cron, so overlap is possible without this guard -- and cancelling a
+  # 15-minute cadence, so overlap is possible without this guard -- and
+  # cancelling a
   # wake mid-post is exactly what leaves a stale "posting" sentinel behind
   # (which then latches B3-adjacent on the NEXT wake). Queuing the next wake
   # to run after this one finishes is safe; killing this one mid-write is not.
