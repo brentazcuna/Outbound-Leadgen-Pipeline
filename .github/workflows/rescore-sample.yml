@@ -1,0 +1,81 @@
+name: Rescore sample (manual, billed)
+# Does populating AUTHOR_CURRENT_COMPANY actually move scores? Rescores a
+# stratified sample of posts src/author_profile.py (PR2, unwired) can now
+# recover a company for, and diffs the result against the FREE baseline
+# production already wrote for those exact posts with the field blank. See
+# rescore_sample.py's module docstring for the single-variable design and the
+# 2026-08-04 measured facts motivating it. This is the gate that decides
+# whether the wiring PR (PR3) ships.
+#
+# LIVE, BILLED ANTHROPIC CALLS when confirm=yes. Nothing runs unless confirm
+# is exactly "yes" -- the default is a dry run that prints the plan and exits
+# 0, having made ZERO Anthropic calls (see rescore_sample.py's estimate_cost()
+# docstring for why the dry-run cost estimate is a char-count heuristic rather
+# than a count_tokens() call). NEVER WRITES TO THE SHEET in either mode --
+# every sheet access in rescore_sample.py is sheets.get_values, and
+# tests_logic.py statically scans the script's source to enforce that no
+# write helper is ever called. Reading an EXISTING Apify dataset is FREE (a
+# GET against already-collected data); this workflow's job can never trigger
+# a scrape, because rescore_sample.py never calls run_scrape.
+#
+# SECRETS, same asymmetry as generation-probe.yml. ANTHROPIC_API_KEY is
+# required (this scores posts) and GOOGLE_SERVICE_ACCOUNT_JSON is required
+# (it reads the real Scored Posts baseline, read-only). APIFY_TOKEN is
+# required too, but ONLY to READ an existing dataset's items and metadata
+# (fetch_items / the dataset's modifiedAt) -- it is never used to start an
+# actor run, and the code-level guarantee for that is the same kind
+# generation-probe.yml states for its own sheet-write scope: a property of
+# what rescore_sample.py's code does, not of which secrets happen to be
+# present in this job's env.
+#
+# fetch-depth: not needed here -- unlike probe_generation.py, rescore_sample.py
+# never shells out to git or stamps a commit SHA on its output, so a shallow
+# checkout (the actions/checkout@v4 default) is sufficient.
+on:
+  workflow_dispatch:
+    inputs:
+      rows:
+        description: "Stratified sample size (RESCORE_N). 60 default -- see rescore_sample.py's cost guard (120 max) before raising it."
+        required: false
+        default: "60"
+      confirm:
+        description: 'Type "yes" to actually spend. Anything else is a dry run.'
+        required: false
+        default: "no"
+jobs:
+  rescore:
+    runs-on: ubuntu-latest
+    # 45, not generation-probe.yml's 30: at n=60 this is 5 batches of 12 against
+    # a ~21k-token rubric on Opus 4.8, and a timeout here kills a run that has
+    # already spent most of its money. The cost guard (MAX_RESCORE_N = 120)
+    # bounds the worst case at ~10 batches.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      # Inputs go through env, never ${{ }} interpolated into the shell: a
+      # workflow_dispatch input is controllable by anyone who can trigger the
+      # workflow. The script validates them again itself.
+      - name: Rescore sample
+        run: python rescore_sample.py
+        env:
+          RESCORE_N: ${{ inputs.rows }}
+          RESCORE_CONFIRM: ${{ inputs.confirm }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rescore-report
+          # Both files: the .raw.json is written before the report is built, so
+          # it survives a formatting failure that would otherwise lose billed
+          # scores. if: always() above means a failed run still uploads it.
+          path: |
+            rescore_report.md
+            rescore_report.raw.json
+          if-no-files-found: warn

@@ -34,7 +34,19 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 902),  # 879 -> 902: src/author_profile.py added (PR2,
+    ("tests_logic.py", 905),  # 902 -> 905: rescore_sample.py static safety
+                              # scan added (this is the PR2/PR3 gate script --
+                              # untracked, but its source is scanned the same
+                              # way tests_logic.py's own P72 RUBRIC_PATH scan
+                              # reads other repo files). +3, covering: no
+                              # sheet-write call anywhere in its source
+                              # (update_values/append_rows/batch_update_values/
+                              # ensure_tab/ensure_columns, enumerated directly
+                              # from src/sheets.py's def lines), it never calls
+                              # run_scrape (reading an existing Apify dataset
+                              # must stay free), and it references
+                              # RESCORE_CONFIRM (the spend gate exists).
+                              # Prior history: 879 -> 902: src/author_profile.py added (PR2,
                               # no wiring). +23, covering: primary company
                               # from LIST-shaped experience (the regression
                               # the whole arc exists for), empty/absent

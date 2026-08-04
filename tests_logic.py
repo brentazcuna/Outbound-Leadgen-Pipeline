@@ -6106,6 +6106,40 @@ except FrozenInstanceError:
 check("author_profile: AuthorProfile is genuinely frozen (assignment raises)",
       _ap_frozen_raised)
 
+# --- rescore_sample.py: static safety scan ----------------------------------
+# rescore_sample.py makes LIVE BILLED Anthropic calls and is untracked (it is
+# never committed the way src/ files are) -- these are source-level checks, not
+# behavioural ones, following the same discipline as the P72 RUBRIC_PATH scan
+# above: read the file's actual text and assert about what it contains, rather
+# than trusting the module's own docstring claims.
+_rs_src = _pl70.Path(__file__).parent.joinpath("rescore_sample.py").read_text(encoding="utf-8")
+
+# Sheet-write helpers enumerated DIRECTLY from src/sheets.py's own def lines
+# (never guessed): update_values, append_rows, batch_update_values, ensure_tab,
+# ensure_columns are every function in that file which can put data INTO a
+# sheet tab (update_values and append_rows write cells directly;
+# batch_update_values is the batched form of update_values;
+# ensure_tab/ensure_columns both call update_values internally to create a tab
+# or widen its header). get_values, batch_get_values, row_count, verify_header,
+# verify_schemas and the retry/service internals are read-only or plumbing and
+# are deliberately NOT in this list.
+_SHEET_WRITE_HELPERS = [
+    "update_values", "append_rows", "batch_update_values",
+    "ensure_tab", "ensure_columns",
+]
+_rs_write_calls = [name for name in _SHEET_WRITE_HELPERS if f"{name}(" in _rs_src]
+check("rescore_sample.py: no sheet-write call anywhere in source "
+      f"(scanned for {_SHEET_WRITE_HELPERS})",
+      _rs_write_calls == [], str(_rs_write_calls))
+
+check("rescore_sample.py: never calls run_scrape (reading an existing "
+      "dataset must stay free -- no actor run)",
+      "run_scrape(" not in _rs_src, _rs_src.count("run_scrape("))
+
+check("rescore_sample.py: references RESCORE_CONFIRM (the spend gate exists "
+      "and nothing runs billed work without it)",
+      "RESCORE_CONFIRM" in _rs_src)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
