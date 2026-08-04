@@ -14,8 +14,9 @@ Unlike the Unipile map, which is spec-only, this document mixes two sources and
 - **[SPEC]** — read from the Actor input schema, Apify pricing metadata, and
   `docs.apify.com`. Contract, not observation.
 - **[MEASURED]** — read from our own Apify account's run history on 2026-08-04
-  (33 runs total; the ten most recent inspected) and from GitHub Actions run
-  history. These are observations of the live pipeline.
+  (33 runs total; the ten most recent inspected), from GitHub Actions run
+  history, from dataset items, and from **one deliberate $0.01 test run**
+  (`GpSJx3BM4ltmX20SX`, finding D). These are observations of the live pipeline.
 
 **Caveat on the account.** The run list was read through the Apify MCP server,
 which authenticates as user `mFN7m8ZXgINN89Mkt`. Every run it returned is
@@ -63,9 +64,9 @@ This reconciles to the cent, which tells us three things at once:
 1. **`$0.004/post` is confirmed** — it is two separate charged events, `Post`
    plus `Main profile`, not one $0.004 event. The memory note recording
    `$0.004/post` is right but was hiding a decomposition.
-2. **`profileScraperMode: "main"` is half the bill.** `BASE_INPUT` sets it
-   (`apify_client.py:160`). Dropping to `"short"` would cost ~$0.77/cycle
-   instead of ~$1.53 — see open question 1 before doing it.
+2. **`profileScraperMode: "main"` is half the bill** — and **[MEASURED
+   2026-08-04] it is buying exactly the fields scoring depends on. Do not
+   switch to `"short"`.** See finding D.
 3. **We are paying zero `0-result query` charges** ([SPEC] $0.001 each). The
    deliberate exclusion of `cell phone policy school district` from
    `MANDATE_QUERIES` is doing its job. Any new query that returns nothing is
@@ -124,6 +125,11 @@ we do not currently log how many scraped posts fail the age filter.
 
 ### Finding B — `AUTHOR_CURRENT_COMPANY` is not structurally absent
 
+> **CONFIRMED 2026-08-04.** This section was written as a hypothesis and then
+> tested against dataset `ZCnLAn19TGz0qr1Gc` at no cost. The hypothesis held
+> exactly. The confirming evidence is at the end of the section; the reasoning
+> is left as written so the review can see what was predicted versus found.
+
 `apify_client.py:15-16` states:
 
 > author.experience.companyName (AUTHOR_CURRENT_COMPANY) is structurally
@@ -141,16 +147,43 @@ how every other repeated section in this schema is shaped (`author.education`,
 `author.skills`, `author.certifications`). A list is not a dict, so `_dig` bails
 and returns `""` on every row, forever, with no error.
 
-**This is stated as a hypothesis, not a fact.** It has not been confirmed
-against an actual item — the field-name list proves the key exists somewhere in
-the dataset, not that it is an array or that any given row is populated.
-Confirming costs one `get-dataset-items` call with `fields=author.experience`
-and no Actor run, so it is cheap; it just has not been done.
+**[MEASURED 2026-08-04] Confirmed.** Item at offset 1 of dataset
+`ZCnLAn19TGz0qr1Gc` (author "Melinda Mavros") carries a four-entry
+`author.experience` **array**, the first of which is:
 
-If it holds, it is a **silent data defect with a downstream consequence**: every
-row takes the `ICP_Unverified` fallback for a reason that was never true. That
-touches scoring, so it belongs in the review rather than in a drive-by fix, and
-`docs/comment_defect_register.md` should get an entry either way.
+```json
+{"position": "Principal Advisor",
+ "companyName": "Department of Education, Western Australia",
+ "companyLinkedinUrl": "https://www.linkedin.com/company/wa-edu/",
+ "duration": "2 yrs 1 mo",
+ "startDate": {"month": "Aug", "year": 2024},
+ "endDate":   {"text": "Present"}}
+```
+
+A list is not a dict, so `_dig` returns `""` on the first hop. **`AUTHOR_CURRENT_COMPANY`
+is blank on every row the pipeline has ever scraped**, and the actor has been
+returning the data the whole time.
+
+This is a **silent data defect with a downstream consequence**: every row takes
+the `ICP_Unverified` fallback for a reason that was never true, so company-based
+ICP verification has never once fired. That touches scoring, so it belongs in
+the review rather than in a drive-by fix, and `docs/comment_defect_register.md`
+should get an entry either way.
+
+Two things the fix will have to decide, neither of them obvious:
+
+- **Which entry is "current"?** `experience[0]` is the top of the list, not
+  necessarily the current role. `endDate.text == "Present"` is the real
+  signal — it is what marks Melinda's first entry. Per CLAUDE.md, whatever is
+  chosen gets **written down as a proxy**, with what it approximates and what it
+  knowingly misses.
+- **`author.currentPosition` also exists and was `[]` on this row.** There is
+  an apparently purpose-built field for this that is empty at least sometimes.
+  Do not assume it is the better source without sampling it.
+
+**Population rate across the dataset was not measured** — one row proves the
+mechanism, not how many rows carry an experience array. Size it before
+estimating what the fix recovers.
 
 ### Finding C — a third profile mode may exist
 
@@ -161,7 +194,46 @@ talks about *"Short mode … Full mode"* while the enum offers short and main.
 
 Either the enum is stale, or `full` is reachable another way, or the pricing
 table is aspirational. Unresolved. It matters only if Finding B's fix needs
-richer profile data than `main` returns.
+richer profile data than `main` returns — and per finding D, `main` already
+carries `experience`, so it probably does not.
+
+### Finding D — `short` mode is not an option. Keep paying for `main`.
+
+**[MEASURED 2026-08-04]** Run `GpSJx3BM4ltmX20SX`: one query
+(`"literacy coaching"`), `authorsIndustryId: ["67"]`, `maxPosts: 5`,
+`profileScraperMode: "short"`, everything else as `BASE_INPUT`. Cost
+**$0.01005** — which is `1 × $0.00005` start + `5 × $0.002` Post and **no
+profile event at all**, independently re-confirming the section 1 decomposition
+from the other direction.
+
+The `short` author object has **eleven keys**: `id`, `universalName`,
+`publicIdentifier`, `type`, `name`, `linkedinUrl`, `info`, `website`,
+`websiteLabel`, `avatar`, `urn`. Against what `map_record` reads:
+
+| Our field | Source | `main` | `short` |
+|---|---|---|---|
+| `AUTHOR_NAME` | `author.name` | yes | yes |
+| `AUTHOR_LINKEDIN_URL` | `author.linkedinUrl` | yes | yes |
+| `ORG_ACCOUNT` | `author.type` | yes | yes |
+| `AUTHOR_HEADLINE` | `author.headline` | yes | **GONE** |
+| `AUTHOR_FOLLOWERS` | `author.followerCount` | yes | **GONE** |
+| `AUTHOR_LOCATION` | `author.location.parsed.countryCode` | yes | **GONE** — no `location` key at all |
+
+**Switching to `short` would break the pipeline, not just degrade it.**
+`AUTHOR_LOCATION` is what gates the US filter (124 US of 190 on probe arm H);
+without a country code every row becomes unfilterable. `AUTHOR_FOLLOWERS` and
+`AUTHOR_HEADLINE` feed scoring directly. Finding B's `experience` array is
+absent too.
+
+One near-miss worth recording so nobody re-runs this test: **`short`'s `info`
+field carries the headline text** ("Structured Literacy and Dyslexia Specialist
+| Reading Specialist | ..."), while on the `main` row sampled above `info` and
+`headline` were both `"--"` and the descriptive text sat in `about`. So headline
+is arguably recoverable from `short`. Follower count and location are not, and
+that settles it.
+
+**The $0.77/cycle is not waste.** Open question 1 is closed: there is no
+cost saving available here, and the review should not spend time on it.
 
 ---
 
@@ -292,14 +364,16 @@ before reasoning about generation capacity from that comment.
 
 ## 6. Open questions for the architecture review
 
-1. **What does `profileScraperMode: "short"` actually drop?** Halving the
-   scraping bill turns on this and nothing else. Scoring consumes
-   `author.headline`, `author.followerCount`, `author.location.parsed.countryCode`
-   and `author.type`. If `short` keeps those four, `main` is $0.77/cycle for
-   nothing. **Testable for ~$0.05** on a one-query run — cheapest high-value
-   experiment on this page.
-2. **Is `author.experience` an array?** (Finding B.) One dataset read, no run,
-   no cost. Blocks any decision about `AUTHOR_CURRENT_COMPANY` and `ICP_Unverified`.
+1. ~~**What does `profileScraperMode: "short"` actually drop?**~~ **CLOSED
+   2026-08-04, finding D.** It drops headline, follower count and location
+   entirely. Switching would break the US filter. No saving exists; do not
+   revisit.
+2. ~~**Is `author.experience` an array?**~~ **CLOSED 2026-08-04, finding B —
+   yes, and it is populated.** The open part is now downstream and belongs in
+   the review: how to pick the current role (`endDate.text == "Present"` versus
+   `experience[0]` versus `author.currentPosition`), how to state that choice as
+   a proxy, and what `ICP_Unverified` should mean once company data actually
+   arrives.
 3. **Do we adopt `maxTotalChargeUsd`?** Recommendation: yes, and it is close to
    free. Included as a question only because picking the number is a judgment
    call and spend guards are Brent's decision, not ours.
@@ -316,10 +390,15 @@ before reasoning about generation capacity from that comment.
 
 ## 7. What this does not cover
 
-- **No Actor run was started for this document.** Everything measured came from
-  existing run history and existing datasets. No billed scrape was incurred.
-- **Item-level shapes were not inspected**, only the dataset's field-name list.
-  That is why Finding B is a hypothesis.
+- **Exactly one Actor run was started for this document**, `GpSJx3BM4ltmX20SX`
+  on 2026-08-04, to settle finding D. It cost **$0.01005** and is the only
+  billed spend this document caused. Everything else came from existing run
+  history and existing datasets. `maxTotalChargeUsd: 0.50` was passed on it —
+  the option in section 3 is not just documented, it has now been exercised.
+- **Item-level shapes were inspected for two rows only** — one `main`-mode
+  author and two `short`-mode authors. Enough to settle findings B and D on
+  mechanism; not enough to say how many of the 383 rows carry a populated
+  `experience` array.
 - **The `APIFY_TOKEN` secret was never read**, so the account identity in the
   provenance note above is inferred from matching timestamps, not proved.
 - **Actor version drift is unaddressed.** [MEASURED] the actor moved from build
