@@ -130,6 +130,23 @@ DISTRICT_SIGNAL_KEYWORDS = [
     "intermediate unit", "board of education",
 ]
 
+# Per-stratum share of the sample. None = take every available row, used only
+# for the two strata where the population is small AND the outcome is
+# consequential: the 4 authors with no experience array at all, and the ~26
+# rows the rubric's private-school keyword auto-skip fires on (an auto-skip is
+# the only near-irreversible scoring outcome, so none of those rows may be
+# left unexamined). Everything else is a FRACTION OF n so the shape holds as n
+# changes. Whatever is left over goes to random_remainder, which is the
+# unbiased control -- without it every sampled row is one this script
+# deliberately found interesting, and the diff has nothing to be compared to.
+STRATUM_QUOTAS: dict[str, float | None] = {
+    "no_experience": None,
+    "private_school_keyword": None,
+    "district_signal": 0.17,
+    "non_us": 0.13,
+    "concurrent_roles": 0.10,
+}
+
 
 def production_emitted_keys() -> list[str]:
     """The exact field NAMES _post_block puts into the prompt today, derived
@@ -207,18 +224,22 @@ def _matches_district_signal(company: str) -> bool:
     return any(kw in norm for kw in DISTRICT_SIGNAL_KEYWORDS)
 
 
-def stratify(candidates: list[dict], n: int, seed: int = SAMPLE_SEED) -> tuple[list[dict], dict]:
+def stratify(candidates: list[dict], n: int, seed: int = SAMPLE_SEED) -> tuple[list[dict], dict, dict]:
     """Stratified sample of up to `n` candidates. Each candidate belongs to
     the FIRST stratum (in priority order) it matches; `random_remainder` fills
     whatever budget is left from everything unclaimed, seeded for
-    reproducibility. Returns (sampled_candidates, {stratum_name: realised_count}).
+    reproducibility. Returns
+    (sampled_candidates, {stratum_name: realised_count}, {stratum_name: available_count}).
 
-    Priority strata are taken in the order the candidates arrived (dataset
-    order), truncated to whatever budget remains -- only random_remainder uses
-    randomness, exactly as the module docstring promises. If a priority
-    stratum has more matches than the remaining budget, the excess is simply
-    not sampled (report says so via the realised-vs-available counts the
-    caller can compare)."""
+    Priority strata are taken from the FRONT of the bucket in dataset order --
+    only random_remainder uses randomness, exactly as the module docstring
+    promises. Per-stratum quotas come from STRATUM_QUOTAS: None means take
+    every available row (capped by whatever budget remains); a fraction means
+    `max(1, round(quota * n))`, also capped by the remaining budget. If a
+    priority stratum has more matches than its cap, the excess is simply not
+    sampled (report says so via the realised-vs-available counts the caller
+    can compare). Every sampled candidate is tagged in place with
+    `c["stratum"] = <name>` (or `"random_remainder"`)."""
     order = [
         ("no_experience", lambda c: author_profile.GAP_NO_COMPANY in c["profile"].data_gaps),
         ("private_school_keyword", lambda c: _matches_private_school(c["profile"].primary_company)),
@@ -229,26 +250,35 @@ def stratify(candidates: list[dict], n: int, seed: int = SAMPLE_SEED) -> tuple[l
     claimed_ids: set[int] = set()
     sampled: list[dict] = []
     realised: dict[str, int] = {}
+    available: dict[str, int] = {}
     for name, pred in order:
-        if len(sampled) >= n:
+        bucket = [c for c in candidates if id(c) not in claimed_ids and pred(c)]
+        available[name] = len(bucket)
+        remaining_budget = n - len(sampled)
+        if remaining_budget <= 0:
             realised[name] = 0
             continue
-        bucket = [c for c in candidates if id(c) not in claimed_ids and pred(c)]
-        take = bucket[: n - len(sampled)]
+        quota = STRATUM_QUOTAS[name]
+        cap = len(bucket) if quota is None else max(1, round(quota * n))
+        cap = min(cap, remaining_budget)
+        take = bucket[:cap]
         for c in take:
             claimed_ids.add(id(c))
+            c["stratum"] = name
         sampled.extend(take)
         realised[name] = len(take)
 
     remaining_budget = n - len(sampled)
     leftover = [c for c in candidates if id(c) not in claimed_ids]
+    available["random_remainder"] = len(leftover)
     rng = random.Random(seed)
     remainder = rng.sample(leftover, min(remaining_budget, len(leftover)))
     for c in remainder:
         claimed_ids.add(id(c))
+        c["stratum"] = "random_remainder"
     sampled.extend(remainder)
     realised["random_remainder"] = len(remainder)
-    return sampled, realised
+    return sampled, realised, available
 
 
 def estimate_cost(n_sampled: int, system_prompt: str, sample_user_len: int) -> dict:
@@ -321,12 +351,13 @@ def build_plan() -> dict | None:
         print("  No candidates have a baseline. Nothing to do.")
         return None
 
-    sampled, realised = stratify(candidates, RESCORE_N)
+    sampled, realised, available = stratify(candidates, RESCORE_N)
     return {
         "items": items,
         "candidates": candidates,
         "sampled": sampled,
         "realised": realised,
+        "available": available,
     }
 
 
@@ -343,7 +374,7 @@ def dry_run_report(plan: dict) -> str:
     lines.append(f"items with a production baseline: {len(plan['candidates'])}")
     lines.append(f"sample plan (n={len(plan['sampled'])} of requested {RESCORE_N}):")
     for name, count in plan["realised"].items():
-        lines.append(f"  {name}: {count}")
+        lines.append(f"  {name}: {count} of {plan['available'].get(name, 0)}")
     lines.append("")
 
     system_prompt = build_system_prompt()
@@ -361,12 +392,19 @@ def dry_run_report(plan: dict) -> str:
     lines.append(f"  TOTAL ESTIMATE: ${cost['total_usd']:.4f}")
     lines.append("")
 
-    lines.append("sample of 3 rows -- production-blank company vs recovered company:")
-    for c in plan["sampled"][:3]:
+    recovered = [c for c in plan["sampled"]
+                 if c["fixed_record"].get("AUTHOR_CURRENT_COMPANY", "")]
+    no_company = [c for c in plan["sampled"]
+                  if not c["fixed_record"].get("AUTHOR_CURRENT_COMPANY", "")]
+    lines.append("sample of up to 3 rows where a company WAS recovered "
+                 "(production-blank company vs recovered company):")
+    for c in recovered[:3]:
         before = c["production_record"].get("AUTHOR_CURRENT_COMPANY", "")
         after = c["fixed_record"].get("AUTHOR_CURRENT_COMPANY", "")
-        lines.append(f"  {_short_url(c['fixed_record'].get('POST_URL', ''))}")
+        lines.append(f"  [{c.get('stratum')}] {_short_url(c['fixed_record'].get('POST_URL', ''))}")
         lines.append(f"    company: {before!r} -> {after!r}")
+    lines.append(f"{len(no_company)} of {len(plan['sampled'])} sampled rows recover no company "
+                 f"(no experience array on the profile) -- expected, not a failure.")
     lines.append("")
     lines.append("Set RESCORE_CONFIRM=yes to actually spend and score this sample.")
     return "\n".join(lines)
@@ -415,10 +453,11 @@ def run_confirmed(plan: dict) -> str:
             "scrape_time_source": scrape_time_source,
             "batch_failures": batch_failures,
             "rows": [
-                {"post_url": c["production_baseline"].get("Post_URL"),
+                {"post_url": c["baseline"].get("Post_URL"),
                  "author": c["fixed_record"].get("AUTHOR_NAME"),
                  "recovered_company": c["fixed_record"].get("AUTHOR_CURRENT_COMPANY"),
-                 "production_baseline": c["production_baseline"],
+                 "stratum": c.get("stratum"),
+                 "production_baseline": c["baseline"],
                  "new_score": res}
                 for c, res in zip(sampled, results)
             ],
@@ -455,7 +494,7 @@ def build_full_report(plan: dict, results: list[dict | None],
                  "\"12 of 60 non_us\" as \"20% of production posts are non-US.\"")
     lines.append("")
     for name, count in plan["realised"].items():
-        lines.append(f"- {name}: {count}")
+        lines.append(f"- {name}: {count} of {plan['available'].get(name, 0)}")
     lines.append("")
 
     if batch_failures:

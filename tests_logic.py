@@ -6240,6 +6240,155 @@ check("map_record: a '--' headline is normalised to '' (author_profile sentinel)
       repr(_pop_dash_mapped["AUTHOR_HEADLINE"]))
 
 
+
+# Every candidate key the script READS must be one build_plan() actually SETS.
+# This is not hypothetical tidiness: run_confirmed's raw-score dump shipped
+# reading c["production_baseline"] when build_plan sets c["baseline"], which
+# would have raised KeyError on the line immediately after the scoring loop --
+# i.e. after every batch was paid for, and before the dump that exists
+# precisely so a post-scoring failure cannot destroy billed data. A hand-written
+# stub test missed it by inventing the same wrong key the code used, so the
+# check has to derive BOTH sides from the source rather than from an assumption.
+import ast as _rs_ast
+_rs_tree = _rs_ast.parse(_rs_src)
+_rs_plan_fn = next(n for n in _rs_tree.body
+                   if isinstance(n, _rs_ast.FunctionDef) and n.name == "build_plan")
+# keys assigned into the candidate dict literal build_plan appends
+_rs_set_keys = {k.value for d in _rs_ast.walk(_rs_plan_fn)
+                if isinstance(d, _rs_ast.Dict)
+                for k in d.keys
+                if isinstance(k, _rs_ast.Constant) and isinstance(k.value, str)}
+_rs_set_keys |= {"stratum"}  # stratify() tags each candidate it takes
+_rs_read_keys: set[str] = set()
+for _fname in ("run_confirmed", "build_full_report", "dry_run_report"):
+    _fn = next((n for n in _rs_tree.body
+                if isinstance(n, _rs_ast.FunctionDef) and n.name == _fname), None)
+    if _fn is None:
+        continue
+    for _sub in _rs_ast.walk(_fn):
+        if (isinstance(_sub, _rs_ast.Subscript)
+                and isinstance(_sub.value, _rs_ast.Name)
+                and _sub.value.id == "c"
+                and isinstance(_sub.slice, _rs_ast.Constant)
+                and isinstance(_sub.slice.value, str)):
+            _rs_read_keys.add(_sub.slice.value)
+_rs_unknown = sorted(_rs_read_keys - _rs_set_keys)
+check("rescore_sample.py: every candidate key read is one build_plan sets "
+      "(a typo here KeyErrors AFTER the spend)",
+      _rs_unknown == [],
+      f"read but never set: {_rs_unknown}  |  set: {sorted(_rs_set_keys)}")
+
+# --- rescore_sample.py: stratify() behavioural tests -------------------------
+# Importing the module is safe here (unlike run_suites.py's CI posture, which
+# never imports it): every credentialed/billed call inside it is lazy, gated
+# behind a function call that this suite never makes (os.environ["..."] reads
+# live inside _service()/fetch_items()/score_batch(), not at import time), and
+# src.sheets / src.apify_client / src.author_profile / src.scoring are already
+# imported elsewhere in this file with no side effects. This block builds
+# entirely synthetic candidates -- no network, no real dataset, no sheet read.
+import rescore_sample as _rescore
+
+
+class _RSFakeProfile:
+    """Exposes exactly the four attributes stratify()'s predicates read."""
+    def __init__(self, data_gaps=(), primary_company="", country_code="US",
+                 concurrent_companies=()):
+        self.data_gaps = list(data_gaps)
+        self.primary_company = primary_company
+        self.country_code = country_code
+        self.concurrent_companies = list(concurrent_companies)
+
+
+def _rs_pool(n, **profile_kwargs):
+    return [{"profile": _RSFakeProfile(**profile_kwargs), "idx": None} for _ in range(n)]
+
+
+def _rs_build_candidates(no_experience=4, private_school=26, district=51,
+                         non_us=110, concurrent=103, remainder=89):
+    """Mirrors the real 383-row dataset's measured disjoint availability
+    (4 / 26 / 51 / 110 / 103 / 89) unless overridden. Every candidate is
+    assigned a unique, stable idx so two independently-built pools can be
+    compared position-for-position (used by the reproducibility check)."""
+    candidates = (
+        _rs_pool(no_experience, data_gaps=[GAP_NO_COMPANY])
+        + _rs_pool(private_school, primary_company="St. Mary's Academy")
+        + _rs_pool(district, primary_company="Lincoln Unified School District")
+        + _rs_pool(non_us, country_code="CA")
+        + _rs_pool(concurrent, concurrent_companies=["Second Co"])
+        + _rs_pool(remainder, primary_company="Generic Corp")
+    )
+    for i, c in enumerate(candidates):
+        c["idx"] = i
+    return candidates
+
+
+# quotas are respected on the real measured availability shape
+_rs_cands_a = _rs_build_candidates()
+_rs_sampled_a, _rs_realised_a, _rs_available_a = _rescore.stratify(_rs_cands_a, 60)
+check("rescore_sample.stratify: quotas respected on measured availability "
+      "(4/26/51/110/103/89 available, n=60)",
+      _rs_realised_a == {
+          "no_experience": 4, "private_school_keyword": 26,
+          "district_signal": 10, "non_us": 8, "concurrent_roles": 6,
+          "random_remainder": 6,
+      }, str(_rs_realised_a))
+check("rescore_sample.stratify: total sampled is exactly n (60)",
+      len(_rs_sampled_a) == 60, len(_rs_sampled_a))
+check("rescore_sample.stratify: available counts reported alongside realised "
+      "(random_remainder's available is the leftover unclaimed pool AFTER "
+      "other strata's caps -- 51-10 + 110-8 + 103-6 + 89 = 329, not just the "
+      "89 that never matched an earlier predicate)",
+      _rs_available_a == {
+          "no_experience": 4, "private_school_keyword": 26,
+          "district_signal": 51, "non_us": 110, "concurrent_roles": 103,
+          "random_remainder": 329,
+      }, str(_rs_available_a))
+
+# the regression this whole defect was found for: non_us and random_remainder
+# must be non-zero when candidates exist for them
+check("rescore_sample.stratify: non_us is non-zero when non_us candidates exist "
+      "(this is the exact starvation regression that was found)",
+      _rs_realised_a["non_us"] > 0, _rs_realised_a["non_us"])
+check("rescore_sample.stratify: random_remainder is non-zero when unclaimed "
+      "candidates exist (the unbiased control group must not be starved)",
+      _rs_realised_a["random_remainder"] > 0, _rs_realised_a["random_remainder"])
+
+# a starved stratum does not steal budget; the slack lands in random_remainder
+_rs_cands_b = _rs_build_candidates(district=2)  # quota wants 10, only 2 exist
+_rs_sampled_b, _rs_realised_b, _rs_available_b = _rescore.stratify(_rs_cands_b, 60)
+check("rescore_sample.stratify: starved stratum realises only what's available",
+      _rs_realised_b["district_signal"] == 2, _rs_realised_b["district_signal"])
+check("rescore_sample.stratify: starved stratum's unclaimed quota does not "
+      "vanish -- the slack lands in random_remainder",
+      _rs_realised_b["random_remainder"] == 60 - (4 + 26 + 2 + 8 + 6),
+      str(_rs_realised_b))
+check("rescore_sample.stratify: total still exactly n when a stratum is starved",
+      len(_rs_sampled_b) == 60, len(_rs_sampled_b))
+
+# None-quota strata can never blow past n even when huge
+_rs_cands_c = _rs_build_candidates(no_experience=200, private_school=200,
+                                   district=0, non_us=0, concurrent=0,
+                                   remainder=0)
+_rs_sampled_c, _rs_realised_c, _ = _rescore.stratify(_rs_cands_c, 60)
+check("rescore_sample.stratify: total sampled never exceeds n even when "
+      "None-quota strata (no_experience/private_school_keyword) are huge",
+      len(_rs_sampled_c) == 60, len(_rs_sampled_c))
+
+# random_remainder is reproducible under the fixed seed
+_rs_cands_d1 = _rs_build_candidates()
+_rs_cands_d2 = _rs_build_candidates()
+_rs_sampled_d1, _, _ = _rescore.stratify(_rs_cands_d1, 60, seed=_rescore.SAMPLE_SEED)
+_rs_sampled_d2, _, _ = _rescore.stratify(_rs_cands_d2, 60, seed=_rescore.SAMPLE_SEED)
+_rs_remainder_idx_d1 = sorted(c["idx"] for c in _rs_sampled_d1 if c["stratum"] == "random_remainder")
+_rs_remainder_idx_d2 = sorted(c["idx"] for c in _rs_sampled_d2 if c["stratum"] == "random_remainder")
+check("rescore_sample.stratify: random_remainder is reproducible under the "
+      "fixed seed (same input -> same selection)",
+      _rs_remainder_idx_d1 == _rs_remainder_idx_d2, (_rs_remainder_idx_d1, _rs_remainder_idx_d2))
+
+# every sampled candidate carries a stratum key
+check("rescore_sample.stratify: every sampled candidate carries a 'stratum' key",
+      all("stratum" in c for c in _rs_sampled_a), [c.get("stratum") for c in _rs_sampled_a])
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
