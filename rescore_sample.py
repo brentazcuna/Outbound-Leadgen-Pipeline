@@ -45,10 +45,69 @@ roles, district/private-school name collisions). The strata below oversample
 those cases on purpose -- which means stratified counts are NOT population
 rates, and the report says so every time it prints one.
 
+STABILITY MODE (--stability K). What it measures: does the scoring model
+return the same ACTION for the same post given identical input? This exists
+because the gate run that motivated this whole script found it by accident,
+not by design -- src/scoring.py does not dedup the raw Apify dataset, so 4
+URLs got scored 2-3 times each inside that one job, and 2 of those 4 groups
+came back with different ACTION (['Usually Engage','Monitor','Monitor'] and
+['Monitor','Skip'], one of them an eligible-vs-not flip). See
+docs/architecture_review_measurements.md, item 4 in the "two new items"
+section. That is a real observation and it is exactly what MOTIVATED this
+mode -- and for that precise reason it must NEVER be pooled with this sweep's
+own K results: it is the sample that made someone look, and folding it into
+the denominator biases the rate upward. Report it separately, if at all.
+
+DESIGN, mirroring calibrate_verifier.stability()'s house pattern deliberately
+-- same fixed-batch reasoning, same "REPORTED AS A RATE" statistical
+discipline, same report-everything-not-just-flips posture:
+
+  Fixed batch, fixed composition, fixed order. ONE batch of BATCH_SIZE (12)
+  PRODUCTION records (plain map_record(item) output -- production is what
+  generated the rates being sized here, not the author_profile-fixed
+  records) is scored K times, unchanged between runs. calibrate_verifier's
+  stability() docstring makes the exact argument for why this must be a
+  single held-fixed batch rather than K independently-sampled ones: batch
+  composition and position are part of the prompt sent to the model, so
+  sampling row-by-row would measure a configuration production never runs.
+  The same reasoning applies here, verbatim.
+
+  The 12 are chosen by a seeded random draw (random.Random(SAMPLE_SEED))
+  from every candidate that has a production baseline to diff against --
+  UNBIASED, deliberately not weighted toward near-threshold rows, which
+  would inflate the flip rate and misrepresent it as a property of the
+  scoring model rather than of the sample.
+
+PRE-DECLARED INTERPRETATION, stated before any run so the result cannot be
+bent afterward to fit a story (this is calibrate_verifier's row-14 lesson --
+its docstring records a single observed flip being reported as a rate before
+a confirmatory sweep corrected it):
+
+  - >=1 row flips ELIGIBLE (ACTION in {"Engage","Usually Engage"} changes
+    truth value across runs) -> per-row ACTION is materially nondeterministic
+    and the gate's -1 delta is CONFIRMED noise, not a fluke reading. Every
+    single-pass funnel rate in docs/architecture_review_measurements.md needs
+    an error bar it does not currently carry.
+  - Rows flip ACTION but ELIGIBLE never flips -> the noise is real but stays
+    inside Monitor/Skip and never moves supply. Funnel eligible-rates are
+    sturdier than the raw ACTION-flip count makes them look.
+  - Zero flips at K=10 -> the gate's 2-of-4 duplicate-group flips were NOT
+    pure sampling noise -- something else produced them. The likeliest
+    alternative is a batch-composition/position effect (those duplicates sat
+    at different positions in different batches in the gate run; this sweep
+    deliberately holds position fixed and would not reproduce that effect
+    even if it exists). That would be a different, more interesting finding
+    needing its own experiment -- it does NOT mean "scoring is deterministic
+    after all."
+
 Run (dry run, default -- prints the plan, calls nothing billed):
     python rescore_sample.py
 Run (confirmed, spends money):
     RESCORE_CONFIRM=yes python rescore_sample.py
+Run (stability sweep, dry run -- prints the plan and cost, calls nothing billed):
+    python rescore_sample.py --stability 10
+Run (stability sweep, confirmed, spends money):
+    RESCORE_CONFIRM=yes python rescore_sample.py --stability 10
 """
 from __future__ import annotations
 
@@ -73,6 +132,17 @@ RESCORE_DATASET_ID = os.environ.get("RESCORE_DATASET_ID", "ZCnLAn19TGz0qr1Gc")
 RESCORE_N = int(os.environ.get("RESCORE_N", "60"))
 RESCORE_CONFIRM = os.environ.get("RESCORE_CONFIRM", "no")
 RESCORE_REPORT_PATH = os.environ.get("RESCORE_REPORT_PATH", "rescore_report.md")
+
+# --- stability mode (--stability K / RESCORE_STABILITY_K) -------------------
+STABILITY_DEFAULT_K = 10
+
+# Cost guard: refuse K > 25 outright. Each run is one full billed batch; the
+# gate run that motivated this mode (see module docstring's STABILITY MODE
+# section) measured ~$0.15/batch, so K=10 ~= $1.50 and K=25 ~= $3.75. There is
+# no legitimate reason to sweep further than that in one invocation -- rerun
+# the script if more samples are truly needed, rather than raising this.
+MAX_STABILITY_K = 25
+STABILITY_COST_PER_BATCH_USD = 0.15  # measured, not estimated -- see above
 
 # Patch 18 batch limit -- this IS API scoring, exactly the case the patch was
 # written for (see src/scoring.py's own module docstring).
@@ -601,7 +671,398 @@ def build_full_report(plan: dict, results: list[dict | None],
     return "\n".join(lines)
 
 
+# --- stability mode -----------------------------------------------------------
+# See the module docstring's STABILITY MODE section for the full design
+# rationale and the pre-declared interpretation. This block mirrors
+# calibrate_verifier.py's stability()/`_run_once` house pattern deliberately.
+
+def stability_cost_guard(k: int) -> str | None:
+    """Pure, offline decision: None if k is an allowed run count, else the
+    refusal message to print. Never itself prints or exits -- callers decide
+    what to do with the message, which is what makes this testable without a
+    subprocess."""
+    if k < 1:
+        return f"--stability needs a positive run count, got {k}."
+    if k > MAX_STABILITY_K:
+        return (
+            f"--stability {k} exceeds the cost guard of {MAX_STABILITY_K}. Each run is one "
+            f"billed batch (~${STABILITY_COST_PER_BATCH_USD:.2f}/batch measured -- see the "
+            f"module docstring's STABILITY MODE section); K=10 ~= "
+            f"${STABILITY_COST_PER_BATCH_USD * 10:.2f}, K=25 ~= "
+            f"${STABILITY_COST_PER_BATCH_USD * 25:.2f}. Raise MAX_STABILITY_K deliberately if "
+            f"you really mean to spend this much in one run."
+        )
+    return None
+
+
+def select_stability_batch(candidates: list[dict], seed: int = SAMPLE_SEED,
+                            n: int = BATCH_SIZE) -> list[dict]:
+    """Unbiased seeded draw of `n` candidates (each already carrying a
+    production baseline -- see build_plan()/build_stability_plan()) that
+    stays FIXED across every run in the sweep: called once, the resulting
+    list and its order are reused for all K score_batch calls. Deliberately
+    plain random.Random(seed).sample() over the WHOLE candidate pool -- no
+    near-threshold weighting, no stratification. Weighting toward rows likely
+    to flip would inflate the measured flip rate and misrepresent sampling
+    choice as a property of the scoring model."""
+    rng = random.Random(seed)
+    return rng.sample(candidates, min(n, len(candidates)))
+
+
+def build_stability_plan() -> dict | None:
+    """Fetch, join to baseline, draw the fixed batch. Separated from
+    build_plan() (which stratifies for the before/after mode) because
+    stability mode wants an unbiased draw, not a stratified one -- see the
+    module docstring. Returns None (after printing why) when there is
+    nothing to score."""
+    print(f"Fetching items from Apify dataset '{RESCORE_DATASET_ID}' "
+          f"(FREE read of an existing dataset -- no actor run)...")
+    items = fetch_items(RESCORE_DATASET_ID)
+    print(f"  {len(items)} items")
+    if not items:
+        print("  No items in this dataset. Nothing to do.")
+        return None
+
+    print(f"Reading baseline from '{SCORED.tab}' (READ-ONLY)...")
+    baseline_values = sheets.get_values(SCORED.all())
+    baseline_rows = rows_to_dicts(baseline_values, list(SCORED.columns))
+    baseline_by_url = {
+        normalize_url(row["Post_URL"]): row for row in baseline_rows if row.get("Post_URL")
+    }
+    print(f"  {len(baseline_by_url)} baseline rows keyed by normalized Post_URL")
+
+    candidates: list[dict] = []
+    for item in items:
+        # PRODUCTION records: plain map_record(item), NOT the author_profile-
+        # fixed record build_fixed_record() builds for the before/after mode.
+        # Production is what generated the rates being sized here.
+        production_record = map_record(item)
+        url_key = normalize_url(production_record.get("POST_URL", ""))
+        baseline = baseline_by_url.get(url_key)
+        if baseline is None:
+            continue
+        candidates.append({
+            "fixed_record": production_record,
+            "url_key": url_key,
+            "baseline": baseline,
+        })
+    print(f"  {len(candidates)} of {len(items)} items have a production baseline "
+          f"row to draw the stability batch from")
+    if not candidates:
+        print("  No candidates have a baseline. Nothing to do.")
+        return None
+
+    batch = select_stability_batch(candidates)
+    scrape_time, scrape_time_source = _dataset_scrape_time(RESCORE_DATASET_ID)
+    system_prompt = build_system_prompt()
+    return {
+        "batch": batch,
+        "system_prompt": system_prompt,
+        "scrape_time": scrape_time,
+        "scrape_time_source": scrape_time_source,
+    }
+
+
+def _run_stability_batch_once(batch: list[dict], scrape_time, system_prompt: str) -> list[dict] | None:
+    """One score_batch call over the FIXED batch, in fixed order -> list of
+    result dicts (same order as `batch`), or None on failure. Deliberately
+    broad except, same reasoning as calibrate_verifier._run_once: this is a
+    measurement harness, and one bad reply must cost one sample, not the
+    whole sweep."""
+    records = [c["fixed_record"] for c in batch]
+    try:
+        return score_batch(records, scrape_time, system_prompt)
+    except Exception as exc:  # noqa: BLE001 -- see docstring
+        print(f"    run failed ({type(exc).__name__}: {exc})")
+        return None
+
+
+def summarise_stability(runs: list[list[dict] | None], records: list[dict]) -> dict:
+    """Pure aggregation -- no network, no API, drives the report AND the
+    tests directly. `runs` is length k_requested; entries are either a
+    list[dict] of len(records) score_batch results in FIXED order (one
+    failed run must not misalign the rest) or None for a failed run (dropped
+    from every rate, not counted as a sample). `records` is per-row metadata
+    (post_url, author) for the report, same order as every non-None run.
+
+    ELIGIBLE is defined identically to build_full_report(): ACTION in
+    ("Engage", "Usually Engage")."""
+    ok_runs = [r for r in runs if r is not None]
+    k_ok = len(ok_runs)
+    n = len(records)
+
+    rows = []
+    for idx in range(n):
+        actions = [run[idx].get("ACTION", "") for run in ok_runs]
+        counts = Counter(actions)
+        stable = len(counts) <= 1
+        eligible_flags = [a in ("Engage", "Usually Engage") for a in actions]
+        eligible_flip = len(set(eligible_flags)) > 1
+
+        totals = [t for t in (_parse_int(run[idx].get("Total_Score")) for run in ok_runs) if t is not None]
+        f1s = [t for t in (_parse_int(run[idx].get("F1_Score")) for run in ok_runs) if t is not None]
+
+        # F1_Reason is carried ONLY for flipping rows, and only distinct
+        # strings -- calibrate_verifier's docstring records that discarding
+        # failing_rule made an earlier flip-rate measurement nearly useless
+        # to act on; this is the same mistake avoided in the other direction.
+        reasons = (sorted({(run[idx].get("F1_Reason") or "").strip() for run in ok_runs})
+                   if not stable else [])
+
+        rows.append({
+            "index": idx,
+            "post_url": records[idx].get("post_url", ""),
+            "author": records[idx].get("author", ""),
+            "actions": dict(counts),
+            "stable": stable,
+            "eligible_flip": eligible_flip,
+            "min_total_score": min(totals) if totals else None,
+            "max_total_score": max(totals) if totals else None,
+            "min_f1_score": min(f1s) if f1s else None,
+            "max_f1_score": max(f1s) if f1s else None,
+            "f1_reasons_on_flip": reasons,
+        })
+
+    eligible_counts = [
+        sum(1 for idx in range(n) if run[idx].get("ACTION", "") in ("Engage", "Usually Engage"))
+        for run in ok_runs
+    ]
+    action_flip_rows = sum(1 for r in rows if not r["stable"])
+    eligible_flip_rows = sum(1 for r in rows if r["eligible_flip"])
+
+    return {
+        "k_requested": len(runs),
+        "k_ok": k_ok,
+        "n_rows": n,
+        "rows": rows,
+        "eligible_counts": eligible_counts,
+        "eligible_min": min(eligible_counts) if eligible_counts else None,
+        "eligible_max": max(eligible_counts) if eligible_counts else None,
+        "eligible_mean": (sum(eligible_counts) / len(eligible_counts)) if eligible_counts else None,
+        "action_flip_rows": action_flip_rows,
+        "eligible_flip_rows": eligible_flip_rows,
+    }
+
+
+def render_stability_report(summary: dict) -> str:
+    """summary -> the markdown report. Pure formatting over summarise_stability's
+    output; no network, no API. Statistical honesty section mirrors
+    calibrate_verifier's "REPORTED AS A RATE" discipline: a zero-flip result
+    is reported as a BOUND (rule of three), never as proof of stability."""
+    k_ok = summary["k_ok"]
+    lines: list[str] = []
+    lines.append("# Rescore stability sweep")
+    lines.append("")
+    lines.append(f"k_requested={summary['k_requested']}  k_ok={k_ok}  n_rows={summary['n_rows']}")
+    lines.append("")
+    if k_ok == 0:
+        lines.append("No usable runs -- every call failed. Nothing to report.")
+        return "\n".join(lines)
+
+    lines.append("## Per-row results")
+    lines.append("")
+    lines.append("| # | Post_URL | Author | ACTION counts | Verdict | ELIGIBLE flip | "
+                 "Total_Score (min-max) | F1_Score (min-max) |")
+    lines.append("|---|---|---|---|---|---|---|---|")
+    for r in summary["rows"]:
+        actions_str = ", ".join(f"{a}:{n}" for a, n in sorted(r["actions"].items(), key=lambda kv: -kv[1]))
+        total_range = (f"{r['min_total_score']}-{r['max_total_score']}"
+                       if r["min_total_score"] is not None else "-")
+        f1_range = (f"{r['min_f1_score']}-{r['max_f1_score']}"
+                    if r["min_f1_score"] is not None else "-")
+        lines.append(
+            f"| {r['index'] + 1} | {_short_url(r['post_url'])} | {r['author']} | {actions_str} | "
+            f"{'stable' if r['stable'] else 'FLIPS'} | {'YES' if r['eligible_flip'] else 'no'} | "
+            f"{total_range} | {f1_range} |"
+        )
+    lines.append("")
+
+    flipping = [r for r in summary["rows"] if not r["stable"]]
+    if flipping:
+        lines.append("### F1_Reason on flipping rows")
+        lines.append("")
+        for r in flipping:
+            lines.append(f"- row {r['index'] + 1} ({r['author']}):")
+            for reason in r["f1_reasons_on_flip"]:
+                lines.append(f"    - {reason!r}")
+        lines.append("")
+
+    lines.append("## Batch-level")
+    lines.append("")
+    lines.append(f"- eligible count per run (k={k_ok}): {summary['eligible_counts']}")
+    lines.append(f"- eligible min / max / mean: {summary['eligible_min']} / "
+                 f"{summary['eligible_max']} / {summary['eligible_mean']:.2f}")
+    lines.append(f"- rows that flipped ACTION: {summary['action_flip_rows']}/{summary['n_rows']}")
+    lines.append(f"- rows that flipped ELIGIBLE: {summary['eligible_flip_rows']}/{summary['n_rows']}")
+    lines.append("")
+
+    lines.append("## Statistical honesty")
+    lines.append("")
+    if summary["action_flip_rows"] == 0:
+        # Rule of three: with zero events in k trials, the 95% CI upper bound
+        # on the true per-trial rate is approximately 3/k.
+        bound = min(3.0 / k_ok, 1.0) * 100
+        lines.append(f"Zero rows flipped ACTION across k={k_ok} runs. This does NOT prove "
+                     f"stability -- it BOUNDS it. Rule of three: 95% CI upper bound on the "
+                     f"true per-row flip rate is approximately 3/k = {bound:.1f}%.")
+    else:
+        lines.append(f"{summary['action_flip_rows']} row(s) flipped ACTION across k={k_ok} runs. "
+                     f"Per-row rates below are reported as a fraction of k, not extrapolated:")
+        for r in flipping:
+            n_distinct_max = max(r["actions"].values())
+            flip_count = k_ok - n_distinct_max
+            lines.append(f"  - row {r['index'] + 1} ({r['author']}): flipped in at least "
+                         f"{flip_count}/{k_ok} runs (majority value held {n_distinct_max}/{k_ok})")
+    lines.append("")
+
+    if summary["eligible_flip_rows"] == 0:
+        bound = min(3.0 / k_ok, 1.0) * 100
+        lines.append(f"Zero rows flipped ELIGIBLE across k={k_ok} runs. Same caveat: this "
+                     f"bounds the ELIGIBLE flip rate at approximately {bound:.1f}% (rule of "
+                     f"three), it does not prove it is zero.")
+    lines.append("")
+
+    lines.append("## Pre-declared interpretation")
+    lines.append("")
+    if summary["eligible_flip_rows"] > 0:
+        lines.append(">= 1 row flipped ELIGIBLE: per-row ACTION is materially nondeterministic, "
+                     "and the gate's -1 delta (docs/architecture_review_measurements.md) is "
+                     "CONFIRMED noise. Every single-pass funnel rate in that document needs an "
+                     "error bar it does not currently carry.")
+    elif summary["action_flip_rows"] > 0:
+        lines.append("Rows flipped ACTION but ELIGIBLE never flipped: the noise is real but "
+                     "stays inside Monitor/Skip and does not move supply. Funnel eligible-rates "
+                     "are sturdier than the raw ACTION-flip count makes them look.")
+    else:
+        lines.append("Zero flips at this k: the gate's 2-of-4 duplicate-group flips were NOT "
+                     "pure sampling noise. The likeliest alternative is a batch-composition/"
+                     "position effect -- this sweep deliberately holds batch composition and "
+                     "position fixed, which the gate run did not. That is a different, more "
+                     "interesting finding and needs its own experiment; it does not mean "
+                     "scoring is deterministic after all.")
+    lines.append("")
+    lines.append("Reminder: the gate's 2-of-4 duplicate-group observation that MOTIVATED this "
+                 "sweep is not pooled into any rate above -- it is the sample that made someone "
+                 "look, and pooling it would bias the rate upward.")
+    return "\n".join(lines)
+
+
+def stability_mode(k: int) -> int:
+    """Entry point for --stability K / RESCORE_STABILITY_K. Runs INSTEAD of
+    the normal before/after flow. Same spend gate as the rest of the script:
+    nothing billed unless RESCORE_CONFIRM == "yes". Same read-only posture:
+    build_stability_plan() only ever reads (fetch_items, sheets.get_values),
+    never writes."""
+    guard = stability_cost_guard(k)
+    if guard:
+        print(guard)
+        return 1
+
+    print(f"STABILITY SWEEP -- one fixed batch of {BATCH_SIZE} production records, "
+          f"scored {k} times at fixed configuration (same batch, same order, every run).")
+    print(f"  dataset={RESCORE_DATASET_ID}  k={k}  confirm={RESCORE_CONFIRM!r}")
+    print(f"  report -> {RESCORE_REPORT_PATH}")
+    print()
+
+    plan = build_stability_plan()
+    if plan is None:
+        return 2
+    batch = plan["batch"]
+    records = [
+        {"post_url": c["baseline"].get("Post_URL", ""), "author": c["fixed_record"].get("AUTHOR_NAME", "")}
+        for c in batch
+    ]
+
+    print(f"\nFixed batch selected ({len(batch)} records, seed={SAMPLE_SEED}):")
+    for rec in records:
+        print(f"  {_short_url(rec['post_url'])} -- {rec['author']}")
+
+    sample_user_len = len(str(batch[0]["fixed_record"])) if batch else 400
+    per_run_cost = estimate_cost(len(batch), plan["system_prompt"], sample_user_len)
+    total_estimate = per_run_cost["total_usd"] * k
+    measured_estimate = STABILITY_COST_PER_BATCH_USD * k
+    print(f"\nEstimated cost (HEURISTIC, char-count based, ZERO Anthropic calls made to "
+          f"produce this number): ${per_run_cost['total_usd']:.4f}/run x {k} runs ~= "
+          f"${total_estimate:.4f}")
+    print(f"Cross-check against the measured figure cited in the module docstring "
+          f"(~${STABILITY_COST_PER_BATCH_USD:.2f}/batch): ~${measured_estimate:.2f}")
+
+    if RESCORE_CONFIRM.strip() != "yes":
+        print("\nSet RESCORE_CONFIRM=yes to actually spend and run this sweep.")
+        return 0
+
+    runs: list[list[dict] | None] = []
+    for i in range(1, k + 1):
+        print(f"  run {i}/{k} ...")
+        runs.append(_run_stability_batch_once(batch, plan["scrape_time"], plan["system_prompt"]))
+
+    # Persist raw per-run results BEFORE building the report -- everything
+    # above this line is already paid for; report formatting is unbilled and
+    # can still raise (a missing key, a None row), same reasoning as
+    # run_confirmed()'s raw dump.
+    raw_path = Path(RESCORE_REPORT_PATH).with_suffix(".stability.json")
+    try:
+        raw_path.write_text(json.dumps({
+            "k_requested": k,
+            "scrape_time_source": plan["scrape_time_source"],
+            "records": records,
+            "runs": runs,
+        }, indent=2, default=str), encoding="utf-8")
+        print(f"Raw per-run results written to {raw_path}")
+    except Exception as exc:  # noqa: BLE001 -- never let the dump itself lose the run
+        print(f"  WARNING: could not write raw dump ({type(exc).__name__}: {exc}); "
+              f"the report below is the only copy.")
+
+    summary = summarise_stability(runs, records)
+    report = render_stability_report(summary)
+    print()
+    print(report)
+
+    report_path = Path(RESCORE_REPORT_PATH)
+    stability_report_path = report_path.with_name(report_path.stem + ".stability" + report_path.suffix)
+    stability_report_path.write_text(report, encoding="utf-8")
+    print(f"\nStability report written to {stability_report_path}")
+    return 0
+
+
+def _resolve_stability_k() -> tuple[bool, int]:
+    """(requested, k). requested=False means run the normal before/after
+    flow. --stability in sys.argv takes priority over RESCORE_STABILITY_K
+    (the workflow's plumbing) -- an explicit CLI flag should never be
+    silently overridden by an env var. `--stability` with no trailing
+    integer defaults to STABILITY_DEFAULT_K (10), the same default main()
+    would apply if RESCORE_STABILITY_K were merely present-but-empty."""
+    if "--stability" in sys.argv:
+        i = sys.argv.index("--stability")
+        if i + 1 < len(sys.argv) and not sys.argv[i + 1].startswith("--"):
+            try:
+                return True, int(sys.argv[i + 1])
+            except ValueError:
+                print(f"--stability needs an integer, got {sys.argv[i + 1]!r}")
+                return True, -1  # forces the guard to refuse (k < 1) rather than crash
+        return True, STABILITY_DEFAULT_K
+
+    env_k = os.environ.get("RESCORE_STABILITY_K", "").strip()
+    if env_k:
+        try:
+            return True, int(env_k)
+        except ValueError:
+            print(f"RESCORE_STABILITY_K needs an integer, got {env_k!r}")
+            return True, -1
+
+    return False, 0
+
+
 def main() -> int:
+    # Stability mode is dispatched FIRST and returns directly: it is a
+    # different experiment, not a variant of the before/after flow, and it is
+    # bounded by BATCH_SIZE and K rather than by RESCORE_N -- so the RESCORE_N
+    # guard below is not the relevant cost guard for it (stability_cost_guard
+    # is, and stability_mode applies it before anything is fetched or spent).
+    stability_requested, stability_k = _resolve_stability_k()
+    if stability_requested:
+        return stability_mode(stability_k)
+
     if RESCORE_N > MAX_RESCORE_N:
         print(f"RESCORE_N={RESCORE_N} exceeds the cost guard of {MAX_RESCORE_N}. "
               f"Raise MAX_RESCORE_N deliberately if you really mean to score this many.")

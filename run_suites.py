@@ -34,9 +34,27 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 926),  # 914 -> 926: rescore_sample.stratify() per-stratum
-                              # quota fix + the candidate-key guard. +12 on top of
-                              # the wiring floor below.
+    ("tests_logic.py", 937),  # 926 -> 937: rescore_sample --stability sweep.
+                              # Rebased onto the wiring merge, so the chain
+                              # below reads 905 -> 914 (author_profile wired)
+                              # -> 926 (stratify quota fix + candidate-key
+                              # guard) -> 937 (this).
+                              # all pure: summarise_stability() is a plain
+                              # function over already-collected run results, so
+                              # the flip-rate aggregation is testable without a
+                              # network call or a cent of spend. Covers: stable
+                              # vs FLIPS labelling; eligible_flip being
+                              # INDEPENDENT of action flip (Monitor<->Skip moves
+                              # ACTION without moving supply); per-run eligible
+                              # counts; F1_Reason retained only on flipping rows
+                              # (calibrate_verifier's docstring records that
+                              # discarding failing_rule made an earlier
+                              # flip-rate measurement useless); a failed run
+                              # costing one sample rather than corrupting every
+                              # rate; zero flips reported as a rule-of-three
+                              # BOUND rather than as proven stability; and the K
+                              # cost guard refusing >25 and non-positive K.
+                              # Prior history: 905 -> 917: rescore_sample.stratify() per-stratum
                               # quota fix (dry-run found each priority stratum
                               # taking ALL remaining budget, starving non_us,
                               # concurrent_roles and random_remainder to zero on
@@ -410,6 +428,8 @@ SUITES = [
                               # target, deleting the mode validation, and hardcoding the
                               # verifier_version target instead of deriving it -- each
                               # caught by a named test.
+                              # quota fix + the candidate-key guard. +12 on top of
+                              # the wiring floor below.
     ("tests_main_integration.py", 74),
     ("tests_run_stage3_5.py", 25),  # 22 -> 25: p36/family/vp notes pinned to stdout
                                     # (generation.run returned them; this script dropped them).
