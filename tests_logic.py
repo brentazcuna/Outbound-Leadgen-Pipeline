@@ -6383,9 +6383,14 @@ check("rescore_sample.stratify: quotas respected on measured availability "
 check("rescore_sample.stratify: total sampled is exactly n (60)",
       len(_rs_sampled_a) == 60, len(_rs_sampled_a))
 check("rescore_sample.stratify: available counts reported alongside realised "
-      "(random_remainder's available is the leftover unclaimed pool AFTER "
-      "other strata's caps -- 51-10 + 110-8 + 103-6 + 89 = 329, not just the "
-      "89 that never matched an earlier predicate)",
+      "(random_remainder's available is EVERY unclaimed row -- all 383 minus "
+      "the 54 the priority strata actually sampled = 329 -- not just the 89 "
+      "that never matched an earlier predicate. Note this is total-minus-"
+      "claimed, NOT a per-stratum leftover sum: after the 2026-08-05 reweight "
+      "the private-school bucket is no longer fully consumed, so the "
+      "decomposition is (26-8)+(51-6)+(110-20)+(103-16)+89. It still totals "
+      "329 only because both quota sets happen to claim 54 rows before the "
+      "remainder runs)",
       _rs_available_a == {
           "no_experience": 4, "private_school_keyword": 26,
           "district_signal": 51, "non_us": 110, "concurrent_roles": 103,
