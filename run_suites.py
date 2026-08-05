@@ -34,7 +34,10 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 942),  # 937 -> 942: rescore_sample EXTENDED (15-key)
+    ("tests_logic.py", 945),  # 942 -> 945: posting-window default guards
+                              # (non-empty interval; >=950 min; the 00:00
+                              # no-wrap trap pinned) [2026-08-04]
+                              # 937 -> 942: rescore_sample EXTENDED (15-key)
                               # contract mode. Full chain after the rebase onto
                               # the wiring merge: 905 -> 914 (author_profile
                               # wired into map_record) -> 926 (stratify quota

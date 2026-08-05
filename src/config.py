@@ -87,9 +87,30 @@ class Config:
         # 08:00-20:00 (was 08:30-17:30) widens the window to 720 minutes so a
         # ~30-minute mean spacing (see spacing_minutes below) clears ~25
         # posts/day without needing an unrealistic gap.
+        #
+        # [2026-08-04] End moved 20:00 -> 23:59, operator's explicit request
+        # ("about 12am ET"). 959 minutes / ~30-minute mean gap is ~32 posts of
+        # capacity against daily_post_cap = 25, which is the point: at 720 min
+        # capacity sat exactly ON the cap, so roughly half of all days landed
+        # under 25 from spacing draws alone. Capacity now exceeds the cap and
+        # the cap does the trimming.
+        #
+        # 23:59 AND NOT 00:00. _inside_window (poster.py) builds `end` from
+        # TODAY's date and tests `start <= now <= end`. "00:00" makes end
+        # today-at-midnight, i.e. EARLIER than start, so the comparison is
+        # unsatisfiable at every instant of every day -- the poster would exit
+        # every wake as out-of-window and post nothing, silently and with a
+        # green check, because an out-of-window exit is a normal exit that
+        # raises nothing and alerts nothing. There is no midnight-wrap
+        # handling in that function. Do not "tidy" this to 00:00 without
+        # first making _inside_window wrap-aware.
+        #
+        # This default is INERT while the Config tab defines the key (it did,
+        # at 20:00, measured 2026-08-04). The sheet wins. The real change is
+        # the sheet cell; this keeps the code from disagreeing with it.
         return (
             self.raw.get("posting_window_start", "08:00"),
-            self.raw.get("posting_window_end", "20:00"),
+            self.raw.get("posting_window_end", "23:59"),
         )
 
     @property
