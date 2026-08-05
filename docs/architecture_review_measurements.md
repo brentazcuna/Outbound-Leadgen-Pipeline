@@ -105,6 +105,25 @@ has grown past it. The whole-queue numbers are above.
 
 ## 2. The funnel, per cycle
 
+> **STALE ABOVE THE FRESH LINE as of 2026-08-05.** `postedLimit` changed from
+> `"month"` to `"24h"` (Brent, asked and confirmed —
+> `src/apify_client.py:BASE_INPUT`). The `~384 scraped` and `−283 cross-run
+> dupes` lines below describe a rolling-month window that no longer exists:
+> cross-run duplicates are most of what a 24h window stops fetching, so both
+> numbers should fall sharply and Apify cost (~$0.004/post) falls with them.
+>
+> **What happens to FRESH is the open question and is NOT predicted here.**
+> Fresh is by definition what appeared since the last scrape, so in principle a
+> 24h window captures it — but `maxPosts` is 20 per query and nobody has counted
+> how many posts the sparse mandate queries actually have in 24 hours. Supply is
+> the binding constraint, so this is the number that matters. **Count fresh on
+> the first cycle after the change ships and rewrite this block from the
+> measurement — do not carry these figures forward.**
+>
+> Two knock-on effects to expect: the 504-hour age auto-skip becomes nearly
+> unreachable, and F5 recency scores rise, because almost everything arriving is
+> under a day old. Eligible RATE may move even if eligible COUNT does not.
+
 Lane A (code 67, 22 queries), steady state, 2026-07-28 → 2026-08-03:
 
 ```
