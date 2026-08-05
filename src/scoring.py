@@ -141,12 +141,66 @@ def score_batch(batch: list[dict], scrape_time: datetime, system_prompt: str) ->
     return result
 
 
+# lowest Total the threshold table maps to Monitor rather than Skip
+MIN_NON_SKIP_TOTAL = 24
+
+
+def _plain_tier(total: int) -> str:
+    """The threshold table's mapping, with NO tiebreaker and NO Patch 46
+    promotion applied. Those two are deliberately absent: both are model
+    judgment about a specific post (the 43-44 / 62-63 zones round down "unless
+    a factor score is clearly wrong", and Patch 46 promotes only on a
+    content-maximal composition), and reimplementing them here would fork the
+    rubric into a fifth surface that nothing compares. This function exists
+    only to answer a much narrower question -- what tier does this Total
+    plainly belong to -- for the invalid-Skip guard below."""
+    if total >= 64:
+        return "Engage"
+    if total >= 45:
+        return "Usually Engage"
+    if total >= MIN_NON_SKIP_TOTAL:
+        return "Monitor"
+    return "Skip"
+
+
 def _verify_scores(obj: dict) -> None:
-    """Patch 41 (arithmetic) and Patch 30 (ICP downgrade) enforced in code."""
+    """Patch 41 (arithmetic), the invalid-Skip invariant, and Patch 30 (ICP
+    downgrade), enforced in code and applied in that order."""
     factors = sum(int(obj.get(f"F{i}_Score", 0) or 0) for i in range(1, 6))
     if int(obj.get("Total_Score", 0) or 0) != factors:
         obj["Total_Score"] = factors
         obj["F1_Reason"] = (obj.get("F1_Reason") or "") + " [Total corrected by orchestrator per Patch 41]"
+
+    # INVALID SKIP. `Skip` is reachable two ways: an auto-skip rule fires (and
+    # then Auto_Skip_Reason names it and all factors are zeroed), or the Total
+    # lands in the 0-23 band. A Skip with a scoring Total of 24+ and no
+    # Auto_Skip_Reason is neither, and NO rule in the rubric permits it.
+    #
+    # Measured, not hypothetical: run 30953764373 (60 rows, this contract)
+    # returned SEVEN of them -- Totals of 62, 53, 46, 41, 34, 28, 27 -- against
+    # ZERO on the production baseline for the same posts. All seven cited a
+    # concurrent employer, i.e. the model read Patch 54's "flag the conflict"
+    # as "kill the post". The rubric text was fixed too, but prose is what
+    # failed here, so the invariant lives in code where it also covers the
+    # next patch that makes the same mistake.
+    #
+    # Narrow ON PURPOSE: it fires only on Skip, never on any other
+    # ACTION/Total disagreement, because legitimate disagreements exist and
+    # are not distinguishable from here -- a 62 scored Monitor is the
+    # tiebreaker rounding down, and a 62 scored Engage is Patch 46 promoting a
+    # content-maximal post. Both are correct. Neither is a Skip.
+    total = int(obj.get("Total_Score", 0) or 0)
+    if (obj.get("ACTION") == "Skip"
+            and total >= MIN_NON_SKIP_TOTAL
+            and not (obj.get("Auto_Skip_Reason") or "").strip()):
+        corrected = _plain_tier(total)
+        obj["ACTION"] = corrected
+        obj["F1_Reason"] = (
+            (obj.get("F1_Reason") or "")
+            + f" [Invalid Skip corrected by orchestrator: Total {total} with no"
+              f" Auto_Skip_Reason cannot be Skip; set to {corrected}]"
+        )
+
     if obj.get("ICP_Unverified") == "Yes" and obj.get("ACTION") == "Engage":
         obj["ACTION"] = "Usually Engage"
         obj["F1_Reason"] = (obj.get("F1_Reason") or "") + " ICP_Unverified — downgraded from Engage"

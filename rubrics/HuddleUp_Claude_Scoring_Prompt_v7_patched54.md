@@ -112,6 +112,8 @@ Check these before scoring any factors. If ANY rule fires, stop — Score 0, ACT
 
 **Concurrent-employer ICP conflict [Patch 54]:** Score F1 on the author's PRIMARY company only (`AUTHOR_CURRENT_COMPANY`) — this does not change. Separately, when a company named in `AUTHOR_CONCURRENT_COMPANIES` would sit in a DIFFERENT F1 tier than the primary company if it were scored on its own, set `ICP_Unverified = Yes` and name BOTH organizations, each with the F1 tier it would score on its own, in `F1_Reason`. Do not average the two tiers, do not silently take the higher tier, and do not re-pick which company is "primary" — the primary company is whichever one `AUTHOR_CURRENT_COMPANY` names, full stop. This is a decided rule, not a proposal.
 
+**A concurrent-employer conflict NEVER changes `ACTION`, and is NEVER a reason to skip.** It sets `ICP_Unverified = Yes` and writes both organizations into `F1_Reason`. That is its entire effect. It does not lower any factor score, it does not trigger an auto-skip, and it does not move the post to `Skip` or `Monitor` — `ACTION` still comes from `Total_Score` and the threshold table exactly as it would if the author held one job. A conflict means "a human should confirm which hat this author was wearing", not "this author is disqualified": holding a second role is normal and is not evidence against the post. The only path from a conflict to a lower `ACTION` is the existing Patch 30 downgrade, which turns `Engage` into `Usually Engage` and stops there.
+
 **Exception default is to FLAG, not to skip** — the opposite of most default-closed exceptions in this document, because the safe branch here runs the other way: under-flagging scores a vendor employee as if they were a district employee with nothing downstream to catch it, while over-flagging only routes the row to `Usually Engage` at zero real cost (Patch 30 already downgrades Engage to Usually Engage on `ICP_Unverified`, and both tiers generate a comment). So when it is ambiguous whether a concurrent entry names a genuinely different organization or restates the same employer under another name, treat it as a conflict and set the flag.
 
 **But an evident same-employer restatement is NOT a conflict** — do not flag a promotion or a renamed division of the same organization (e.g. "Vernon Verona Sherrill Central School District" restated as "...Central Schools"). Only flag when the two entries plausibly name different organizations.
@@ -810,11 +812,22 @@ Return a JSON array. One object per post. All fields required. Before outputting
 
 **Rejected alternatives:** Resolving org identity in code via fuzzy name-matching — rejected because code cannot adjudicate whether two company strings name the same organization; "The Reading League New Mexico" vs. "The Reading League" is plausibly a state chapter and a national body, i.e. genuinely distinct, and a fuzzy match would collapse them. That judgment call belongs to the model, which can read the actual names in context; the rubric does not try to automate it.
 
-**Verified blast radius:** Same plumbing-only measurement as Patch 52 (run `30925024338` / `30925956606`, −4 eligible, 1.78σ, inside noise) — but that run sent `AUTHOR_CONCURRENT_COMPANIES` with no governing rule at all. The actual judgment this patch adds — the conflict rule, the flag-by-default posture, the same-employer carve-out — has never been measured in any form; this rubric text is the first time it exists anywhere. Treat any throughput or score-distribution change from this patch as unmeasured until a dedicated rescore is run against it specifically.
+**Verified blast radius — class 3, and the first draft of this rule was MEASURED WRONG. Read this before touching the rule text.**
 
-**Location:** New "Concurrent-employer ICP conflict [Patch 54]" note below the Factor 1 notes section (immediately after the Patch 53 note); Input format block (Part 1, `AUTHOR_CONCURRENT_COMPANIES`); this log entry.
+The plumbing was measured first (runs `30925024338` / `30925956606`, −4 eligible, 1.78σ, inside noise), but that run sent `AUTHOR_CONCURRENT_COMPANIES` as raw context with no governing rule. Run `30953764373` then scored 60 posts against this rubric with the rule in force — oversampled onto `concurrent_roles` (16 rows) and `non_us` (20) precisely because those carry the judgment the earlier run could not see.
 
-**Deployed:** Documentation only — NOT deployed. Same posture as Patch 52 and Patch 53: measured separately by Brent before production use.
+**It found a regression the earlier measurement could not have caught: SEVEN of 60 rows came back `ACTION = Skip` with a scoring `Total_Score` of 24 or more and no `Auto_Skip_Reason` — 62, 53, 46, 41, 34, 28 and 27. No rule in this document permits that state.** The production baseline returned **zero** such rows on the same 60 posts. Every one of the seven cited a concurrent employer in its factor reasons: told to *flag* a tier conflict, the model was *killing* the post. The clearest case is an Assistant Superintendent at a US public district, F1 = 20, Total 46, skipped for holding a second role.
+
+**Two fixes, because prose is what failed:**
+
+1. **Rule text** — the note now states that a conflict NEVER changes `ACTION` and is NEVER a reason to skip; it sets `ICP_Unverified` and writes `F1_Reason`, and that is its entire effect.
+2. **Code** — `src/scoring.py:_verify_scores` now enforces the invariant directly: `Skip` with `Total_Score` ≥ 24 and no `Auto_Skip_Reason` is corrected to the tier the threshold table plainly gives, and the correction is noted in `F1_Reason`. It is deliberately narrow — it fires only on `Skip`, never on any other `ACTION`/`Total` disagreement, because the 43–44 / 62–63 tiebreaker rounding down and Patch 46's content-maximal promotion are both legitimate and are not distinguishable from inside the orchestrator. It also runs *before* the Patch 30 downgrade, so a corrected row that lands on `Engage` with `ICP_Unverified = Yes` still becomes `Usually Engage`.
+
+**The eligible delta from run `30953764373` (13 → 11) must NOT be quoted as an effect size** — part of it is this defect, and the run predates both fixes. A confirming rescore against the corrected rule is required before this patch is treated as measured.
+
+**Location:** New "Concurrent-employer ICP conflict [Patch 54]" note below the Factor 1 notes section (immediately after the Patch 53 note), including the never-changes-ACTION paragraph; Input format block (Part 1, `AUTHOR_CONCURRENT_COMPANIES`); `src/scoring.py:_verify_scores` and `MIN_NON_SKIP_TOTAL`/`_plain_tier`; this log entry.
+
+**Deployed:** Documentation + code — NOT yet live-verified. The rule as first written was measured and failed; the corrected rule has not yet been re-measured. Do not treat this patch as deployed until a rescore against the corrected text comes back clean.
 
 ---
 
