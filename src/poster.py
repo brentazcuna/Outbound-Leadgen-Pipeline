@@ -46,55 +46,22 @@ import random
 from datetime import date, datetime, timedelta
 
 from . import config as config_mod
+from . import pacing
 from . import sheets
 from . import unipile
 from .config import Config
 from .core import (
-    CS_EXPIRED, ENGAGEMENT, ENGAGEMENT_LOG_COLUMNS, ENGAGEMENT_LOG_TAB, ET,
+    CS_EXPIRED, ENGAGEMENT, ENGAGEMENT_LOG_COLUMNS, ENGAGEMENT_LOG_TAB,
     PS_FAILED_PREFIX, PS_POSTED, PS_POSTING, PS_SKIPPED_EXPIRED, QUEUE,
     QUEUE_COLUMNS, SCORED, extract_activity_id, normalize_url, now_et,
     parse_date, rows_to_dicts,
 )
-
-# NOTE [2026-08-04]: this constant's name used to claim a guarantee it did
-# not provide -- the loop posts back-to-back with no sleep between posts in
-# the same wake, so nothing here prevents two posts seconds apart. It is also
-# inert as a floor: spacing_minutes defaults to (20, 40), so
-# max(randint(20,40), 20) can never bind (randint already returns >= 20).
-# The real intra-wake rate limit is MAX_POSTS_PER_HOUR below, enforced by
-# counting actual Posted_At timestamps, not by this floor. Kept only as the
-# minimum gap the scheduler DRAWS between one post and the next-eligible slot
-# (i.e. a lower bound on the random draw, not a guarantee about elapsed wall
-# time between actual posts).
-MIN_GAP_HARD_FLOOR_MIN = 20
-
-# Rolling-hour rate bound [2026-08-04]: MAX_POSTS_PER_WAKE alone is NOT a rate
-# limit. poster.yml's cron fires every 15 minutes (see run()'s per-post check
-# below), and next_post_not_before's catch-up anchor (below) means each wake
-# can be "behind schedule" independently of the last. Concretely: an `npnb`
-# that is stale but from TODAY is anchored unclamped (clamp only fires when
-# npnb < window_start), and each wake advances npnb by only one gap-width
-# (~30 min) per post while the wall clock advances a full 15 min per wake --
-# so the schedule "catches up" at roughly 8x realtime and consecutive wakes
-# each post a full MAX_POSTS_PER_WAKE back-to-back. Simulated: 18 comments
-# inside 61 minutes, in four back-to-back bursts, with the old
-# MAX_POSTS_PER_WAKE=4 and no rolling-hour bound. MAX_POSTS_PER_HOUR counts
-# actual Posted_At timestamps within the trailing 60 minutes -- from the
-# wake-start snapshot AND any posts this wake has already made -- so the cap
-# holds regardless of how many wakes fire in that hour or how they interact
-# with the catch-up anchor.
-MAX_POSTS_PER_HOUR = 3
-
-# Catch-up throughput [2026-08-03]: up to this many posts in a single wake,
-# so a run of dropped GitHub Actions wakes can be recovered instead of
-# permanently forfeiting slots. See the loop in run() and the anchor-clamp
-# comment below for how this interacts with the daily cap and the schedule.
-# Reduced 4 -> 2 [2026-08-04]: MAX_POSTS_PER_WAKE alone used to be the only
-# per-wake bound, which is how a single wake could burst 4 posts in seconds.
-# It no longer needs to carry that job (MAX_POSTS_PER_HOUR does), but a
-# single wake still should not be ABLE to emit a 4-in-seconds burst on its
-# own, so it stays a real (lower) ceiling rather than being removed.
-MAX_POSTS_PER_WAKE = 2
+# Pacing constants and the per-account counters now live in src/pacing.py
+# [2026-08-06], as a pure module in preparation for Stage 5 (multiple
+# accounts). Re-exported here so `_poster.MAX_POSTS_PER_WAKE` etc. keep
+# working unchanged for anything (including existing tests) that reaches for
+# them off this module.
+from .pacing import MAX_POSTS_PER_WAKE, MAX_POSTS_PER_HOUR, MIN_GAP_HARD_FLOOR_MIN
 
 
 def _window_start(cfg: Config, now: datetime) -> datetime:
@@ -119,68 +86,6 @@ def _queue_rows() -> list[dict]:
     values = sheets.get_values(QUEUE.all())
     rows = rows_to_dicts(values, QUEUE_COLUMNS)
     return [dict(r, _sheet_row=i + 2) for i, r in enumerate(rows) if str(r["Queue_ID"]).strip()]
-
-
-def _posted_today(rows: list[dict], now: datetime) -> int:
-    today = now.date().isoformat()
-    return sum(
-        1 for r in rows
-        if r["Posted_Status"].strip() == PS_POSTED and r["Posted_At"].startswith(today)
-    )
-
-
-def _posted_in_last_hour(rows: list[dict], now: datetime, extra_stamps: list[datetime]) -> int:
-    """MAX_POSTS_PER_HOUR bound: count posts whose Posted_At falls within the
-    trailing 60 minutes of `now`. `rows` is the wake-start snapshot (posts
-    from before this wake started); `extra_stamps` are the fresh per-post
-    timestamps this wake has already made (rows is not refetched mid-wake, so
-    those would otherwise be invisible to this count). Robust to a stray
-    unparsable Posted_At (skipped, not counted, not raised)."""
-    cutoff = now - timedelta(minutes=60)
-    count = 0
-    for r in rows:
-        if r["Posted_Status"].strip() != PS_POSTED or not r["Posted_At"]:
-            continue
-        try:
-            ts = datetime.fromisoformat(r["Posted_At"])
-        except ValueError:
-            continue
-        if ts.tzinfo is None:
-            # Every real Posted_At written by run() is tz-aware ET (`now`
-            # comes from now_et()). A naive value here is either legacy sheet
-            # data or a test fixture -- treat it as ET rather than raising or
-            # silently miscomparing offset-aware vs offset-naive datetimes.
-            ts = ts.replace(tzinfo=ET)
-        if ts >= cutoff:
-            count += 1
-    count += sum(1 for ts in extra_stamps if ts >= cutoff)
-    return count
-
-
-def _consecutive_failures(rows: list[dict]) -> int:
-    """B2: count the trailing run of Failed: rows, most-recent-first.
-
-    [2026-08-04] The failure path in run() used to write only Posted_Status,
-    never Posted_At -- so every Failed: row's sort key was "", which sorts
-    BEFORE every real timestamp. reversed() therefore started at the most
-    recent SUCCESS (which has a real Posted_At), never matched the Failed:
-    prefix, and broke immediately: this returned 0 whenever any successful
-    post existed anywhere in the sheet, i.e. always, on a live queue. B2 could
-    never trip. The failure path now writes a real Posted_At (see run()), so
-    the primary sort key is chronological again. Queue_ID is kept as a
-    fallback tiebreaker (not `or ""`) so rows that still have a blank
-    Posted_At -- legacy rows written before this fix -- sort by insertion
-    order relative to each other instead of all colliding on "".
-    """
-    attempted = [r for r in rows if r["Posted_Status"].strip() and r["Posted_Status"].strip() != PS_POSTING]
-    attempted.sort(key=lambda r: ((r["Posted_At"] or "").strip(), int(float(r["Queue_ID"]))))
-    streak = 0
-    for r in reversed(attempted):
-        if r["Posted_Status"].startswith(PS_FAILED_PREFIX.strip(": ")) or r["Posted_Status"].startswith("Failed"):
-            streak += 1
-        else:
-            break
-    return streak
 
 
 def _scored_eb_index() -> dict[str, "object"]:
@@ -386,16 +291,36 @@ def run(cfg: Config) -> dict:
         summary["skipped_reason"] = "stale posting sentinel, latched"
         return summary
 
+    # fallback_account_id [2026-08-06] -- the account attributed pre-roster
+    # history (see pacing.attributed_to). This IS account_id today: Stage 4
+    # only keys the pacing gates by account id in preparation for Stage 5's
+    # multiple accounts, it does not actually iterate accounts, so one local
+    # variable covers both roles for now. Introduced here, ahead of its
+    # former position further down, because the wake-start gates below now
+    # need it too.
+    fallback_account_id = cfg.unipile_account_id
+
     cap = _todays_cap(cfg, now)
-    posted_today_snapshot = _posted_today(rows, now)
+    posted_today_snapshot = pacing.posted_today(
+        rows, now, account_id=fallback_account_id, fallback_account_id=fallback_account_id
+    )
     if posted_today_snapshot >= cap:
         summary["skipped_reason"] = f"daily cap {cap} reached"
         return summary
+    # npnb key [2026-08-06]: pacing.npnb_key(fallback_account_id,
+    # fallback_account_id) is always the bare "next_post_not_before" at this
+    # stage (one account only, so account_id == fallback_account_id always),
+    # so reading cfg.next_post_not_before directly here remains correct
+    # today. This is exactly the spot where a future non-fallback account
+    # would need a different Config accessor keyed by
+    # pacing.npnb_key(account_id, fallback_account_id) instead.
     npnb = cfg.next_post_not_before
     if npnb is not None and now < npnb:
         summary["skipped_reason"] = f"spacing: next post not before {npnb.isoformat()}"
         return summary
-    if _consecutive_failures(rows) >= 2:
+    if pacing.consecutive_failures(
+        rows, account_id=fallback_account_id, fallback_account_id=fallback_account_id
+    ) >= 2:
         config_mod.trip_breaker("B2", "2 consecutive Unipile post failures")
         summary["skipped_reason"] = "B2 tripped"
         return summary
@@ -428,21 +353,32 @@ def run(cfg: Config) -> dict:
     posted_stamps: list[datetime] = []  # fresh per-post timestamps made THIS wake
 
     while True:
-        if posts_this_wake >= MAX_POSTS_PER_WAKE:
-            break
-        if posted_today_snapshot + posts_this_wake >= cap:
-            break
-        if npnb is not None and npnb > now:
-            # Caught up to schedule (or never behind) -- one post was enough
-            # for this wake, stop pacing normally rather than bursting.
-            break
-        if _posted_in_last_hour(rows, now, posted_stamps) >= MAX_POSTS_PER_HOUR:
-            # The actual rate limit: MAX_POSTS_PER_WAKE alone is not one,
-            # because the cron fires every 15 min and the catch-up anchor
-            # lets consecutive wakes each look "behind schedule" independent
-            # of each other. See MAX_POSTS_PER_HOUR's comment above.
+        # The four former inline `if ...: break` checks (per-wake ceiling,
+        # daily cap, npnb spacing, rolling-hour) collapse into one call
+        # [2026-08-06] -- pacing.decide() checks them in the SAME order and
+        # returns the first that blocks; see its docstring. This must be
+        # re-evaluated fresh before EVERY post, not just once at wake start,
+        # because the rolling-hour count changes as this wake posts:
+        # MAX_POSTS_PER_WAKE alone is not the real rate limit, because the
+        # cron fires every 15 min and the catch-up anchor lets consecutive
+        # wakes each look "behind schedule" independent of each other -- see
+        # pacing.MAX_POSTS_PER_HOUR's comment for the arithmetic.
+        decision = pacing.decide(
+            rows=rows,
+            account_id=fallback_account_id,
+            fallback_account_id=fallback_account_id,
+            cap=cap,
+            now=now,
+            npnb=npnb,
+            posts_this_wake=posts_this_wake,
+            posted_stamps=posted_stamps,
+        )
+        if isinstance(decision, pacing.Blocked):
+            # skipped_reason is set only when this wake has posted nothing
+            # yet -- exactly today's behaviour: the loop breaks silently once
+            # it has posted at least one comment.
             if posts_this_wake == 0:
-                summary["skipped_reason"] = f"rolling hourly cap {MAX_POSTS_PER_HOUR} reached"
+                summary["skipped_reason"] = decision.reason
             break
 
         candidates = [
@@ -548,7 +484,7 @@ def run(cfg: Config) -> dict:
             # not catastrophically behind.
             anchor = npnb if (npnb is not None and npnb >= window_start) else now
             npnb = anchor + timedelta(minutes=gap)
-            config_mod.set_value("next_post_not_before", npnb.isoformat())
+            config_mod.set_value(pacing.npnb_key(fallback_account_id, fallback_account_id), npnb.isoformat())
             posts_this_wake += 1
             posted_ids.append(str(target["Queue_ID"]))
             excluded_rows.add(sheet_row)

@@ -1703,6 +1703,7 @@ finally:
 # approved comment onto a post past Engage_Before ("expired is expired").
 # Pure selection function; no network anywhere.
 from src import poster as _poster
+from src import pacing
 from src.core import PS_SKIPPED_EXPIRED as _PS_SKIP
 from src.core import PS_POSTED as _PS_POSTED
 from datetime import date as _date2
@@ -1799,7 +1800,8 @@ _b2rows = [_qrow(1, "u", 2, posted=_PS_SKIP), _qrow(2, "u", 3, posted="Failed: x
 for r in _b2rows:
     r["Posted_At"] = "2026-07-22T10:00:00"
 check("guard: Skipped rows are invisible to the B2 failure streak",
-      _poster._consecutive_failures(_b2rows) == 2, str(_poster._consecutive_failures(_b2rows)))
+      pacing.consecutive_failures(_b2rows, account_id="acct", fallback_account_id="acct") == 2,
+      str(pacing.consecutive_failures(_b2rows, account_id="acct", fallback_account_id="acct")))
 
 # 5. Candidate filter excludes Skipped rows (non-blank Posted_Status).
 _cand = [r for r in [_qrow(1, "u", 2, posted=_PS_SKIP), _qrow(2, "https://x/fresh", 3)]
@@ -1829,7 +1831,8 @@ _b2_real[-1]["Posted_At"] = "2026-07-22T09:30:00"
 check("B2: two failures with real, distinct, chronological Posted_At after "
       "a real success -> streak of 2 (the case a blank-Posted_At failure "
       "path could never produce)",
-      _poster._consecutive_failures(_b2_real) == 2, str(_b2_real))
+      pacing.consecutive_failures(_b2_real, account_id="acct", fallback_account_id="acct") == 2,
+      str(_b2_real))
 
 # --- Unipile DSN scheme guard [2026-07-23]: the live secret lacks https://,
 # which killed the FIRST-EVER post attempt (QID 53) with "No connection
@@ -5841,6 +5844,11 @@ check("main: missing GOOGLE_SERVICE_ACCOUNT_JSON fails under its own name",
 
 # ---- poster.run(): catch-up scheduling + up-to-MAX_POSTS_PER_WAKE loop
 # [2026-08-03] ---------------------------------------------------------
+# [2026-08-06] This whole block is also the N=1 behaviour-neutrality proof
+# for the Stage 4 pacing refactor (src/pacing.py): poster.run() now delegates
+# its pacing decisions to pacing.decide() instead of four inline `if` checks,
+# and every assertion below is UNCHANGED from before that refactor. If the
+# extraction had altered behaviour at one account, one of these would fail.
 # GitHub Actions drops a lot of scheduled wakes, and next_post_not_before was
 # always recomputed from `now`, so a dropped wake permanently forfeited its
 # slot. Now the anchor for the next gap is the PREVIOUS schedule (clamped to
@@ -6224,6 +6232,157 @@ _pdt_stamps = [
 check("poster.run: per-post timestamps are distinct across a multi-post wake",
       _pdt_sum["posted"] == 2 and len(_pdt_stamps) == 2 and _pdt_stamps[0] != _pdt_stamps[1],
       str((_pdt_sum, _pdt_stamps)))
+
+# --- src/pacing.py: Stage 4 multi-account pacing [2026-08-06] --------------
+# Pure module extracted from src/poster.py -- table-tested here for the
+# FIRST time (before this, the interaction between the daily cap, spacing,
+# rolling-hour and per-wake checks could only be exercised by driving the
+# whole poster.run() wake harness above).
+
+_PD_NOW = datetime(2026, 8, 6, 12, 0, 0, tzinfo=_ET6)
+
+
+def _pd_row(qid, posted_status=_PS_POSTED2, posted_at="", posted_by_account=""):
+    return {
+        "Queue_ID": qid, "Posted_Status": posted_status, "Posted_At": posted_at,
+        "Posted_By_Account": posted_by_account,
+    }
+
+
+# --- attributed_to: the attribution proxy -----------------------------
+_pd_row_match = _pd_row(1, posted_by_account="acct-a")
+check("attributed_to: a row with Posted_By_Account == account_id counts",
+      pacing.attributed_to(_pd_row_match, "acct-a", "acct-a"))
+check("attributed_to: a row with Posted_By_Account == account_id counts for a "
+      "non-fallback account too (fallback status is irrelevant once the "
+      "column is filled in)",
+      pacing.attributed_to(_pd_row_match, "acct-a", "acct-b"))
+
+_pd_row_blank = _pd_row(2, posted_at="2026-08-06T08:00:00", posted_by_account="")
+check("attributed_to: a blank Posted_By_Account counts for the FALLBACK account",
+      pacing.attributed_to(_pd_row_blank, "acct-a", "acct-a"))
+check("attributed_to: a blank Posted_By_Account does NOT count for a "
+      "non-fallback account",
+      not pacing.attributed_to(_pd_row_blank, "acct-b", "acct-a"))
+
+_pd_row_other = _pd_row(3, posted_by_account="acct-c")
+check("attributed_to: a row for a different, non-blank account never counts "
+      "for the fallback account",
+      not pacing.attributed_to(_pd_row_other, "acct-a", "acct-a"))
+check("attributed_to: a row for a different, non-blank account never counts "
+      "for some other non-fallback, non-matching account either",
+      not pacing.attributed_to(_pd_row_other, "acct-b", "acct-a"))
+
+# Two-account demonstration: account A's posted rows must not be visible to
+# account B's count -- the whole point of this stage. `_pd_row_blank` (qid 2)
+# is pre-attribution history and belongs to the fallback account (acct-a)
+# only.
+_pd_two_acct_rows = [
+    _pd_row(10, posted_status=_PS_POSTED2, posted_at="2026-08-06T09:00:00", posted_by_account="acct-a"),
+    _pd_row(11, posted_status=_PS_POSTED2, posted_at="2026-08-06T10:00:00", posted_by_account="acct-a"),
+    _pd_row_blank,
+]
+check("attributed_to demo: account A's posted_today count sees its own rows "
+      "plus the blank fallback row",
+      pacing.posted_today(_pd_two_acct_rows, _PD_NOW, "acct-a", "acct-a") == 3,
+      str(pacing.posted_today(_pd_two_acct_rows, _PD_NOW, "acct-a", "acct-a")))
+check("attributed_to demo: account B's posted_today count is UNAFFECTED by "
+      "account A's posted rows -- it sees zero",
+      pacing.posted_today(_pd_two_acct_rows, _PD_NOW, "acct-b", "acct-a") == 0,
+      str(pacing.posted_today(_pd_two_acct_rows, _PD_NOW, "acct-b", "acct-a")))
+
+_pd_hour_rows = [
+    _pd_row(20, posted_status=_PS_POSTED2,
+            posted_at=(_PD_NOW - timedelta(minutes=10)).isoformat(timespec="seconds"),
+            posted_by_account="acct-a"),
+]
+check("attributed_to demo: posted_in_last_hour for account A sees its recent post",
+      pacing.posted_in_last_hour(_pd_hour_rows, _PD_NOW, [], "acct-a", "acct-a") == 1,
+      str(pacing.posted_in_last_hour(_pd_hour_rows, _PD_NOW, [], "acct-a", "acct-a")))
+check("attributed_to demo: posted_in_last_hour for account B is unaffected by "
+      "account A's recent post -- it sees zero",
+      pacing.posted_in_last_hour(_pd_hour_rows, _PD_NOW, [], "acct-b", "acct-a") == 0,
+      str(pacing.posted_in_last_hour(_pd_hour_rows, _PD_NOW, [], "acct-b", "acct-a")))
+
+# --- npnb_key ------------------------------------------------------------
+check("npnb_key: bare key for the fallback account",
+      pacing.npnb_key("acct-a", "acct-a") == "next_post_not_before",
+      pacing.npnb_key("acct-a", "acct-a"))
+check("npnb_key: suffixed key for a non-fallback account",
+      pacing.npnb_key("acct-b", "acct-a") == "next_post_not_before:acct-b",
+      pacing.npnb_key("acct-b", "acct-a"))
+
+# --- decide(): the four gates, isolated, then precedence -----------------
+_pd_no_rows: list[dict] = []
+
+# 1. per-wake ceiling fires in isolation (nothing else would block: cap is
+#    huge, no npnb, no recent posts).
+_pd_d1 = pacing.decide(
+    rows=_pd_no_rows, account_id="acct-a", fallback_account_id="acct-a",
+    cap=999, now=_PD_NOW, npnb=None,
+    posts_this_wake=pacing.MAX_POSTS_PER_WAKE, posted_stamps=[],
+)
+check("decide: per-wake ceiling blocks in isolation",
+      isinstance(_pd_d1, pacing.Blocked) and "per-wake ceiling" in _pd_d1.reason,
+      str(_pd_d1))
+
+# 2. daily cap fires in isolation (posts_this_wake=0, well under the
+#    per-wake ceiling; no npnb; no recent posts).
+_pd_d2 = pacing.decide(
+    rows=_pd_no_rows, account_id="acct-a", fallback_account_id="acct-a",
+    cap=0, now=_PD_NOW, npnb=None, posts_this_wake=0, posted_stamps=[],
+)
+check("decide: daily cap blocks in isolation",
+      isinstance(_pd_d2, pacing.Blocked) and "daily cap" in _pd_d2.reason,
+      str(_pd_d2))
+
+# 3. spacing (npnb) fires in isolation (cap is huge, per-wake ceiling not
+#    reached, no recent posts).
+_pd_d3 = pacing.decide(
+    rows=_pd_no_rows, account_id="acct-a", fallback_account_id="acct-a",
+    cap=999, now=_PD_NOW, npnb=_PD_NOW + timedelta(minutes=5),
+    posts_this_wake=0, posted_stamps=[],
+)
+check("decide: spacing (npnb in the future) blocks in isolation",
+      isinstance(_pd_d3, pacing.Blocked) and "spacing" in _pd_d3.reason,
+      str(_pd_d3))
+
+# 4. rolling hourly cap fires in isolation (cap is huge, no npnb, per-wake
+#    ceiling not reached -- only the rolling-hour count blocks).
+_pd_hour_full = [
+    _pd_row(30 + i, posted_status=_PS_POSTED2,
+            posted_at=(_PD_NOW - timedelta(minutes=5)).isoformat(timespec="seconds"),
+            posted_by_account="acct-a")
+    for i in range(pacing.MAX_POSTS_PER_HOUR)
+]
+_pd_d4 = pacing.decide(
+    rows=_pd_hour_full, account_id="acct-a", fallback_account_id="acct-a",
+    cap=999, now=_PD_NOW, npnb=None, posts_this_wake=0, posted_stamps=[],
+)
+check("decide: rolling hourly cap blocks in isolation",
+      isinstance(_pd_d4, pacing.Blocked) and "rolling hourly cap" in _pd_d4.reason,
+      str(_pd_d4))
+
+# 5. precedence: BOTH cap and spacing would block -- cap is checked first
+#    (see decide()'s docstring order), so the reported reason must be CAP,
+#    never spacing.
+_pd_d5 = pacing.decide(
+    rows=_pd_no_rows, account_id="acct-a", fallback_account_id="acct-a",
+    cap=0, now=_PD_NOW, npnb=_PD_NOW + timedelta(minutes=5),
+    posts_this_wake=0, posted_stamps=[],
+)
+check("decide: precedence -- cap AND spacing both block, but the reported "
+      "reason is the CAP one (cap is checked before spacing)",
+      isinstance(_pd_d5, pacing.Blocked) and "daily cap" in _pd_d5.reason,
+      str(_pd_d5))
+
+# 6. Allowed(): nothing blocks.
+_pd_d6 = pacing.decide(
+    rows=_pd_no_rows, account_id="acct-a", fallback_account_id="acct-a",
+    cap=999, now=_PD_NOW, npnb=None, posts_this_wake=0, posted_stamps=[],
+)
+check("decide: Allowed() when nothing blocks",
+      isinstance(_pd_d6, pacing.Allowed), str(_pd_d6))
 
 # --- run_log.alert: GitHub Issue alerting [2026-08-04] ----------------------
 # Before this, alert() had ZERO tests -- both integration suites monkeypatch it
