@@ -34,7 +34,11 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 1025), # 1009 -> 1025: +16 for Stage 3's unipile client
+    # 1025 -> 1043: +18 for Stage 4's pacing extraction -- src/pacing.py is a
+    # pure module for the first time, so decide()'s four-gate precedence and
+    # attributed_to()'s fallback-account proxy get table tests that used to
+    # require driving the whole poster.run() wake harness. [2026-08-06]
+    ("tests_logic.py", 1043), # 1009 -> 1025: +16 for Stage 3's unipile client
                               # extraction -- src/unipile.py's transport seam
                               # (FakeTransport) gets FakeTransport-level
                               # coverage that requests-level mocking never
