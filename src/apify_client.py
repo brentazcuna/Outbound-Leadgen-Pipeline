@@ -156,22 +156,40 @@ BASE_INPUT = {
     # probe arm D held every other variable fixed and 156 of 156 returned posts
     # were novel, against 43 of 292 for the same queries on code 69.
     "authorsIndustryId": ["67"],
-    # Set 2026-07-19 per Derek: 3-week universal window for scraping and
-    # response eligibility, may tighten to 2 weeks later as this becomes a
-    # recurring automation. "month" intentionally overshoots the 21-day
-    # target; safer to overshoot scrape volume than undershoot and miss
-    # eligible posts.
+    # "24h" as of 2026-08-05 (Brent, asked and confirmed). Was "month" from
+    # 2026-07-19, chosen then to overshoot Derek's 21-day eligibility window on
+    # the reasoning that over-scraping is safer than missing eligible posts.
     #
-    # CORRECTED 2026-08-04 (docs/apify_capability_map.md finding A): an
-    # exact-date option DOES exist -- `postedLimitDate` takes an ISO/epoch-ms
-    # cutoff ("scrape posts from now up to and including this date"), so
-    # `now - 21d` could match the 21-day window exactly instead of
-    # overshooting via the "month" bucket. Not switched to it here: whether
-    # to spend the extra bucket precision is a separate call from whether it
-    # exists, and the overshoot has not been quantified (how many scraped
-    # posts currently fail the age filter downstream). "month" stays the
-    # live setting until that measurement is taken.
-    "postedLimit": "month",
+    # Valid values, read from the actor's own input schema 2026-08-05, not
+    # guessed: any / 1h / 24h / week / month / 3months / 6months / year. There
+    # is no 21-day bucket, which is why "month" was the old approximation.
+    # `postedLimitDate` also exists and takes an exact ISO/epoch-ms cutoff if a
+    # precise window is ever wanted again.
+    #
+    # WHAT THIS CHANGES, and the third one is the one that can bite:
+    #
+    # 1. Volume and cost fall. Apify bills ~$0.004/post and the old window
+    #    delivered ~384 posts/cycle for ~$1.535, of which 283 were cross-run
+    #    duplicates we had already scored. Those duplicates are exactly what a
+    #    24h window stops paying for.
+    # 2. The 504-hour (21-day) age auto-skip becomes nearly unreachable, and
+    #    F5 recency scores rise, because almost everything arriving is now less
+    #    than a day old. That is a scoring side effect of a sourcing change --
+    #    expect eligible RATE to move even if eligible COUNT does not.
+    # 3. **THE WINDOW NO LONGER SELF-HEALS.** With "month", a failed or skipped
+    #    cycle cost nothing: the next run's window still covered those posts and
+    #    picked them up. With "24h", anything published during a gap longer than
+    #    24 hours is never seen again. The daily cycle has been reliable, but it
+    #    has also never been load-bearing in this way before. If cycles start
+    #    failing, this is the setting that turns an outage into permanent
+    #    missed supply.
+    #
+    # NOT MEASURED: how many posts each query actually has in a 24h window.
+    # `maxPosts` is 20 per query; the sparse mandate queries may now return far
+    # fewer, and fresh supply is already the binding constraint (~11 eligible/day
+    # against ~25/day of posting capacity). Count fresh on the first cycle after
+    # this ships before drawing any conclusion -- see docs/architecture_review_measurements.md.
+    "postedLimit": "24h",
     "sortBy": "date",
     "maxPosts": 20,
     "profileScraperMode": "main",
