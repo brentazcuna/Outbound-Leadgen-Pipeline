@@ -659,7 +659,13 @@ def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> li
     backlog/reset rows generate days after their post was scraped.
     Closer_Move [P59] = the closer family the generator declared, column Z.
     Human_Review_Notes [P71] = column AA, always blank here: it is the human's
-    retrospective column and no automated stage ever writes it. The literal
+    retrospective column and no automated stage ever writes it.
+    Assigned_Account [2026-08-05] = column AB, always blank here: generation is
+    account-BLIND on purpose (one shared voice, Brent's decision 2026-08-05), so
+    it has no basis on which to pick an account and does not guess. Blank means
+    "no preference -- the poster picks."
+    Posted_By_Account [2026-08-05] = column AC, always blank here: it is written
+    by the poster on a successful post and by nothing else. The literal
     row below must stay in step with QUEUE_COLUMNS — write_queue passes
     expected_width=len(QUEUE_COLUMNS) to append_rows, so a mismatch raises at
     append time rather than shifting a column silently."""
@@ -682,6 +688,8 @@ def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> li
             date_added,
             "" if e.get("closer_move") is None else e["closer_move"],  # Closer_Move [P59]
             "",                         # Human_Review_Notes [P71] — human-only
+            "",                         # Assigned_Account [2026-08-05] — poster picks
+            "",                         # Posted_By_Account [2026-08-05] — poster writes
         ])
         qid += 1
     return out_rows

@@ -34,7 +34,15 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 975),  # 971 -> 975: urgency ordering in
+    ("tests_logic.py", 1009), # 998 -> 1009: +11 for the two queue attribution
+                              # columns -- position pins for AB/AC, Posted_By on
+                              # the Engagement Log, and the success-writes /
+                              # failure-does-not pair in poster.run [2026-08-05]
+                              # 975 -> 998: +23 for parse_roster and the
+                              # ACCOUNTS schema -- Enabled defaulting CLOSED,
+                              # blank caps as None not 0, duplicate
+                              # Account_ID raising [2026-08-05]
+                              # 971 -> 975: urgency ordering in
                               # _select_fresh_target [2026-08-04]
                               # 971 = #70's 945 and this branch's 968 rebased
                               # onto one file. RECOUNTED from `grep -c '^PASS'`
