@@ -593,14 +593,29 @@ them closed loudly enough to create a third:**
 
 **One new open item this created:**
 
-6. **The `Usually Engage` floor of 45 sits exactly where the scoring variance
-   lives.** §10 item 4's mechanism means daily eligible counts carry a
-   structural wobble of roughly ±2 per 12 scored posts that no upstream work
-   removes — it is a property of a hard threshold cutting through a noisy
-   score, not of supply. Whether the boundary should be softened (a band, a
-   tie-break, or scoring stability as an explicit input) is a **rubric
-   question for Derek**, not a code fix, and it should not be patched around
-   without him. Recorded, not actioned.
+6. ~~**The `Usually Engage` floor of 45 sits exactly where the scoring variance
+   lives.**~~ **PARKED by Brent, 2026-08-05. Do not re-raise this as an open
+   item; it is a decision, not an oversight.**
+
+   The finding stands and is not in doubt: §10 item 4's mechanism means daily
+   eligible counts carry a structural wobble of roughly ±2 per 12 scored posts
+   that no upstream work removes — a property of a hard threshold cutting
+   through a noisy score, not of supply. Softening the boundary (a band, a
+   tie-break, or scoring stability as an explicit input) remains a **rubric
+   question for Derek**, not a code fix.
+
+   **Why parked rather than pursued:** the wobble is symmetric and costs
+   nothing at current volumes — eligible supply (~11/day) already runs at less
+   than half of posting capacity (~25/day), so a row that lands on the wrong
+   side of 45 on a given day is not displacing a better row; it is leaving
+   capacity idle that was going to be idle anyway. The threshold only starts to
+   matter if supply ever approaches capacity. **Revisit when it does, and not
+   before.**
+
+   **What NOT to do in the meantime:** do not soften, band, or tie-break the 45
+   boundary as a throughput fix. It would trade a measured, symmetric wobble
+   for an unmeasured change in what gets posted, on Derek's account, to solve a
+   problem that is not binding.
 
 ### Closed since the first draft
 
