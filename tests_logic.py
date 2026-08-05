@@ -132,6 +132,22 @@ _verify_scores(_inv_auto)
 check("invalid-Skip guard leaves a REAL auto-skip alone (reason present)",
       _inv_auto["ACTION"] == "Skip" and "Invalid Skip" not in _inv_auto["F1_Reason"])
 
+# DISCRIMINATING case for the Auto_Skip_Reason clause: a real auto-skip that
+# ALSO carries a scoring Total of 24+. The rubric says an auto-skip zeroes every
+# factor, so this should not happen -- but "the model did not do the thing the
+# rubric said" is the entire defect class this guard exists for, and if it does
+# happen the auto-skip must still win. Without this case the clause is untested:
+# the zeroed-factor auto-skip above passes on `total >= 24` alone, so deleting
+# the Auto_Skip_Reason check leaves the whole suite green (mutation-verified).
+_inv_auto_hot = {"F1_Score":20,"F2_Score":20,"F3_Score":0,"F4_Score":0,"F5_Score":6,
+                 "Total_Score":46,"ACTION":"Skip",
+                 "Auto_Skip_Reason":"Non-US author, no US district scope","F1_Reason":""}
+_verify_scores(_inv_auto_hot)
+check("invalid-Skip guard leaves a REAL auto-skip alone even when factors were "
+      "not zeroed (Total 46 + reason present -> still Skip)",
+      _inv_auto_hot["ACTION"] == "Skip" and "Invalid Skip" not in _inv_auto_hot["F1_Reason"],
+      _inv_auto_hot["ACTION"])
+
 _inv_low = {"F1_Score":4,"F2_Score":6,"F3_Score":0,"F4_Score":0,"F5_Score":8,
             "Total_Score":18,"ACTION":"Skip","Auto_Skip_Reason":None,"F1_Reason":""}
 _verify_scores(_inv_low)
