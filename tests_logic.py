@@ -23,6 +23,14 @@ from src.author_profile import (
     GAP_NO_COUNTRY,
     GAP_CONCURRENT_ROLES,
 )
+from src.core import ACCOUNTS_TAB, ACCOUNTS_COLUMNS, ACCOUNTS
+from src.posting_account import (
+    PostingAccount,
+    parse_roster,
+    load_roster,
+    resolve as pa_resolve,
+    enabled_accounts as pa_enabled_accounts,
+)
 from dataclasses import FrozenInstanceError
 
 fails = []
@@ -876,6 +884,18 @@ check("generation plan: Sync_Status seeded Not_Synced", _rows[0][22] == "Not_Syn
 check("generation plan: Date_Added rides in col Y (index 24), the injected creation date",
       _QCOLS[24] == "Date_Added" and all(r[24] == "2026-07-22" for r in _rows),
       str((_QCOLS[24], _rows[0][24])))
+# [2026-08-05] Generation is account-BLIND on purpose (one shared voice), so it
+# has no basis on which to pick an account and does not guess. Both account
+# columns leave here blank: AB because "no preference, the poster picks", AC
+# because only a successful post ever writes it.
+check("generation plan: Assigned_Account (AB) leaves generation blank -- "
+      "generation does not pick an account",
+      _QCOLS[27] == "Assigned_Account" and all(r[27] == "" for r in _rows),
+      str((_QCOLS[27], _rows[0][27])))
+check("generation plan: Posted_By_Account (AC) leaves generation blank -- "
+      "only a successful post writes it",
+      _QCOLS[28] == "Posted_By_Account" and all(r[28] == "" for r in _rows),
+      str((_QCOLS[28], _rows[0][28])))
 
 _sw = _gen._plan_status_writes(_entries)
 check("generation plan: one status write-back per entry", len(_sw) == 2, str(len(_sw)))
@@ -2056,8 +2076,16 @@ check("P59 guard: Posted_Comment_ID stays column X (index 23)",
 check("P59: Closer_Move stays column Z (index 25) -- P71 appended after it, "
       "so 'last' is no longer the invariant; POSITION is",
       _QC.index("Closer_Move") == 25, str(_QC.index("Closer_Move")))
-check("P71: Human_Review_Notes appended last (column AA, index 26)",
-      _QC[-1] == "Human_Review_Notes" and len(_QC) == 27, f"{_QC[-1]} len={len(_QC)}")
+check("P71: Human_Review_Notes stays column AA (index 26) -- 2026-08-05 appended "
+      "after it, so 'last' is no longer the invariant; POSITION is",
+      _QC.index("Human_Review_Notes") == 26, str(_QC.index("Human_Review_Notes")))
+check("2026-08-05: Assigned_Account is column AB (index 27)",
+      _QC.index("Assigned_Account") == 27, str(_QC.index("Assigned_Account")))
+check("2026-08-05: Posted_By_Account appended last (column AC, index 28)",
+      _QC[-1] == "Posted_By_Account" and len(_QC) == 29, f"{_QC[-1]} len={len(_QC)}")
+check("2026-08-05: the two account columns are the LAST two, in that order -- "
+      "intent (AB) before fact (AC)",
+      _QC[-2:] == ["Assigned_Account", "Posted_By_Account"], str(_QC[-2:]))
 
 # 9. Malformed declarations degrade to None, never to a real family.
 check("P59: malformed closer_move -> None, not family 0",
@@ -3547,7 +3575,7 @@ check("col_letter: rejects 0 rather than returning ''",
       _raises(lambda: _cl(0), ValueError))
 check("col_letter: rejects negatives", _raises(lambda: _cl(-1), ValueError))
 # The two real call sites, so a schema change that crosses Z fails HERE.
-check("col_letter: the QUEUE's real width lands on AA", _cl(len(_QC)) == "AA",
+check("col_letter: the QUEUE's real width lands on AC", _cl(len(_QC)) == "AC",
       f"{len(_QC)} cols -> {_cl(len(_QC))}")
 check("col_letter: Scored Posts' real width lands on X",
       _cl(len(_SPC)) == "X", f"{len(_SPC)} cols -> {_cl(len(_SPC))}")
@@ -3565,7 +3593,7 @@ try:
     _os.environ.update({"DUMP_TAB": _dr.QUEUE_TAB, "DUMP_FROM": "215", "DUMP_TO": "234"})
     _dr.main()
     check("dump_rows.main asks for the QUEUE range with a real A1 column (not '[')",
-          _asked == [f"'{_dr.QUEUE_TAB}'!A215:AA234"], str(_asked))
+          _asked == [f"'{_dr.QUEUE_TAB}'!A215:AC234"], str(_asked))
     _asked.clear()
     _os.environ.update({"DUMP_TAB": _dr.SCORED_POSTS_TAB, "DUMP_FROM": "957", "DUMP_TO": "966"})
     _dr.main()
@@ -4773,8 +4801,8 @@ from src.core import SCORED as _SCORED, QUEUE as _QUEUE, ENGAGEMENT as _ENGAGEME
 
 check("Schema: SCORED_POSTS_COLUMNS is the live 24-column width",
       len(_SPC) == 24, len(_SPC))
-check("Schema: QUEUE_COLUMNS is the live 27-column width",
-      len(_QC) == 27, len(_QC))
+check("Schema: QUEUE_COLUMNS is the live 29-column width",
+      len(_QC) == 29, len(_QC))
 
 # Full-list ORDER assertions. The equivalence table below pins the A1
 # FORMATTING (that Schema quotes, joins, and letters correctly) but only for
@@ -4803,14 +4831,17 @@ check("Schema: QUEUE_COLUMNS full order is exactly the live header row",
           "Escalation_Reason", "Reviewer_Decision", "Reviewer_Notes", "Reviewed_By",
           "Reviewed_At", "Posted_Status", "Posted_At", "Sync_Status",
           "Posted_Comment_ID", "Date_Added", "Closer_Move", "Human_Review_Notes",
+          "Assigned_Account", "Posted_By_Account",
       ], _QC)
 check("Schema: ENGAGEMENT_LOG_COLUMNS full order is exactly the live header row",
       _ELC == [
           "Lead_ID", "Author_Name", "Author_LI_URL", "Post_URL",
           "Initial_Engagement_Date", "Comment_Draft", "Comment_Final",
           "Derek_Feedback", "Connection_Sent_Date", "Connected_Date", "Reply_Date",
-          "Current_Status", "SOC_Handoff_Date", "Notes",
+          "Current_Status", "SOC_Handoff_Date", "Notes", "Posted_By",
       ], _ELC)
+check("2026-08-05: ENGAGEMENT_LOG_COLUMNS gained Posted_By last (column O)",
+      _ELC[-1] == "Posted_By" and len(_ELC) == 15, f"{_ELC[-1]} len={len(_ELC)}")
 # _index uses list.index(), which returns the FIRST match -- a duplicate name
 # would resolve silently to the wrong column rather than raising. Nothing
 # catches that but the list staying duplicate-free, so assert it directly.
@@ -4856,7 +4887,7 @@ check("Schema: SCORED.cols(Post_URL, Author_LI_URL)",
 check("Schema: SCORED.col_range(Post_Text, 5, 40)",
       _SCORED.col_range("Post_Text", 5, 40) == "'Scored Posts'!H5:H40")
 check("Schema: QUEUE.all()",
-      _QUEUE.all() == "'Comment_Review_Queue'!A2:AA")
+      _QUEUE.all() == "'Comment_Review_Queue'!A2:AC")
 check("Schema: QUEUE.cell(Posted_Status, 9)",
       _QUEUE.cell("Posted_Status", 9) == "'Comment_Review_Queue'!U9")
 check("Schema: QUEUE.cell(Posted_Comment_ID, 9)",
@@ -4889,7 +4920,7 @@ check("Schema: SCORED.letter(Comment_Status)",
 check("Schema: QUEUE.letter(Human_Review_Notes) -- the past-Z case",
       _QUEUE.letter("Human_Review_Notes") == "AA")
 check("Schema: QUEUE.rect(215, 234) -- the exact dump_rows.py range",
-      _QUEUE.rect(215, 234) == "'Comment_Review_Queue'!A215:AA234")
+      _QUEUE.rect(215, 234) == "'Comment_Review_Queue'!A215:AC234")
 check("Schema: SCORED.rect(957, 966)",
       _SCORED.rect(957, 966) == "'Scored Posts'!A957:X966")
 
@@ -5713,7 +5744,7 @@ def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW):
         _poster.config_mod.set_value = lambda k, v, note="": set_calls.append((k, v))
         _poster.config_mod.trip_breaker = lambda bid, detail: breaker_calls.append((bid, detail))
         _poster._set_actioned = lambda url: None
-        _poster._append_engagement_log = lambda row, now: None
+        _poster._append_engagement_log = lambda row, now, account_id: None
 
         def _resolve_stub(url, acct):
             # Monotonically increasing counter across ALL resolve_social_id
@@ -5755,6 +5786,41 @@ check("poster.run: on schedule -> exactly 1 post this wake",
       _pw1_sum["posted"] == 1, str(_pw1_sum))
 check("poster.run: on schedule -> queue_id names the one row posted",
       _pw1_sum["queue_id"] == "1", str(_pw1_sum))
+
+# 1b. ATTRIBUTION [2026-08-05]. Posted_By_Account records WHICH account posted,
+#     on the success path and ONLY there. Before this column the pipeline's
+#     posted history was account-anonymous: nothing written to any tab said
+#     which Unipile account a comment landed on.
+#
+#     The failure half is the load-bearing one. Attribution is a fact about a
+#     post that HAPPENED -- stamping an account on a Failed: row would make the
+#     column read as "this account posted here" on a row where nothing landed,
+#     and that is worse than blank because it is confidently wrong.
+_pw1b_sum, _pw1b_writes, *_ = _pw_run(_PWCfg(), [_pw_row(1, 2)])
+_pw1b_acct = [w for w in _pw1b_writes
+              if w and isinstance(w[0], str) and w[0].endswith("!AC2")]
+check("poster.run: a successful post writes Posted_By_Account (column AC)",
+      len(_pw1b_acct) == 1, str(_pw1b_acct))
+check("poster.run: Posted_By_Account holds the account id actually used",
+      _pw1b_acct and _pw1b_acct[0][1] == [["acct"]], str(_pw1b_acct))
+# The write must be its OWN range, never folded into the Posted_Status/Posted_At
+# span: those are U/V and this is AC, so a widened span would clobber
+# Sync_Status, Posted_Comment_ID, Date_Added, Closer_Move and Human_Review_Notes
+# on the way past. Any span reaching AC would have more than 2 values in its row.
+check("poster.run: attribution is a separate write, not a widened U:V span",
+      all(len(w[1][0]) <= 2 for w in _pw1b_writes
+          if w and isinstance(w[0], str) and ":" in w[0].split("!")[-1]
+          and w[0].split("!")[-1].split(":")[-1].startswith("AC")),
+      str(_pw1b_writes))
+
+_pw1c_sum, _pw1c_writes, *_ = _pw_run(_PWCfg(), [_pw_row(1, 2)], fail_on_post_n=1)
+check("poster.run: the failed post is recorded as a failure (harness sanity)",
+      _pw1c_sum["failures"] == 1 and _pw1c_sum["posted"] == 0, str(_pw1c_sum))
+check("poster.run: a FAILED post writes NO Posted_By_Account -- attribution is "
+      "a fact about a post that happened",
+      not [w for w in _pw1c_writes
+           if w and isinstance(w[0], str) and w[0].endswith("!AC2")],
+      str(_pw1c_writes))
 
 # 2. Behind schedule by ~2 hours, 5 fresh candidates available -> posts,
 #    capped at MAX_POSTS_PER_WAKE (2), not more (well under
@@ -5944,7 +6010,7 @@ try:
     _poster.config_mod.set_value = lambda k, v, note="": None
     _poster.config_mod.trip_breaker = lambda bid, detail: None
     _poster._set_actioned = lambda url: None
-    _poster._append_engagement_log = lambda row, now: None
+    _poster._append_engagement_log = lambda row, now, account_id: None
     _pdt_resolve_calls: list = []
 
     def _pdt_resolve(url, acct):
@@ -6816,6 +6882,130 @@ check("rescore_sample.extended_refusal: does NOT refuse when extra_keys is "
       "production's _post_block",
       _rescore.extended_refusal(True, ["SOME_NEW_FIELD"]) is None,
       _rescore.extended_refusal(True, ["SOME_NEW_FIELD"]))
+
+# ---- src/posting_account.py: PostingAccount roster parsing, Stage 1 of
+# multi-account support [2026-08-05]. parse_roster is PURE -- every test
+# below hands it literal list[list[str]] rows, or hands resolve/
+# enabled_accounts literal PostingAccount lists. None of these tests may
+# call load_roster() or touch a sheet. ----
+
+check("ACCOUNTS schema: tab name is 'Accounts'", ACCOUNTS_TAB == "Accounts")
+check("ACCOUNTS schema: 7 columns in the documented order",
+      ACCOUNTS_COLUMNS == ["Account_ID", "Display_Name", "Public_Identifier",
+                            "Enabled", "Daily_Cap", "Weekend_Cap", "Notes"],
+      str(ACCOUNTS_COLUMNS))
+check("ACCOUNTS schema: Schema instance built from ACCOUNTS_COLUMNS",
+      ACCOUNTS.columns == tuple(ACCOUNTS_COLUMNS))
+
+# A good two-row roster: both rows' fields come through correctly.
+_pa_good = parse_roster([
+    ["acct-1", "Derek Luebbe", "derek-luebbe", "TRUE", "25", "25", "primary"],
+    ["acct-2", "Brent Azcuna", "brent-azcuna", "FALSE", "10", "5", "testing"],
+])
+check("parse_roster: good roster -- exactly 2 accounts", len(_pa_good) == 2, str(_pa_good))
+check("parse_roster: good roster -- row 1 fields",
+      _pa_good[0] == PostingAccount("acct-1", "Derek Luebbe", "derek-luebbe", True, 25, 25),
+      str(_pa_good[0]))
+check("parse_roster: good roster -- row 2 fields",
+      _pa_good[1] == PostingAccount("acct-2", "Brent Azcuna", "brent-azcuna", False, 10, 5),
+      str(_pa_good[1]))
+
+# Enabled: defaults CLOSED (opposite direction from config.py's
+# generation_enabled/verifier_enabled -- see _parse_enabled's docstring).
+_pa_enabled_blank = parse_roster([["acct-1", "", "", "", "", "", ""]])
+check("parse_roster: blank Enabled -> not enabled",
+      _pa_enabled_blank[0].enabled is False)
+
+_pa_enabled_true = parse_roster([["acct-1", "", "", "true", "", "", ""]])
+check("parse_roster: 'true' (lowercase) -> enabled",
+      _pa_enabled_true[0].enabled is True)
+
+_pa_enabled_true_ws = parse_roster([["acct-1", "", "", " TRUE ", "", "", ""]])
+check("parse_roster: ' TRUE ' (whitespace + case) -> enabled",
+      _pa_enabled_true_ws[0].enabled is True)
+
+_pa_enabled_false = parse_roster([["acct-1", "", "", "FALSE", "", "", ""]])
+check("parse_roster: 'FALSE' -> not enabled",
+      _pa_enabled_false[0].enabled is False)
+
+_pa_enabled_junk = parse_roster([["acct-1", "", "", "yes", "", "", ""]])
+check("parse_roster: 'yes' is not 'TRUE' -> not enabled (only the exact "
+      "string enables, defaulting closed on anything else)",
+      _pa_enabled_junk[0].enabled is False)
+
+# Caps: blank -> None (fall back to Config); "0" -> 0 (a real, different
+# setting from "no override"); "25.0" -> 25 (same int(float()) tolerance
+# config.py uses for sheet-formatted numbers); garbage -> None, no raise.
+_pa_cap_blank = parse_roster([["acct-1", "", "", "TRUE", "", "", ""]])
+check("parse_roster: blank Daily_Cap -> None", _pa_cap_blank[0].daily_cap is None)
+check("parse_roster: blank Weekend_Cap -> None", _pa_cap_blank[0].weekend_cap is None)
+
+_pa_cap_zero = parse_roster([["acct-1", "", "", "TRUE", "0", "0", ""]])
+check("parse_roster: '0' cap -> 0, NOT None -- 0 is a real override "
+      "('post nothing today'), distinct from an unset cap",
+      _pa_cap_zero[0].daily_cap == 0 and _pa_cap_zero[0].daily_cap is not None,
+      str(_pa_cap_zero[0].daily_cap))
+
+_pa_cap_float = parse_roster([["acct-1", "", "", "TRUE", "25.0", "", ""]])
+check("parse_roster: '25.0' cap -> 25 (int(float()) tolerance, matches "
+      "config.py's daily_post_cap)",
+      _pa_cap_float[0].daily_cap == 25, str(_pa_cap_float[0].daily_cap))
+
+_pa_cap_garbage = parse_roster([["acct-1", "", "", "TRUE", "abc", "", ""]])
+check("parse_roster: garbage cap ('abc') -> None, no raise",
+      _pa_cap_garbage[0].daily_cap is None)
+
+# Blank/whitespace-only Account_ID rows are skipped silently -- trailing
+# blank rows are a normal shape for this sheet.
+_pa_blank_id = parse_roster([
+    ["acct-1", "Someone", "someone", "TRUE", "", "", ""],
+    ["   ", "", "", "", "", "", ""],
+    ["", "", "", "", "", "", ""],
+])
+check("parse_roster: blank/whitespace-only Account_ID rows are skipped, "
+      "not an error -- only the real row survives",
+      len(_pa_blank_id) == 1 and _pa_blank_id[0].account_id == "acct-1",
+      str(_pa_blank_id))
+
+# Duplicate Account_ID across two rows raises RuntimeError -- two rows
+# claiming one posting account is unresolvable ambiguity this pipeline
+# refuses to guess through.
+try:
+    parse_roster([
+        ["acct-1", "Someone", "someone", "TRUE", "", "", ""],
+        ["acct-1", "Someone Else", "someone-else", "TRUE", "", "", ""],
+    ])
+    check("parse_roster: duplicate Account_ID raises RuntimeError", False,
+          "no exception raised")
+except RuntimeError as exc:
+    check("parse_roster: duplicate Account_ID raises RuntimeError",
+          "acct-1" in str(exc), str(exc))
+
+# A short row (fewer cells than ACCOUNTS_COLUMNS) does not IndexError --
+# missing trailing cells pad to "" the same way core.rows_to_dicts pads.
+_pa_short = parse_roster([["acct-1", "Someone"]])
+check("parse_roster: short row does not raise", len(_pa_short) == 1, str(_pa_short))
+check("parse_roster: short row -- missing trailing cells default correctly "
+      "(public_identifier '', enabled False, both caps None)",
+      _pa_short[0].public_identifier == "" and _pa_short[0].enabled is False
+      and _pa_short[0].daily_cap is None and _pa_short[0].weekend_cap is None,
+      str(_pa_short[0]))
+
+# resolve: hit and miss.
+_pa_roster = [
+    PostingAccount("acct-1", "Derek Luebbe", "derek-luebbe", True, 25, 25),
+    PostingAccount("acct-2", "Brent Azcuna", "brent-azcuna", False, 10, 5),
+]
+check("resolve: returns the matching account on a hit",
+      pa_resolve(_pa_roster, "acct-2") == _pa_roster[1])
+check("resolve: returns None on an unknown id",
+      pa_resolve(_pa_roster, "acct-does-not-exist") is None)
+
+# enabled_accounts: filters a mixed roster to only the enabled ones, in
+# roster order.
+check("enabled_accounts: filters a mixed roster to only enabled accounts",
+      pa_enabled_accounts(_pa_roster) == [_pa_roster[0]],
+      str(pa_enabled_accounts(_pa_roster)))
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

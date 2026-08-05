@@ -352,10 +352,21 @@ def _next_lead_id() -> str:
     return f"L-{(max(nums) + 1 if nums else 1):04d}"
 
 
-def _append_engagement_log(queue_row: dict, now: datetime) -> None:
+def _append_engagement_log(queue_row: dict, now: datetime, account_id: str) -> None:
     """Direct append (API writes do not fire the simple onEdit trigger).
     Posted text goes to Comment_Final: what posted is final by definition.
-    Relationship-tracking columns stay blank for the humans/SOC process."""
+    Relationship-tracking columns stay blank for the humans/SOC process.
+
+    Posted_By [2026-08-05] is the human-facing attribution column, and it is
+    supposed to hold a DISPLAY NAME. It currently receives the raw account id,
+    which is an INTERIM value and is stated as one rather than dressed up: the
+    Accounts-tab roster (src/posting_account.py) exists but is not wired into
+    the poster yet, so there is nothing here that can turn an id into a name.
+    When the roster is wired in, resolve() the id and pass the display name --
+    the column's meaning does not change, only the quality of what fills it.
+    Writing the id in the meantime is deliberate: a blank column would look
+    like "we don't know", when in fact we do know and simply cannot spell it
+    nicely yet."""
     row = {c: "" for c in ENGAGEMENT_LOG_COLUMNS}
     row.update({
         "Lead_ID": _next_lead_id(),
@@ -365,6 +376,7 @@ def _append_engagement_log(queue_row: dict, now: datetime) -> None:
         "Initial_Engagement_Date": now.date().isoformat(),
         "Comment_Final": queue_row["Generated_Comment"],
         "Current_Status": "Commented (auto)",
+        "Posted_By": account_id,
     })
     # Join Author_LI_URL from Scored Posts (column F) by normalized URL.
     urls = sheets.get_values(SCORED.cols("Post_URL", "Author_LI_URL"))
@@ -547,8 +559,14 @@ def run(cfg: Config) -> dict:
             stamp = post_now.isoformat(timespec="seconds")
             sheets.update_values(QUEUE.span("Posted_Status", "Posted_At", sheet_row), [[PS_POSTED, stamp]])
             sheets.update_values(QUEUE.cell("Posted_Comment_ID", sheet_row), [[comment_id]])
+            # Attribution [2026-08-05]: record WHICH account this posted from,
+            # on the success path only. A SEPARATE write, not a widened span --
+            # Posted_Status/Posted_At are U/V and Posted_By_Account is AC, so a
+            # span across them would clobber Sync_Status, Posted_Comment_ID,
+            # Date_Added, Closer_Move and Human_Review_Notes on the way past.
+            sheets.update_values(QUEUE.cell("Posted_By_Account", sheet_row), [[account_id]])
             _set_actioned(target["Post_URL"])
-            _append_engagement_log(target, post_now)
+            _append_engagement_log(target, post_now, account_id)
             posted_stamps.append(post_now)
             lo, hi = cfg.spacing_minutes
             gap = max(random.randint(lo, hi), MIN_GAP_HARD_FLOOR_MIN)
@@ -589,6 +607,13 @@ def run(cfg: Config) -> dict:
             # the most recent attempt -- B2 could never trip on a live queue
             # (see _consecutive_failures's docstring). A real timestamp here
             # makes that sort chronological again.
+            #
+            # Posted_By_Account is deliberately NOT written here [2026-08-05].
+            # Attribution is a fact about a post that HAPPENED; a failed attempt
+            # has no account to attribute to, and stamping one would make the
+            # column read as "this account posted here" on a row where nothing
+            # landed. The account that attempted is already recoverable from the
+            # Failed: detail and the Actions log.
             fail_stamp = now_et().isoformat(timespec="seconds")
             sheets.update_values(
                 QUEUE.span("Posted_Status", "Posted_At", sheet_row),

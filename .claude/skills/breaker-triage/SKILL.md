@@ -78,14 +78,19 @@ confirmed, prefer UI edits for `Actioned` and let the trigger do the append.)
 
 - Verify the tab layout before positional edits. Both main tabs have their
   real header at **row 1** (the queue's old row-3 header is gone). Scored Posts
-  is 24 columns **A-X**; the queue is **27 columns A-AA** ending
-  `Human_Review_Notes`. [CORRECTED 2026-08-02: this said the queue was 24
-  columns A-X ending `Posted_Comment_ID`, which stopped being true when
-  `Date_Added`, `Closer_Move` and `Human_Review_Notes` were appended. A
-  positional edit against the old map writes to the wrong column silently.
-  `src.core.QUEUE_COLUMNS` is the source of truth -- read it rather than this
-  sentence, and note that column letters past Z are two characters, which is a
-  bug this repo has already shipped once.]
+  is 24 columns **A-X**; the queue is **29 columns A-AC** ending
+  `Posted_By_Account`; the Engagement Log is **15 columns A-O** ending
+  `Posted_By`. [CORRECTED TWICE. 2026-08-02: this said the queue was 24 columns
+  A-X ending `Posted_Comment_ID`, which stopped being true when `Date_Added`,
+  `Closer_Move` and `Human_Review_Notes` were appended. 2026-08-05: it said 27
+  columns A-AA ending `Human_Review_Notes`, which stopped being true when
+  `Assigned_Account` and `Posted_By_Account` were appended. **This sentence has
+  now been wrong twice for the same reason, so stop reading it as a fact:**
+  `src.core.QUEUE_COLUMNS` and `ENGAGEMENT_LOG_COLUMNS` are the source of truth
+  -- read them rather than this line, which only ever describes the last time
+  someone remembered to update it. A positional edit against a stale map writes
+  to the wrong column silently. Note also that column letters past Z are two
+  characters, a bug this repo has already shipped once.]
 - Change one field at a time and read it back. The pipeline's own writes
   all read back; manual fixes don't get to skip that.
 - Respect field ownership: `Reviewer_*` belongs to the verifier,

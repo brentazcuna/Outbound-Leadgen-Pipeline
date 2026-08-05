@@ -171,6 +171,7 @@ QUEUE_TAB = "Comment_Review_Queue"
 ENGAGEMENT_LOG_TAB = "Engagement Log"
 CONFIG_TAB = "Config"
 RUN_LOG_TAB = "Run_Log"
+ACCOUNTS_TAB = "Accounts"
 
 # Scored Posts: 24 columns, A-X, exact order (verified live 2026-07-18).
 SCORED_POSTS_COLUMNS = [
@@ -182,11 +183,12 @@ SCORED_POSTS_COLUMNS = [
     "Suppression_Reason",
 ]
 
-# Comment_Review_Queue: 27 columns, A-AA, header at ROW 1 (normalized
+# Comment_Review_Queue: 29 columns, A-AC, header at ROW 1 (normalized
 # 2026-07-18; Date_Added appended 2026-07-22 per Derek — the date the queue row
 # was CREATED, which is NOT always the Scrape_Date: backlog/reset rows generate
-# days later. Closer_Move appended at P59, Human_Review_Notes at P71).
-# Every reader's range must be A2:AA — generation.py (x2), verifier.py,
+# days later. Closer_Move appended at P59, Human_Review_Notes at P71,
+# Assigned_Account and Posted_By_Account appended 2026-08-05).
+# Every reader's range must be A2:AC — generation.py (x2), verifier.py,
 # poster.py and queue_sync.py all read it, and a range narrower than the schema
 # silently truncates the last columns to "" via rows_to_dicts' padding.
 QUEUE_COLUMNS = [
@@ -196,6 +198,7 @@ QUEUE_COLUMNS = [
     "Escalation_Reason", "Reviewer_Decision", "Reviewer_Notes", "Reviewed_By",
     "Reviewed_At", "Posted_Status", "Posted_At", "Sync_Status",
     "Posted_Comment_ID", "Date_Added", "Closer_Move", "Human_Review_Notes",
+    "Assigned_Account", "Posted_By_Account",
 ]
 # Closer_Move APPENDED as column Z at v1.7 [P59]: the closer family 1-8 the
 # generator declared (0 = deliberate no-closer). Appended, never inserted --
@@ -213,18 +216,70 @@ QUEUE_COLUMNS = [
 # to change -- needed a column no automated stage writes. NOTHING in src/ ever
 # writes AA; verifier._plan_decisions is scoped to Q:T deliberately, so a
 # machine pass cannot clobber a human note.
+#
+# Assigned_Account (AB) and Posted_By_Account (AC) APPENDED 2026-08-05, obeying
+# that same rule. Before them the pipeline's entire posted history was
+# account-ANONYMOUS: the only code that knew which Unipile account a comment
+# would post from formatted a sentence and printed it to a workflow log
+# (check_account_health.py's identity block), and Posted_Comment_ID holds
+# Unipile's opaque comment handle, not an account. Eight comments had posted
+# and not one of them was attributable from this sheet.
+#
+# TWO COLUMNS, NOT ONE, ON PURPOSE.
+#   Assigned_Account  = INTENT. Optional. Set by a human, or by a later
+#                       assignment pass. BLANK MEANS "no preference -- the
+#                       poster picks", which is the state every row is in
+#                       today; nothing in src/ writes it yet.
+#   Posted_By_Account = FACT. Written by poster.run() ONLY on a successful
+#                       post, from the account id it actually used. The
+#                       failure path deliberately leaves it blank -- attribution
+#                       is a fact about a post that HAPPENED.
+# Collapsing these into one column would hide the case worth seeing: a row
+# where the two DISAGREE is a comment that posted from an account it was not
+# meant to. With one column that drift is unobservable by construction.
+#
+# Both hold the Unipile ACCOUNT ID, not a display name. The id is the stable
+# join key (a display name is free text and can be edited); Display_Name lives
+# on the Accounts tab, keyed by that id.
 
-# Engagement Log: 14 columns (verified live 2026-07-18). Lead_ID format L-#### .
+# Engagement Log: 15 columns (14 verified live 2026-07-18; Posted_By appended
+# 2026-08-05). Lead_ID format L-#### .
+#
+# Posted_By (O) carries the DISPLAY NAME, not the account id -- the deliberate
+# opposite of the queue's two columns above. This tab is the human-facing one:
+# it is what gets read when someone asks "who talked to this lead", and a raw
+# Unipile id answers that question in a form no human can use. The queue keeps
+# the id because it is what code joins on. Appended, never inserted, for the
+# same reason as every list above: _append_engagement_log writes this tab BY
+# POSITION.
 ENGAGEMENT_LOG_COLUMNS = [
     "Lead_ID", "Author_Name", "Author_LI_URL", "Post_URL",
     "Initial_Engagement_Date", "Comment_Draft", "Comment_Final",
     "Derek_Feedback", "Connection_Sent_Date", "Connected_Date", "Reply_Date",
-    "Current_Status", "SOC_Handoff_Date", "Notes",
+    "Current_Status", "SOC_Handoff_Date", "Notes", "Posted_By",
+]
+
+# Accounts: the roster of posting accounts for multi-account support
+# [2026-08-05, Stage 1 scaffolding only -- nothing reads or writes this tab
+# yet]. Header at ROW 1, append-not-insert -- the SAME rule as every other
+# tab in this file: a future column goes on the end so every A1 range stays
+# DERIVED from this list's order via Schema, not hand-counted at the call
+# site. Account_ID is the join key a future poster/generation change would
+# use to pick which credential set posts a given comment; Public_Identifier
+# is the LinkedIn handle Unipile resolves against, kept distinct from
+# Display_Name because the two are allowed to disagree (a display name is
+# free text, a public identifier is the URL slug). Enabled, Daily_Cap and
+# Weekend_Cap are read and interpreted by src/posting_account.py, not here --
+# this list only fixes the column order and names.
+ACCOUNTS_COLUMNS = [
+    "Account_ID", "Display_Name", "Public_Identifier", "Enabled",
+    "Daily_Cap", "Weekend_Cap", "Notes",
 ]
 
 SCORED     = Schema(SCORED_POSTS_TAB, tuple(SCORED_POSTS_COLUMNS))
 QUEUE      = Schema(QUEUE_TAB, tuple(QUEUE_COLUMNS))
 ENGAGEMENT = Schema(ENGAGEMENT_LOG_TAB, tuple(ENGAGEMENT_LOG_COLUMNS))
+ACCOUNTS   = Schema(ACCOUNTS_TAB, tuple(ACCOUNTS_COLUMNS))
 # Config and Run_Log deliberately get NO Schema: Config is a key/value tab,
 # not a columnar one, and Run_Log has no column-name list anywhere in this
 # repo yet. Don't "fix" this by adding one to fill the gap.
