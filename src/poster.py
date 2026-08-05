@@ -15,11 +15,12 @@ loop / the anchor-clamp comment for the catch-up scheduling itself:
    already posted (or marked expired) earlier in this same wake. A stale
    "posting" sentinel from a crashed wake alerts and is never blindly
    retried (retrying blind is how the same comment posts twice).
-3. Resolve the post via Unipile, read social_id FRESH off the response
-   (urn:li:ugcPost:... and urn:li:activity:... both observed live; never
-   derive from the URL).
-4. Write the "posting" sentinel, then POST the comment as multipart/form-data
-   (account_id + text), expect HTTP 201 {"object": "CommentSent"}.
+3. Resolve the post via `unipile.UnipileClient.resolve_post`, read social_id
+   FRESH off the response (urn:li:ugcPost:... and urn:li:activity:... both
+   observed live; never derive from the URL).
+4. Write the "posting" sentinel, then POST the comment via
+   `unipile.UnipileClient.post_comment` (multipart/form-data, account_id +
+   text), expect HTTP 201 {"object": "CommentSent"}.
 5. Verify: re-fetch the post, comment_counter must have incremented (B3).
 6. Write back in order: Posted_Status=Posted + Posted_At + Posted_Comment_ID,
    then Actioned=TRUE on Scored Posts, then append the Engagement Log row
@@ -41,14 +42,12 @@ _consecutive_failures's docstring for why that matters for B2.
 B2: two consecutive Failed posts trip the latch."""
 from __future__ import annotations
 
-import os
 import random
 from datetime import date, datetime, timedelta
 
-import requests
-
 from . import config as config_mod
 from . import sheets
+from . import unipile
 from .config import Config
 from .core import (
     CS_EXPIRED, ENGAGEMENT, ENGAGEMENT_LOG_COLUMNS, ENGAGEMENT_LOG_TAB, ET,
@@ -96,22 +95,6 @@ MAX_POSTS_PER_HOUR = 3
 # single wake still should not be ABLE to emit a 4-in-seconds burst on its
 # own, so it stays a real (lower) ceiling rather than being removed.
 MAX_POSTS_PER_WAKE = 2
-
-
-def _unipile_base() -> str:
-    """Scheme-safe [2026-07-23]: the live UNIPILE_DSN secret is stored without
-    a scheme ("api56.unipile.com:18612"), which requests rejects with
-    "No connection adapters were found" -- discovered on the FIRST live post
-    attempt (QID 53, first wake of Phase B). Prepend https:// when missing
-    rather than requiring the secret to change."""
-    dsn = os.environ["UNIPILE_DSN"].strip().rstrip("/")
-    if not dsn.lower().startswith(("http://", "https://")):
-        dsn = "https://" + dsn
-    return dsn
-
-
-def _headers() -> dict:
-    return {"X-API-KEY": os.environ["UNIPILE_API_KEY"], "accept": "application/json"}
 
 
 def _window_start(cfg: Config, now: datetime) -> datetime:
@@ -303,43 +286,6 @@ def _select_fresh_target(candidates: list[dict], eb_index: dict, today) -> tuple
     return None, skip_marks
 
 
-def resolve_social_id(post_url: str, account_id: str) -> tuple[str, int]:
-    """Returns (social_id, current comment count). Fresh resolve every time."""
-    activity_id = extract_activity_id(post_url)
-    if not activity_id:
-        raise RuntimeError(f"No activity id extractable from {post_url}")
-    r = requests.get(
-        f"{_unipile_base()}/api/v1/posts/{activity_id}",
-        headers=_headers(),
-        params={"account_id": account_id},
-        timeout=60,
-    )
-    r.raise_for_status()
-    data = r.json()
-    social_id = data.get("social_id")
-    if not social_id:
-        raise RuntimeError(f"Resolve returned no social_id for {post_url}")
-    return social_id, int(data.get("comment_counter", 0) or 0)
-
-
-def post_comment(social_id: str, account_id: str, text: str) -> str:
-    """POST the comment. multipart/form-data, social_id URL-encoded in path.
-    Returns Unipile comment_id."""
-    encoded = requests.utils.quote(social_id, safe="")
-    r = requests.post(
-        f"{_unipile_base()}/api/v1/posts/{encoded}/comments",
-        headers=_headers(),
-        files={"account_id": (None, account_id), "text": (None, text)},
-        timeout=60,
-    )
-    if r.status_code != 201:
-        raise RuntimeError(f"Unipile returned {r.status_code}: {r.text[:300]}")
-    body = r.json()
-    if body.get("object") != "CommentSent":
-        raise RuntimeError(f"Unexpected Unipile body: {body}")
-    return body.get("comment_id", "")
-
-
 def _next_lead_id() -> str:
     values = sheets.get_values(ENGAGEMENT.col("Lead_ID"))
     nums = []
@@ -463,6 +409,14 @@ def run(cfg: Config) -> dict:
     eb_index: dict | None = None
     window_start = _window_start(cfg, now)
     account_id = cfg.unipile_account_id
+    # [2026-08-06] The Unipile transport (base-URL derivation, headers,
+    # %-encoding, status/shape checks) now lives entirely in
+    # unipile.UnipileClient -- see src/unipile.py's module docstring for why
+    # the seam sits at the raw HTTP call rather than at this client level.
+    # `account_id` is still kept as its own local: it is also needed below
+    # for the Posted_By_Account write and for _append_engagement_log's
+    # account_id param, neither of which the client is involved in.
+    client = unipile.UnipileClient(account_id)
 
     # `rows` (and posted_today_snapshot, taken from it above) is a wake-start
     # snapshot and goes stale as we post within this wake -- posts_this_wake
@@ -533,9 +487,9 @@ def run(cfg: Config) -> dict:
 
         sheet_row = target["_sheet_row"]
         try:
-            social_id, count_before = resolve_social_id(target["Post_URL"], account_id)
+            social_id, count_before = client.resolve_post(target["Post_URL"])
             sheets.update_values(QUEUE.cell("Posted_Status", sheet_row), [[PS_POSTING]])  # sentinel
-            comment_id = post_comment(social_id, account_id, target["Generated_Comment"])
+            comment_id = client.post_comment(social_id, target["Generated_Comment"])
             # Fresh timestamp per post [2026-08-04]: `now` is frozen at wake
             # start and stays that way for the gate checks and the rolling-
             # hour count above (mid-wake re-gating is not wanted -- see the
@@ -545,7 +499,7 @@ def run(cfg: Config) -> dict:
             # (every post this wake would look simultaneous instead of
             # spread across however long the wake actually took to run).
             post_now = now_et()
-            _, count_after = resolve_social_id(target["Post_URL"], account_id)
+            _, count_after = client.resolve_post(target["Post_URL"])
             if count_after <= count_before:
                 fail_stamp = now_et().isoformat(timespec="seconds")
                 sheets.update_values(

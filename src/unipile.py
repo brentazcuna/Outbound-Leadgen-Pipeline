@@ -1,0 +1,234 @@
+"""Stage 3 of the multi-account posting plan [2026-08-06]: the Unipile HTTP
+transport seam, extracted out of src/poster.py and check_account_health.py so
+both callers stop duplicating the base-URL/header/status/shape logic and so
+that logic finally gets tested at the level where it actually lives.
+
+THE SEAM SITS AT THE RAW HTTP CALL, NOT AT THE CLIENT. `HttpTransport` is a
+one-method adapter (`request`) that is the ONLY thing in this module (and,
+after this change, the only thing anywhere in the posting path) that imports
+`requests`. `UnipileClient` holds ALL the logic that used to live loose in
+poster.py: base-URL derivation (the QID-53 scheme scar), path building,
+`social_id` URL-encoding, status-code checks, response-shape validation. That
+placement is deliberate, not incidental -- a sibling FAKE CLIENT (something
+that hands back canned `(social_id, count)` tuples instead of a fake
+transport) would let a test swap out the client and never touch any of that
+logic at all: the DSN-scheme bug (QID 53, 2026-07-23) and the %-encoding path
+would both still be completely untested, just as they were before this stage.
+`FakeTransport` fakes the one thing that is genuinely external -- the network
+-- and leaves every line of this module's own logic in the path a real test
+exercises.
+
+Environment reads (UNIPILE_DSN, UNIPILE_API_KEY) are LAZY: they happen inside
+whichever method call first needs them, not at import time and not in
+`__init__` unless `base`/`api_key` are already given. Importing this module,
+or constructing a `UnipileClient` with `base=`/`api_key=` supplied explicitly,
+never touches `os.environ` -- see the `python -c "import src.unipile"` check
+in this stage's test plan, which is the whole point: a live-service-adjacent
+module should be importable (by tests, by tooling) without the secrets it
+needs only once it actually talks to Unipile.
+
+NOT INCLUDED: `list_comments`. The multi-account plan lists it for Stage 6 --
+its response shape comes only from Unipile's OpenAPI spec and has never been
+executed against the live provider, and this project has already been burned
+once by spec-vs-provider disagreement (see docs/unipile_capability_map.md).
+Stage 6 adds it once it has confirmed the real shape against one live post,
+not before.
+"""
+from __future__ import annotations
+
+import json
+import os
+import urllib.parse
+from dataclasses import dataclass
+
+import requests
+
+from .core import extract_activity_id
+
+
+@dataclass(frozen=True)
+class Response:
+    """The transport boundary's return value -- everything `UnipileClient`'s
+    logic needs, and nothing that ties it to `requests`. `body` is the parsed
+    JSON (or `None` when the payload was not JSON at all, e.g. an HTML error
+    page from a proxy in front of Unipile); `text` is the raw response text,
+    kept alongside `body` because every error message in this module quotes
+    the raw text, not the parsed body (a non-JSON error page has no body to
+    quote from)."""
+    status: int
+    body: dict | None
+    text: str
+
+
+class HttpTransport:
+    """Production adapter. Talks to the real Unipile API over `requests`.
+    This class -- and only this class -- may import or call into `requests`;
+    every other line in this module works purely off `Response`."""
+
+    def request(self, method, url, *, headers, params=None, files=None, timeout=60) -> Response:
+        r = requests.request(method, url, headers=headers, params=params, files=files, timeout=timeout)
+        try:
+            body = r.json()
+        except (ValueError, json.JSONDecodeError):
+            # ValueError already covers json.JSONDecodeError (a subclass), but
+            # naming both is cheaper than a future reader having to check --
+            # this line has one job and should say so on its face.
+            body = None
+        return Response(status=r.status_code, body=body, text=r.text)
+
+
+class FakeTransport:
+    """Test adapter. Never touches the network. Records every call it
+    receives -- method, url, headers, params, files, timeout -- in
+    `self.calls` (a list of dicts), so a test can assert on exactly what
+    `UnipileClient` BUILT, not just on what it returned. Responses are
+    supplied in advance via `queue()` (consumed in FIFO order, one per call)
+    or, when a test needs the response to depend on the request, via
+    `set_responder()`."""
+
+    def __init__(self, responses: list[Response] | None = None):
+        self.calls: list[dict] = []
+        self._responses: list[Response] = list(responses) if responses else []
+        self._responder = None
+
+    def queue(self, response: Response) -> None:
+        self._responses.append(response)
+
+    def set_responder(self, fn) -> None:
+        """`fn(method, url, *, headers, params, files, timeout) -> Response`,
+        called instead of popping from the queue. Set once; overrides
+        `queue()` entirely for the lifetime of this transport."""
+        self._responder = fn
+
+    def request(self, method, url, *, headers, params=None, files=None, timeout=60) -> Response:
+        self.calls.append({
+            "method": method, "url": url, "headers": headers,
+            "params": params, "files": files, "timeout": timeout,
+        })
+        if self._responder is not None:
+            return self._responder(method, url, headers=headers, params=params, files=files, timeout=timeout)
+        if not self._responses:
+            raise AssertionError(f"FakeTransport: no queued response for {method} {url}")
+        return self._responses.pop(0)
+
+
+def derive_base(dsn: str) -> str:
+    """PURE. Scheme-safe [2026-07-23, carried over from poster.py's
+    `_unipile_base`]: the live UNIPILE_DSN secret is stored without a scheme
+    ("api56.unipile.com:18612"), which `requests` rejects with "No connection
+    adapters were found" -- discovered on the FIRST live post attempt (QID 53,
+    first wake of Phase B). Prepend https:// when missing rather than
+    requiring the secret to change. Exposed as a standalone function (not
+    buried inside `UnipileClient`) so a test can exercise the exact derivation
+    the client uses in production without needing a live env var or a full
+    client construction."""
+    dsn = dsn.strip().rstrip("/")
+    if not dsn.lower().startswith(("http://", "https://")):
+        dsn = "https://" + dsn
+    return dsn
+
+
+class UnipileClient:
+    """One posting account's view of the Unipile API. `account_id` is a bare
+    `str`, NOT a `PostingAccount` -- deliberate deviation from
+    docs/multi_account_plan_2026-08-05.md's Stage 3 sketch (which wrote
+    `UnipileClient(account: PostingAccount)`). The client needs exactly the
+    one thing Unipile keys on (the id); requiring the richer `PostingAccount`
+    value would force `poster.run()` to fabricate one before the roster is
+    actually wired into posting (that wiring is Stage 5 of the plan, not done
+    yet). Once the roster lands, callers pass `PostingAccount.account_id`
+    here, not the object itself.
+
+    `transport` defaults to a real `HttpTransport` -- production callers never
+    pass one. `base`/`api_key`, when given, skip the env-var read entirely
+    (see the module docstring on laziness); when omitted, `UNIPILE_DSN` /
+    `UNIPILE_API_KEY` are read fresh on every call that needs them, not cached
+    at construction time -- there is no live scenario where they change
+    mid-process, but re-reading is free and keeps this module honest about
+    never touching `os.environ` until a method that needs Unipile actually
+    runs."""
+
+    def __init__(self, account_id: str, *, transport: object | None = None,
+                 base: str | None = None, api_key: str | None = None):
+        self.account_id = account_id
+        self._transport = transport if transport is not None else HttpTransport()
+        self._base = base
+        self._api_key = api_key
+
+    def _resolved_base(self) -> str:
+        if self._base is not None:
+            return self._base
+        return derive_base(os.environ["UNIPILE_DSN"])
+
+    def _headers(self) -> dict:
+        key = self._api_key if self._api_key is not None else os.environ["UNIPILE_API_KEY"]
+        return {"X-API-KEY": key, "accept": "application/json"}
+
+    def get_account(self) -> Response:
+        """GET {base}/api/v1/accounts/{account_id}. No params, no body.
+        Returns the raw `Response` -- unlike `resolve_post`/`post_comment`,
+        this call's caller (check_account_health.py) interprets status codes
+        and shape itself (401 is ambiguous, 404 vs other-non-200 get
+        different messages), so there is no single "raise on failure" this
+        method could do on its caller's behalf without losing that
+        branching."""
+        return self._transport.request(
+            "GET",
+            f"{self._resolved_base()}/api/v1/accounts/{self.account_id}",
+            headers=self._headers(),
+            timeout=60,
+        )
+
+    def resolve_post(self, post_url: str) -> tuple[str, int]:
+        """Returns (social_id, current comment count). Fresh resolve every
+        time -- moved verbatim from poster.py's old `resolve_social_id`, only
+        the transport underneath changed. `social_id` is read FRESH off this
+        response and never derived from the URL (urn:li:ugcPost:... and
+        urn:li:activity:... have both been observed live)."""
+        activity_id = extract_activity_id(post_url)
+        if not activity_id:
+            raise RuntimeError(f"No activity id extractable from {post_url}")
+        resp = self._transport.request(
+            "GET",
+            f"{self._resolved_base()}/api/v1/posts/{activity_id}",
+            headers=self._headers(),
+            params={"account_id": self.account_id},
+            timeout=60,
+        )
+        # Equivalent of the old `r.raise_for_status()`. A RuntimeError, not
+        # `requests.HTTPError`, on purpose: raising the `requests` exception
+        # type here would mean this LOGIC layer needs `requests` imported
+        # after all, which is exactly the coupling this module exists to
+        # remove (see the module docstring -- only HttpTransport imports
+        # requests). Every other error in this class is already a
+        # RuntimeError; this keeps the type consistent throughout.
+        if not (200 <= resp.status < 300):
+            raise RuntimeError(f"Unipile returned {resp.status} resolving {post_url}: {resp.text[:300]}")
+        data = resp.body if isinstance(resp.body, dict) else {}
+        social_id = data.get("social_id")
+        if not social_id:
+            raise RuntimeError(f"Resolve returned no social_id for {post_url}")
+        return social_id, int(data.get("comment_counter", 0) or 0)
+
+    def post_comment(self, social_id: str, text: str) -> str:
+        """POST the comment. multipart/form-data, social_id URL-encoded in
+        path. Returns Unipile comment_id. Moved verbatim from poster.py's old
+        `post_comment`, except the URL-encoding now goes through
+        `urllib.parse.quote` instead of `requests.utils.quote` -- identical
+        behaviour (`requests.utils.quote` is itself a thin wrapper around
+        urllib's `quote`), and it means this class has no need to import
+        `requests` at all."""
+        encoded = urllib.parse.quote(social_id, safe="")
+        resp = self._transport.request(
+            "POST",
+            f"{self._resolved_base()}/api/v1/posts/{encoded}/comments",
+            headers=self._headers(),
+            files={"account_id": (None, self.account_id), "text": (None, text)},
+            timeout=60,
+        )
+        if resp.status != 201:
+            raise RuntimeError(f"Unipile returned {resp.status}: {resp.text[:300]}")
+        body = resp.body if isinstance(resp.body, dict) else {}
+        if body.get("object") != "CommentSent":
+            raise RuntimeError(f"Unexpected Unipile body: {body}")
+        return body.get("comment_id", "")
