@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import os
 import random
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import requests
 
@@ -223,10 +223,10 @@ def _scored_eb_index() -> dict[str, "object"]:
 def _select_fresh_target(candidates: list[dict], eb_index: dict, today) -> tuple[dict | None, list[dict]]:
     """PURE — the Phase B freshness guard [2026-07-22; scored side closed
     2026-07-26]. Approved queue rows are the one state the scored-side Expired
-    marking never covers, and the poster picks OLDEST-first — so without this,
-    day one of Phase B would post the oldest approved comment onto a weeks-dead
-    post ("expired is expired" predates automation and stands). Walk candidates
-    oldest-first; any whose post is past Engage_Before — or whose Engage_Before
+    marking never covers — so without this, day one of Phase B would post an
+    approved comment onto a weeks-dead post ("expired is expired" predates
+    automation and stands). Walk candidates most-urgent-first (see below);
+    any whose post is past Engage_Before — or whose Engage_Before
     cannot be resolved at all (never post unverifiable, the Patch 50 doctrine) —
     is marked PS_SKIPPED_EXPIRED, which ends its candidacy without ever counting
     toward B2 (only "Failed:" values do).
@@ -243,17 +243,52 @@ def _select_fresh_target(candidates: list[dict], eb_index: dict, today) -> tuple
     A row whose Scored Posts position cannot be resolved gets the queue mark
     only — its candidacy still ends, which is the safety-critical half.
 
+    MOST-URGENT-FIRST, NOT LOWEST-Queue_ID-FIRST [2026-08-04]. Queue_ID order is
+    approval order, and approval order is NOT deadline order -- a batch approved
+    in one pass contains posts of wildly different ages, so its Queue_IDs say
+    nothing about which comment dies first. Measured on the 2026-07-26 batch (35
+    rows): 8 expired unposted, and the split by remaining runway AT APPROVAL was
+    total -- all 8 deaths had <= 6 days left, all 26 survivors had >= 10, no
+    overlap. Queue latency was 7-9 days, so anything thinner than the queue is
+    depth-charged no matter how many wakes fire. Under Queue_ID order the poster
+    spent its scarce capacity on whichever row happened to be approved earliest:
+    QID 177 (1 day of runway) waited behind QIDs 175 and 176 (16 and 19 days)
+    and died while they posted with over a week to spare. Sorting on
+    Engage_Before spends the next post on the row that has the least time left.
+
+    Ties break on Queue_ID, so the order stays total and deterministic (and the
+    int(float(...)) parse a numeric-formatted Queue_ID column needs is preserved
+    -- account_health's _pick_queue_url asserts parity with it).
+
+    UNRESOLVABLE ROWS SORT FIRST, deliberately. They can never post (Patch 50),
+    so they belong ahead of everything: marking them costs one batched write and
+    ends their candidacy immediately. A side effect worth naming -- because
+    every expired row now sorts ahead of every fresh one, a single pass marks
+    ALL of them rather than only those that happened to sit below the first
+    fresh row in Queue_ID order. That is the intended fix, not a cost: under the
+    old order an expired row above no fresh row was never swept at all, which is
+    how QID 209 sat 6 days past its Engage_Before still reading Approve.
+
     Returns (first fresh target or None, the batchUpdate payload for the marks)."""
-    ordered = sorted(candidates, key=lambda r: int(float(r["Queue_ID"])))
-    skip_marks: list[dict] = []
-    reason = f"Approved comment expired before posting (swept {today.isoformat()})"
-    for cand in ordered:
+    resolved: list[tuple] = []
+    for cand in candidates:
         url = cand["Post_URL"]
         entry = eb_index.get(normalize_url(url))
         if entry is None:
             aid = extract_activity_id(url)
             entry = eb_index.get(f"aid:{aid}") if aid is not None else None
         eb, scored_row = entry if entry is not None else (None, None)
+        resolved.append((eb, scored_row, cand))
+    # (eb is not None) puts the unresolvable rows first; date.min is only a
+    # placeholder to keep the tuple comparable -- it is never compared against a
+    # real Engage_Before, because the first element already separated them.
+    ordered = sorted(
+        resolved,
+        key=lambda t: (t[0] is not None, t[0] or date.min, int(float(t[2]["Queue_ID"]))),
+    )
+    skip_marks: list[dict] = []
+    reason = f"Approved comment expired before posting (swept {today.isoformat()})"
+    for eb, scored_row, cand in ordered:
         if eb is None or eb < today:
             skip_marks.append(
                 {"range": QUEUE.cell("Posted_Status", cand["_sheet_row"]), "values": [[PS_SKIPPED_EXPIRED]]}

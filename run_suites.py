@@ -34,7 +34,9 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 971),  # 971 = #70's 945 and this branch's 968 rebased
+    ("tests_logic.py", 975),  # 971 -> 975: urgency ordering in
+                              # _select_fresh_target [2026-08-04]
+                              # 971 = #70's 945 and this branch's 968 rebased
                               # onto one file. RECOUNTED from `grep -c '^PASS'`
                               # after the rebase finished, never added: two
                               # branches adding tests independently is exactly

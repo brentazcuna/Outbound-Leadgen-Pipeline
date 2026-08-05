@@ -1729,6 +1729,50 @@ _t, _marks = _poster._select_fresh_target(
 check("guard: all-expired pool -> no target, every row marked on both tabs",
       _t is None and len(_marks) == 4, str(_marks))
 
+# 3b. URGENCY ORDER [2026-08-04]. The checks above cannot see the sort key at
+#     all: in each of them Queue_ID order and Engage_Before order agree, so
+#     lowest-Queue_ID-first and most-urgent-first pick the SAME row and both
+#     pass. These make the two orders disagree, which is the only way to tell
+#     them apart. Modelled on the real loss: QID 177 (1 day of runway) sat
+#     behind QIDs 175/176 (16 and 19 days) and expired while they posted.
+_ebx_u = {"https://x/u175": (_date2(2026, 8, 11), 60),   # 16 days of runway
+          "https://x/u176": (_date2(2026, 8, 14), 61),   # 19 days -- can wait
+          "https://x/u177": (_date2(2026, 7, 27), 62)}   # 1 day -- dies first
+_u_today = _date2(2026, 7, 26)
+_t, _marks = _poster._select_fresh_target(
+    [_qrow(175, "https://x/u175", 2), _qrow(176, "https://x/u176", 3),
+     _qrow(177, "https://x/u177", 4)],
+    _ebx_u, _u_today)
+check("urgency: posts the SOONEST-EXPIRING fresh row, not the lowest Queue_ID "
+      "(QID 177 has 1 day left; 175/176 have 16 and 19)",
+      _t is not None and int(_t["Queue_ID"]) == 177, str(_t and _t["Queue_ID"]))
+check("urgency: nothing is expiry-marked when every candidate is still fresh",
+      _marks == [], str(_marks))
+
+# Ties fall back to Queue_ID, so the order stays total and deterministic.
+_ebx_tie = {"https://x/tiea": (_date2(2026, 8, 1), 70),
+            "https://x/tieb": (_date2(2026, 8, 1), 71)}
+_t, _ = _poster._select_fresh_target(
+    [_qrow(9, "https://x/tieb", 3), _qrow(4, "https://x/tiea", 2)],
+    _ebx_tie, _u_today)
+check("urgency: equal Engage_Before falls back to lowest Queue_ID (total order)",
+      int(_t["Queue_ID"]) == 4, str(_t["Queue_ID"]))
+
+# An expired row that sits BELOW every fresh row in Queue_ID order was never
+# swept under the old ordering -- it was reached only after the fresh rows above
+# it were consumed, so it could sit past Engage_Before for days still reading
+# Approve. That is exactly how QID 209 went 6 days stale. Urgency order puts it
+# first, so one pass both marks it AND still returns the right fresh target.
+_ebx_tail = {"https://x/fresha": (_date2(2026, 8, 10), 80),
+             "https://x/deadz": (_date2(2026, 7, 1), 81)}
+_t, _marks = _poster._select_fresh_target(
+    [_qrow(1, "https://x/fresha", 2), _qrow(99, "https://x/deadz", 3)],
+    _ebx_tail, _u_today)
+check("urgency: an expired row with a HIGHER Queue_ID than a fresh row is still "
+      "swept in the same pass (the QID 209 staleness bug)",
+      int(_t["Queue_ID"]) == 1 and any(m["range"].endswith("U3") for m in _marks),
+      str((_t["Queue_ID"], [m["range"] for m in _marks])))
+
 # 4. Skipped rows never count toward B2 (only "Failed:" does).
 _b2rows = [_qrow(1, "u", 2, posted=_PS_SKIP), _qrow(2, "u", 3, posted="Failed: x"),
            _qrow(3, "u", 4, posted="Failed: y")]
