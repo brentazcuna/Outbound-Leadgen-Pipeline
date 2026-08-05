@@ -107,6 +107,70 @@ _verify_scores(obj); check("P41 sum ok untouched", obj["Total_Score"] == 74 and 
 obj2 = {"F1_Score":4,"F2_Score":20,"F3_Score":10,"F4_Score":20,"F5_Score":10,"Total_Score":64,"ACTION":"Engage","ICP_Unverified":"Yes","F1_Reason":""}
 _verify_scores(obj2); check("P30 downgrade", obj2["ACTION"] == "Usually Engage" and "downgraded" in obj2["F1_Reason"])
 
+# INVALID SKIP invariant. Measured regression, not hypothetical: run
+# 30953764373 returned SEVEN rows scored `Skip` with a scoring Total of 24+ and
+# no Auto_Skip_Reason, against ZERO on the production baseline for the same 60
+# posts; all seven cited a concurrent employer, i.e. the model read Patch 54's
+# "flag the conflict" as "kill the post". The Totals below are the real ones.
+for _inv_total, _inv_expect in ((62, "Usually Engage"), (53, "Usually Engage"),
+                                (46, "Usually Engage"), (41, "Monitor"),
+                                (34, "Monitor"), (28, "Monitor"), (27, "Monitor")):
+    _inv = {"F1_Score": _inv_total, "F2_Score": 0, "F3_Score": 0, "F4_Score": 0,
+            "F5_Score": 0, "Total_Score": _inv_total, "ACTION": "Skip",
+            "ICP_Unverified": "No", "Auto_Skip_Reason": None, "F1_Reason": ""}
+    _verify_scores(_inv)
+    check(f"invalid Skip corrected: Total {_inv_total} with no Auto_Skip_Reason "
+          f"-> {_inv_expect}",
+          _inv["ACTION"] == _inv_expect and "Invalid Skip corrected" in _inv["F1_Reason"],
+          _inv["ACTION"])
+
+# The guard must NOT fire on any of the four legitimate ways to reach these
+# states. Each of these is a correct outcome the rubric explicitly allows.
+_inv_auto = {"F1_Score":0,"F2_Score":0,"F3_Score":0,"F4_Score":0,"F5_Score":0,
+             "Total_Score":0,"ACTION":"Skip","Auto_Skip_Reason":"Non-US author, no US district scope","F1_Reason":""}
+_verify_scores(_inv_auto)
+check("invalid-Skip guard leaves a REAL auto-skip alone (reason present)",
+      _inv_auto["ACTION"] == "Skip" and "Invalid Skip" not in _inv_auto["F1_Reason"])
+
+_inv_low = {"F1_Score":4,"F2_Score":6,"F3_Score":0,"F4_Score":0,"F5_Score":8,
+            "Total_Score":18,"ACTION":"Skip","Auto_Skip_Reason":None,"F1_Reason":""}
+_verify_scores(_inv_low)
+check("invalid-Skip guard leaves a genuine 0-23 Skip alone (Total 18)",
+      _inv_low["ACTION"] == "Skip" and "Invalid Skip" not in _inv_low["F1_Reason"])
+
+_inv_tie = {"F1_Score":4,"F2_Score":20,"F3_Score":10,"F4_Score":20,"F5_Score":8,
+            "Total_Score":62,"ACTION":"Monitor","Auto_Skip_Reason":None,"F1_Reason":""}
+_verify_scores(_inv_tie)
+check("invalid-Skip guard does NOT touch the 62-63 tiebreaker rounding down to Monitor",
+      _inv_tie["ACTION"] == "Monitor" and "Invalid Skip" not in _inv_tie["F1_Reason"])
+
+_inv_p46 = {"F1_Score":4,"F2_Score":20,"F3_Score":10,"F4_Score":20,"F5_Score":8,
+            "Total_Score":62,"ACTION":"Engage","ICP_Unverified":"No","Auto_Skip_Reason":None,"F1_Reason":""}
+_verify_scores(_inv_p46)
+check("invalid-Skip guard does NOT touch a Patch 46 content-maximal promotion to Engage",
+      _inv_p46["ACTION"] == "Engage" and "Invalid Skip" not in _inv_p46["F1_Reason"])
+
+# Ordering: a corrected Skip that lands on Engage must still take the Patch 30
+# downgrade afterwards, or the guard would smuggle an ICP_Unverified row into
+# Engage -- the exact outcome Patch 30 exists to prevent.
+_inv_order = {"F1_Score":20,"F2_Score":20,"F3_Score":10,"F4_Score":20,"F5_Score":10,
+              "Total_Score":80,"ACTION":"Skip","ICP_Unverified":"Yes",
+              "Auto_Skip_Reason":None,"F1_Reason":""}
+_verify_scores(_inv_order)
+check("invalid Skip -> Engage still takes the Patch 30 downgrade (ordering)",
+      _inv_order["ACTION"] == "Usually Engage"
+      and "Invalid Skip corrected" in _inv_order["F1_Reason"]
+      and "downgraded" in _inv_order["F1_Reason"], _inv_order["ACTION"])
+
+# The rubric half of the same fix: Patch 54's text must forbid the ACTION
+# change in words, not only in code. Prose is what failed here, so this test
+# holds the sentence that replaced it.
+import pathlib as _p54_pathlib
+_p54_text = (_p54_pathlib.Path(__file__).parent / "rubrics"
+             / "HuddleUp_Claude_Scoring_Prompt_v7_patched54.md").read_text(encoding="utf-8")
+check("Patch 54 states that a concurrent-employer conflict never changes ACTION",
+      "NEVER changes `ACTION`" in _p54_text and "NEVER a reason to skip" in _p54_text)
+
 # Patch 50: compute_times() -- Engage_Before anchors on POST_DATE + 21 days,
 # null POST_DATE (missing or malformed) must produce a null Engage_Before,
 # never a SCRAPE_TIME-based fallback date.

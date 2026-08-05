@@ -45,6 +45,15 @@ SUITES = [
                               # (non-empty interval; >=950 min; the 00:00
                               # no-wrap trap pinned) [2026-08-04, #70]
                               #
+                              # The invalid-Skip invariant in
+                              # _verify_scores and the Patch 54 sentence that
+                              # forbids the ACTION change in prose -- 7 measured
+                              # regressions from run 30953764373 as table cases,
+                              # 4 legitimate-outcome guards (real auto-skip, a
+                              # genuine 0-23 Skip, 62-63 tiebreaker rounding,
+                              # Patch 46 promotion), 1 ordering test vs Patch 30,
+                              # 1 rubric-text parity check.
+                              #
                               # 942 -> 954: Patches 52/53/54, the 15-key scoring
                               # contract (AUTHOR_LOCATION, AUTHOR_CONCURRENT_COMPANIES,
                               # AUTHOR_DATA_GAPS added to _post_block/rubric/field_map).
