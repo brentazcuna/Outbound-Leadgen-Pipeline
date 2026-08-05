@@ -784,7 +784,7 @@ Return a JSON array. One object per post. All fields required. Before outputting
 
 **Location:** Input format block (Part 1); new "AUTHOR_LOCATION note [Patch 52]" below the Auto-Skip Rules table; this log entry.
 
-**Deployed:** Documentation only — NOT deployed. This PR ships the code and rubric together; Brent will measure it via a separate, later `rescore-sample.yml` dispatch before it enters production scoring.
+**Deployed:** Documentation + code, **rescore-verified 2026-08-05** by runs `30953764373` and `30965420168` (60 posts each, `non_us` deliberately oversampled to 20 rows because the failure mode this patch could have — the geography auto-skip over-firing once the model is handed an exact country code on a 31%-non-US population — would show up there and nowhere else). Geography auto-skips went **20 → 28**, and every added one names a real non-US country code with no US district scope (NA, PA, QA, NZ, JM, GB, AU, GR among them). **No US-based author was caught in either run.** That is the rule working on better evidence, which is what it was for. Not yet live-verified against a production cycle.
 
 ---
 
@@ -800,7 +800,7 @@ Return a JSON array. One object per post. All fields required. Before outputting
 
 **Location:** Input format block (Part 1); new "AUTHOR_DATA_GAPS note [Patch 53]" below the Factor 1 notes section; this log entry.
 
-**Deployed:** Documentation only — NOT deployed. Same posture as Patch 52: measured separately by Brent before production use.
+**Deployed:** Documentation + code, **rescore-verified 2026-08-05** by runs `30953764373` and `30965420168` alongside Patches 52 and 54. No row in either run was skipped or scored on a data gap: the field behaved as declared — descriptive, cited as evidence, never a verdict. Note this is the weakest of the three verifications, and deliberately so: `AUTHOR_DATA_GAPS` adds no judgment, so there was no specific failure mode to oversample against. Not yet live-verified against a production cycle.
 
 ---
 
@@ -823,11 +823,13 @@ The plumbing was measured first (runs `30925024338` / `30925956606`, −4 eligib
 1. **Rule text** — the note now states that a conflict NEVER changes `ACTION` and is NEVER a reason to skip; it sets `ICP_Unverified` and writes `F1_Reason`, and that is its entire effect.
 2. **Code** — `src/scoring.py:_verify_scores` now enforces the invariant directly: `Skip` with `Total_Score` ≥ 24 and no `Auto_Skip_Reason` is corrected to the tier the threshold table plainly gives, and the correction is noted in `F1_Reason`. It is deliberately narrow — it fires only on `Skip`, never on any other `ACTION`/`Total` disagreement, because the 43–44 / 62–63 tiebreaker rounding down and Patch 46's content-maximal promotion are both legitimate and are not distinguishable from inside the orchestrator. It also runs *before* the Patch 30 downgrade, so a corrected row that lands on `Engage` with `ICP_Unverified = Yes` still becomes `Usually Engage`.
 
-**The eligible delta from run `30953764373` (13 → 11) must NOT be quoted as an effect size** — part of it is this defect, and the run predates both fixes. A confirming rescore against the corrected rule is required before this patch is treated as measured.
+**The eligible delta from run `30953764373` (13 → 11) must NOT be quoted as an effect size** — part of it is this defect, and the run predates both fixes.
+
+**Confirming run `30965420168`, same 60-row sample and same stratum weighting, against the corrected rule and the code guard: ZERO invalid Skips, down from seven.** The `concurrent_roles` stratum now holds its tiers — 7 `Usually Engage` preserved, 6 `Monitor`, 2 `Skip`, and one `Usually Engage` → `Monitor` that is the 62–63 tiebreaker rounding down, not a conflict kill. Eligible moved 13 → 11 (−2), which at the measured noise floor of sd ≈ 2.25 is **0.89σ and inside it**; all four losses were inspected individually and none is a rule violation (a birthday post caught by the pre-existing personal-announcement rule; the 62–63 tiebreaker; a Jamaica Ministry of Education author correctly caught by Patch 8 reading `AUTHOR_LOCATION = JM`, i.e. Patch 52 doing its job; and one row whose factor scores fell to 31). Two rows gained eligibility. **Still do not quote −2 as an effect size** — it is inside the noise, and this sample is deliberately not representative.
 
 **Location:** New "Concurrent-employer ICP conflict [Patch 54]" note below the Factor 1 notes section (immediately after the Patch 53 note), including the never-changes-ACTION paragraph; Input format block (Part 1, `AUTHOR_CONCURRENT_COMPANIES`); `src/scoring.py:_verify_scores` and `MIN_NON_SKIP_TOTAL`/`_plain_tier`; this log entry.
 
-**Deployed:** Documentation + code — NOT yet live-verified. The rule as first written was measured and failed; the corrected rule has not yet been re-measured. Do not treat this patch as deployed until a rescore against the corrected text comes back clean.
+**Deployed:** Documentation + code, **rescore-verified 2026-08-05** by run `30965420168` (60 posts, oversampled onto `concurrent_roles` and `non_us`): zero invalid Skips, concurrent-role tiers preserved, eligible delta inside the noise floor. The rule as first written was measured and FAILED — that history is above and is the reason this entry carries two runs instead of one. Not yet live-verified against a production cycle; the first daily cycle after merge is what confirms it in place.
 
 ---
 
