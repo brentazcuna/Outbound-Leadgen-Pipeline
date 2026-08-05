@@ -49,10 +49,19 @@ SUITES = [
                               # _verify_scores and the Patch 54 sentence that
                               # forbids the ACTION change in prose -- 7 measured
                               # regressions from run 30953764373 as table cases,
-                              # 4 legitimate-outcome guards (real auto-skip, a
-                              # genuine 0-23 Skip, 62-63 tiebreaker rounding,
-                              # Patch 46 promotion), 1 ordering test vs Patch 30,
-                              # 1 rubric-text parity check.
+                              # 5 legitimate-outcome guards (an auto-skip with
+                              # zeroed factors, an auto-skip that ALSO carries a
+                              # Total of 46, a genuine 0-23 Skip, 62-63
+                              # tiebreaker rounding, Patch 46 promotion), 1
+                              # ordering test vs Patch 30, 1 rubric-text parity
+                              # check.
+                              #
+                              # The second auto-skip case is the one that
+                              # matters: without it, deleting the whole
+                              # Auto_Skip_Reason clause from the guard leaves
+                              # this suite GREEN, because the zeroed-factor case
+                              # is already excluded by `total >= 24`. Found by
+                              # mutation, not by review.
                               #
                               # 942 -> 954: Patches 52/53/54, the 15-key scoring
                               # contract (AUTHOR_LOCATION, AUTHOR_CONCURRENT_COMPANIES,
