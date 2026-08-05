@@ -1834,18 +1834,165 @@ check("B2: two failures with real, distinct, chronological Posted_At after "
 # --- Unipile DSN scheme guard [2026-07-23]: the live secret lacks https://,
 # which killed the FIRST-EVER post attempt (QID 53) with "No connection
 # adapters". The base URL must be scheme-safe for both storage styles.
+# [2026-08-06] Moved onto src/unipile.derive_base -- the pure helper that
+# UnipileClient._resolved_base calls, so this exercises the exact code path
+# production uses, not a reimplementation of the scheme-prepend logic.
 import os as _os2
+from src import unipile as _unipile
 _o_dsn = _os2.environ.get("UNIPILE_DSN")
 try:
     _os2.environ["UNIPILE_DSN"] = "api56.unipile.com:18612"
     check("unipile: schemeless DSN gets https:// prepended",
-          _poster._unipile_base() == "https://api56.unipile.com:18612", _poster._unipile_base())
+          _unipile.derive_base(_os2.environ["UNIPILE_DSN"]) == "https://api56.unipile.com:18612",
+          _unipile.derive_base(_os2.environ["UNIPILE_DSN"]))
     _os2.environ["UNIPILE_DSN"] = "https://api56.unipile.com:18612/"
     check("unipile: schemed DSN passes through (trailing slash stripped)",
-          _poster._unipile_base() == "https://api56.unipile.com:18612", _poster._unipile_base())
+          _unipile.derive_base(_os2.environ["UNIPILE_DSN"]) == "https://api56.unipile.com:18612",
+          _unipile.derive_base(_os2.environ["UNIPILE_DSN"]))
 finally:
     if _o_dsn is None: _os2.environ.pop("UNIPILE_DSN", None)
     else: _os2.environ["UNIPILE_DSN"] = _o_dsn
+
+# --- Stage 3 unipile client extraction [2026-08-06]: src/unipile.py's
+# transport seam sits at the raw HTTP call (HttpTransport), not at the client
+# level, precisely so that a FakeTransport exercises ALL of UnipileClient's
+# own logic -- base-URL derivation, path building, %-encoding, status/shape
+# checks -- rather than just its return value. These checks are the coverage
+# that requests-level mocking (the old free-function poster.resolve_social_id
+# / poster.post_comment) never gave this pipeline: nothing before this stage
+# ever asserted on the URL a request actually built, or on how a bad status
+# or a malformed body was handled, at the level where that logic lives.
+from src.unipile import FakeTransport as _uft, Response as _ur, UnipileClient as _uc
+
+# DSN with no scheme -> https:// prepended, through the client (not just the
+# pure helper -- this is the env-var path a production caller actually takes).
+_o_dsn2 = _os2.environ.get("UNIPILE_DSN")
+try:
+    _os2.environ["UNIPILE_DSN"] = "api56.unipile.com:18612"
+    _ut1 = _uft([_ur(200, {"object": "Account"}, "")])
+    _uc("acct-x", transport=_ut1, api_key="k").get_account()
+    check("UnipileClient: env DSN with no scheme -> https:// prepended in the built URL",
+          _ut1.calls[0]["url"] == "https://api56.unipile.com:18612/api/v1/accounts/acct-x",
+          _ut1.calls[0]["url"])
+finally:
+    if _o_dsn2 is None: _os2.environ.pop("UNIPILE_DSN", None)
+    else: _os2.environ["UNIPILE_DSN"] = _o_dsn2
+
+# DSN already schemed, with a trailing slash -> slash stripped, scheme untouched.
+_o_dsn3 = _os2.environ.get("UNIPILE_DSN")
+try:
+    _os2.environ["UNIPILE_DSN"] = "https://api56.unipile.com:18612/"
+    _ut2 = _uft([_ur(200, {"object": "Account"}, "")])
+    _uc("acct-x", transport=_ut2, api_key="k").get_account()
+    check("UnipileClient: schemed DSN with trailing slash -> slash stripped, scheme untouched",
+          _ut2.calls[0]["url"] == "https://api56.unipile.com:18612/api/v1/accounts/acct-x",
+          _ut2.calls[0]["url"])
+finally:
+    if _o_dsn3 is None: _os2.environ.pop("UNIPILE_DSN", None)
+    else: _os2.environ["UNIPILE_DSN"] = _o_dsn3
+
+# X-API-KEY header present and correct on a request made through the client.
+_ut3 = _uft([_ur(200, {"object": "Account"}, "")])
+_uc("acct-x", transport=_ut3, base="https://x", api_key="secret-key").get_account()
+check("UnipileClient: X-API-KEY header is present and correct",
+      _ut3.calls[0]["headers"].get("X-API-KEY") == "secret-key", _ut3.calls[0]["headers"])
+
+# resolve_post builds .../api/v1/posts/{activity_id} and passes account_id in params.
+_ut4 = _uft([_ur(200, {"social_id": "urn:li:activity:123", "comment_counter": 5}, "")])
+_ur4_result = _uc("acct-77", transport=_ut4, base="https://x", api_key="k").resolve_post(
+    "https://www.linkedin.com/feed/update/urn:li:activity:7123456789012345678/")
+check("UnipileClient.resolve_post: URL names /api/v1/posts/{activity_id}",
+      _ut4.calls[0]["url"] == "https://x/api/v1/posts/7123456789012345678", _ut4.calls[0]["url"])
+check("UnipileClient.resolve_post: account_id passed in params",
+      _ut4.calls[0]["params"] == {"account_id": "acct-77"}, _ut4.calls[0]["params"])
+check("UnipileClient.resolve_post: returns (social_id, comment_counter) from the body",
+      _ur4_result == ("urn:li:activity:123", 5), _ur4_result)
+
+# A post URL with no extractable activity id raises, message names the URL.
+try:
+    _uc("acct-x", transport=_uft(), base="https://x", api_key="k").resolve_post("https://example.com/nope")
+    check("UnipileClient.resolve_post: unresolvable URL raises", False, "did not raise")
+except RuntimeError as exc:
+    check("UnipileClient.resolve_post: unresolvable URL raises, message names the URL",
+          "https://example.com/nope" in str(exc), str(exc))
+
+# A 200 response with no social_id in the body raises.
+try:
+    _uc("acct-x", transport=_uft([_ur(200, {"comment_counter": 2}, "")]), base="https://x", api_key="k").resolve_post(
+        "https://www.linkedin.com/feed/update/urn:li:activity:7123456789012345671/")
+    check("UnipileClient.resolve_post: missing social_id raises", False, "did not raise")
+except RuntimeError as exc:
+    check("UnipileClient.resolve_post: missing social_id raises, message names the URL",
+          "7123456789012345671" in str(exc) or "resolve" in str(exc).lower(), str(exc))
+
+# comment_counter missing from the body -> 0, not a crash.
+_ur5_result = _uc("acct-x", transport=_uft([_ur(200, {"social_id": "sid-1"}, "")]),
+                   base="https://x", api_key="k").resolve_post(
+    "https://www.linkedin.com/feed/update/urn:li:activity:7123456789012345672/")
+check("UnipileClient.resolve_post: missing comment_counter defaults to 0",
+      _ur5_result == ("sid-1", 0), _ur5_result)
+
+# post_comment URL-encodes social_id into the path.
+_ut6 = _uft([_ur(201, {"object": "CommentSent", "comment_id": "abc"}, "")])
+_uc("acct-9", transport=_ut6, base="https://x", api_key="k").post_comment("urn:li:ugcPost:123", "hello")
+check("UnipileClient.post_comment: social_id is URL-encoded into the path (':' -> '%3A')",
+      _ut6.calls[0]["url"] == "https://x/api/v1/posts/urn%3Ali%3AugcPost%3A123/comments",
+      _ut6.calls[0]["url"])
+check("UnipileClient.post_comment: multipart files carry account_id and text",
+      _ut6.calls[0]["files"] == {"account_id": (None, "acct-9"), "text": (None, "hello")},
+      _ut6.calls[0]["files"])
+
+# A non-201 response raises with the numeric status embedded in the message.
+try:
+    _uc("acct-x", transport=_uft([_ur(500, {"object": "CommentSent"}, "server exploded")]),
+        base="https://x", api_key="k").post_comment("sid", "hi")
+    check("UnipileClient.post_comment: non-201 status raises", False, "did not raise")
+except RuntimeError as exc:
+    check("UnipileClient.post_comment: non-201 status raises, message embeds the status",
+          "500" in str(exc), str(exc))
+
+# A 200 (a DIFFERENT 2xx, not 201) with an otherwise-valid CommentSent body
+# must still raise -- pins "exactly 201", not "any success-range status".
+# Discriminates a mutant that loosens the check to `not (200 <= status < 300)`:
+# that mutant still catches the 500 case above (out of 2xx range) but would
+# silently accept this one, which the 500-only test cannot tell apart from a
+# correct implementation.
+try:
+    _uc("acct-x", transport=_uft([_ur(200, {"object": "CommentSent", "comment_id": "x"}, "")]),
+        base="https://x", api_key="k").post_comment("sid", "hi")
+    check("UnipileClient.post_comment: 200 (a different 2xx) still raises -- exactly 201 required", False, "did not raise")
+except RuntimeError as exc:
+    check("UnipileClient.post_comment: 200 (a different 2xx) still raises -- exactly 201 required",
+          "200" in str(exc), str(exc))
+
+# A 201 response whose body's object is not CommentSent raises, naming the body.
+try:
+    _uc("acct-x", transport=_uft([_ur(201, {"object": "SomethingElse"}, "")]),
+        base="https://x", api_key="k").post_comment("sid", "hi")
+    check("UnipileClient.post_comment: unexpected body object raises", False, "did not raise")
+except RuntimeError as exc:
+    check("UnipileClient.post_comment: unexpected body object raises, names the body",
+          "SomethingElse" in str(exc), str(exc))
+
+# A good 201 CommentSent response returns the comment_id.
+_ur7_result = _uc("acct-x", transport=_uft([_ur(201, {"object": "CommentSent", "comment_id": "abc"}, "")]),
+                   base="https://x", api_key="k").post_comment("sid", "hi")
+check("UnipileClient.post_comment: a good 201 CommentSent response returns comment_id",
+      _ur7_result == "abc", _ur7_result)
+
+# `python -c "import src.unipile"` proves lazy env reads -- this in-process
+# check is the same guarantee, exercised here so a regression fails a NAMED
+# test rather than only being caught by the separate import-time spot check.
+_uenv_saved = {k: _os2.environ.pop(k, None) for k in ("UNIPILE_DSN", "UNIPILE_API_KEY")}
+try:
+    check("UnipileClient: constructing with explicit base/api_key needs no env vars",
+          _uc("acct-x", transport=_uft([_ur(200, {"object": "Account"}, "")]),
+              base="https://x", api_key="k").get_account().status == 200,
+          "construction or call raised with no env vars set")
+finally:
+    for _uk, _uv in _uenv_saved.items():
+        if _uv is not None:
+            _os2.environ[_uk] = _uv
 
 # --- P57 closer novelty [2026-07-24]. The v1.6.4 corpus collapsed onto the
 # rubric's own PASS anchors: 17 of 45 comments reused one closer scaffold and
@@ -5588,10 +5735,12 @@ import os as _cah_os
 import types as _cah_types
 
 class _CahResp:
+    # [2026-08-06] shape matches unipile.Response now (status/body/text),
+    # not the old requests.Response (status_code/.json()/.text) -- main()
+    # reads .status/.body/.text off whatever UnipileClient.get_account()
+    # returns, and this fixture stands in for that return value.
     def __init__(self, status, body, text=""):
-        self.status_code, self._body, self.text = status, body, text
-    def json(self):
-        return self._body
+        self.status, self.body, self.text = status, body, text
 
 # A distinct sentinel for "caller did not pass a body", so that body=None can
 # mean an actual JSON null -- which is the payload the first defect turned on.
@@ -5599,10 +5748,20 @@ _CAH_DEFAULT = object()
 
 def _cah_run_main(status=200, body=_CAH_DEFAULT, env_missing=None):
     """Runs main() fully stubbed: no network, no sheet, no credentials.
-    Returns (exit_code, printed output). Restores every stub in finally."""
+    Returns (exit_code, printed output). Restores every stub in finally.
+
+    [2026-08-06] check_account_health.py now goes through
+    unipile.UnipileClient(...).get_account() / .resolve_post() instead of raw
+    requests.get + poster._unipile_base()/_headers(), so the seam to stub is
+    `_cah.unipile.UnipileClient` itself (a factory swap) rather than
+    `_cah.requests` and a `poster` SimpleNamespace. `_CahClient` below stands
+    in for the whole client: `get_account()` returns the queued (status, body)
+    as a Response-shaped object, and `resolve_post()` returns a fixed,
+    harmless tuple -- these tests are about the payload branching in main(),
+    not about check 7 (which SKIPs anyway on the empty queue stubbed below)."""
     if body is _CAH_DEFAULT:
         body = _cah_account()
-    orig = (_cah.requests, _cah.config_mod, _cah.sheets, _cah.poster, list(_cah.fails))
+    orig = (_cah.config_mod, _cah.sheets, _cah.unipile, list(_cah.fails))
     env = {"UNIPILE_DSN": "d", "UNIPILE_API_KEY": "k", "GOOGLE_SERVICE_ACCOUNT_JSON": "{}"}
     if env_missing:
         env.pop(env_missing)
@@ -5613,13 +5772,21 @@ def _cah_run_main(status=200, body=_CAH_DEFAULT, env_missing=None):
             _cah_os.environ.pop(k, None)
         _cah_os.environ.update(env)
         _cah.fails.clear()
-        _cah.requests = _cah_types.SimpleNamespace(get=lambda *a, **k: _CahResp(status, body, "body-text-here"))
+
+        class _CahClient:
+            def __init__(self, account_id):
+                self.account_id = account_id
+            def get_account(self):
+                return _CahResp(status, body, "body-text-here")
+            def resolve_post(self, url):
+                return ("sid-cah", 1)
+
         _cah.config_mod = _cah_types.SimpleNamespace(
             load=lambda: _cah_types.SimpleNamespace(unipile_account_id="acct-1"))
         # Empty queue -> check 7 SKIPs, which is not a failure. That keeps
         # these tests about the payload branching and nothing else.
         _cah.sheets = _cah_types.SimpleNamespace(verify_schemas=lambda *a: None, get_values=lambda *a: [])
-        _cah.poster = _cah_types.SimpleNamespace(_unipile_base=lambda: "https://x", _headers=lambda: {})
+        _cah.unipile = _cah_types.SimpleNamespace(UnipileClient=_CahClient)
         buf = _cah_io.StringIO()
         # An exception escaping main() is CONVERTED into a returned sentinel,
         # never propagated. Letting it propagate kills this whole file before
@@ -5634,8 +5801,8 @@ def _cah_run_main(status=200, body=_CAH_DEFAULT, env_missing=None):
             return -1, buf.getvalue() + f"\nESCAPED: {type(exc).__name__}: {exc}"
         return code, buf.getvalue()
     finally:
-        _cah.requests, _cah.config_mod, _cah.sheets, _cah.poster = orig[:4]
-        _cah.fails[:] = orig[4]
+        _cah.config_mod, _cah.sheets, _cah.unipile = orig[:3]
+        _cah.fails[:] = orig[3]
         for k, v in orig_env.items():
             _cah_os.environ.pop(k, None)
             if v is not None:
@@ -5726,7 +5893,7 @@ def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW):
     writes, set_calls, breaker_calls, eb_calls, post_calls = [], [], [], [], []
     orig = (
         _poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
-        _poster.resolve_social_id, _poster.post_comment, _poster._set_actioned,
+        _poster.unipile.UnipileClient, _poster._set_actioned,
         _poster._append_engagement_log, _poster.now_et, _poster.random.randint,
         sheets.verify_schemas, sheets.update_values, sheets.batch_update_values,
         _poster.config_mod.set_value, _poster.config_mod.trip_breaker,
@@ -5746,15 +5913,15 @@ def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW):
         _poster._set_actioned = lambda url: None
         _poster._append_engagement_log = lambda row, now, account_id: None
 
-        def _resolve_stub(url, acct):
-            # Monotonically increasing counter across ALL resolve_social_id
+        def _resolve_stub(url):
+            # Monotonically increasing counter across ALL resolve_post
             # calls (2 per successful post: before and after) -- guarantees
             # count_after > count_before for every post, however many happen
             # in this wake, without needing per-post bookkeeping here.
             post_calls.append(url)
             return ("sid", len(post_calls))
 
-        def _post_stub(sid, acct, text):
+        def _post_stub(sid, text):
             # A dedicated counter of POST attempts (not resolve calls), so
             # fail_on_post_n names "the Nth comment we tried to post", matching
             # how the tests below describe it.
@@ -5764,14 +5931,26 @@ def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW):
             return f"cid-{_post_stub.calls}"
         _post_stub.calls = 0
 
-        _poster.resolve_social_id = _resolve_stub
-        _poster.post_comment = _post_stub
+        class _FakeClient:
+            # Stands in for unipile.UnipileClient: poster.run() constructs
+            # this once per wake (`unipile.UnipileClient(account_id)`) and
+            # calls .resolve_post/.post_comment on it -- ignore the
+            # constructor arg, delegate to the same stub closures the tests
+            # already relied on when these were free functions.
+            def __init__(self, account_id):
+                self.account_id = account_id
+            def resolve_post(self, url):
+                return _resolve_stub(url)
+            def post_comment(self, sid, text):
+                return _post_stub(sid, text)
+
+        _poster.unipile.UnipileClient = _FakeClient
 
         summary = _poster.run(cfg)
         return summary, writes, set_calls, breaker_calls, eb_calls, post_calls
     finally:
         (_poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
-         _poster.resolve_social_id, _poster.post_comment, _poster._set_actioned,
+         _poster.unipile.UnipileClient, _poster._set_actioned,
          _poster._append_engagement_log, _poster.now_et, _poster.random.randint,
          sheets.verify_schemas, sheets.update_values, sheets.batch_update_values,
          _poster.config_mod.set_value, _poster.config_mod.trip_breaker) = orig
@@ -5992,7 +6171,7 @@ def _pdt_now_et():
 
 _pdt_orig = (
     _poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
-    _poster.resolve_social_id, _poster.post_comment, _poster._set_actioned,
+    _poster.unipile.UnipileClient, _poster._set_actioned,
     _poster._append_engagement_log, _poster.now_et, _poster.random.randint,
     sheets.verify_schemas, sheets.update_values, sheets.batch_update_values,
     _poster.config_mod.set_value, _poster.config_mod.trip_breaker,
@@ -6013,16 +6192,26 @@ try:
     _poster._append_engagement_log = lambda row, now, account_id: None
     _pdt_resolve_calls: list = []
 
-    def _pdt_resolve(url, acct):
+    def _pdt_resolve(url):
         _pdt_resolve_calls.append(url)
         return ("sid", len(_pdt_resolve_calls))
 
-    _poster.resolve_social_id = _pdt_resolve
-    _poster.post_comment = lambda sid, acct, text: "cid"
+    class _PdtFakeClient:
+        # Same seam as _pw_run's _FakeClient: poster.run() now builds
+        # unipile.UnipileClient(account_id) once per wake and calls
+        # .resolve_post/.post_comment on it.
+        def __init__(self, account_id):
+            self.account_id = account_id
+        def resolve_post(self, url):
+            return _pdt_resolve(url)
+        def post_comment(self, sid, text):
+            return "cid"
+
+    _poster.unipile.UnipileClient = _PdtFakeClient
     _pdt_sum = _poster.run(_pdt_cfg)
 finally:
     (_poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
-     _poster.resolve_social_id, _poster.post_comment, _poster._set_actioned,
+     _poster.unipile.UnipileClient, _poster._set_actioned,
      _poster._append_engagement_log, _poster.now_et, _poster.random.randint,
      sheets.verify_schemas, sheets.update_values, sheets.batch_update_values,
      _poster.config_mod.set_value, _poster.config_mod.trip_breaker) = _pdt_orig

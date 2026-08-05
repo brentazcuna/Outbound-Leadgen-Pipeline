@@ -34,11 +34,10 @@ import os
 import sys
 
 sys.path.insert(0, ".")
-import requests
 
 from src import config as config_mod
-from src import poster
 from src import sheets
+from src import unipile
 from src.core import QUEUE, QUEUE_COLUMNS, rows_to_dicts
 
 # Unipile's AccountSourceServiceStatus enum is
@@ -215,8 +214,10 @@ def main() -> int:
         return 1 if fails else 0
 
     # 3. Account retrievable: GET {base}/api/v1/accounts/{account_id}.
-    # Reuses poster._unipile_base() and poster._headers() -- do not re-derive
-    # the scheme-prepend logic, that is a documented 2026-07-23 scar.
+    # [2026-08-06] Goes through unipile.UnipileClient(account_id).get_account()
+    # now -- the base-URL derivation (the scheme-prepend logic) and the header
+    # shape are UnipileClient's job, not re-derived here. Do not re-derive
+    # that logic; it is a documented 2026-07-23 scar (see unipile.derive_base).
     #
     # `fetched` is a separate flag from `account` ON PURPOSE. Collapsing them
     # -- testing `account is None` to decide whether a payload arrived -- makes
@@ -227,25 +228,21 @@ def main() -> int:
     account = None
     fetched = False
     try:
-        r = requests.get(
-            f"{poster._unipile_base()}/api/v1/accounts/{account_id}",
-            headers=poster._headers(),
-            timeout=60,
-        )
+        resp = unipile.UnipileClient(account_id).get_account()
         # 401 is NOT only "bad key": Unipile returns it for
         # errors/invalid_credentials, errors/expired_credentials AND
         # errors/disconnected_account. Only the body's `type` separates them,
         # so the body is printed here as it is for every other status -- the
         # one ambiguous code is the last place to withhold the evidence.
-        if r.status_code == 401:
+        if resp.status == 401:
             check("account retrievable", False,
-                  f"401 -- key rejected, credentials expired, or account disconnected: {r.text[:300]}")
-        elif r.status_code == 404:
-            check("account retrievable", False, f"404 -- no such account id: {r.text[:300]}")
-        elif r.status_code != 200:
-            check("account retrievable", False, f"HTTP {r.status_code}: {r.text[:300]}")
+                  f"401 -- key rejected, credentials expired, or account disconnected: {resp.text[:300]}")
+        elif resp.status == 404:
+            check("account retrievable", False, f"404 -- no such account id: {resp.text[:300]}")
+        elif resp.status != 200:
+            check("account retrievable", False, f"HTTP {resp.status}: {resp.text[:300]}")
         else:
-            account = r.json()
+            account = resp.body
             fetched = True
             check("account retrievable", True)
     except Exception as exc:  # noqa: BLE001
@@ -265,11 +262,11 @@ def main() -> int:
             else:
                 check(name, ok, detail)
 
-    # 7. The poster's own read path: resolve_social_id on one real Post_URL,
-    # oldest Approved-and-unposted queue row first, else any non-empty Queue
-    # Post_URL. Proves resolve + social_id extraction end to end, not just
-    # auth. SKIP (not FAIL) when the queue has no usable URL -- an empty
-    # queue is the pipeline's normal paused state.
+    # 7. The poster's own read path: UnipileClient.resolve_post on one real
+    # Post_URL, oldest Approved-and-unposted queue row first, else any
+    # non-empty Queue Post_URL. Proves resolve + social_id extraction end to
+    # end, not just auth. SKIP (not FAIL) when the queue has no usable URL --
+    # an empty queue is the pipeline's normal paused state.
     name = DOWNSTREAM[-1]
     try:
         # rows_to_dicts maps BY POSITION, so a drifted Queue header would hand
@@ -288,7 +285,7 @@ def main() -> int:
             skip(name, "queue has no usable Post_URL -- an empty queue is the pipeline's normal paused state")
         else:
             try:
-                social_id, comment_count = poster.resolve_social_id(url, account_id)
+                social_id, comment_count = unipile.UnipileClient(account_id).resolve_post(url)
                 check(name, bool(social_id), f"url={url} social_id={social_id!r} comment_count={comment_count}")
             except Exception as exc:  # noqa: BLE001
                 check(name, False, f"{type(exc).__name__}: {exc}")

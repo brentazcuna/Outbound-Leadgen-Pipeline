@@ -33,7 +33,7 @@ Query params: `account_id` (required), `cursor`, `limit` (1-100),
 
 **`post_id` must be the `social_id`** from the post object — the id visible in
 the LinkedIn URL "will not work in all case" per the spec. We already do this
-correctly: `poster.py:271 resolve_social_id()` resolves it fresh from
+correctly: `unipile.UnipileClient.resolve_post()` resolves it fresh from
 `Post_URL` on every post.
 
 ### The `Comment` object
@@ -125,7 +125,7 @@ infrastructure question, not a code question — see open question 5.
 
 The plumbing is largely in place:
 
-- `poster.py:271 resolve_social_id(post_url, account_id)` → `(social_id,
+- `unipile.UnipileClient.resolve_post(post_url)` → `(social_id,
   comment_count)`. Fresh resolve on every post, never cached.
 - `poster.py:290 post_comment()` returns Unipile's `comment_id`.
 - `poster.py:514` writes it to `Posted_Comment_ID` (queue column 23).

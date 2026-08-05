@@ -34,7 +34,16 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 1009), # 998 -> 1009: +11 for the two queue attribution
+    ("tests_logic.py", 1025), # 1009 -> 1025: +16 for Stage 3's unipile client
+                              # extraction -- src/unipile.py's transport seam
+                              # (FakeTransport) gets FakeTransport-level
+                              # coverage that requests-level mocking never
+                              # exercised: DSN scheme derivation through the
+                              # client, %-encoding in the comment path,
+                              # status/body validation on both resolve_post
+                              # and post_comment, and the lazy-env-read
+                              # guarantee. [2026-08-06]
+                              # 998 -> 1009: +11 for the two queue attribution
                               # columns -- position pins for AB/AC, Posted_By on
                               # the Engagement Log, and the success-writes /
                               # failure-does-not pair in poster.run [2026-08-05]
