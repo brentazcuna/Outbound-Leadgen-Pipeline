@@ -34,12 +34,16 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
-    ("tests_logic.py", 957), # 945 + 968 both rebased onto one file: 945 came
-                              # from #70's posting-window guards, 968 from
-                              # Patches 52/53/54. The two sets are disjoint, but
-                              # the floor was still RECOUNTED from `grep -c
-                              # '^PASS'` rather than added -- adding two floors
-                              # is how a rebase silently lowers coverage.
+    ("tests_logic.py", 971),  # 971 = #70's 945 and this branch's 968 rebased
+                              # onto one file. RECOUNTED from `grep -c '^PASS'`
+                              # after the rebase finished, never added: two
+                              # branches adding tests independently is exactly
+                              # the case where floor arithmetic goes wrong, and
+                              # a floor that is too LOW fails open -- it permits
+                              # a silent coverage drop and CI stays green. The
+                              # intermediate counts seen mid-rebase (957) were
+                              # real but partial; only the count taken after
+                              # `rebase` reported success means anything.
                               #
                               # 942 -> 945: posting-window default guards
                               # (non-empty interval; >=950 min; the 00:00
