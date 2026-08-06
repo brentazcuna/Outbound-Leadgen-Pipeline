@@ -41,9 +41,19 @@ Pacing, **changed 2026-08-04 (Brent), read directly off the Config tab:**
 | Key | Was | Now |
 |---|---|---|
 | `posting_window_start` | `08:30` | **`08:00`** |
-| `posting_window_end` | `17:30` | **`20:00`** |
+| `posting_window_end` | `17:30` | **`23:59`** (via `20:00`) |
 | `min_spacing_minutes` | `50` | **`20`** |
 | `max_spacing_minutes` | `140` | **`40`** |
+
+**`posting_window_end` is `23:59`, re-read off the Config tab 2026-08-06.** This
+table said `20:00` and that was one hop stale — the cell went `17:30` → `20:00` →
+`23:59`, all on 2026-08-04, paired with PR #70. **The window is 959 minutes, not
+720**, and the `daily_post_cap` bullet below is re-derived from 959. `23:59` and
+NOT `00:00`, deliberately: `_inside_window` builds `end` from today's date and
+tests `start <= now <= end` with no midnight wrap, so an end of `00:00` sorts
+*before* `posting_window_start` and the window is empty at every instant of every
+day — the poster would exit every wake out-of-window, silently, green, with no
+alert. Do not "tidy" it.
 
 **EIGHT comments have posted, not two.** Read straight off `Comment_Review_Queue`
 column U/V on 2026-08-04:
@@ -89,16 +99,29 @@ Read it before proposing any throughput change.** Its headline: eligible supply
 is **~11/day against a posting capacity of ~25**, so supply — not pacing, not
 caps, not wake reliability — is the binding constraint as of 2026-08-04.
 
-- **`daily_post_cap` BINDS now, as of 2026-08-04 — it never did before.** The
-  window is 08:00-20:00 ET (720 min) and spacing is a uniform 20-40 min draw
-  (`MIN_GAP_HARD_FLOOR_MIN = 20` under it), so throughput is **~25 posts/day
-  expected** — exactly the cap, with no headroom. That last part matters: the
-  cap is sitting *on* the mean, not above it, so **roughly half of all days land
-  under 25 from spacing draws alone.** If you need 25 reliably, capacity has to
-  exceed 25 so the cap does the trimming. Until 2026-08-04 this bullet said the
-  opposite ("a cap of 25 cannot bind"); that was true at 540 min / 50-140 and is
-  now wrong. **A pacing change silently rewrites what every cap in this table
-  means — re-derive, do not carry the old sentence forward.**
+- **`daily_post_cap` BINDS, and as of 2026-08-06 it binds WITH headroom.**
+  Re-derived 2026-08-06 against the measured `23:59` window; the previous
+  derivation used `20:00` and is superseded. The window is 08:00-23:59 ET
+  (**959 min**) and spacing is a uniform 20-40 min draw, mean 30
+  (`MIN_GAP_HARD_FLOOR_MIN = 20` under it), so spacing alone allows **~32
+  posts/day expected**. Against a cap of `25` that is ~28% headroom, so **the
+  cap does the trimming and 25 is reliably reachable** — which is exactly the
+  condition the previous version of this bullet said was missing. Nothing else
+  binds first: the cron `7,22,37,52 12-23,0-4` schedules 68 wakes/day, and at
+  the measured ~37% fire rate that is ~25 wakes × `MAX_POSTS_PER_WAKE = 2` = 50,
+  while `MAX_POSTS_PER_HOUR = 3` over 16 window-hours allows 48. Throughput ≈
+  `min(32, 50, 48)` = **~32**.
+  - **This bullet has now been wrong twice, in both directions**, and both times
+    for the same reason — a pacing cell moved and the derived sentence was
+    carried forward. It said "a cap of 25 cannot bind" (true at 540 min /
+    50-140), then "~25/day expected, the cap sits *on* the mean, half of all days
+    land under 25" (true at 720 min, but the cell was already `23:59`).
+    **A pacing change silently rewrites what every cap in this table means —
+    re-derive from the Config tab, never edit the number in place.**
+  - **None of this is the live constraint.** Eligible supply is ~11/day
+    (`docs/architecture_review_measurements.md`), so the pipeline is
+    supply-bound at roughly a third of even the cap. Raising throughput
+    machinery moves nothing until supply moves.
 - **`weekend_post_cap` is `25` as of 2026-08-04 — 25/day is now an EVERY-day
   number, not a weekday one.** It was `3` for most of 2026-08-04 and this file
   said so; Brent raised it the same afternoon, asked and confirmed.
@@ -213,16 +236,27 @@ caps, not wake reliability — is the binding constraint as of 2026-08-04.
 - The account owner is **Derek Luebbe**. Decisions about his own voice are his,
   not ours — when a rule is a taste call rather than a defect, surface it,
   don't settle it. **Check `unipile_account_id` before claiming where a comment
-  would land:** **measured 2026-08-03 (`account-health.yml`, run
-  `30826389396`), it resolves to Brent Azcuna's testing account, not Derek's** —
-  `comments would post as: Brent Azcuna (@Brent Azcuna)`. That is a measurement,
-  not an inference: dispatch that workflow rather than reasoning about the cell.
+  would land:** **re-measured 2026-08-06 (`account-health.yml`, run
+  `31058615121`, ALL PASS), it resolves to Brent Azcuna's testing account, not
+  Derek's** — `comments would post as: Brent Azcuna (@Brent Azcuna)
+  [publicIdentifier: brentazcuna]`. Agrees with run `30826389396` of 2026-08-03.
+  That is a measurement, not an inference: dispatch that workflow rather than
+  reasoning about the cell.
   **Staying on the testing account is Brent's decision of 2026-08-03**, asked
-  and confirmed, not an unfinished migration — the handoff's unpause list moves
-  it to `rQIliTedRbOpg93c7373TA` and that step is deliberately not taken. Do not
-  "finish" it. It is one edit away from becoming Derek's real account, and with
-  `daily_post_cap = 25` and 42 comments already approved, that edit is the
-  single highest-consequence cell in the sheet.
+  and confirmed, not an unfinished migration. Do not "finish" it. It is one edit
+  away from becoming Derek's real account, and with `daily_post_cap = 25` and 42
+  comments already approved, that edit is the single highest-consequence cell in
+  the sheet.
+  - **`rQIliTedRbOpg93c7373TA` is the CURRENT value and it is BRENT'S testing
+    account.** Until 2026-08-06 this bullet named that same ID as the migration
+    *target* — "the handoff's unpause list moves it to `rQIliTedRbOpg93c7373TA`
+    and that step is deliberately not taken" — which read as though the live cell
+    held something else and Derek's account was one paste away. It is the
+    opposite: the cell already holds that ID, the Config note beside it says
+    "Brent Azcuna's LinkedIn (testing account, confirmed 2026-07-18)", and run
+    `31058615121` confirms the identity it resolves to. **Derek's account ID does
+    not appear anywhere in this file, and should not be written into it** — the
+    migration is a decision, not a lookup.
 
 ## Do not add a fifth surface
 
