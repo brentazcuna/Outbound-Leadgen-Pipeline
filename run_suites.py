@@ -34,6 +34,36 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
+    # 1114 -> 1129: +15 for naming the silent drop at the write boundary.
+    # assemble_row is a hand-written dict and SCORED_POSTS_COLUMNS is a
+    # separate statement of the same schema, so a key the MODEL produces and
+    # the row omits vanishes with no error -- how F1_Reason (carrying every
+    # orchestrator override notice) was discarded for this pipeline's whole
+    # life, and how AUTHOR_CURRENT_COMPANY read blank for weeks with every
+    # test green. scoring.unmapped_model_keys now names any model key that is
+    # neither consumed nor on the declared-droppable list, and run() reports
+    # it through the same empty-string-when-clean channel as
+    # score_batches_failed. REPORT ONLY, never a halt: a junk key from the
+    # model must not kill a paid scoring run.
+    #   The load-bearing check is the source-text parity pair (+2):
+    #   MODEL_KEYS_CONSUMED is compared BOTH ways against a regex over
+    #   assemble_row's own source for `scored.get("...")`. Without it the
+    #   constant is just a fourth statement of the same mapping, free to
+    #   drift -- the exact defect it exists to catch. Mutation-verified: an
+    #   unlisted scored.get read fails it by name and prints the drifted key.
+    #   Plus disjointness (+1), the rubric Output Schema parsed from its own
+    #   ```json block with a guard on the parse itself (+2), and six
+    #   unmapped_model_keys cases (+6) incl. a non-dict yielding [] rather
+    #   than raising inside a paid run.
+    #   +4 more for the WIRING, added after review: run()'s summary key, not
+    #   just the pure function. unmapped_model_keys() being unit-tested cannot
+    #   catch a bad wiring -- deleting run()'s `unmapped.update(...)` left every
+    #   one of those unit tests green. Caught by re-asking the question that
+    #   found the read_eligible gap a few commits earlier: what actually
+    #   executes the line I changed? Mutation-verified: removing the wiring now
+    #   fails a named iso-scoring test.
+    # RECOUNTED from `grep -c '^PASS'`, never computed by addition.
+    # [2026-08-06]
     # 1090 -> 1107: +17 for the action_tier extraction -- src/action_tier.py
     # is a pure module for the first time, owning the ACTION tier ladder that
     # used to be stated four times (rubric prose, scoring._plain_tier, a bare
@@ -88,7 +118,7 @@ SUITES = [
     # computed by addition -- this branch and Stage 5 both added tests to this
     # file concurrently, which is the exact case the 971 note below warns
     # about. [2026-08-06]
-    ("tests_logic.py", 1114), # 1009 -> 1025: +16 for Stage 3's unipile client
+    ("tests_logic.py", 1129), # 1009 -> 1025: +16 for Stage 3's unipile client
                               # extraction -- src/unipile.py's transport seam
                               # (FakeTransport) gets FakeTransport-level
                               # coverage that requests-level mocking never

@@ -302,6 +302,68 @@ check("assemble_row: missing F1_Reason key produces '' (not KeyError, not None)"
 check("assemble_row: missing F2_Reason key produces '' (not KeyError, not None)",
       _asm_row_bare["F2_Reason"] == "", repr(_asm_row_bare["F2_Reason"]))
 
+# ---- unmapped model keys: name the silent drop [2026-08-06] ----------------
+# assemble_row is a hand-written dict and SCORED_POSTS_COLUMNS is a separate
+# statement of the same schema, so a key the model produces and the row omits
+# vanishes with NO error. That is how F1_Reason -- carrying every orchestrator
+# override notice -- was discarded for this pipeline's whole life, and how
+# AUTHOR_CURRENT_COMPANY read blank for weeks with every test green.
+import inspect as _umk_inspect
+import re as _umk_re
+from src.scoring import (MODEL_KEYS_CONSUMED as _UMK_CONSUMED,
+                         MODEL_KEYS_INTENTIONALLY_DROPPED as _UMK_DROPPED,
+                         unmapped_model_keys as _umk)
+
+# THE LOAD-BEARING TEST. Without it MODEL_KEYS_CONSUMED is just a fourth
+# statement of the same mapping, free to drift from the function it claims to
+# describe -- the exact defect the constant exists to catch. Read assemble_row's
+# OWN SOURCE and compare both directions.
+_umk_src = _umk_inspect.getsource(_asm_row)
+_umk_reads = set(_umk_re.findall(r'scored\.get\(\s*"([^"]+)"', _umk_src))
+check("MODEL_KEYS_CONSUMED lists every key assemble_row actually reads "
+      "(a new scored.get without updating the constant fails here)",
+      _umk_reads <= _UMK_CONSUMED, str(sorted(_umk_reads - _UMK_CONSUMED)))
+check("MODEL_KEYS_CONSUMED claims no key assemble_row does NOT read",
+      _UMK_CONSUMED <= _umk_reads, str(sorted(_UMK_CONSUMED - _umk_reads)))
+
+check("MODEL_KEYS_CONSUMED and MODEL_KEYS_INTENTIONALLY_DROPPED are disjoint "
+      "-- a key is consumed or dropped, never both",
+      not (_UMK_CONSUMED & _UMK_DROPPED), str(sorted(_UMK_CONSUMED & _UMK_DROPPED)))
+
+# Union parity against the rubric's declared Output Schema. Parsed from the
+# rubric's own ```json block rather than retyped, so a schema change moves this
+# test rather than leaving it asserting a stale 21.
+from pathlib import Path as _UMK_Path
+_umk_rub = (_UMK_Path(__file__).parent / "rubrics"
+            / "HuddleUp_Claude_Scoring_Prompt_v7_patched54.md").read_text(encoding="utf-8")
+_umk_schema_at = _umk_rub.find("### Output Schema")
+_umk_block = _umk_rub[_umk_schema_at:_umk_rub.find("```", _umk_rub.find("```json", _umk_schema_at) + 7)]
+_umk_declared = set(_umk_re.findall(r'^\s*"([A-Za-z0-9_]+)":', _umk_block, _umk_re.MULTILINE))
+check("rubric Output Schema parsed non-trivially (guards the regex itself)",
+      len(_umk_declared) == 21, f"{len(_umk_declared)}: {sorted(_umk_declared)}")
+check("every declared model output key is either consumed or knowingly dropped "
+      "-- nothing falls through unaccounted for",
+      _umk_declared == (_UMK_CONSUMED | _UMK_DROPPED),
+      f"unaccounted: {sorted(_umk_declared - _UMK_CONSUMED - _UMK_DROPPED)}; "
+      f"claimed but undeclared: {sorted((_UMK_CONSUMED | _UMK_DROPPED) - _umk_declared)}")
+
+check("unmapped_model_keys: empty dict -> []", _umk({}) == [])
+check("unmapped_model_keys: only consumed keys -> []",
+      _umk({k: "x" for k in _UMK_CONSUMED}) == [])
+check("unmapped_model_keys: every intentionally-dropped key -> [] (they are "
+      "declared, not unaccounted for)",
+      _umk({k: "x" for k in _UMK_DROPPED}) == [])
+check("unmapped_model_keys: a novel key is named",
+      _umk({"ACTION": "Skip", "F6_Score": 1}) == ["F6_Score"],
+      str(_umk({"ACTION": "Skip", "F6_Score": 1})))
+check("unmapped_model_keys: returns ONLY the novel keys from a mixed dict, sorted",
+      _umk({"ACTION": "Skip", "Post_Number": 1, "Zeta_Field": 2, "Alpha_Field": 3})
+      == ["Alpha_Field", "Zeta_Field"],
+      str(_umk({"ACTION": "Skip", "Post_Number": 1, "Zeta_Field": 2, "Alpha_Field": 3})))
+# Fail-open: this runs inside a paid scoring run and must never raise.
+check("unmapped_model_keys: a non-dict never raises, yields []",
+      _umk(None) == [] and _umk("not a dict") == [] and _umk(42) == [])
+
 # The rubric half of the same fix: Patch 54's text must forbid the ACTION
 # change in words, not only in code. Prose is what failed here, so this test
 # holds the sentence that replaced it.
@@ -1743,16 +1805,21 @@ def _iso_records(n):
 _iso_events = []
 _o_iso = (_sc.read_existing_urls, _sc.build_system_prompt, _sc.score_batch,
           _sc.assemble_row, _sc.apply_weekly_cap, _sc.write_rows)
-def _iso_setup(script):
+def _iso_setup(script, obj=None):
+    """`obj` is the per-post dict the mocked score_batch returns. Defaults to
+    {"ok": 1} -- which is itself an unmapped model key, so the unmapped_model_keys
+    reporting path is exercised by every case below whether or not it asserts on
+    it. Cases that care pass an explicit obj."""
     _iso_events.clear()
     q = list(script)
     _sc.read_existing_urls = lambda: (set(), set())
     _sc.build_system_prompt = lambda: "SYS"
+    _payload = {"ok": 1} if obj is None else obj
     def _sb(batch, st, sys):
         item = q.pop(0)
         if isinstance(item, BaseException):
             raise item
-        return [{"ok": 1}] * len(batch)
+        return [dict(_payload)] * len(batch)
     _sc.score_batch = _sb
     _sc.assemble_row = lambda rec, s, st: {"ACTION": "Skip", "u": rec["POST_URL"]}
     _sc.apply_weekly_cap = lambda rows: 0
@@ -1770,6 +1837,32 @@ try:
     check("iso scoring: minority failure carried as a note, not a crash",
           "1 of 3 batches" in _sum["score_batches_failed"] and "_FakeAPIErr" in _sum["score_batches_failed"],
           _sum["score_batches_failed"])
+
+    # 1b. The unmapped-key report reaches the run SUMMARY, not just the pure
+    # function. unmapped_model_keys() is unit-tested above, but that cannot
+    # catch a bad WIRING -- deleting run()'s `unmapped.update(...)` line leaves
+    # every one of those unit tests green. This is the same gap that was found
+    # in read_eligible on 2026-08-06: the function covered, the caller not.
+    _iso_setup(["ok", "ok", "ok"], obj={"ACTION": "Skip", "Total_Score": 0})
+    _sum = _sc.run(_iso_records(30), _iso_t, _iso_cfg)
+    check("iso scoring: a clean batch reports NO unmapped model keys (empty "
+          "string, same shape as score_batches_failed)",
+          _sum["unmapped_model_keys"] == "", repr(_sum["unmapped_model_keys"]))
+
+    _iso_setup(["ok", "ok", "ok"],
+               obj={"ACTION": "Skip", "F6_Score": 1, "Post_Number": 3})
+    _sum = _sc.run(_iso_records(30), _iso_t, _iso_cfg)
+    check("iso scoring: a model key nothing consumes is NAMED in the run "
+          "summary, so daily() can carry it to Run_Log notes",
+          "F6_Score" in _sum["unmapped_model_keys"], _sum["unmapped_model_keys"])
+    check("iso scoring: a DECLARED-droppable key (Post_Number) is not reported "
+          "-- being on the dropped list is the whole point of the list",
+          "Post_Number" not in _sum["unmapped_model_keys"],
+          _sum["unmapped_model_keys"])
+    check("iso scoring: unmapped keys never change what gets written -- all 30 "
+          "rows still scored and written alongside the report",
+          _sum["scored"] == 30 and _sum["written"] == 30,
+          f'{_sum["scored"]}/{_sum["written"]}')
 
     # 2. RuntimeError (batch-count mismatch) isolated the same way.
     _iso_setup([RuntimeError("Scoring returned 3 objects for a batch of 12"), "ok", "ok"])
