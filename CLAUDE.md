@@ -24,7 +24,9 @@ it is not paused now.** Anything you read in `docs/handoff_2026-08-02.md`,
 `docs/go_live_readiness.md`, or an older session summary describing a paused
 pipeline is describing a state that ended. Measure before you repeat it.
 
-Measured 2026-08-03, run `30826244975`:
+Measured 2026-08-03, run `30826244975`. **Every key in this table re-read
+directly off the Config tab 2026-08-06 and unchanged**, including
+`breaker_tripped` (still empty) and `unipile_account_id`:
 
 | Key | Live | Note |
 |---|---|---|
@@ -55,62 +57,114 @@ tests `start <= now <= end` with no midnight wrap, so an end of `00:00` sorts
 day — the poster would exit every wake out-of-window, silently, green, with no
 alert. Do not "tidy" it.
 
-**EIGHT comments have posted, not two.** Read straight off `Comment_Review_Queue`
-column U/V on 2026-08-04:
+**FORTY-THREE comments have posted, not eight.** Counted 2026-08-06 14:46 UTC,
+three independent ways that agree exactly: the poster run summaries across 60
+wakes, `Comment_Review_Queue` column U, and the `Engagement Log` row count
+(48 rows − 5 pre-automation manual entries = 43).
 
-| Queue_ID | Posted_At (ET) |
-|---|---|
-| 53, 54, 56 | 2026-07-23 11:29, 14:09, 15:52 — launch day (exact IDs read 2026-08-04; previously recorded as "~52, ~53, ~55") |
-| 175 | 2026-08-02 17:14 |
-| 176, 178, 179, 180 | 2026-08-03 10:09, 12:43, 14:30, 16:11 |
+| Date (ET) | Posted | Queue_IDs |
+|---|---|---|
+| 2026-07-23 | 3 | 53, 54, 56 — launch day |
+| 2026-08-02 | 1 | 175 |
+| 2026-08-03 | 4 | 176, 178, 179, 180 |
+| **2026-08-04** | **19** | mostly 182-215, plus 267, 280, 286 |
+| **2026-08-05** | **15** | 205-299, interleaved |
+| 2026-08-06 | 1 by 14:46 UTC | 344 |
 
-**This corrects a claim that has now been wrong twice, in opposite directions.**
-`docs/handoff_2026-08-04.md` and an earlier version of this file said 175 and 176
-were "the only comments this pipeline has ever posted." Both misses came from the
-same habit — **treating a point-in-time read as a permanent fact**:
-
-- `dump-rows` run `30828130038` ran at **15:34 UTC on 08-03**, before 178/179/180
-  went out. Its output was correct at that instant and stale within the hour.
-- The three 2026-07-23 rows sit ~120 rows above 175 and were simply never in the
-  window anyone looked at.
+**This claim has now been wrong three times and always in the same direction —
+always too low, always because a count was taken once and then written down as a
+standing fact.** It said two, then eight, now 43. The "eight" was CORRECT when
+measured on 08-04 and was overtaken within hours: **35 of the 43 landed in the 48
+hours after that line was written.** The two earlier misses had the same shape —
+a `dump-rows` run at 15:34 UTC on 08-03 that predated 178/179/180, and three
+2026-07-23 rows sitting ~120 rows above 175 where nobody looked.
 
 **Timestamp any queue claim with when it was measured, or do not write it down.**
 The queue is long, posted rows are not at the end of it, and it changes under you
-while you read.
+while you read. **If you are about to write a total, write the clock time beside
+it** — every version of this line that omitted one was wrong inside a day.
 
-QIDs 239-298 still show 42 `Approve` with blank `Posted_Status` and 18
-`Void_Diagnostic`; 149-208 hold 26 rows `Skipped: superseded (P60 frame reset)`.
-All three re-verified 2026-08-04 against all 307 rows. **But 239-298 is a
-WINDOW, not the backlog: whole-queue there are 83 `Approve` + blank
-`Posted_Status`** (07-25: 20, 07-26: 12, 08-02: 17, 08-03: 34), 205 `Approve`,
-46 `Reject`, 41 `Void_Diagnostic`, 15 `Superseded`.
+**The backlog is still 83 `Approve` + blank `Posted_Status` — and it is a
+COMPLETELY DIFFERENT 83.** Measured 2026-08-06 against all 353 queue rows. The
+08-04 backlog (QIDs 181-215 + 239-298, queued 07-25 → 08-03) has been drained or
+swept; today's is QIDs 257-353, added 08-02 → 08-06, all `Synced`. **The number
+did not move and every row in it did.** Do not diff the count and conclude
+nothing happened.
 
-**`Reviewed_By` is NOT uniformly `verifier_v7` — 32 of those 83 carry
-`verifier_v5` at rubric `v1.8`** (07-25/26 rows, QIDs 181-215), against 51 at
-`verifier_v7` (v1.21/v1.22). Current is v1.23/verifier_v8. **Those 32 predate
-the P59, P60 and P61 resets and escaped the sweeps by falling outside the QID
-windows they covered** — they are marked `Approve` and the poster will treat
-them as postable. Whether they should still ship is a live question for the
-architecture review, not a settled one. An earlier version of this line said
-everything before 08-03 was `verifier_v7`; that was never measured.
+**The `verifier_v5` question is CLOSED, and not by anyone deciding it.** An
+earlier version of this line said 32 rows at rubric `v1.8` / `verifier_v5` (QIDs
+181-215) were marked `Approve`, that the poster would treat them as postable, and
+that "whether they should still ship is a live question for the architecture
+review, not a settled one." **26 of them shipped on 2026-08-04 and 08-05.**
+Confirmed 2026-08-06: every row in QIDs 175-215 reads `v1.8` / `verifier_v5`, and
+column U shows 26 `Posted`, 10 `Skipped: expired before posting`, 5 blank.
+Current is `v1.23` / `verifier_v8`.
+- **The lesson is the mechanism, not the versions.** Flagging a row as an open
+  question changes nothing about what the poster does — it reads
+  `Reviewer_Decision == "Approve"` and posts. **An open question parked on a
+  live `Approve` row resolves itself, in whichever direction the machinery is
+  already pointed.** If a decision is genuinely pending, the row has to leave
+  `Approve`, or the pipeline has to be paused; a note in this file is not a hold.
+- What remains is a quality question about 26 comments already public, not a
+  gating one. Judge it from the posted text, not the version string.
+
+**Expiry pressure on the current backlog: NONE, with ~2x margin.** Measured
+2026-08-06 by joining all 83 to `Engage_Before` on Scored Posts (rows 883-1457;
+23 + 60 = 83 exactly, so this is the whole set, not a sample). Earliest deadline
+**2026-08-17** (11 days out), latest 08-27; every row with a deadline before
+08-17 is `Not_Queued` or `Suppressed_Author_Cap`, none are `Approve`. At the
+measured ~15/day the backlog clears in **5.6 days**, so **throughput would have
+to fall below ~7.5/day before one comment expires.**
+- **The 12 recent `Skipped: expired before posting` rows are NOT evidence of a
+  throughput problem.** They are legacy: queued 07-25/26 while `daily_post_cap`
+  was `0`, on posts already ~2 weeks old, and they aged out during the pause.
+  That backlog is flushed and the current one is structurally different — fresh
+  posts, close to a full 21-day runway (`Engage_Before = Post_Date + 21`,
+  `src/scoring.py`). **Do not cite the sweep count as a live cost without
+  re-reading the deadlines**; it was cited that way on 2026-08-06 and was wrong.
+- Expiry cannot come from bad ordering, only from insufficient total throughput:
+  `_select_fresh_target` sorts most-urgent-first, so every post is spent on the
+  nearest deadline.
 
 **The whole measured funnel is in `docs/architecture_review_measurements.md`.
 Read it before proposing any throughput change.** Its headline: eligible supply
 is **~11/day against a posting capacity of ~25**, so supply — not pacing, not
 caps, not wake reliability — is the binding constraint as of 2026-08-04.
 
-- **`daily_post_cap` BINDS, and as of 2026-08-06 it binds WITH headroom.**
-  Re-derived 2026-08-06 against the measured `23:59` window; the previous
-  derivation used `20:00` and is superseded. The window is 08:00-23:59 ET
-  (**959 min**) and spacing is a uniform 20-40 min draw, mean 30
-  (`MIN_GAP_HARD_FLOOR_MIN = 20` under it), so spacing alone allows **~32
-  posts/day expected**. Against a cap of `25` that is ~28% headroom, so **the
-  cap does the trimming and 25 is reliably reachable** — which is exactly the
-  condition the previous version of this bullet said was missing. Nothing else
-  binds first: the cron `7,22,37,52 12-23,0-4` schedules 68 wakes/day, and at
-  the measured ~37% fire rate that is ~25 wakes × `MAX_POSTS_PER_WAKE = 2` = 50,
-  while `MAX_POSTS_PER_HOUR = 3` over 16 window-hours allows 48. Throughput ≈
-  `min(32, 50, 48)` = **~32**.
+**Measured 2026-08-06, the funnel now runs at ROUGH EQUILIBRIUM near 15/day.**
+New `Approve` + `Synced` queue rows arrived at **15, 15, 16** on 08-04, 08-05,
+08-06 (`Date_Added`, QIDs 257-353) against **19, 15, 1-so-far** posted. Queue
+latency is therefore ~5.5 days (83 waiting ÷ ~15/day) and the backlog is roughly
+static.
+- **That 15-16/day is NOT in conflict with "~11/day eligible" — they are
+  different stages** and both were measured. Generation was draining its own
+  backlog of already-eligible rows over these days, so approved-comment arrivals
+  can outrun fresh eligible supply for as long as that lasts. **Do not treat
+  15/day as the steady-state supply number**; when the generation backlog is
+  gone this should fall back toward the scoring-side rate. Re-measure
+  `Date_Added` before relying on it.
+
+- **`daily_post_cap` DOES NOT BIND. WAKES × `MAX_POSTS_PER_WAKE` DO.**
+  **Measured 2026-08-06 against actual run summaries, superseding every derived
+  figure below.** Observed output: **19 posts on 08-04 ET, 15 on 08-05** —
+  against a cap of `25` that was never reached, and no wake reported
+  `daily cap reached` or `no approved unposted rows`. On 08-05, **8 in-window
+  wakes fired and 7 of them posted exactly 2**, i.e. they stopped on
+  `per-wake ceiling 2 reached`. Throughput ≈ `in-window wakes × 2`.
+  - **The superseded derivation, kept because its failure is instructive.** It
+    read: window 08:00-23:59 ET (959 min), uniform 20-40 min spacing (mean 30,
+    `MIN_GAP_HARD_FLOOR_MIN = 20` under it) allows ~32/day; cron
+    `7,22,37,52 12-23,0-4` schedules 68 wakes/day, at ~37% that is ~25 wakes ×
+    `MAX_POSTS_PER_WAKE = 2` = 50; `MAX_POSTS_PER_HOUR = 3` over 16 window-hours
+    allows 48; so throughput ≈ `min(32, 50, 48)` = ~32. **The spacing and hourly
+    terms were fine. The wake term was carried over from the OLD 22-slot cron
+    and was ~60% too high** — see the wake-reliability bullet below. `min()` is
+    only as good as its worst input, and this one silently picked the wrong
+    binding constraint.
+  - **Never derive throughput when you can count it.** `gh run list
+    --workflow=poster.yml` plus the `'posted': N` line in each run's log gives
+    the real number in one pass, and it disagreed with three successive
+    derivations in this file.
   - **This bullet has now been wrong twice, in both directions**, and both times
     for the same reason — a pacing cell moved and the derived sentence was
     carried forward. It said "a cap of 25 cannot bind" (true at 540 min /
@@ -131,10 +185,21 @@ caps, not wake reliability — is the binding constraint as of 2026-08-04.
   swap logic is already there waiting for it. Both caps are BLOCKED keys:
   `sheet_maintenance.py` refuses them in either mode, so either one moving is
   always a deliberate hand edit, never drift.
-- **Poster wakes fire at roughly 27-45% of the cron. That is NOT the binding
-  constraint — spacing was.** Counted 2026-08-04 over ten days of
-  `gh run list --workflow=poster.yml`, against the old `*/30 12-22` cron
-  (22 scheduled/day):
+- **Poster wakes now fire at ~22% of the cron, and this IS the binding
+  constraint.** Counted 2026-08-06 from `gh run list --workflow=poster.yml`
+  against the current 68-slot cron: **08-05 fired 15 wakes of 68 (22%)**, of
+  which ~8 were in-window; 08-06 fired 4 by 14:46 UTC. **The rate FELL when the
+  cron got denser, while the absolute number of wakes ROSE** (15/day vs ~10/day
+  on the old 22-slot cron) — GitHub drops more aggressively at higher scheduled
+  frequency. Both halves matter: cutting cron density would raise the percentage
+  and lower the throughput, so **do not "fix" the rate.**
+  - **This supersedes the ~37% figure below for all capacity arithmetic.** That
+    number was measured honestly against the OLD `*/30 12-22` cron and stayed
+    true of it; it was then reused in a derivation about the NEW cron, which is a
+    different denominator and a different drop regime. **A reliability
+    percentage is a property of a specific schedule, not of the repo.**
+  - The old measurement, retained because it is what the ~37% refers to.
+    Counted 2026-08-04 over ten days against `*/30 12-22` (22 scheduled/day):
 
   | Date | Wakes fired | Rate |
   |---|---|---|
@@ -144,8 +209,10 @@ caps, not wake reliability — is the binding constraint as of 2026-08-04.
   | 08-01, 08-02 | 10, 10 | 45% |
   | 08-03 | 6 | 27% |
 
-  **Mean ~37%, and it has never once been near 5%.** An earlier version of this
-  bullet said "1 wake fired on 08-03 (~5%)" and called wake reliability the
+  **Mean ~37% ON THAT CRON — and never once near 5%.** (Everything from here to
+  the end of this bullet describes the old 22-slot schedule. The live number is
+  ~22%; see the top of this bullet.) An earlier version said "1 wake fired on
+  08-03 (~5%)" and called wake reliability the
   binding constraint. Both were wrong. The `1` was a count taken **mid-afternoon
   on 08-03** — true for the hours elapsed, then written down as a full day. Same
   point-in-time-read error as the posted-count above, made the same day.
@@ -154,26 +221,51 @@ caps, not wake reliability — is the binding constraint as of 2026-08-04.
     540-min window (~6/day expected), not by dropped wakes. 08-03 delivered 4
     posts against ~6 expected — wake drops cost ~2/day, they did not cause the
     2-comments-ever picture. **That picture was itself a measurement artifact.**
-  - Throughput ≈ `min(25 from spacing, wakes_fired × MAX_POSTS_PER_WAKE,
-    12h × MAX_POSTS_PER_HOUR)`. With `MAX_POSTS_PER_WAKE = 2` and
-    `MAX_POSTS_PER_HOUR = 3`, ~37% reliability on the new 56-slot cron gives
-    ~21 wakes → ample capacity for 25. Still never infer posting volume from the
-    cron; count actual runs.
-  - The cron is `7,22,37,52 12-23,0-1` as of 2026-08-04 (was `*/30 12-22`, then
+  - Throughput ≈ `min(spacing, in-window wakes × MAX_POSTS_PER_WAKE,
+    window-hours × MAX_POSTS_PER_HOUR)`. **The middle term is the one that
+    binds, measured 2026-08-06: ~8 in-window wakes × 2 = ~16, delivered 15.**
+    An earlier version of this line put "~37% reliability on the new 56-slot
+    cron gives ~21 wakes → ample capacity for 25" — **wrong twice over**: the
+    cron has 68 slots not 56, and the 37% belonged to the old schedule. Still
+    never infer posting volume from the cron; count actual runs.
+  - The cron is `7,22,37,52 12-23,0-4` as of 2026-08-04 (was `*/30 12-22`, then
     briefly `*/15`). **The offset minutes are deliberate:** `*/15` put all four
     hourly wakes on `:00/:15/:30/:45`, the most contended minutes on GitHub's
     scheduler, which is when runs get dropped. Mitigation, not a fix. **It was
     justified by the bogus 5% figure — it is probably still a small win, but it
     was not the emergency it was sold as.**
-  - **An external `workflow_dispatch` scheduler is NOT needed and should not be
-    built on current evidence.** Manually-dispatched runs do dodge the drop
-    policy, so keep it as a contingency if measured reliability ever falls below
-    ~25% — but at ~37% it would be solving a problem that is not there.
+  - **The external-scheduler trigger this file set has been CROSSED, and the
+    answer is still "not yet."** The rule was: build an external
+    `workflow_dispatch` scheduler if measured reliability ever falls below ~25%.
+    It is ~22% as of 2026-08-06. Manually-dispatched runs do dodge the drop
+    policy, so the mechanism would work. **But the threshold was a proxy for
+    harm, and the harm is not occurring:** at ~15/day the backlog clears in 5.6
+    days against an earliest deadline 11 days out, so throughput would have to
+    halve before a comment expires (see the expiry measurement above).
+    **State a proxy as a proxy — when it fires, re-check the thing it stood
+    for rather than acting on the number.**
+  - **The cheaper lever, if throughput is ever actually wanted, is
+    `MAX_POSTS_PER_WAKE` (`src/pacing.py`), not more wakes.** It is the term
+    that binds; raising 2 → 3 would lift ~15/day to ~22/day with
+    `MAX_POSTS_PER_HOUR = 3` still backstopping burstiness, which is the job
+    that constant was given when the per-wake ceiling was cut 4 → 2. **It is a
+    CODE constant, not a Config key** — verified absent from the Config tab
+    2026-08-06, so unlike a pacing default the edit is real and not inert.
+    Considered and deliberately NOT taken on 2026-08-06: no deadline pressure
+    justifies trading a 3-in-seconds burst pattern on a live account for
+    latency. Revisit if supply rises or the expiry margin shrinks.
 
 - **Alerting opens a GitHub ISSUE as of 2026-08-04. It is no longer silent, and
   it needs no secret.** `run_log.alert()` posts to
   `/repos/{GITHUB_REPOSITORY}/issues` using the per-run `GITHUB_TOKEN`; both
   workflows grant `issues: write`. **Watch the repo and you get the mail.**
+  - **It has never fired in production.** Checked 2026-08-06: the repo has
+    **zero issues, open or closed** (`gh issue list --state all`, issues
+    confirmed enabled). That is consistent — 60 poster wakes reported
+    `'failures': 0` and the breaker is clear, so nothing should have alerted —
+    but it means the live path is **unproven end to end**. The unit-level
+    mutation checks are not the same as one real alert having landed. Treat a
+    quiet repo as "nothing has failed yet", not as "alerting is known to work."
   - **The history matters, because it was the largest gap in this project.**
     For ~3 weeks live, all six `ALERT_*` SMTP secrets were unset — five never
     existed at all. Every alert went to an Actions log nobody reads while the
