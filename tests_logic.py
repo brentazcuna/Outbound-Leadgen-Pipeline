@@ -1704,6 +1704,8 @@ finally:
 # Pure selection function; no network anywhere.
 from src import poster as _poster
 from src import pacing
+from src import assignment
+from src import posting_account
 from src.core import PS_SKIPPED_EXPIRED as _PS_SKIP
 from src.core import PS_POSTED as _PS_POSTED
 from datetime import date as _date2
@@ -5872,6 +5874,13 @@ class _PWCfg:
     next_post_not_before = None
     spacing_minutes = (20, 40)
     posting_window = ("08:00", "20:00")
+    # raw [2026-08-06]: only touched by run() when a NON-fallback account is
+    # in the roster (its npnb is read via cfg.raw.get(pacing.npnb_key(...)),
+    # since Config.next_post_not_before only ever reads the bare key -- see
+    # _parse_npnb's docstring). Every single-account test above this class's
+    # first use never reaches that branch, so this default is inert for them
+    # and exists only for the Stage 5 multi-account tests further down.
+    raw: dict = {}
 
 def _pw_row(qid, sheet_row, posted_status="", posted_at=""):
     return {"Queue_ID": qid, "Post_URL": f"https://x/pw{qid}", "_sheet_row": sheet_row,
@@ -6383,6 +6392,317 @@ _pd_d6 = pacing.decide(
 )
 check("decide: Allowed() when nothing blocks",
       isinstance(_pd_d6, pacing.Allowed), str(_pd_d6))
+
+# --- src/assignment.py: Stage 5 -- WHICH available account posts a row
+# [2026-08-06] ----------------------------------------------------------
+# Pure module, table-tested the same way pacing.decide's four gates are
+# tested above -- no sheets, no clock, no network anywhere in assignment.py.
+
+_AS_ACCT_A = PostingAccount(account_id="acct-a", display_name="", public_identifier="",
+                             enabled=True, daily_cap=None, weekend_cap=None)
+_AS_ACCT_B = PostingAccount(account_id="acct-b", display_name="", public_identifier="",
+                             enabled=True, daily_cap=None, weekend_cap=None)
+
+# pick_account: least-recently-posted wins ---------------------------------
+_as_unpinned_row = {"Assigned_Account": ""}
+
+_as_never_vs_real = assignment.pick_account(
+    _as_unpinned_row, [_AS_ACCT_A, _AS_ACCT_B],
+    last_posts={"acct-a": _PD_NOW - timedelta(hours=1), "acct-b": None},
+)
+check("pick_account: a never-posted account (last_posts=None) sorts BEFORE "
+      "an account with any real last-post timestamp",
+      _as_never_vs_real.account_id == "acct-b", str(_as_never_vs_real))
+
+_as_oldest_wins = assignment.pick_account(
+    _as_unpinned_row, [_AS_ACCT_A, _AS_ACCT_B],
+    last_posts={"acct-a": _PD_NOW - timedelta(hours=1), "acct-b": _PD_NOW - timedelta(minutes=5)},
+)
+check("pick_account: among accounts that have posted, the OLDEST Posted_At "
+      "goes first",
+      _as_oldest_wins.account_id == "acct-a", str(_as_oldest_wins))
+
+_as_tie_never = assignment.pick_account(
+    _as_unpinned_row, [_AS_ACCT_B, _AS_ACCT_A],  # order reversed on purpose
+    last_posts={"acct-a": None, "acct-b": None},
+)
+check("pick_account: two never-posted accounts tie-break on account_id "
+      "(acct-a before acct-b), independent of list order",
+      _as_tie_never.account_id == "acct-a", str(_as_tie_never))
+
+_as_tie_same_ts = assignment.pick_account(
+    _as_unpinned_row, [_AS_ACCT_B, _AS_ACCT_A],
+    last_posts={"acct-a": _PD_NOW, "acct-b": _PD_NOW},
+)
+check("pick_account: two accounts with the SAME real timestamp also "
+      "tie-break on account_id",
+      _as_tie_same_ts.account_id == "acct-a", str(_as_tie_same_ts))
+
+# pick_account: a pin is absolute -- honored if available, WAITS if not ----
+_as_pinned_row = {"Assigned_Account": "acct-b"}
+_as_pin_hit = assignment.pick_account(
+    _as_pinned_row, [_AS_ACCT_A, _AS_ACCT_B],
+    last_posts={"acct-a": None, "acct-b": _PD_NOW},  # LRP would pick acct-a
+)
+check("pick_account: a pinned row returns its assigned account even though "
+      "least-recently-posted would have picked the OTHER one",
+      _as_pin_hit.account_id == "acct-b", str(_as_pin_hit))
+
+_as_pin_miss = assignment.pick_account(
+    _as_pinned_row, [_AS_ACCT_A],  # acct-b is NOT in the available list
+    last_posts={"acct-a": None},
+)
+check("pick_account: a pinned row whose account is not available returns "
+      "Unavailable",
+      isinstance(_as_pin_miss, assignment.Unavailable), str(_as_pin_miss))
+check("pick_account: the Unavailable reason names the pinned account",
+      "acct-b" in _as_pin_miss.reason, _as_pin_miss.reason)
+# The load-bearing half: NOT silently reassigned. Checking the return TYPE
+# alone would pass even if a bug reassigned to acct-a and merely forgot to
+# wrap the result -- this asserts a PostingAccount was never returned at all.
+check("pick_account: a pinned row's unavailable account is NEVER silently "
+      "reassigned to a different available account",
+      not isinstance(_as_pin_miss, PostingAccount), str(_as_pin_miss))
+
+# pick_account: no accounts at all -----------------------------------------
+_as_empty = assignment.pick_account({"Assigned_Account": ""}, [], last_posts={})
+check("pick_account: an empty accounts list -> Unavailable",
+      isinstance(_as_empty, assignment.Unavailable)
+      and "no account is available" in _as_empty.reason, str(_as_empty))
+
+# --- last_post_at -----------------------------------------------------------
+def _as_row(posted_by_account="", posted_status=_PS_POSTED2, posted_at=""):
+    return {"Posted_By_Account": posted_by_account, "Posted_Status": posted_status,
+            "Posted_At": posted_at}
+
+_as_blank_row = _as_row(posted_by_account="", posted_at="2026-08-06T09:00:00")
+check("last_post_at: a blank Posted_By_Account counts ONLY for the FALLBACK "
+      "account, not for some other account_id",
+      assignment.last_post_at([_as_blank_row], "acct-a", "acct-a", []) is not None
+      and assignment.last_post_at([_as_blank_row], "acct-b", "acct-a", []) is None,
+      str((assignment.last_post_at([_as_blank_row], "acct-a", "acct-a", []),
+           assignment.last_post_at([_as_blank_row], "acct-b", "acct-a", []))))
+
+_as_bad_ts_row = _as_row(posted_by_account="acct-a", posted_at="not-a-timestamp")
+check("last_post_at: an unparsable Posted_At is skipped, not raised",
+      assignment.last_post_at([_as_bad_ts_row], "acct-a", "acct-a", []) is None)
+
+check("last_post_at: extra_stamps made THIS wake are included in the max",
+      assignment.last_post_at([], "acct-a", "acct-a", [_PD_NOW]) == _PD_NOW)
+
+check("last_post_at: None when the account has never posted and no "
+      "extra_stamps are given",
+      assignment.last_post_at([], "acct-a", "acct-a", []) is None)
+
+_as_two_rows = [
+    _as_row(posted_by_account="acct-a", posted_at="2026-08-06T08:00:00"),
+    _as_row(posted_by_account="acct-a", posted_at="2026-08-06T10:00:00"),
+]
+_as_expected_latest = datetime.fromisoformat("2026-08-06T10:00:00").replace(tzinfo=_ET6)
+check("last_post_at: the MOST RECENT of several attributed rows wins",
+      assignment.last_post_at(_as_two_rows, "acct-a", "acct-a", []) == _as_expected_latest,
+      str(assignment.last_post_at(_as_two_rows, "acct-a", "acct-a", [])))
+
+# --- src/poster.py: Stage 5 wiring [2026-08-06] -----------------------------
+# _pw_run_multi mirrors _pw_run above exactly, ADDING one stub:
+# _poster._resolve_accounts, so these tests can hand the loop a roster of
+# more than one account without needing a real Accounts-tab read (which
+# would hit sheets.get_values / GOOGLE_SERVICE_ACCOUNT_JSON -- offline
+# suites never touch that). Every OTHER poster.run() test above this comment
+# uses the plain _pw_run, WITHOUT this stub -- _resolve_accounts is left to
+# resolve naturally there, which fails open to the single fallback account
+# (see _resolve_accounts's docstring) because posting_account.load_roster()
+# calls the real sheets.get_values with no GOOGLE_SERVICE_ACCOUNT_JSON set in
+# this offline suite, raising, which _resolve_accounts's broad except turns
+# into exactly the one-account roster those tests were written against. That
+# is deliberate and is this stage's N=1 neutrality proof: no existing
+# poster.run test above needed a single line changed for Stage 5 to land.
+
+
+def _pw_run_multi(cfg, rows, accounts, fail_on_post_n=None, gap=30, wake_now=_PW_NOW):
+    writes, set_calls, breaker_calls, eb_calls, post_calls = [], [], [], [], []
+    orig = (
+        _poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
+        _poster.unipile.UnipileClient, _poster._set_actioned,
+        _poster._append_engagement_log, _poster.now_et, _poster.random.randint,
+        sheets.verify_schemas, sheets.update_values, sheets.batch_update_values,
+        _poster.config_mod.set_value, _poster.config_mod.trip_breaker,
+        _poster._resolve_accounts,
+    )
+    eb = _pw_eb(rows)
+    try:
+        _poster._queue_rows = lambda: rows
+        _poster._inside_window = lambda c, n: True
+        _poster._scored_eb_index = lambda: (eb_calls.append(1), eb)[1]
+        _poster.now_et = lambda: wake_now
+        _poster.random.randint = lambda lo, hi: gap
+        sheets.verify_schemas = lambda *s: None
+        sheets.update_values = lambda *a, **k: writes.append(a)
+        sheets.batch_update_values = lambda *a, **k: writes.append(a)
+        _poster.config_mod.set_value = lambda k, v, note="": set_calls.append((k, v))
+        _poster.config_mod.trip_breaker = lambda bid, detail: breaker_calls.append((bid, detail))
+        _poster._set_actioned = lambda url: None
+        _poster._append_engagement_log = lambda row, now, posted_by: None
+        _poster._resolve_accounts = lambda fallback_account_id: accounts
+
+        def _resolve_stub(url):
+            post_calls.append(url)
+            return ("sid", len(post_calls))
+
+        def _post_stub(sid, text):
+            _post_stub.calls += 1
+            if fail_on_post_n is not None and _post_stub.calls == fail_on_post_n:
+                raise RuntimeError("boom")
+            return f"cid-{_post_stub.calls}"
+        _post_stub.calls = 0
+
+        class _FakeClient:
+            def __init__(self, account_id):
+                self.account_id = account_id
+            def resolve_post(self, url):
+                return _resolve_stub(url)
+            def post_comment(self, sid, text):
+                return _post_stub(sid, text)
+
+        _poster.unipile.UnipileClient = _FakeClient
+
+        summary = _poster.run(cfg)
+        return summary, writes, set_calls, breaker_calls, eb_calls, post_calls
+    finally:
+        (_poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
+         _poster.unipile.UnipileClient, _poster._set_actioned,
+         _poster._append_engagement_log, _poster.now_et, _poster.random.randint,
+         sheets.verify_schemas, sheets.update_values, sheets.batch_update_values,
+         _poster.config_mod.set_value, _poster.config_mod.trip_breaker,
+         _poster._resolve_accounts) = orig
+
+
+# Two-account wake: both never posted -> tie-break gives acct-a the first
+# post; acct-a's own npnb then blocks it for the second, so acct-b -- still
+# never posted -- takes the second. Two candidates, two accounts, one wake.
+_pwm_acct_a = PostingAccount(account_id="acct-a", display_name="Acct A",
+                              public_identifier="", enabled=True,
+                              daily_cap=None, weekend_cap=None)
+_pwm_acct_b = PostingAccount(account_id="acct-b", display_name="",
+                              public_identifier="", enabled=True,
+                              daily_cap=None, weekend_cap=None)
+_pwm_cfg = _PWCfg()
+_pwm_cfg.unipile_account_id = "acct-a"
+_pwm_cfg.next_post_not_before = None
+_pwm_rows = [_pw_row(1, 2), _pw_row(2, 3)]
+_pwm_sum, _pwm_writes, *_ = _pw_run_multi(
+    _pwm_cfg, _pwm_rows, [_pwm_acct_a, _pwm_acct_b], gap=30)
+check("poster.run multi-account: two available accounts, two fresh "
+      "candidates -> BOTH post in one wake",
+      _pwm_sum["posted"] == 2, str(_pwm_sum))
+_pwm_ac_writes = [
+    w for w in _pwm_writes
+    if w and isinstance(w[0], str) and w[0].split("!")[-1].startswith("AC")
+]
+_pwm_accounts_used = [w[1][0][0] for w in _pwm_ac_writes]
+check("poster.run multi-account: the two posts write Posted_By_Account for "
+      "TWO DIFFERENT accounts, not the same one twice",
+      len(set(_pwm_accounts_used)) == 2, str(_pwm_accounts_used))
+check("poster.run multi-account: least-recently-posted alternation -- "
+      "acct-a (tie-break winner, both never posted) posts first, acct-b "
+      "(still never posted once acct-a's own spacing blocks it) posts second",
+      _pwm_accounts_used == ["acct-a", "acct-b"], str(_pwm_accounts_used))
+
+# --- _resolve_accounts: fail-OPEN on a broken/empty roster [2026-08-06] ----
+# The Accounts tab is new and human-edited -- see _resolve_accounts's
+# docstring for why NOTHING about a broken roster read may be allowed to
+# stop a live pipeline from posting.
+_ra_orig_load_roster = posting_account.load_roster
+_ra_expected_synthetic = PostingAccount(
+    account_id="fallback-acct", display_name="", public_identifier="",
+    enabled=True, daily_cap=None, weekend_cap=None,
+)
+
+try:
+    posting_account.load_roster = lambda: (_ for _ in ()).throw(RuntimeError("sheet boom"))
+    _ra_raise_result = _poster._resolve_accounts("fallback-acct")
+finally:
+    posting_account.load_roster = _ra_orig_load_roster
+check("_resolve_accounts: load_roster raising -> exactly one synthetic "
+      "fallback account",
+      _ra_raise_result == [_ra_expected_synthetic], str(_ra_raise_result))
+
+try:
+    posting_account.load_roster = lambda: []
+    _ra_empty_result = _poster._resolve_accounts("fallback-acct")
+finally:
+    posting_account.load_roster = _ra_orig_load_roster
+check("_resolve_accounts: load_roster returning [] -> exactly one synthetic "
+      "fallback account",
+      _ra_empty_result == [_ra_expected_synthetic], str(_ra_empty_result))
+
+_ra_disabled_acct = PostingAccount(
+    account_id="acct-x", display_name="", public_identifier="",
+    enabled=False, daily_cap=None, weekend_cap=None,
+)
+try:
+    posting_account.load_roster = lambda: [_ra_disabled_acct]
+    _ra_alldisabled_result = _poster._resolve_accounts("fallback-acct")
+finally:
+    posting_account.load_roster = _ra_orig_load_roster
+check("_resolve_accounts: a roster where every row is Enabled=False (so "
+      "enabled_accounts() yields []) -> exactly one synthetic fallback "
+      "account",
+      _ra_alldisabled_result == [_ra_expected_synthetic], str(_ra_alldisabled_result))
+
+# --- same-post / CIB invariant [2026-08-06] --------------------------------
+# Two queue rows sharing a Post_URL, two available accounts -> only ONE of
+# the two rows may post this wake, regardless of how many accounts could
+# otherwise take the second row. See excluded_urls's comment in poster.py.
+_spi_acct_a = PostingAccount(account_id="acct-a", display_name="",
+                              public_identifier="", enabled=True,
+                              daily_cap=None, weekend_cap=None)
+_spi_acct_b = PostingAccount(account_id="acct-b", display_name="",
+                              public_identifier="", enabled=True,
+                              daily_cap=None, weekend_cap=None)
+_spi_cfg = _PWCfg()
+_spi_cfg.unipile_account_id = "acct-a"
+_spi_cfg.next_post_not_before = None
+_spi_row1 = _pw_row(1, 2)
+_spi_row2 = dict(_pw_row(2, 3))
+_spi_row2["Post_URL"] = _spi_row1["Post_URL"]  # SAME URL, different row/QID
+_spi_rows = [_spi_row1, _spi_row2]
+_spi_sum, *_ = _pw_run_multi(
+    _spi_cfg, _spi_rows, [_spi_acct_a, _spi_acct_b], gap=30)
+check("poster.run same-post invariant: two queue rows sharing a Post_URL -> "
+      "only ONE posts this wake, even with a second account available",
+      _spi_sum["posted"] == 1, str(_spi_sum))
+check("poster.run same-post invariant: the summary names exactly one "
+      "Queue_ID, never both",
+      _spi_sum.get("queue_id") in ("1", "2"), str(_spi_sum))
+
+# --- _todays_cap: per-account override [2026-08-06] ------------------------
+_tc_cfg = _PWCfg()
+_tc_weekday_now = datetime(2026, 8, 3, 12, 0, 0, tzinfo=_ET6)  # Monday
+_tc_weekend_now = datetime(2026, 8, 8, 12, 0, 0, tzinfo=_ET6)  # Saturday
+
+_tc_override_acct = PostingAccount(account_id="acct-a", display_name="",
+                                    public_identifier="", enabled=True,
+                                    daily_cap=5, weekend_cap=None)
+check("_todays_cap: an Accounts-row Daily_Cap overrides cfg.daily_post_cap "
+      "on a weekday",
+      _poster._todays_cap(_tc_cfg, _tc_weekday_now, _tc_override_acct) == 5,
+      _poster._todays_cap(_tc_cfg, _tc_weekday_now, _tc_override_acct))
+
+_tc_blank_acct = PostingAccount(account_id="acct-b", display_name="",
+                                 public_identifier="", enabled=True,
+                                 daily_cap=None, weekend_cap=None)
+check("_todays_cap: a blank Daily_Cap falls back to cfg.daily_post_cap",
+      _poster._todays_cap(_tc_cfg, _tc_weekday_now, _tc_blank_acct) == _tc_cfg.daily_post_cap,
+      _poster._todays_cap(_tc_cfg, _tc_weekday_now, _tc_blank_acct))
+
+_tc_weekend_override_acct = PostingAccount(account_id="acct-c", display_name="",
+                                            public_identifier="", enabled=True,
+                                            daily_cap=5, weekend_cap=2)
+check("_todays_cap: on a weekend, Weekend_Cap is used instead of Daily_Cap "
+      "when set",
+      _poster._todays_cap(_tc_cfg, _tc_weekend_now, _tc_weekend_override_acct) == 2,
+      _poster._todays_cap(_tc_cfg, _tc_weekend_now, _tc_weekend_override_acct))
 
 # --- run_log.alert: GitHub Issue alerting [2026-08-04] ----------------------
 # Before this, alert() had ZERO tests -- both integration suites monkeypatch it
@@ -7354,6 +7674,69 @@ check("resolve: returns None on an unknown id",
 check("enabled_accounts: filters a mixed roster to only enabled accounts",
       pa_enabled_accounts(_pa_roster) == [_pa_roster[0]],
       str(pa_enabled_accounts(_pa_roster)))
+
+# --- The configuration that ACTUALLY RUNS IN PRODUCTION [2026-08-06] -------
+# Every poster.run wake test above reaches _resolve_accounts's FAIL-OPEN
+# branch -- not by design, but because posting_account.load_roster() calls
+# sheets.get_values(), which raises in this offline suite (no
+# GOOGLE_SERVICE_ACCOUNT_JSON), and _resolve_accounts's broad except turns
+# that into the synthetic single fallback account. The multi-account tests
+# stub _resolve_accounts outright, so they skip it too.
+#
+# NEITHER covers what production does today: the roster read SUCCEEDS and
+# returns exactly ONE enabled account whose id equals cfg.unipile_account_id.
+# That is the live Accounts tab as of 2026-08-05 (one row,
+# rQIliTedRbOpg93c7373TA, Enabled=TRUE, blank caps), and until this block
+# nothing asserted that the roster path behaves identically to the fail-open
+# path -- so the single configuration that runs tonight was the one with no
+# wake test. Stub load_roster (not _resolve_accounts) so the REAL
+# _resolve_accounts runs and takes its roster branch.
+_pr_orig_load = posting_account.load_roster
+_pr_acct = PostingAccount(account_id="acct", display_name="Real Name",
+                          public_identifier="", enabled=True,
+                          daily_cap=None, weekend_cap=None)
+_pr_cfg = _PWCfg()
+_pr_cfg.next_post_not_before = None
+try:
+    posting_account.load_roster = lambda: [_pr_acct]
+    _pr_sum, _pr_writes, *_ = _pw_run(_pr_cfg, [_pw_row(1, 2), _pw_row(2, 3)])
+finally:
+    posting_account.load_roster = _pr_orig_load
+
+check("poster.run roster path: a roster of exactly ONE enabled account equal "
+      "to the fallback posts exactly 1 -- identical to the fail-open path",
+      _pr_sum["posted"] == 1, str(_pr_sum))
+check("poster.run roster path: queue_id names the same row the fail-open "
+      "path picks",
+      _pr_sum.get("queue_id") == "1", str(_pr_sum))
+_pr_ac = [w for w in _pr_writes
+          if w and isinstance(w[0], str) and w[0].endswith("!AC2")]
+check("poster.run roster path: Posted_By_Account is the ROSTER account's id",
+      len(_pr_ac) == 1 and _pr_ac[0][1] == [["acct"]], str(_pr_ac))
+
+# ...and the DISCRIMINATING half. The three checks above share an id between
+# the roster account and cfg.unipile_account_id, so a _resolve_accounts that
+# ignored the roster completely and always returned the synthetic fallback
+# would still pass every one of them -- they prove the roster path does not
+# BREAK anything, not that it is read at all. This case separates them: the
+# roster's only enabled account is NOT the fallback, so the id written to
+# Posted_By_Account can only be "acct-z" if the roster was actually consulted.
+# (CLAUDE.md: a boundary is not tested until a test discriminates it.)
+_prd_acct = PostingAccount(account_id="acct-z", display_name="", public_identifier="",
+                           enabled=True, daily_cap=None, weekend_cap=None)
+_prd_cfg = _PWCfg()
+_prd_cfg.next_post_not_before = None
+try:
+    posting_account.load_roster = lambda: [_prd_acct]
+    _prd_sum, _prd_writes, *_ = _pw_run(_prd_cfg, [_pw_row(1, 2)])
+finally:
+    posting_account.load_roster = _pr_orig_load
+_prd_ac = [w for w in _prd_writes
+           if w and isinstance(w[0], str) and w[0].endswith("!AC2")]
+check("poster.run roster path DISCRIMINATES: when the roster's only enabled "
+      "account is NOT cfg.unipile_account_id, the post is attributed to the "
+      "ROSTER account -- proving the roster is read, not ignored",
+      len(_prd_ac) == 1 and _prd_ac[0][1] == [["acct-z"]], str(_prd_ac))
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
