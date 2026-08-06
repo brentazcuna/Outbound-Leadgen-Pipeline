@@ -34,6 +34,28 @@ import sys
 # (file, floor). Floors are the counts as of 2026-07-29. Raise them freely when
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
+    # 1090 -> 1107: +17 for the action_tier extraction -- src/action_tier.py
+    # is a pure module for the first time, owning the ACTION tier ladder that
+    # used to be stated four times (rubric prose, scoring._plain_tier, a bare
+    # ("Engage", "Usually Engage") tuple in generation.py, and that same tuple
+    # again in scoring.apply_weekly_cap) and compared zero. plain_tier's
+    # 8-case boundary table (+8), is_eligible's 6 label cases incl. the
+    # load-bearing Monitor=False (+6), RANK ordering (+1), and the no-bare-
+    # tuple regression guard over src/generation.py + src/scoring.py (+2).
+    # RECOUNTED from `grep -c '^PASS'` against tests_logic.py, never computed
+    # by addition. [2026-08-06]
+    # 1107 -> 1114: +7 for read_eligible's OWN filter, executed for real.
+    # Every other test in this file stubs read_eligible outright (seven call
+    # sites), so the filter INSIDE it -- the comment-supply gate -- had never
+    # been executed by any suite. Stubbing sheets.get_values one layer lower
+    # runs the real function: the two eligible labels in, Monitor and Skip out
+    # at high Total_Score, Actioned=TRUE and already-Queued out, sort order,
+    # and _sheet_row's 1-based offset. Found while extracting action_tier --
+    # the extraction was covered by unit tests that could not have caught a
+    # bad WIRING, because nothing called the caller. Mutation-verified:
+    # admitting "Monitor" to ELIGIBLE_ACTIONS fails 3 of these by name and
+    # shows the real consequence (['Engage', 'Monitor', 'Usually Engage']).
+    # [2026-08-06]
     # 1025 -> 1043: +18 for Stage 4's pacing extraction -- src/pacing.py is a
     # pure module for the first time, so decide()'s four-gate precedence and
     # attributed_to()'s fallback-account proxy get table tests that used to
@@ -66,7 +88,7 @@ SUITES = [
     # computed by addition -- this branch and Stage 5 both added tests to this
     # file concurrently, which is the exact case the 971 note below warns
     # about. [2026-08-06]
-    ("tests_logic.py", 1090), # 1009 -> 1025: +16 for Stage 3's unipile client
+    ("tests_logic.py", 1114), # 1009 -> 1025: +16 for Stage 3's unipile client
                               # extraction -- src/unipile.py's transport seam
                               # (FakeTransport) gets FakeTransport-level
                               # coverage that requests-level mocking never

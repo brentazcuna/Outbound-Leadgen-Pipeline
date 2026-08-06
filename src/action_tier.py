@@ -1,0 +1,98 @@
+"""One home for the ACTION tier ladder. [2026-08-06]
+
+Before this module existed, the ladder was stated FOUR times and compared
+ZERO times: the rubric's threshold table (prose), `_plain_tier` in
+scoring.py, a bare `("Engage", "Usually Engage")` tuple in generation.py's
+`read_eligible`, and that same tuple again in scoring.py's
+`apply_weekly_cap`. That is the QID 116 drift mechanism (a rule restated
+outside the four model-facing surfaces, with nothing to keep the copies in
+sync) living inside code instead of prose. This module removes copies; it
+does not add a surface -- nothing here is sent to a model, and
+`check_surfaces()` in src/surface_preflight.py is unaffected by it.
+
+Pure. NO I/O of any kind, and NO imports from other src/ modules -- no
+sheets, no env, no clock, no network. Every value a caller needs is either a
+constant here or a function of the `total` / `action` it is given.
+
+WHAT THIS MODULE DELIBERATELY DOES NOT OWN
+Two pieces of the ladder stay out, on purpose:
+
+1. The Patch 34 tiebreaker rounding (the 43-44 / 62-63 zones round down
+   "unless a factor score is clearly wrong").
+2. The Patch 46 content-maximal promotion to Engage.
+
+Both are model judgment about a specific post, not a table lookup --
+reimplementing either here would fork the rubric into a fifth surface that
+nothing compares. `plain_tier` answers a narrower question only: what tier
+does this Total plainly belong to, with no tiebreaker and no promotion
+applied. (This is the same reasoning `_plain_tier`'s docstring carried in
+scoring.py before the move; it is not new.)
+
+A STATED PROXY
+`is_eligible` is the whole comment-supply gate -- the only place "does this
+row make a comment" gets decided. Four ACTION labels exist (Skip, Monitor,
+Usually Engage, Engage) but they collapse to two outcomes: eligible or not.
+Monitor generates no comment, exactly like Skip -- so the four-label ladder
+encodes a distinction (Skip vs Monitor) that has zero downstream consequence
+today. That distinction may matter for review or reporting; it does not
+matter for supply.
+
+THE 43/44 NOTE
+The 43-44 half of TIEBREAKER_ZONES is INERT for the band-mismatch guard in
+scoring.py, by construction: at Total 43 or 44, `plain_tier` returns
+"Monitor", and the guard only fires when the given ACTION ranks BELOW
+`plain_tier(total)` -- a Monitor label is never below "Monitor", so the rank
+comparison short-circuits before the zone check is even read. The 62-63 half
+does real work (it is what keeps a legitimately-rounded 62/63 Usually Engage
+from being "corrected" to Engage). This was established by mutation testing
+on 2026-08-06: two tests asserting 43/44 zone behaviour were written and then
+removed the same day because both passed with the zone check deleted for
+those two values -- they discriminated nothing. Do not let someone "restore
+coverage" there without first finding a mutation it actually catches.
+"""
+from __future__ import annotations
+
+# Threshold table lower bounds (rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched54.md).
+ENGAGE_MIN = 64
+USUALLY_ENGAGE_MIN = 45
+# Lowest Total the threshold table maps to Monitor rather than Skip.
+MIN_NON_SKIP_TOTAL = 24
+
+# The only Totals Patch 34 permits rounding within (43-44, 62-63). Named here
+# so the boundary is greppable instead of living as two bare literals inside
+# a band-mismatch guard. See "THE 43/44 NOTE" above for why the 43-44 half is
+# inert at the one call site that reads this today.
+TIEBREAKER_ZONES = frozenset({43, 44, 62, 63})
+
+# Ordinal rank of each ACTION, low to high. Public: callers doing rank
+# comparisons (e.g. the band-mismatch guard) need membership tests
+# (`action in RANK`) as well as ordering, so this cannot be private.
+RANK = {"Skip": 0, "Monitor": 1, "Usually Engage": 2, "Engage": 3}
+
+# THE comment-supply gate. See "A STATED PROXY" above.
+ELIGIBLE_ACTIONS = frozenset({"Engage", "Usually Engage"})
+
+
+def plain_tier(total: int) -> str:
+    """The threshold table's mapping, with NO tiebreaker and NO Patch 46
+    promotion applied. Those two are deliberately absent: both are model
+    judgment about a specific post (the 43-44 / 62-63 zones round down
+    "unless a factor score is clearly wrong", and Patch 46 promotes only on a
+    content-maximal composition), and reimplementing them here would fork the
+    rubric into a fifth surface that nothing compares. This function exists
+    only to answer a much narrower question -- what tier does this Total
+    plainly belong to -- and serves two callers in scoring.py: the
+    invalid-Skip guard and the band-mismatch guard."""
+    if total >= ENGAGE_MIN:
+        return "Engage"
+    if total >= USUALLY_ENGAGE_MIN:
+        return "Usually Engage"
+    if total >= MIN_NON_SKIP_TOTAL:
+        return "Monitor"
+    return "Skip"
+
+
+def is_eligible(action: str) -> bool:
+    """True iff `action` makes a comment. THE comment-supply gate -- see
+    "A STATED PROXY" above."""
+    return action in ELIGIBLE_ACTIONS

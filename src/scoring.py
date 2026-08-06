@@ -24,7 +24,7 @@ from pathlib import Path
 
 import anthropic
 
-from . import sheets
+from . import action_tier, sheets
 from .claude_api import complete_json
 from .config import Config
 from .core import (
@@ -141,39 +141,6 @@ def score_batch(batch: list[dict], scrape_time: datetime, system_prompt: str) ->
     return result
 
 
-# lowest Total the threshold table maps to Monitor rather than Skip
-MIN_NON_SKIP_TOTAL = 24
-
-# The only Totals Patch 34 permits rounding within (43-44, 62-63). Named here
-# so the boundary is greppable instead of living as two bare literals inside
-# the band-mismatch guard below.
-TIEBREAKER_ZONES = frozenset({43, 44, 62, 63})
-
-# Ordinal rank of each ACTION, low to high. Used only to detect a non-Skip
-# ACTION that ranks BELOW the tier its Total plainly earns -- see the
-# band-mismatch guard below.
-_TIER_RANK = {"Skip": 0, "Monitor": 1, "Usually Engage": 2, "Engage": 3}
-
-
-def _plain_tier(total: int) -> str:
-    """The threshold table's mapping, with NO tiebreaker and NO Patch 46
-    promotion applied. Those two are deliberately absent: both are model
-    judgment about a specific post (the 43-44 / 62-63 zones round down "unless
-    a factor score is clearly wrong", and Patch 46 promotes only on a
-    content-maximal composition), and reimplementing them here would fork the
-    rubric into a fifth surface that nothing compares. This function exists
-    only to answer a much narrower question -- what tier does this Total
-    plainly belong to -- and serves two callers: the invalid-Skip guard and
-    the band-mismatch guard, both below."""
-    if total >= 64:
-        return "Engage"
-    if total >= 45:
-        return "Usually Engage"
-    if total >= MIN_NON_SKIP_TOTAL:
-        return "Monitor"
-    return "Skip"
-
-
 def _verify_scores(obj: dict) -> None:
     """Patch 41 (arithmetic), the invalid-Skip invariant, and Patch 30 (ICP
     downgrade), enforced in code and applied in that order."""
@@ -202,9 +169,9 @@ def _verify_scores(obj: dict) -> None:
     # content-maximal post. Both are correct. Neither is a Skip.
     total = int(obj.get("Total_Score", 0) or 0)
     if (obj.get("ACTION") == "Skip"
-            and total >= MIN_NON_SKIP_TOTAL
+            and total >= action_tier.MIN_NON_SKIP_TOTAL
             and not (obj.get("Auto_Skip_Reason") or "").strip()):
-        corrected = _plain_tier(total)
+        corrected = action_tier.plain_tier(total)
         obj["ACTION"] = corrected
         obj["F1_Reason"] = (
             (obj.get("F1_Reason") or "")
@@ -238,11 +205,11 @@ def _verify_scores(obj: dict) -> None:
     # hatch. Unknown ACTION labels are left alone rather than guessed at.
     action = obj.get("ACTION")
     if (action != "Skip"
-            and action in _TIER_RANK
-            and _TIER_RANK[action] < _TIER_RANK[_plain_tier(total)]
-            and total not in TIEBREAKER_ZONES
+            and action in action_tier.RANK
+            and action_tier.RANK[action] < action_tier.RANK[action_tier.plain_tier(total)]
+            and total not in action_tier.TIEBREAKER_ZONES
             and not (obj.get("Auto_Skip_Reason") or "").strip()):
-        corrected = _plain_tier(total)
+        corrected = action_tier.plain_tier(total)
         obj["ACTION"] = corrected
         obj["F1_Reason"] = (
             (obj.get("F1_Reason") or "")
@@ -278,7 +245,7 @@ def apply_weekly_cap(rows: list[dict]) -> int:
     this is comment-eligibility suppression, not rescoring."""
     groups: dict[tuple[str, str], list[dict]] = {}
     for row in rows:
-        if row["ACTION"] not in ("Engage", "Usually Engage"):
+        if not action_tier.is_eligible(row["ACTION"]):
             continue
         d = parse_date(row["Post_Date"])
         if d is None:

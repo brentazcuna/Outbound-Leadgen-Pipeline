@@ -1193,6 +1193,68 @@ def _srow(url, eb=_FUT, text="x" * 500, scrape=None):
             "ACTION": "Engage", "Engage_Before": eb, "_sheet_row": 2,
             "Scrape_Date": scrape if scrape is not None else date.today().isoformat()}
 
+# --- read_eligible's OWN filter, executed for real [2026-08-06] -------------
+# Every other test in this file STUBS read_eligible (`_gen.read_eligible =
+# lambda: [...]`) -- seven call sites do it -- so until this block the filter
+# INSIDE it had never once been executed by any suite. That filter is the
+# comment-supply gate: it decides which scored rows become comments at all.
+# If it were wrong, supply would go to ZERO silently, with every suite green
+# and no alert -- the same shape as a wake path that only production runs.
+#
+# So stub sheets.get_values, one layer LOWER, and let the real read_eligible
+# run. This is what covers action_tier.is_eligible being wired in correctly;
+# the is_eligible unit tests alone cannot, because they never touch the caller.
+from src.core import SCORED_POSTS_COLUMNS as _SPC_FOR_RE
+_re_i = {c: i for i, c in enumerate(_SPC_FOR_RE)}
+
+
+def _re_raw(action, total="50", actioned="FALSE", cstatus=""):
+    """One raw sheet row (list of cells) in SCORED_POSTS_COLUMNS order."""
+    row = [""] * len(_SPC_FOR_RE)
+    row[_re_i["ACTION"]] = action
+    row[_re_i["Total_Score"]] = total
+    row[_re_i["Actioned"]] = actioned
+    row[_re_i["Comment_Status"]] = cstatus
+    row[_re_i["Post_URL"]] = f"https://x/{action}-{total}-{actioned}-{cstatus}"
+    return row
+
+
+_o_re_gv = sheets.get_values
+try:
+    sheets.get_values = lambda rng: [
+        _re_raw("Engage", total="70"),
+        _re_raw("Usually Engage", total="46", cstatus="Not_Queued"),
+        _re_raw("Monitor", total="60"),          # HIGHEST-but-one score, still out
+        _re_raw("Skip", total="80"),             # highest score in the set, still out
+        _re_raw("Engage", total="75", actioned="TRUE"),
+        _re_raw("Engage", total="72", cstatus="Queued"),
+    ]
+    _re_out = _gen.read_eligible()
+finally:
+    sheets.get_values = _o_re_gv
+
+_re_actions = [r["ACTION"] for r in _re_out]
+check("read_eligible: returns exactly the two eligible ACTIONs, running the "
+      "real filter (not a stub)",
+      _re_actions == ["Engage", "Usually Engage"], str(_re_actions))
+# The load-bearing one. Monitor is 28.9% of the tab and generates nothing;
+# if is_eligible ever admits it, supply silently triples with garbage.
+check("read_eligible: Monitor is NOT eligible even at a high Total_Score",
+      not any(r["ACTION"] == "Monitor" for r in _re_out), str(_re_actions))
+check("read_eligible: Skip is NOT eligible even at the highest Total_Score "
+      "in the set (80)",
+      not any(r["ACTION"] == "Skip" for r in _re_out), str(_re_actions))
+check("read_eligible: an eligible ACTION with Actioned=TRUE is excluded",
+      not any(r["Total_Score"] == "75" for r in _re_out), str(_re_out))
+check("read_eligible: an eligible ACTION already Queued is excluded",
+      not any(r["Total_Score"] == "72" for r in _re_out), str(_re_out))
+check("read_eligible: survivors are sorted by Total_Score descending",
+      [r["Total_Score"] for r in _re_out] == ["70", "46"],
+      str([r["Total_Score"] for r in _re_out]))
+check("read_eligible: _sheet_row is the 1-based sheet row (header at 1, so "
+      "the first data row is 2)",
+      _re_out[0]["_sheet_row"] == 2, _re_out[0]["_sheet_row"])
+
 _o_funnel = (_gen.read_eligible, _gen.read_inflight_keys)
 try:
     # happy path: every stage represented in the breakdown
@@ -7853,6 +7915,44 @@ check("poster.run roster path DISCRIMINATES: when the roster's only enabled "
       "account is NOT cfg.unipile_account_id, the post is attributed to the "
       "ROSTER account -- proving the roster is read, not ignored",
       len(_prd_ac) == 1 and _prd_ac[0][1] == [["acct-z"]], str(_prd_ac))
+
+# --- src/action_tier.py: the extracted ACTION tier ladder [2026-08-06] -----
+from src import action_tier
+
+# plain_tier boundary table. The exact boundaries are the point -- Patch 34
+# says 45 and 64 are solid lower bounds, not tiebreaker zones.
+_pt_cases = [
+    (63, "Usually Engage"), (64, "Engage"),
+    (44, "Monitor"), (45, "Usually Engage"),
+    (23, "Skip"), (24, "Monitor"),
+    (0, "Skip"), (80, "Engage"),
+]
+for _pt_total, _pt_want in _pt_cases:
+    check(f"action_tier.plain_tier({_pt_total}) == {_pt_want!r}",
+          action_tier.plain_tier(_pt_total) == _pt_want,
+          action_tier.plain_tier(_pt_total))
+
+# is_eligible: the whole comment-supply gate. Monitor=False is load-bearing.
+check("action_tier.is_eligible('Engage') is True", action_tier.is_eligible("Engage") is True)
+check("action_tier.is_eligible('Usually Engage') is True", action_tier.is_eligible("Usually Engage") is True)
+check("action_tier.is_eligible('Monitor') is False", action_tier.is_eligible("Monitor") is False)
+check("action_tier.is_eligible('Skip') is False", action_tier.is_eligible("Skip") is False)
+check("action_tier.is_eligible('') is False", action_tier.is_eligible("") is False)
+check("action_tier.is_eligible('Unknown') is False", action_tier.is_eligible("Unknown") is False)
+
+# RANK ordering: Skip < Monitor < Usually Engage < Engage.
+check("action_tier.RANK ordering",
+      action_tier.RANK["Skip"] < action_tier.RANK["Monitor"]
+      < action_tier.RANK["Usually Engage"] < action_tier.RANK["Engage"],
+      str(action_tier.RANK))
+
+# No bare eligibility tuple survives in src/ -- the check that stops the
+# QID-116-style copy coming back. Mutation-verified 2026-08-06: putting the
+# tuple back in either file makes this fail.
+_bare_tuple = '"Engage", "Usually Engage"'
+for _bt_path in ("src/generation.py", "src/scoring.py"):
+    _bt_text = open(_bt_path, encoding="utf-8").read()
+    check(f"no bare eligibility tuple in {_bt_path}", _bare_tuple not in _bt_text)
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
