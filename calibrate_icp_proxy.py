@@ -36,9 +36,8 @@ import sys
 
 sys.path.insert(0, ".")
 from src import sheets
+from src.action_tier import ELIGIBLE_ACTIONS as ELIGIBLE
 from src.core import SCORED, SCORED_POSTS_TAB
-
-ELIGIBLE = {"Engage", "Usually Engage"}
 
 # Tiers from rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched54.md, most
 # valuable first. A headline matching several tiers takes the highest.

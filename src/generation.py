@@ -20,6 +20,7 @@ from pathlib import Path
 
 import anthropic
 
+from . import action_tier
 from . import config as config_mod
 from . import sheets
 from .claude_api import complete_json
@@ -106,7 +107,7 @@ def read_eligible() -> list[dict]:
     eligible = [
         dict(r, _sheet_row=i + 2)
         for i, r in enumerate(rows)
-        if r["ACTION"] in ("Engage", "Usually Engage")
+        if action_tier.is_eligible(r["ACTION"])
         and str(r["Actioned"]).strip().upper() != "TRUE"
         and r["Comment_Status"].strip() in ("", CS_NOT_QUEUED)
     ]
