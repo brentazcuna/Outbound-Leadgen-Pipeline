@@ -71,7 +71,31 @@ MAX_POSTS_PER_HOUR = 3
 # It no longer needs to carry that job (MAX_POSTS_PER_HOUR does), but a
 # single wake still should not be ABLE to emit a 4-in-seconds burst on its
 # own, so it stays a real (lower) ceiling rather than being removed.
-MAX_POSTS_PER_WAKE = 2
+#
+# Raised 2 -> 3 [2026-08-06], and THIS MAKES THE CONSTANT INERT ON PURPOSE.
+# Read that before changing it again:
+#   - WHY. Measured 2026-08-06: actual output was ~15 posts/day against a
+#     daily_post_cap of 25 that was never reached. GitHub delivers only ~8
+#     in-window wakes/day (~22% of a 68-slot cron), and 7 of 8 wakes on
+#     2026-08-05 stopped on "per-wake ceiling 2 reached". So THIS constant --
+#     not the cap, not spacing, not supply -- was the binding constraint, and
+#     8 x 3 = 24 is what reaches the cap.
+#   - WHAT IT NOW DOES: NOTHING, BY ITSELF. decide() checks the per-wake
+#     ceiling FIRST and the rolling-hour cap LAST, but when the trailing hour
+#     starts empty both stop the wake on the same 3rd post. Any value >=
+#     MAX_POSTS_PER_HOUR behaves identically, so raising this to 4 or 10 buys
+#     exactly zero extra posts. **The real rate limit is now
+#     MAX_POSTS_PER_HOUR alone.** If you want more throughput, that is the
+#     constant to argue about -- and daily_post_cap on the Config tab is a
+#     BLOCKED key requiring a deliberate human decision.
+#   - WHAT IT COSTS: a single wake CAN now emit 3 posts back-to-back within
+#     seconds; there is no sleep between posts inside a wake. Keeping a real
+#     ceiling at 2 was specifically to prevent that shape, so this is a
+#     deliberate reversal, not an oversight: 3-in-seconds was judged
+#     acceptable where 4 was not. The account posting today is Brent's
+#     TESTING account (see CLAUDE.md); if unipile_account_id ever moves to a
+#     real one, re-decide this in the same breath as daily_post_cap.
+MAX_POSTS_PER_WAKE = 3
 
 
 def attributed_to(row: dict, account_id: str, fallback_account_id: str) -> bool:

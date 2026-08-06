@@ -6290,10 +6290,16 @@ check("poster.run: a FAILED post writes NO Posted_By_Account -- attribution is "
       str(_pw1c_writes))
 
 # 2. Behind schedule by ~2 hours, 5 fresh candidates available -> posts,
-#    capped at MAX_POSTS_PER_WAKE (2), not more (well under
-#    MAX_POSTS_PER_HOUR (3), so this test isolates the per-wake cap). Also:
-#    _scored_eb_index is called exactly ONCE for the whole wake, regardless
-#    of the post count.
+#    capped at MAX_POSTS_PER_WAKE, not more. Also: _scored_eb_index is called
+#    exactly ONCE for the whole wake, regardless of the post count.
+#
+#    [2026-08-06] This test NO LONGER ISOLATES the per-wake cap, and that is a
+#    property of the constants, not a defect in the test. MAX_POSTS_PER_WAKE
+#    was raised 2 -> 3 and now EQUALS MAX_POSTS_PER_HOUR, so with an empty
+#    trailing hour both bounds stop this wake on the same 3rd post and no
+#    assertion here can tell you which one fired. Do not "fix" that by
+#    lowering either constant to re-separate them -- see the inertness test
+#    below, which pins the relationship deliberately.
 _pw2_cfg = _PWCfg()
 _pw2_cfg.next_post_not_before = _PW_NOW - timedelta(hours=2)  # 10:00, still >= window_start
 _pw2_rows = [_pw_row(i, i + 1) for i in range(1, 6)]  # 5 candidates, Queue_ID 1..5
@@ -6301,8 +6307,9 @@ _pw2_sum, _pw2_writes, _pw2_set, _pw2_brk, _pw2_eb, _pw2_calls = _pw_run(
     _pw2_cfg, _pw2_rows, gap=30)
 check("poster.run: behind schedule -> multiple posts, capped at MAX_POSTS_PER_WAKE",
       _pw2_sum["posted"] == _poster.MAX_POSTS_PER_WAKE, str(_pw2_sum))
-check("poster.run: behind schedule -> a 3rd fresh candidate exists but is NOT posted",
-      _pw2_sum["queue_id"] == "1,2", str(_pw2_sum))
+check("poster.run: behind schedule -> a further fresh candidate exists but is NOT posted",
+      _pw2_sum["queue_id"] == ",".join(str(i) for i in range(1, _poster.MAX_POSTS_PER_WAKE + 1)),
+      str(_pw2_sum))
 check("poster.run: _scored_eb_index is called exactly ONCE per wake, not once per post",
       len(_pw2_eb) == 1, str(_pw2_eb))
 
@@ -6395,6 +6402,34 @@ _pwh_sum, *_ = _pw_run(_pwh_cfg, _pwh_recent + _pwh_fresh, gap=30)
 check("poster.run: rolling-hour cap -- 2 recent posts already in the snapshot "
       "-> exactly 1 more post this wake, not MAX_POSTS_PER_WAKE",
       _pwh_sum["posted"] == 1, str(_pwh_sum))
+
+# 6b. MAX_POSTS_PER_WAKE IS INERT [2026-08-06]. It was raised 2 -> 3 and now
+#     equals MAX_POSTS_PER_HOUR, so it can never block before the rolling-hour
+#     cap does on a wake whose trailing hour starts empty. Two assertions:
+#     the ORDERING relationship, and the BEHAVIOUR that follows from it --
+#     shoving MAX_POSTS_PER_WAKE to an absurd value buys ZERO extra posts.
+#     This exists because the obvious way to chase throughput is to raise the
+#     per-wake number again, and that does nothing; MAX_POSTS_PER_HOUR (or
+#     daily_post_cap, a BLOCKED Config key) is the real lever. Without this
+#     test the inertness lives only in a comment, and a comment is not a check.
+check("pacing: MAX_POSTS_PER_WAKE >= MAX_POSTS_PER_HOUR, so the per-wake "
+      "ceiling cannot bind before the rolling-hour cap",
+      pacing.MAX_POSTS_PER_WAKE >= pacing.MAX_POSTS_PER_HOUR,
+      f"per_wake={pacing.MAX_POSTS_PER_WAKE} hour={pacing.MAX_POSTS_PER_HOUR}")
+
+_pwi_saved = pacing.MAX_POSTS_PER_WAKE
+try:
+    pacing.MAX_POSTS_PER_WAKE = 99          # absurd on purpose
+    _pwi_cfg = _PWCfg()
+    _pwi_cfg.next_post_not_before = _PW_NOW - timedelta(hours=2)  # far behind
+    _pwi_rows = [_pw_row(i, i + 1) for i in range(1, 11)]         # 10 candidates
+    _pwi_sum, *_ = _pw_run(_pwi_cfg, _pwi_rows, gap=30)
+finally:
+    pacing.MAX_POSTS_PER_WAKE = _pwi_saved
+check("poster.run: MAX_POSTS_PER_WAKE=99 with 10 candidates and an empty "
+      "trailing hour still posts exactly MAX_POSTS_PER_HOUR -- the per-wake "
+      "ceiling buys nothing",
+      _pwi_sum["posted"] == pacing.MAX_POSTS_PER_HOUR, str(_pwi_sum))
 
 # 7. Multi-wake sequence [2026-08-04] -- the scenario the tests above (all
 #    single-wake) missed entirely, and the one CLAUDE.md's live-state notes

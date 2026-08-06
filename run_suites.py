@@ -35,6 +35,10 @@ import sys
 # adding tests; lowering one is a deliberate act that should say why.
 SUITES = [
     # 1114 -> 1129: +15 for naming the silent drop at the write boundary.
+    # 1129 -> 1131: +2 for MAX_POSTS_PER_WAKE 2 -> 3 [2026-08-06] -- the
+    # ordering relationship against MAX_POSTS_PER_HOUR, and the behavioural
+    # proof that the per-wake ceiling is now inert (99 buys no extra posts).
+    # RECOUNTED from `grep -c '^PASS'`, not derived by addition.
     # assemble_row is a hand-written dict and SCORED_POSTS_COLUMNS is a
     # separate statement of the same schema, so a key the MODEL produces and
     # the row omits vanishes with no error -- how F1_Reason (carrying every
@@ -118,7 +122,7 @@ SUITES = [
     # computed by addition -- this branch and Stage 5 both added tests to this
     # file concurrently, which is the exact case the 971 note below warns
     # about. [2026-08-06]
-    ("tests_logic.py", 1129), # 1009 -> 1025: +16 for Stage 3's unipile client
+    ("tests_logic.py", 1131), # 1009 -> 1025: +16 for Stage 3's unipile client
                               # extraction -- src/unipile.py's transport seam
                               # (FakeTransport) gets FakeTransport-level
                               # coverage that requests-level mocking never
