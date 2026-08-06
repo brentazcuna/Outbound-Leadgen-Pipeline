@@ -67,35 +67,72 @@ This is defensible as the two-part test working: a literacy consultant is
 plausibly serving US districts, the rule is deliberately not code-only, and
 `ICP_Unverified = Yes` fired exactly as designed for an unclear ICP.
 
-## The one thing worth a follow-up: `CO`
+## `CO` — asked and answered: it cannot be a US state code
 
-`CO` appears twice in the early slice and is **ambiguous between Colombia and
-Colorado**. One `CO` row was skipped with a reason naming Colombia explicitly
-("post is entirely about Latin America"); the other is row 22 above, whose
-headline reads US-typical.
+`CO` appears twice in the early slice. One row was skipped with a reason naming
+Colombia explicitly ("post is entirely about Latin America"); the other is row 22
+above, whose headline reads US-typical. That raised an obvious worry — `CO`,
+`IN`, `DE`, `LA`, `MD`, `MT`, `PA`, `MS`, `AL`, `AR`, `ID`, `MO`, `NE`, `OK`,
+`OR`, `SC`, `VA`, `WA` are all simultaneously valid US state codes and ISO
+country codes, and `IN` recurs in both slices read as India throughout. If the
+scraper could ever put a state abbreviation in that field, the geography rule
+would inherit a silent misfire against exactly the scarce high-ICP author this
+pipeline is starved of.
 
-The rubric states `AUTHOR_LOCATION` is an ISO country code, so `CO` = Colombia,
-and the input-contract section records the observed distribution as country
-codes. But **if the scraper can ever emit a US state abbreviation into that
-field, the geography rule inherits a silent misfire** — and the colliding pairs
-are not rare: `CO`, `IN`, `DE`, `LA`, `MD`, `MT`, `PA`, `MS`, `AL`, `AR`, `ID`,
-`MO`, `NE`, `OK`, `OR`, `SC`, `VA`, `WA` are all simultaneously valid US state
-codes and ISO country codes. `IN` in particular appears repeatedly in both
-slices and is read as India throughout.
+**Checked 2026-08-06 by reading the extraction. It cannot happen.**
+`src/author_profile.py:172-177`:
 
-**Not investigated here and not claimed either way.** The cheap check is one
-`apify_client` read of what the scraper actually writes into that field, not a
-sheet audit. Worth doing precisely because it is cheap and the failure is
-silent: a Colorado or Indiana district leader auto-skipped as non-US is exactly
-the scarce high-ICP author this pipeline is starved of.
+```python
+country_code = ""
+location = author.get("location")
+if isinstance(location, dict):
+    parsed = location.get("parsed")
+    if isinstance(parsed, dict):
+        country_code = _clean_str(parsed.get("countryCode"))
+```
+
+`AUTHOR_LOCATION` is Apify's **`location.parsed.countryCode`** and nothing else.
+It is not parsed out of a free-text location string, and no state, region, or
+admin-area field appears anywhere in the path. When `parsed` or `countryCode` is
+missing the value stays `""` and `GAP_NO_COUNTRY` fires — **there is no fallback
+that could substitute a state code.** So `CO` is Colombia and `IN` is India by
+construction, and a Colorado author cannot arrive as `CO` through this code.
+
+**This section previously said the opposite was an open risk worth checking.**
+That was a worry inferred from the *shape* of the data — two `CO` rows, one
+US-looking headline — and written down before anyone read the twelve lines that
+settle it. Recorded rather than quietly deleted, because the failure mode is
+worth remembering: a plausible mechanism, stated with a real consequence and a
+long list of colliding codes, reads as a finding and is not one. The list was
+accurate; the premise it hung on was never checked.
+
+### The residual risk, which is much narrower
+
+Whether Apify's own parser ever returns a **wrong** `countryCode` for a given
+profile. That is upstream data quality, not a schema collision, and it is not
+checkable from this repo — the only evidence would be a profile whose parsed
+country disagrees with where the person demonstrably works.
+
+One instance of that shape is already recorded above: a row coded `GB` whose
+skip reason names the *Turkish* Ministry of National Education. Both readings
+are non-US, so it cost nothing, but it is the one observed case of the code and
+the evident location disagreeing. **Two disagreements in 200 rows, neither with
+a cost, is not a rate worth acting on** — it is a note for whoever next sees a
+US author skipped as non-US and needs somewhere to start.
 
 ## What this closes
 
 The full retroactive geography audit was scoped as its own session on the
 assumption the rule might be misfiring at volume. **At 0/53 across both eras it
-is not**, so that session should not be spent. The residual risk is the state-code
-collision above, which a whole-tab join would **not** have found either — it
-would have shown `CO` and `IN` as non-US and moved on, exactly as the model did.
+is not**, so that session should not be spent.
+
+**And the state-code hypothesis that briefly looked like the residual risk is
+dead** — `AUTHOR_LOCATION` is Apify's `countryCode` field by construction, so a
+US author cannot arrive coded as a non-US country through a state abbreviation.
+Worth noting a whole-tab join would not have settled that either: it would have
+shown `CO` and `IN` as non-US and moved on, exactly as the model did. **Twelve
+lines of `author_profile.py` answered what 1,315 rows could not.** When the
+question is "what can this field contain", read the writer, not the data.
 
 Supply remains the binding constraint (~11 eligible/day vs ~25/day capacity),
 but the Non-US auto-skip is not where the missing supply is.
