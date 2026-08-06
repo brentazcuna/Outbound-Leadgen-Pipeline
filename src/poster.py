@@ -45,8 +45,10 @@ from __future__ import annotations
 import random
 from datetime import date, datetime, timedelta
 
+from . import assignment
 from . import config as config_mod
 from . import pacing
+from . import posting_account
 from . import sheets
 from . import unipile
 from .config import Config
@@ -56,6 +58,7 @@ from .core import (
     QUEUE_COLUMNS, SCORED, extract_activity_id, normalize_url, now_et,
     parse_date, rows_to_dicts,
 )
+from .posting_account import PostingAccount
 # Pacing constants and the per-account counters now live in src/pacing.py
 # [2026-08-06], as a pure module in preparation for Stage 5 (multiple
 # accounts). Re-exported here so `_poster.MAX_POSTS_PER_WAKE` etc. keep
@@ -78,8 +81,117 @@ def _inside_window(cfg: Config, now: datetime) -> bool:
     return start <= now <= end
 
 
-def _todays_cap(cfg: Config, now: datetime) -> int:
-    return cfg.weekend_post_cap if now.weekday() >= 5 else cfg.daily_post_cap
+def _todays_cap(cfg: Config, now: datetime, account: PostingAccount) -> int:
+    """[2026-08-06] Gained `account`: Stage 5 lets one Accounts row override
+    the Config-wide cap for just that account, via Daily_Cap / Weekend_Cap
+    (posting_account._parse_cap already turns a blank cell into None --
+    "no override" -- never into 0, which is a real, different setting; see
+    that function's docstring). `account.daily_cap` / `account.weekend_cap`
+    win when set; a blank cell (None) falls back to `cfg.daily_post_cap` /
+    `cfg.weekend_post_cap`, exactly today's single-account behaviour.
+
+    Weekend chosen by `now.weekday() >= 5`, unchanged from before Stage 5.
+
+    THE EXPOSURE THIS CREATES, STATED PLAINLY: `daily_post_cap` used to be
+    one number bounding the whole pipeline's daily output. It is now
+    effectively a PER-ACCOUNT DEFAULT -- every enabled account without its
+    own override gets its OWN budget against it. N enabled accounts at the
+    Config default of 25 each means up to N x 25 posts/day total, not 25
+    total. That is the actual intent of per-account pacing (each account is
+    a different LinkedIn identity with its own plausible posting rate), not
+    an oversight -- but it means raising `daily_post_cap` now has a
+    multiplied effect the moment a second account is enabled, where before
+    Stage 5 it was a flat, one-account number. An operator who wants ONE
+    account to post less than the shared default sets that account's
+    `Daily_Cap` / `Weekend_Cap` cell on the Accounts tab; that is the lever
+    for a lower per-account number, not a change to the Config default."""
+    if now.weekday() >= 5:
+        return account.weekend_cap if account.weekend_cap is not None else cfg.weekend_post_cap
+    return account.daily_cap if account.daily_cap is not None else cfg.daily_post_cap
+
+
+def _resolve_accounts(fallback_account_id: str) -> list[PostingAccount]:
+    """The Stage 5 roster read [2026-08-06] -- and the single most important
+    property of this function is what it does when that read goes wrong: IT
+    CANNOT BE ALLOWED TO STOP A LIVE PIPELINE FROM POSTING.
+
+    The Accounts tab is new (2026-08-05) and human-edited. A typo in a
+    header, a deleted row, a transient Google Sheets error, or an empty tab
+    are all things a human editing a spreadsheet does by accident on an
+    ordinary Tuesday -- none of them are a signal that posting should stop.
+    So `load_roster()` raising for ANY reason (broad except, deliberately --
+    this is the one place in the codebase where the failure mode matters more
+    than the failure type), OR `enabled_accounts()` coming back empty (every
+    row disabled, or the tab has no rows at all), falls back to a single
+    SYNTHETIC account built from `fallback_account_id` (today's
+    cfg.unipile_account_id) with no roster metadata -- Enabled=True,
+    everything else blank/None so `_todays_cap` and pacing behave exactly as
+    they did before this stage existed. Carry on as if nothing changed.
+
+    This is the DELIBERATE MIRROR IMAGE of `Enabled` defaulting CLOSED in
+    posting_account.py. That default protects against a half-filled ROW: an
+    operator who has pasted an Account_ID and a Display_Name and not gotten
+    to the rest yet must not have that account start posting just because
+    nothing said "no" -- a human is plausibly still mid-edit on that specific
+    row, and the safe read of an ambiguous row is "not yet." A missing or
+    broken ROSTER is the opposite shape of ambiguity: there is no row to be
+    mid-edit on, there is just an absence, and the safe read of "we don't
+    know the roster right now" is "behave as we did yesterday" -- fail OPEN.
+    Both defaults protect the same live pipeline from two different failure
+    shapes; getting either one backwards would either post from a
+    half-configured account (posting_account.py's problem) or silently halt
+    a live pipeline over a spreadsheet typo (this function's problem).
+
+    ORDERING: when the roster resolves normally and CONTAINS
+    `fallback_account_id` among its enabled accounts, that account is moved
+    to the FRONT of the returned list. This is not cosmetic -- it is what
+    makes today's single-account behaviour a special case of the general
+    multi-account loop rather than a different code path: `_resolve_accounts`
+    returning `[fallback, ...]` in that order means the wake-start gates
+    below (which still gate on "the fallback account's" cap/npnb, per the
+    brief) and the `accounts[0]`-sourced skipped_reason fallback in run()'s
+    loop both keep meaning exactly what they meant before Stage 5, for the
+    one-account-enabled case that is live today.
+    """
+    try:
+        roster = posting_account.load_roster()
+        accounts = posting_account.enabled_accounts(roster)
+    except Exception:  # noqa: BLE001 - see docstring: any failure fails OPEN
+        accounts = []
+    if not accounts:
+        return [PostingAccount(
+            account_id=fallback_account_id, display_name="", public_identifier="",
+            enabled=True, daily_cap=None, weekend_cap=None,
+        )]
+    fallback_idx = next(
+        (i for i, a in enumerate(accounts) if a.account_id == fallback_account_id), None
+    )
+    if fallback_idx is not None and fallback_idx != 0:
+        fallback_account = accounts.pop(fallback_idx)
+        accounts.insert(0, fallback_account)
+    return accounts
+
+
+def _parse_npnb(raw: str) -> datetime | None:
+    """The SAME parse Config.next_post_not_before applies to the bare key --
+    replicated here (not called through a Config accessor) because Stage 5
+    needs it for every account's SUFFIXED key too
+    (pacing.npnb_key(account_id, fallback_account_id)), and
+    Config.next_post_not_before only ever reads the bare
+    "next_post_not_before" key. For the fallback account specifically, that
+    bare key IS its npnb key (see pacing.npnb_key's docstring), so run()
+    calls cfg.next_post_not_before directly for that one account rather than
+    duplicating the read through cfg.raw -- an already-tested code path is
+    preferable to a second path that happens to agree with it. Every
+    non-fallback account goes through this function instead, reading
+    cfg.raw directly by its suffixed key."""
+    v = raw.strip()
+    if not v:
+        return None
+    try:
+        return datetime.fromisoformat(v)
+    except ValueError:
+        return None
 
 
 def _queue_rows() -> list[dict]:
@@ -203,21 +315,22 @@ def _next_lead_id() -> str:
     return f"L-{(max(nums) + 1 if nums else 1):04d}"
 
 
-def _append_engagement_log(queue_row: dict, now: datetime, account_id: str) -> None:
+def _append_engagement_log(queue_row: dict, now: datetime, posted_by: str) -> None:
     """Direct append (API writes do not fire the simple onEdit trigger).
     Posted text goes to Comment_Final: what posted is final by definition.
     Relationship-tracking columns stay blank for the humans/SOC process.
 
-    Posted_By [2026-08-05] is the human-facing attribution column, and it is
-    supposed to hold a DISPLAY NAME. It currently receives the raw account id,
-    which is an INTERIM value and is stated as one rather than dressed up: the
-    Accounts-tab roster (src/posting_account.py) exists but is not wired into
-    the poster yet, so there is nothing here that can turn an id into a name.
-    When the roster is wired in, resolve() the id and pass the display name --
-    the column's meaning does not change, only the quality of what fills it.
-    Writing the id in the meantime is deliberate: a blank column would look
-    like "we don't know", when in fact we do know and simply cannot spell it
-    nicely yet."""
+    Posted_By [2026-08-05] is the human-facing attribution column and holds a
+    DISPLAY NAME. The Accounts-tab roster (src/posting_account.py) is now
+    WIRED IN as of Stage 5 [2026-08-06]: `posted_by` is the caller's
+    `chosen_account.display_name or chosen_account.account_id` -- a real
+    display name whenever the Accounts row has one filled in, and the
+    account id ONLY as a fallback for a row that does not (e.g. an Accounts
+    row a human added and has not yet filled in Display_Name for). This
+    function itself does no resolving; it writes whatever string it is
+    handed. Renamed from `account_id` to `posted_by` because after Stage 5
+    the value is not reliably an id anymore -- the old name would have been
+    actively misleading about what usually lands in the column now."""
     row = {c: "" for c in ENGAGEMENT_LOG_COLUMNS}
     row.update({
         "Lead_ID": _next_lead_id(),
@@ -227,7 +340,7 @@ def _append_engagement_log(queue_row: dict, now: datetime, account_id: str) -> N
         "Initial_Engagement_Date": now.date().isoformat(),
         "Comment_Final": queue_row["Generated_Comment"],
         "Current_Status": "Commented (auto)",
-        "Posted_By": account_id,
+        "Posted_By": posted_by,
     })
     # Join Author_LI_URL from Scored Posts (column F) by normalized URL.
     urls = sheets.get_values(SCORED.cols("Post_URL", "Author_LI_URL"))
@@ -292,15 +405,28 @@ def run(cfg: Config) -> dict:
         return summary
 
     # fallback_account_id [2026-08-06] -- the account attributed pre-roster
-    # history (see pacing.attributed_to). This IS account_id today: Stage 4
-    # only keys the pacing gates by account id in preparation for Stage 5's
-    # multiple accounts, it does not actually iterate accounts, so one local
-    # variable covers both roles for now. Introduced here, ahead of its
-    # former position further down, because the wake-start gates below now
-    # need it too.
+    # history (see pacing.attributed_to). Kept as its own name distinct from
+    # "the account currently posting," because Stage 5 has more than one of
+    # the latter: this id is specifically the one whose blank-Posted_By_Account
+    # history the attribution proxy folds in, and the one _resolve_accounts
+    # puts first when it is present in the roster.
     fallback_account_id = cfg.unipile_account_id
 
-    cap = _todays_cap(cfg, now)
+    # accounts [2026-08-06]: the roster this wake may post from, resolved
+    # ONCE at wake start (not re-read mid-wake, same discipline as `rows`).
+    # See _resolve_accounts's docstring for the fail-OPEN behaviour when the
+    # Accounts tab is missing, empty, or errors -- that behaviour is what
+    # keeps every test and every live wake below working when only one
+    # account has ever existed.
+    accounts = _resolve_accounts(fallback_account_id)
+
+    # Wake-start early-exit gates keep gating on the FALLBACK account only
+    # [2026-08-06] -- cheap short-circuits before the per-account loop below
+    # does the real (and more expensive) per-account gating. `accounts[0]`
+    # is guaranteed to be the fallback account by _resolve_accounts's
+    # ordering guarantee, so this is not an arbitrary choice of which
+    # account's cap/schedule stands in for "should this wake even try."
+    cap = _todays_cap(cfg, now, accounts[0])
     posted_today_snapshot = pacing.posted_today(
         rows, now, account_id=fallback_account_id, fallback_account_id=fallback_account_id
     )
@@ -308,22 +434,29 @@ def run(cfg: Config) -> dict:
         summary["skipped_reason"] = f"daily cap {cap} reached"
         return summary
     # npnb key [2026-08-06]: pacing.npnb_key(fallback_account_id,
-    # fallback_account_id) is always the bare "next_post_not_before" at this
-    # stage (one account only, so account_id == fallback_account_id always),
-    # so reading cfg.next_post_not_before directly here remains correct
-    # today. This is exactly the spot where a future non-fallback account
-    # would need a different Config accessor keyed by
-    # pacing.npnb_key(account_id, fallback_account_id) instead.
+    # fallback_account_id) is always the bare "next_post_not_before", so
+    # reading cfg.next_post_not_before directly here remains correct and is
+    # the already-tested code path -- see _parse_npnb's docstring for why
+    # every OTHER account below goes through that function instead.
     npnb = cfg.next_post_not_before
     if npnb is not None and now < npnb:
         summary["skipped_reason"] = f"spacing: next post not before {npnb.isoformat()}"
         return summary
-    if pacing.consecutive_failures(
-        rows, account_id=fallback_account_id, fallback_account_id=fallback_account_id
-    ) >= 2:
-        config_mod.trip_breaker("B2", "2 consecutive Unipile post failures")
-        summary["skipped_reason"] = "B2 tripped"
-        return summary
+
+    # B2 [2026-08-06]: STAYS GLOBAL, computed PER ACCOUNT. If ANY account in
+    # the roster has 2 consecutive Failed: posts, the whole pipeline halts,
+    # exactly as before Stage 5 -- whether one account's failures should only
+    # halt that one account is an open question (architecture review
+    # candidate 07), and the conservative default kept here on purpose is
+    # the existing whole-pipeline halt. Do NOT build per-account breaker
+    # scoping; that is out of scope for this stage.
+    for _b2_account in accounts:
+        if pacing.consecutive_failures(
+            rows, account_id=_b2_account.account_id, fallback_account_id=fallback_account_id
+        ) >= 2:
+            config_mod.trip_breaker("B2", "2 consecutive Unipile post failures")
+            summary["skipped_reason"] = "B2 tripped"
+            return summary
 
     # _scored_eb_index() is an expensive sheet read (2 full-column fetches).
     # Fetched lazily -- on the first iteration that actually has a candidate
@@ -333,52 +466,106 @@ def run(cfg: Config) -> dict:
     # it, same as before this change.
     eb_index: dict | None = None
     window_start = _window_start(cfg, now)
-    account_id = cfg.unipile_account_id
-    # [2026-08-06] The Unipile transport (base-URL derivation, headers,
-    # %-encoding, status/shape checks) now lives entirely in
-    # unipile.UnipileClient -- see src/unipile.py's module docstring for why
-    # the seam sits at the raw HTTP call rather than at this client level.
-    # `account_id` is still kept as its own local: it is also needed below
-    # for the Posted_By_Account write and for _append_engagement_log's
-    # account_id param, neither of which the client is involved in.
-    client = unipile.UnipileClient(account_id)
+
+    # clients [2026-08-06]: one unipile.UnipileClient per account that
+    # actually posts this wake, built LAZILY at point of use rather than one
+    # per enabled account up front -- most wakes post from at most
+    # MAX_POSTS_PER_WAKE accounts' worth of posts, often just one, so
+    # constructing N clients for N enabled accounts every wake would build
+    # clients that are never used.
+    clients: dict[str, unipile.UnipileClient] = {}
+
+    # npnb_by_account [2026-08-06]: per-account next_post_not_before, seeded
+    # once from Config. The fallback account reuses `npnb` (already read
+    # above via the tested cfg.next_post_not_before accessor); every other
+    # account reads its suffixed key (pacing.npnb_key) via _parse_npnb, which
+    # replicates that accessor's exact parse rather than diverging from it --
+    # see _parse_npnb's docstring.
+    npnb_by_account: dict[str, datetime | None] = {}
+    for _acct in accounts:
+        if _acct.account_id == fallback_account_id:
+            npnb_by_account[_acct.account_id] = npnb
+        else:
+            npnb_by_account[_acct.account_id] = _parse_npnb(
+                cfg.raw.get(pacing.npnb_key(_acct.account_id, fallback_account_id), "")
+            )
 
     # `rows` (and posted_today_snapshot, taken from it above) is a wake-start
-    # snapshot and goes stale as we post within this wake -- posts_this_wake
-    # tracks what THIS wake has added, on top of that snapshot, for the cap
-    # comparison below. Neither is refetched mid-wake.
-    posts_this_wake = 0
+    # snapshot and goes stale as we post within this wake. Everything below
+    # is keyed PER ACCOUNT, plus one GLOBAL total -- posts_this_wake_total
+    # and MAX_POSTS_PER_WAKE's additional global enforcement (see the loop)
+    # are what stop N accounts from together bursting N x MAX_POSTS_PER_WAKE
+    # in one wake; each account's own entry in posts_this_wake_by_account is
+    # what keeps that same per-account ceiling working, unchanged, for the
+    # single-account case.
+    posts_this_wake_total = 0
+    posts_this_wake_by_account: dict[str, int] = {}
+    posted_stamps_by_account: dict[str, list[datetime]] = {}
     posted_ids: list[str] = []
     excluded_rows: set[int] = set()  # sheet rows posted or expiry-marked this wake
-    posted_stamps: list[datetime] = []  # fresh per-post timestamps made THIS wake
+    # excluded_urls [2026-08-06]: the same-post/CIB invariant. excluded_rows
+    # is keyed by sheet ROW, so two queue rows sharing a Post_URL are BOTH
+    # postable under that check alone -- harmless with one account (one of
+    # OUR identities commenting on a URL twice is merely redundant), but with
+    # MULTIPLE accounts it means two of our identities commenting under the
+    # SAME LinkedIn post, which any reader can see and which is exactly the
+    # pattern platforms classify as Coordinated Inauthentic Behavior. This
+    # set is WITHIN-wake only (reset every wake, like excluded_rows) --
+    # cross-wake protection remains Posted_Status, unchanged.
+    excluded_urls: set[str] = set()
 
     while True:
-        # The four former inline `if ...: break` checks (per-wake ceiling,
-        # daily cap, npnb spacing, rolling-hour) collapse into one call
-        # [2026-08-06] -- pacing.decide() checks them in the SAME order and
-        # returns the first that blocks; see its docstring. This must be
-        # re-evaluated fresh before EVERY post, not just once at wake start,
-        # because the rolling-hour count changes as this wake posts:
-        # MAX_POSTS_PER_WAKE alone is not the real rate limit, because the
-        # cron fires every 15 min and the catch-up anchor lets consecutive
-        # wakes each look "behind schedule" independent of each other -- see
-        # pacing.MAX_POSTS_PER_HOUR's comment for the arithmetic.
-        decision = pacing.decide(
-            rows=rows,
-            account_id=fallback_account_id,
-            fallback_account_id=fallback_account_id,
-            cap=cap,
-            now=now,
-            npnb=npnb,
-            posts_this_wake=posts_this_wake,
-            posted_stamps=posted_stamps,
-        )
-        if isinstance(decision, pacing.Blocked):
+        # available [2026-08-06]: accounts pacing.decide() allows to post
+        # RIGHT NOW, re-evaluated fresh every iteration (same reason the old
+        # single-account decide() call was re-evaluated fresh every
+        # iteration: the rolling-hour count changes as this wake posts).
+        # posts_this_wake passed to decide() here is the PER-ACCOUNT count,
+        # not the global one -- this is deliberate and easy to get backwards.
+        # At N=1 the two counts are numerically IDENTICAL every wake, which
+        # is exactly why a mistake here would slip past every N=1 test: the
+        # per-wake ceiling must still bind an account to MAX_POSTS_PER_WAKE
+        # of ITS OWN posts (unchanged from before Stage 5), while the
+        # ADDITIONAL global ceiling below (posts_this_wake_total) is what
+        # stops N accounts from together bursting past MAX_POSTS_PER_WAKE
+        # for the wake as a whole.
+        available: list[PostingAccount] = []
+        first_blocked_reason: str | None = None
+        for _account in accounts:
+            _cap = _todays_cap(cfg, now, _account)
+            _decision = pacing.decide(
+                rows=rows,
+                account_id=_account.account_id,
+                fallback_account_id=fallback_account_id,
+                cap=_cap,
+                now=now,
+                npnb=npnb_by_account.get(_account.account_id),
+                posts_this_wake=posts_this_wake_by_account.get(_account.account_id, 0),
+                posted_stamps=posted_stamps_by_account.get(_account.account_id, []),
+            )
+            if isinstance(_decision, pacing.Allowed):
+                available.append(_account)
+            elif first_blocked_reason is None:
+                first_blocked_reason = _decision.reason
+
+        if not available:
             # skipped_reason is set only when this wake has posted nothing
             # yet -- exactly today's behaviour: the loop breaks silently once
-            # it has posted at least one comment.
-            if posts_this_wake == 0:
-                summary["skipped_reason"] = decision.reason
+            # it has posted at least one comment. The reason reported is
+            # accounts[0]'s (the fallback account's, by _resolve_accounts's
+            # ordering guarantee) -- exactly today's message strings
+            # ("daily cap {cap} reached", "spacing: next post not before
+            # ...", etc.) when there is only one account.
+            if posts_this_wake_total == 0:
+                summary["skipped_reason"] = first_blocked_reason or ""
+            break
+        # Additional GLOBAL bound [2026-08-06]: IN ADDITION to whatever
+        # per-account enforcement pacing.decide() already applied above, one
+        # wake must not be able to burst MAX_POSTS_PER_WAKE per account x N
+        # accounts. At N=1 this can only be reached after the per-account
+        # ceiling has already emptied `available` on the branch above (both
+        # counts are identical then), so this branch is inert for today's
+        # single-account case and exists for N>1.
+        if posts_this_wake_total >= pacing.MAX_POSTS_PER_WAKE:
             break
 
         candidates = [
@@ -387,9 +574,10 @@ def run(cfg: Config) -> dict:
             and r["Sync_Status"].strip() == "Synced"
             and not r["Posted_Status"].strip()
             and r["_sheet_row"] not in excluded_rows
+            and normalize_url(r["Post_URL"]) not in excluded_urls
         ]
         if not candidates:
-            if posts_this_wake == 0:
+            if posts_this_wake_total == 0:
                 summary["skipped_reason"] = "no approved unposted rows"
             break
         # Phase B freshness guard: mark expired/unverifiable candidates out of
@@ -416,12 +604,44 @@ def run(cfg: Config) -> dict:
             # expired candidates would be re-walked (and re-marked) on every
             # remaining iteration of this loop.
             excluded_rows |= expired_rows_this_pass
+            # An expired row's URL should not be re-attempted by a DIFFERENT
+            # account either within the same wake -- belt-and-suspenders,
+            # since the row is about to be permanently marked Skipped anyway
+            # and excluded_rows already ends its candidacy, but populated for
+            # consistency with the invariant: every URL that leaves candidacy
+            # this wake, however it leaves, goes in here too.
+            for cand in candidates:
+                if cand["_sheet_row"] in expired_rows_this_pass:
+                    excluded_urls.add(normalize_url(cand["Post_URL"]))
         if target is None:
-            if posts_this_wake == 0:
+            if posts_this_wake_total == 0:
                 summary["skipped_reason"] = "no FRESH approved rows (expired ones marked)"
             break
 
+        # Assignment [2026-08-06]: WHICH of the available accounts posts this
+        # target. last_posts is rebuilt fresh every iteration (not hoisted
+        # out of the loop) because posted_stamps_by_account grows as this
+        # wake posts -- assignment.last_post_at needs to see THIS wake's own
+        # posts, not just the wake-start snapshot, or two posts in one wake
+        # could both look like they belong to whichever account happened to
+        # post first.
+        last_posts = {
+            _a.account_id: assignment.last_post_at(
+                rows, _a.account_id, fallback_account_id,
+                extra_stamps=posted_stamps_by_account.get(_a.account_id, []),
+            )
+            for _a in available
+        }
+        chosen = assignment.pick_account(target, available, last_posts=last_posts)
+        if isinstance(chosen, assignment.Unavailable):
+            if posts_this_wake_total == 0:
+                summary["skipped_reason"] = chosen.reason
+            break
+
         sheet_row = target["_sheet_row"]
+        client = clients.setdefault(
+            chosen.account_id, unipile.UnipileClient(chosen.account_id)
+        )
         try:
             social_id, count_before = client.resolve_post(target["Post_URL"])
             sheets.update_values(QUEUE.cell("Posted_Status", sheet_row), [[PS_POSTING]])  # sentinel
@@ -449,27 +669,29 @@ def run(cfg: Config) -> dict:
             stamp = post_now.isoformat(timespec="seconds")
             sheets.update_values(QUEUE.span("Posted_Status", "Posted_At", sheet_row), [[PS_POSTED, stamp]])
             sheets.update_values(QUEUE.cell("Posted_Comment_ID", sheet_row), [[comment_id]])
-            # Attribution [2026-08-05]: record WHICH account this posted from,
-            # on the success path only. A SEPARATE write, not a widened span --
+            # Attribution [2026-08-05, account = chosen.account_id since
+            # 2026-08-06]: record WHICH account this posted from, on the
+            # success path only. A SEPARATE write, not a widened span --
             # Posted_Status/Posted_At are U/V and Posted_By_Account is AC, so a
             # span across them would clobber Sync_Status, Posted_Comment_ID,
             # Date_Added, Closer_Move and Human_Review_Notes on the way past.
-            sheets.update_values(QUEUE.cell("Posted_By_Account", sheet_row), [[account_id]])
+            sheets.update_values(QUEUE.cell("Posted_By_Account", sheet_row), [[chosen.account_id]])
             _set_actioned(target["Post_URL"])
-            _append_engagement_log(target, post_now, account_id)
-            posted_stamps.append(post_now)
+            _append_engagement_log(target, post_now, chosen.display_name or chosen.account_id)
+            posted_stamps_by_account.setdefault(chosen.account_id, []).append(post_now)
             lo, hi = cfg.spacing_minutes
             gap = max(random.randint(lo, hi), MIN_GAP_HARD_FLOOR_MIN)
-            # Catch-up anchor [2026-08-03]: anchor from the PREVIOUS schedule
-            # (npnb), not `now`, whenever that previous schedule is still
-            # inside today's posting window. On schedule, npnb is already in
-            # the future or None/today-ish, so this is a no-op vs anchoring on
-            # `now`. Behind schedule (npnb <= now, which is why we're in this
-            # loop at all), anchoring on npnb rather than `now` keeps the
-            # accumulated gaps from a run of dropped wakes stacking up so the
-            # NEXT wake still looks "due" until the schedule is caught up,
-            # instead of every wake silently resetting the clock to `now` and
-            # permanently forfeiting the missed slots.
+            # Catch-up anchor [2026-08-03; per-account since 2026-08-06]:
+            # anchor from THIS ACCOUNT's PREVIOUS schedule, not `now`,
+            # whenever that previous schedule is still inside today's
+            # posting window. On schedule, that npnb is already in the
+            # future or None/today-ish, so this is a no-op vs anchoring on
+            # `now`. Behind schedule (npnb <= now), anchoring on npnb rather
+            # than `now` keeps the accumulated gaps from a run of dropped
+            # wakes stacking up so the NEXT wake still looks "due" until the
+            # schedule is caught up, instead of every wake silently
+            # resetting the clock to `now` and permanently forfeiting the
+            # missed slots.
             #
             # The clamp to window_start is required, not cosmetic: if npnb is
             # STALE (e.g. from days ago, because the pipeline was paused or
@@ -482,12 +704,24 @@ def run(cfg: Config) -> dict:
             # window_start) means a stale npnb behaves as "on schedule from
             # window start today", which is the correct fallback: caught up,
             # not catastrophically behind.
-            anchor = npnb if (npnb is not None and npnb >= window_start) else now
-            npnb = anchor + timedelta(minutes=gap)
-            config_mod.set_value(pacing.npnb_key(fallback_account_id, fallback_account_id), npnb.isoformat())
-            posts_this_wake += 1
+            _acct_npnb = npnb_by_account.get(chosen.account_id)
+            anchor = _acct_npnb if (_acct_npnb is not None and _acct_npnb >= window_start) else now
+            npnb_by_account[chosen.account_id] = anchor + timedelta(minutes=gap)
+            config_mod.set_value(
+                pacing.npnb_key(chosen.account_id, fallback_account_id),
+                npnb_by_account[chosen.account_id].isoformat(),
+            )
+            posts_this_wake_by_account[chosen.account_id] = (
+                posts_this_wake_by_account.get(chosen.account_id, 0) + 1
+            )
+            posts_this_wake_total += 1
             posted_ids.append(str(target["Queue_ID"]))
             excluded_rows.add(sheet_row)
+            # Same-post invariant (see excluded_urls's comment above): every
+            # URL that posts this wake is excluded from every OTHER row this
+            # wake, so a second queue row for the same Post_URL cannot post
+            # from a different account (or the same one) later in this wake.
+            excluded_urls.add(normalize_url(target["Post_URL"]))
         except Exception as exc:  # noqa: BLE001 - every failure becomes sheet state
             # Posted_At on the failure path too [2026-08-04]: previously this
             # wrote ONLY Posted_Status, leaving Posted_At blank on every
@@ -516,7 +750,7 @@ def run(cfg: Config) -> dict:
             # more -- the summary above still reflects whatever posted
             # successfully before this failure.
 
-    summary["posted"] = posts_this_wake
+    summary["posted"] = posts_this_wake_total
     if posted_ids:
         summary["queue_id"] = ",".join(posted_ids)
     return summary

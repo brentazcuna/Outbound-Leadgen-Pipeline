@@ -38,7 +38,12 @@ SUITES = [
     # pure module for the first time, so decide()'s four-gate precedence and
     # attributed_to()'s fallback-account proxy get table tests that used to
     # require driving the whole poster.run() wake harness. [2026-08-06]
-    ("tests_logic.py", 1043), # 1009 -> 1025: +16 for Stage 3's unipile client
+    # 1043 -> 1072: +29 for Stage 5's assignment module and its poster wiring
+    # -- pick_account's least-recently-posted / pin-is-absolute policy,
+    # last_post_at, _resolve_accounts failing OPEN, per-account caps, the
+    # same-post/CIB invariant, a real two-account wake, and the roster path
+    # production actually runs. [2026-08-06]
+    ("tests_logic.py", 1072), # 1009 -> 1025: +16 for Stage 3's unipile client
                               # extraction -- src/unipile.py's transport seam
                               # (FakeTransport) gets FakeTransport-level
                               # coverage that requests-level mocking never
