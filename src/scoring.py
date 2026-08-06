@@ -266,10 +266,78 @@ def apply_weekly_cap(rows: list[dict]) -> int:
     return suppressed
 
 
+# The model keys assemble_row actually reads out of `scored`. Held as a
+# constant so unmapped_model_keys below can subtract it -- and kept HONEST by
+# a source-text parity test in tests_logic.py that regexes assemble_row for
+# `scored.get("...")` and compares both directions. Without that test this
+# would just be a fourth statement of the same mapping, free to drift, which
+# is the defect this module keeps re-learning.
+MODEL_KEYS_CONSUMED = frozenset({
+    "Author_Name", "Total_Score", "ACTION", "Engage_Before", "ICP_Unverified",
+    "F1_Score", "F2_Score", "F3_Score", "F4_Score", "F5_Score",
+    "F1_Reason", "F2_Reason", "F4_Reason",
+    "Auto_Skip_Triggered", "Auto_Skip_Reason",
+})
+
+# Model keys we KNOWINGLY throw away, with the reason for each. Being on this
+# list is a decision, not an oversight -- that is the point of naming it.
+#
+#   Post_Number     batch position, orchestrator-generated; meaningless once
+#                   the row is written.
+#   Org_Account     decided BEFORE the prompt by the Patch 28 logo-vs-headshot
+#                   heuristic; the model only echoes back what it was told.
+#   Scraped_At      the orchestrator computes Scrape_Date itself from the
+#                   Apify run's finishedAt, never from the model.
+#   Post_Age_Hours  computed by compute_times(); not a Scored Posts column.
+#
+#   F3_Reason, F5_Reason
+#                   NOT "safe to drop" -- genuinely lost model reasoning. They
+#                   are discarded only because no column exists for them.
+#                   docs/scoring_mechanism_map.md counts how often the rubric
+#                   instructs the model to write them (F3 8 times, F5 5). If
+#                   they are ever wanted they go on the END of
+#                   SCORED_POSTS_COLUMNS -- append, never insert, which is what
+#                   broke the probe tab at P67 -- exactly as F1_Reason and
+#                   F2_Reason did on 2026-08-06.
+MODEL_KEYS_INTENTIONALLY_DROPPED = frozenset({
+    "Post_Number", "Org_Account", "Scraped_At", "Post_Age_Hours",
+    "F3_Reason", "F5_Reason",
+})
+
+
+def unmapped_model_keys(scored: dict) -> list[str]:
+    """Model keys that nothing consumes and nobody declared droppable.
+
+    A key surfacing here means one of two things, both worth seeing: the
+    rubric's output schema grew and the orchestrator did not follow, or the
+    model invented a field. Neither is worth halting a paid scoring run for,
+    so this only ever REPORTS -- see run(), where the result reaches Run_Log
+    notes and the Actions log and nothing else.
+
+    Exists because the failure it catches is silent by construction:
+    assemble_row is a hand-written dict and SCORED_POSTS_COLUMNS is a separate
+    statement of the same schema, so a key the model produces and the row
+    omits vanishes with no error at all. That is how F1_Reason -- carrying
+    every orchestrator override notice -- was discarded for this pipeline's
+    entire life, until a column was appended for it on 2026-08-06.
+
+    Pure. Never raises: a non-dict argument yields []."""
+    if not isinstance(scored, dict):
+        return []
+    return sorted(set(scored) - MODEL_KEYS_CONSUMED - MODEL_KEYS_INTENTIONALLY_DROPPED)
+
+
 def assemble_row(record: dict, scored: dict, scrape_time: datetime) -> dict:
     """Merge Apify record + model output into a Scored Posts row dict.
     Field provenance: URL/headline/LI URL/location/Post_Text come from the
-    Apify record, never from the model's JSON."""
+    Apify record, never from the model's JSON.
+
+    Deliberately a hand-written dict and NOT derived from
+    SCORED_POSTS_COLUMNS: the provenance rule above is why. Deriving the
+    mapping would lose the record-vs-model distinction, which is load-bearing.
+    The cost of writing it by hand is that a model key can be dropped
+    silently -- see unmapped_model_keys, which names that cost rather than
+    removing it."""
     age_hours, engage_before = compute_times(record, scrape_time)
     full_text = record["POST_TEXT_FULL"] or ""
     return {
@@ -381,6 +449,10 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
     failed: list[str] = []
     deferred = 0
     total_batches = 0
+    # Model keys nothing consumes and nobody declared droppable. Collected
+    # across every batch, REPORTED and never acted on -- see
+    # unmapped_model_keys. A junk key from the model must not kill a paid run.
+    unmapped: set[str] = set()
     for start in range(0, len(scorable), size):
         batch = scorable[start : start + size]
         total_batches += 1
@@ -392,6 +464,8 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
             print(f"scoring batch {start // size} FAILED, {len(batch)} records "
                   f"deferred to tomorrow's scrape: {exc}")
             continue
+        for s in scored:
+            unmapped.update(unmapped_model_keys(s))
         rows.extend(assemble_row(rec, s, scrape_time) for rec, s in zip(batch, scored))
 
     author_suppressed = apply_weekly_cap(rows)
@@ -415,6 +489,10 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
             f"error split: {hist}"
         )
 
+    if unmapped:
+        print(f"scoring: {len(unmapped)} unmapped model key(s) dropped at the "
+              f"write boundary: {', '.join(sorted(unmapped))}")
+
     actions = {"Engage": 0, "Usually Engage": 0, "Monitor": 0, "Skip": 0}
     for r in rows:
         actions[r["ACTION"]] = actions.get(r["ACTION"], 0) + 1
@@ -437,4 +515,15 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
             f"{len(failed)} of {total_batches} batches ({deferred} records deferred): "
             + "; ".join(failed)
         ) if failed else "",
+        # Same shape and the same destination: empty string when clean, and
+        # daily() surfaces it in Run_Log notes. A REPORT, never a halt -- the
+        # rows above are already written and unaffected. Non-empty means the
+        # model emitted a field neither assemble_row nor
+        # MODEL_KEYS_INTENTIONALLY_DROPPED accounts for, i.e. the output
+        # schema moved and nothing downstream noticed. That silence is the
+        # defect; this string is the whole fix.
+        "unmapped_model_keys": (
+            "model emitted keys nothing consumes and nothing declared "
+            f"droppable: {', '.join(sorted(unmapped))}"
+        ) if unmapped else "",
     }
