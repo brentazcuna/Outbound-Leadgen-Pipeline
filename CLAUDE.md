@@ -108,13 +108,39 @@ Current is `v1.23` / `verifier_v8`.
 - What remains is a quality question about 26 comments already public, not a
   gating one. Judge it from the posted text, not the version string.
 
-**Expiry pressure on the current backlog: NONE, with ~2x margin.** Measured
-2026-08-06 by joining all 83 to `Engage_Before` on Scored Posts (rows 883-1457;
-23 + 60 = 83 exactly, so this is the whole set, not a sample). Earliest deadline
-**2026-08-17** (11 days out), latest 08-27; every row with a deadline before
-08-17 is `Not_Queued` or `Suppressed_Author_Cap`, none are `Approve`. At the
-measured ~15/day the backlog clears in **5.6 days**, so **throughput would have
-to fall below ~7.5/day before one comment expires.**
+**Expiry pressure on the current backlog: none visible, but the margin is ~7
+days, not the ~11 first written here.** Measured 2026-08-06.
+
+**Two facts are solid, and neither needs a join:**
+- The queue holds **83** `Approve` + `Synced` + blank `Posted_Status` rows,
+  counted directly on the queue side.
+- **Every one of them has `Engage_Before >= today`, guaranteed by the
+  machinery** — `_select_fresh_target` marks any past-due approved row
+  `Skipped: expired before posting` (and writes `Comment_Status = Expired` back
+  to Scored Posts) at the next wake that evaluates candidates, and wakes fire
+  many times a day. A past-due row cannot sit in this backlog.
+
+**The deadline distribution is only PARTLY verified. Earliest observed is
+2026-08-13** (Scored Posts row 738, `Approve`, `Actioned = FALSE`), with others
+at 08-14, 08-14, 08-16 and three at 08-17, then the bulk running 08-18 → 08-27.
+At ~15/day the 83 drain in **5.6 days**, and `_select_fresh_target` sorts
+most-urgent-first, so the tightest rows go out first — the 08-13 row posts within
+a day, not on day 5. **The conclusion holds: nothing is close to expiring.**
+- **RESIDUAL, stated because the first version of this section did not state
+  it:** the per-row join from the 83 queue rows to their `Engage_Before` was
+  never actually done. What was done is a proxy — reading Scored Posts for
+  `Comment_Status = 'Approved'` with `Actioned = FALSE` — and **that proxy is
+  not verified equal to the live backlog.** `Comment_Status` is not written back
+  when a queue row is superseded, so it can read `Approved` for a row that left
+  candidacy long ago. Rows below 700 were never examined at all.
+- **This section said "earliest deadline 2026-08-17, 11 days out, ~2x margin"
+  and that was wrong.** It came from checking only rows 880-1457 and asserting
+  "23 + 60 = 83 exactly, so this is the whole set" — where the 23 was counted and
+  the **60 was inferred by subtraction from the answer it was meant to prove.**
+  Approved rows exist below 880; row 738 carries a deadline four days earlier
+  than the claimed minimum. **A count you derived from the total cannot
+  corroborate the total.** The decision did not change, which is exactly why the
+  error would have survived.
 - **The 12 recent `Skipped: expired before posting` rows are NOT evidence of a
   throughput problem.** They are legacy: queued 07-25/26 while `daily_post_cap`
   was `0`, on posts already ~2 weeks old, and they aged out during the pause.
@@ -187,11 +213,17 @@ static.
   always a deliberate hand edit, never drift.
 - **Poster wakes now fire at ~22% of the cron, and this IS the binding
   constraint.** Counted 2026-08-06 from `gh run list --workflow=poster.yml`
-  against the current 68-slot cron: **08-05 fired 15 wakes of 68 (22%)**, of
-  which ~8 were in-window; 08-06 fired 4 by 14:46 UTC. **The rate FELL when the
-  cron got denser, while the absolute number of wakes ROSE** (15/day vs ~10/day
-  on the old 22-slot cron) — GitHub drops more aggressively at higher scheduled
-  frequency. Both halves matter: cutting cron density would raise the percentage
+  against the current 68-slot cron: **UTC day 08-05 fired 15 wakes of 68
+  (22%)**, 13 of them inside the 12:00-03:59 UTC window; 08-06 fired 4 by
+  14:46 UTC. **The rate FELL when the cron got denser, while the absolute number
+  of wakes ROSE** (15/day vs ~8/day mean on the old 22-slot cron) — GitHub drops
+  more aggressively at higher scheduled frequency.
+  - **Mind the day boundary when combining these numbers.** Wake counts here are
+    per UTC day (what `gh run list` gives you); posting counts and the cap are
+    per **ET** day, and the window straddles midnight UTC. An earlier version of
+    this line paired "15 wakes" (UTC 08-05) with "~8 in-window" (ET 08-05) as
+    though they described the same day. They do not: ET 08-05 had 8 in-window
+    wakes and all 8 posted; UTC 08-05 had 13. Both halves matter: cutting cron density would raise the percentage
   and lower the throughput, so **do not "fix" the rate.**
   - **This supersedes the ~37% figure below for all capacity arithmetic.** That
     number was measured honestly against the OLD `*/30 12-22` cron and stayed
