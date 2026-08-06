@@ -1805,16 +1805,21 @@ def _iso_records(n):
 _iso_events = []
 _o_iso = (_sc.read_existing_urls, _sc.build_system_prompt, _sc.score_batch,
           _sc.assemble_row, _sc.apply_weekly_cap, _sc.write_rows)
-def _iso_setup(script):
+def _iso_setup(script, obj=None):
+    """`obj` is the per-post dict the mocked score_batch returns. Defaults to
+    {"ok": 1} -- which is itself an unmapped model key, so the unmapped_model_keys
+    reporting path is exercised by every case below whether or not it asserts on
+    it. Cases that care pass an explicit obj."""
     _iso_events.clear()
     q = list(script)
     _sc.read_existing_urls = lambda: (set(), set())
     _sc.build_system_prompt = lambda: "SYS"
+    _payload = {"ok": 1} if obj is None else obj
     def _sb(batch, st, sys):
         item = q.pop(0)
         if isinstance(item, BaseException):
             raise item
-        return [{"ok": 1}] * len(batch)
+        return [dict(_payload)] * len(batch)
     _sc.score_batch = _sb
     _sc.assemble_row = lambda rec, s, st: {"ACTION": "Skip", "u": rec["POST_URL"]}
     _sc.apply_weekly_cap = lambda rows: 0
@@ -1832,6 +1837,32 @@ try:
     check("iso scoring: minority failure carried as a note, not a crash",
           "1 of 3 batches" in _sum["score_batches_failed"] and "_FakeAPIErr" in _sum["score_batches_failed"],
           _sum["score_batches_failed"])
+
+    # 1b. The unmapped-key report reaches the run SUMMARY, not just the pure
+    # function. unmapped_model_keys() is unit-tested above, but that cannot
+    # catch a bad WIRING -- deleting run()'s `unmapped.update(...)` line leaves
+    # every one of those unit tests green. This is the same gap that was found
+    # in read_eligible on 2026-08-06: the function covered, the caller not.
+    _iso_setup(["ok", "ok", "ok"], obj={"ACTION": "Skip", "Total_Score": 0})
+    _sum = _sc.run(_iso_records(30), _iso_t, _iso_cfg)
+    check("iso scoring: a clean batch reports NO unmapped model keys (empty "
+          "string, same shape as score_batches_failed)",
+          _sum["unmapped_model_keys"] == "", repr(_sum["unmapped_model_keys"]))
+
+    _iso_setup(["ok", "ok", "ok"],
+               obj={"ACTION": "Skip", "F6_Score": 1, "Post_Number": 3})
+    _sum = _sc.run(_iso_records(30), _iso_t, _iso_cfg)
+    check("iso scoring: a model key nothing consumes is NAMED in the run "
+          "summary, so daily() can carry it to Run_Log notes",
+          "F6_Score" in _sum["unmapped_model_keys"], _sum["unmapped_model_keys"])
+    check("iso scoring: a DECLARED-droppable key (Post_Number) is not reported "
+          "-- being on the dropped list is the whole point of the list",
+          "Post_Number" not in _sum["unmapped_model_keys"],
+          _sum["unmapped_model_keys"])
+    check("iso scoring: unmapped keys never change what gets written -- all 30 "
+          "rows still scored and written alongside the report",
+          _sum["scored"] == 30 and _sum["written"] == 30,
+          f'{_sum["scored"]}/{_sum["written"]}')
 
     # 2. RuntimeError (batch-count mismatch) isolated the same way.
     _iso_setup([RuntimeError("Scoring returned 3 objects for a batch of 12"), "ok", "ok"])
