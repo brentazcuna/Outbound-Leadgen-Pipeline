@@ -43,7 +43,30 @@ SUITES = [
     # last_post_at, _resolve_accounts failing OPEN, per-account caps, the
     # same-post/CIB invariant, a real two-account wake, and the roster path
     # production actually runs. [2026-08-06]
-    ("tests_logic.py", 1072), # 1009 -> 1025: +16 for Stage 3's unipile client
+    # 1072 -> 1090: +18 for the scoring band-mismatch guard (+12) and the
+    # F1_Reason/F2_Reason schema append (+6).
+    #   +12: _verify_scores gains a clause for a non-Skip ACTION ranking BELOW
+    #   its plain tier -- 11 measured Scored Posts rows (2026-08-05) at
+    #   Total >= 45 were labelled Monitor/Skip and the existing guard, which
+    #   fires only on ACTION == "Skip", could not see 10 of them. 7 positive
+    #   table cases at the real measured Totals, 5 discriminating negatives
+    #   (never-promote direction, Auto_Skip_Reason escape hatch, below
+    #   MIN_NON_SKIP_TOTAL, no double-fire with the invalid-Skip clause, and
+    #   Patch 30 ordering). Deliberately NOT tested: 43/44 + Monitor. Mutation
+    #   testing showed those discriminate nothing -- at 43-44 the plain tier
+    #   IS Monitor, so the rank comparison short-circuits before the zone
+    #   check ever reads TIEBREAKER_ZONES. Two such tests were written and
+    #   removed the same day; see the note in tests_logic.py.
+    #   +6: SCORED_POSTS_COLUMNS 24 -> 26 (A-X -> A-Z, appended never
+    #   inserted) so assemble_row can copy _verify_scores' override audit
+    #   trail into the row dict instead of write_rows dropping it. 2 position
+    #   pins, 1 cap check, 2 missing-key-produces-"" guards, and the real
+    #   regression: a band-mismatch correction surviving assemble_row.
+    # RECOUNTED from `grep -c '^PASS'` against the post-merge tree, never
+    # computed by addition -- this branch and Stage 5 both added tests to this
+    # file concurrently, which is the exact case the 971 note below warns
+    # about. [2026-08-06]
+    ("tests_logic.py", 1090), # 1009 -> 1025: +16 for Stage 3's unipile client
                               # extraction -- src/unipile.py's transport seam
                               # (FakeTransport) gets FakeTransport-level
                               # coverage that requests-level mocking never

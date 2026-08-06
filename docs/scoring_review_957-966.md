@@ -117,9 +117,11 @@ every row already scored.
 
 ### C. The pipeline discards 37 of the 38 reasoning fields the rubric asks for
 
-`src/core.py:19-26` — `SCORED_POSTS_COLUMNS` contains `F4_Reason` and **no other
-reason field**. `F1_Reason`, `F2_Reason`, `F3_Reason` and `F5_Reason` are
-produced by the model on every call and dropped at write.
+**Fixed 2026-08-06 for F1/F2** — see the update at the end of this section.
+At the time of this review, `src/core.py:19-26` — `SCORED_POSTS_COLUMNS`
+contained `F4_Reason` and **no other reason field**. `F1_Reason`,
+`F2_Reason`, `F3_Reason` and `F5_Reason` were produced by the model on every
+call and dropped at write.
 
 Counted in the scoring rubric:
 
@@ -147,6 +149,12 @@ ICP decision lives — *"is the model acting the way we want"* is currently
 Not all five — F3 and F5 are close to mechanical. **Appended at the end of the
 schema, never inserted mid-schema** (that is what silently broke the probe tab at
 P67).
+
+**Update, 2026-08-06:** done. `SCORED_POSTS_COLUMNS` grew from 24 columns
+(A-X) to 26 (A-Z) with `F1_Reason`/`F2_Reason` appended at the end, and
+`scoring.py`'s `assemble_row` now copies both into the row dict, so the
+Patch 41/30 and band-mismatch override notices described above reach the
+sheet instead of being dropped. `F3_Reason` and `F5_Reason` remain unstored.
 
 ---
 

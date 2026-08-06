@@ -159,22 +159,25 @@ That is the honest answer to "what is the mechanism": **for 46 of 51 rules, the
 mechanism is that we asked nicely.** Rows 957 and 958 are what that looks like when
 it goes right-ish, and row 964 is what it looks like when it goes wrong.
 
-### The audit trail is thrown away
+### The audit trail was thrown away — F1_Reason/F2_Reason fixed this 2026-08-06
 
 The rubric tells the model to record its reasoning **37 times** into fields the sheet
-does not have:
+did not have:
 
 | Field | Instructions to write there | Stored? |
 |---|---|---|
-| `F1_Reason` | 23 | ✗ |
+| `F1_Reason` | 23 | ✓ (2026-08-06) |
 | `F3_Reason` | 8 | ✗ |
 | `F5_Reason` | 5 | ✗ |
-| `F2_Reason` | 1 | ✗ |
+| `F2_Reason` | 1 | ✓ (2026-08-06) |
 | `F4_Reason` | 1 | ✓ |
 
-`core.py:19-26` has one reason column. Worse: `scoring.py:146` and `:149` append the
-Patch 41 and Patch 30 **code override notices** to `F1_Reason` — the two moments code
-overrules the model — and both are dropped one function later.
+Scored Posts grew from 24 columns (A-X) to 26 (A-Z) 2026-08-06: `core.py` now has
+`F1_Reason`/`F2_Reason` appended at the end (never inserted — that broke the probe
+tab at P67), and `scoring.py`'s `assemble_row` copies both into the row dict. Before
+this, `scoring.py`'s Patch 41 and Patch 30 **code override notices**, appended to
+`obj["F1_Reason"]`, were dropped one function later because `assemble_row` never
+copied the key. `F3_Reason` and `F5_Reason` are still not stored.
 
 ---
 
@@ -208,7 +211,7 @@ is why rows 959/964/966 are candidates.
 | 1 | **Scoring text cut** 400 → full | `apify_client.py:354` | F3/F4 see the pitch, the CTA, the whole argument | Moves **every** score → needs a rescore run + token cost estimate |
 | 2 | **Send `AUTHOR_LOCATION`** | `scoring.py:107-122` + rubric Input format | Patch 8 becomes a lookup instead of a guess | Small. Auditable backwards — the column is already populated |
 | 3 | **Patch 8 default for blank country** | rubric auto-skip table | Removes the invented-default behaviour seen in 957 vs 964 | Must be stated explicitly; recommend fail-open (score + `ICP_Unverified = Yes`) |
-| 4 | **Store `F1_Reason` / `F2_Reason`** | `core.py:19-26` + `scoring.py:223` | The ICP decision becomes auditable at all | Small — **append at end of schema, never insert** (that broke the probe tab at P67) |
+| 4 | **Store `F1_Reason` / `F2_Reason`** — DONE 2026-08-06 | `core.py` (Scored Posts now 26 cols, A-Z) + `scoring.py`'s `assemble_row` | The Patch 41/30/band-mismatch override trail is now auditable | Small — appended at end of schema, never inserted (that broke the probe tab at P67) |
 | 5 | **F1 weight or a district floor** | rubric Factor 1 | Whether a real district leader can outrank a well-written vendor post | **Blocked on the founder question** — see §8 |
 | 6 | **Collapse Monitor into Skip** | rubric threshold table | Removes a band that does nothing; frees the model from a distinction with no consequence | Low risk; loses a Run_Log signal you may be using as a health metric |
 | 7 | **Competitor-promo auto-skip** | rubric auto-skip table | Generalises Patch 51's logic ("looks like HU chasing their budget") from hiring posts to sales posts | **Requires knob 1 first** — today the pitch is past char 400 and undetectable |
