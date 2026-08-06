@@ -173,15 +173,32 @@ CONFIG_TAB = "Config"
 RUN_LOG_TAB = "Run_Log"
 ACCOUNTS_TAB = "Accounts"
 
-# Scored Posts: 24 columns, A-X, exact order (verified live 2026-07-18).
+# Scored Posts: 26 columns, A-Z, exact order (verified live 2026-07-18;
+# F1_Reason and F2_Reason APPENDED as columns Y/Z on 2026-08-06).
 SCORED_POSTS_COLUMNS = [
     "Scrape_Date", "Post_Date", "Post_URL", "Author_Name", "Author_Headline",
     "Author_LI_URL", "Author_Location", "Post_Text", "Total_Score", "ACTION",
     "Engage_Before", "ICP_Unverified", "F1_Score", "F2_Score", "F3_Score",
     "F4_Score", "F5_Score", "F4_Reason", "Comment_Suggestion",
     "Auto_Skip_Triggered", "Auto_Skip_Reason", "Actioned", "Comment_Status",
-    "Suppression_Reason",
+    "Suppression_Reason", "F1_Reason", "F2_Reason",
 ]
+# F1_Reason (Y) and F2_Reason (Z) APPENDED 2026-08-06, obeying the same
+# append-never-insert rule as QUEUE_COLUMNS below: every A1 range for this
+# tab is DERIVED from this list's order via Schema, so inserting anywhere
+# but the end silently moves Comment_Status (index 22) and Suppression_Reason
+# (index 23) out from under every reader -- that is the exact P67 probe-tab
+# failure repeated on this tab instead of the queue's. Any future Scored
+# Posts column still goes on the end, for the same reason.
+#
+# They exist because src/scoring.py's _verify_scores already WRITES an audit
+# string into obj["F1_Reason"] when it corrects a row (Patch 41 arithmetic,
+# invalid-Skip, the band-mismatch guard, Patch 30) -- but until this append,
+# assemble_row never copied that key into the row dict, so write_rows
+# silently discarded it and every one of those corrections was invisible in
+# the sheet. F1_Reason and F2_Reason exist to let that audit trail actually
+# reach the tab; they do not add a new check, they surface one that already
+# ran and was being thrown away.
 
 # Comment_Review_Queue: 29 columns, A-AC, header at ROW 1 (normalized
 # 2026-07-18; Date_Added appended 2026-07-22 per Derek — the date the queue row

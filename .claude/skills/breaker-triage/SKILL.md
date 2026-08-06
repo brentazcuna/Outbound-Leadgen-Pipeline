@@ -78,7 +78,8 @@ confirmed, prefer UI edits for `Actioned` and let the trigger do the append.)
 
 - Verify the tab layout before positional edits. Both main tabs have their
   real header at **row 1** (the queue's old row-3 header is gone). Scored Posts
-  is 24 columns **A-X**; the queue is **29 columns A-AC** ending
+  is 26 columns **A-Z** (grew from 24/A-X when F1_Reason/F2_Reason were
+  appended 2026-08-06); the queue is **29 columns A-AC** ending
   `Posted_By_Account`; the Engagement Log is **15 columns A-O** ending
   `Posted_By`. [CORRECTED TWICE. 2026-08-02: this said the queue was 24 columns
   A-X ending `Posted_Comment_ID`, which stopped being true when `Date_Added`,

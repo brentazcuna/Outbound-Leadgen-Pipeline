@@ -35,6 +35,7 @@ VIEWS = {
         "F1_Score", "F2_Score", "F3_Score", "F4_Score", "F5_Score",
         "ICP_Unverified", "Auto_Skip_Triggered", "Auto_Skip_Reason",
         "Comment_Status", "Suppression_Reason", "F4_Reason",
+        "F1_Reason", "F2_Reason",
         "Comment_Suggestion", "Post_URL", "Post_Text",
     ]),
     QUEUE_TAB: (QUEUE_COLUMNS, [

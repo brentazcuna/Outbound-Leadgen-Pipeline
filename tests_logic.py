@@ -186,6 +186,122 @@ check("invalid Skip -> Engage still takes the Patch 30 downgrade (ordering)",
       and "Invalid Skip corrected" in _inv_order["F1_Reason"]
       and "downgraded" in _inv_order["F1_Reason"], _inv_order["ACTION"])
 
+# BAND MISMATCH guard. Measured, not hypothetical: a whole-tab review of
+# Scored Posts on 2026-08-05 found 11 rows with Total >= 45 labelled Monitor
+# or Skip instead of Usually Engage -- rows 290, 368, 577, 696, 702, 703, 730,
+# 734, 1063, 1250, 1267. The Totals below are the real ones (worst is 734, a
+# 53 assigned Skip; ten of the eleven were Monitor).
+for _bm_total in (45, 47, 49, 50, 51, 53, 57):
+    _bm = {"F1_Score": _bm_total, "F2_Score": 0, "F3_Score": 0, "F4_Score": 0,
+           "F5_Score": 0, "Total_Score": _bm_total, "ACTION": "Monitor",
+           "Auto_Skip_Reason": None, "F1_Reason": ""}
+    _verify_scores(_bm)
+    check(f"band mismatch corrected: Total {_bm_total} Monitor -> Usually Engage",
+          _bm["ACTION"] == "Usually Engage" and "Band mismatch" in _bm["F1_Reason"],
+          _bm["ACTION"])
+
+# DISCRIMINATING NEGATIVES for the band-mismatch guard -- each must fail if
+# its own sub-clause is deleted.
+#
+# NOTE on the 43-44 half of TIEBREAKER_ZONES: it is INERT for this guard, and
+# deliberately has no test here. At a Total of 43 or 44 the plain tier IS
+# Monitor, so a Monitor label is not a mismatch and the clause short-circuits
+# on the rank comparison before it ever reads TIEBREAKER_ZONES; the only label
+# ranking below Monitor is Skip, which the `action != "Skip"` term already
+# excludes. Two tests asserting 43/44 + Monitor stay Monitor were written here
+# on 2026-08-06 and REMOVED the same day: they passed with the zone check
+# deleted, so they discriminated nothing and only looked like coverage. The
+# 62-63 half does real work (plain tier at 62 is Usually Engage, so a Monitor
+# there is a genuine mismatch the zone check must forgive) and IS covered, by
+# the pre-existing 62+Monitor case above at the invalid-Skip block.
+_bm_above = {"F1_Score":45,"F2_Score":0,"F3_Score":0,"F4_Score":0,"F5_Score":0,
+             "Total_Score":45,"ACTION":"Engage","Auto_Skip_Reason":None,"F1_Reason":""}
+_verify_scores(_bm_above)
+check("band-mismatch guard never promotes -- ACTION already ABOVE plain tier is untouched",
+      _bm_above["ACTION"] == "Engage" and "Band mismatch" not in _bm_above["F1_Reason"],
+      _bm_above["ACTION"])
+
+_bm_reason = {"F1_Score":46,"F2_Score":0,"F3_Score":0,"F4_Score":0,"F5_Score":0,
+              "Total_Score":46,"ACTION":"Monitor",
+              "Auto_Skip_Reason":"Non-US author, no US district scope","F1_Reason":""}
+_verify_scores(_bm_reason)
+check("band-mismatch guard honors the Auto_Skip_Reason escape hatch",
+      _bm_reason["ACTION"] == "Monitor" and "Band mismatch" not in _bm_reason["F1_Reason"])
+
+_bm_lowfloor = {"F1_Score":18,"F2_Score":0,"F3_Score":0,"F4_Score":0,"F5_Score":0,
+                "Total_Score":18,"ACTION":"Monitor","Auto_Skip_Reason":None,"F1_Reason":""}
+_verify_scores(_bm_lowfloor)
+check("band-mismatch guard leaves a Total below MIN_NON_SKIP_TOTAL alone",
+      _bm_lowfloor["ACTION"] == "Monitor" and "Band mismatch" not in _bm_lowfloor["F1_Reason"])
+
+# Pins that the two clauses do not both fire: a genuine invalid Skip is routed
+# by the EXISTING clause only.
+_bm_skiproute = {"F1_Score":30,"F2_Score":0,"F3_Score":0,"F4_Score":0,"F5_Score":0,
+                 "Total_Score":30,"ACTION":"Skip","Auto_Skip_Reason":None,"F1_Reason":""}
+_verify_scores(_bm_skiproute)
+check("invalid-Skip and band-mismatch clauses do not both fire on the same row",
+      "Invalid Skip corrected" in _bm_skiproute["F1_Reason"]
+      and "Band mismatch" not in _bm_skiproute["F1_Reason"],
+      _bm_skiproute["F1_Reason"])
+
+# Ordering: a band-mismatch correction that lands on Usually Engage must not
+# itself be reachable by the Patch 30 downgrade (only Engage triggers that),
+# but a row that reaches Engage-adjacent territory via ICP_Unverified must
+# still take Patch 30 afterwards -- same ordering guarantee as the invalid-Skip
+# case above, now exercised through the new clause.
+_bm_order = {"F1_Score":71,"F2_Score":0,"F3_Score":0,"F4_Score":0,"F5_Score":0,
+             "Total_Score":71,"ACTION":"Monitor","ICP_Unverified":"Yes",
+             "Auto_Skip_Reason":None,"F1_Reason":""}
+_verify_scores(_bm_order)
+check("band mismatch -> still ends at Usually Engage with Patch 30 in play (ordering)",
+      _bm_order["ACTION"] == "Usually Engage"
+      and "Band mismatch" in _bm_order["F1_Reason"]
+      and "downgraded" in _bm_order["F1_Reason"], _bm_order["ACTION"])
+
+# ---- F1_Reason/F2_Reason: the override audit trail reaching the sheet ----
+# Appended 2026-08-06. SCORED_POSTS_COLUMNS grew from 24 to 26 columns
+# (A-X -> A-Z) so assemble_row can copy _verify_scores' correction notes
+# into the row dict instead of write_rows silently discarding them.
+from src.scoring import assemble_row as _asm_row, F4_REASON_CAP as _F4CAP
+from src.core import SCORED_POSTS_COLUMNS as _asm_spc
+
+check("F1_Reason is the last-but-one column of SCORED_POSTS_COLUMNS",
+      _asm_spc[-2] == "F1_Reason", _asm_spc[-2])
+check("F2_Reason is the last column of SCORED_POSTS_COLUMNS",
+      _asm_spc[-1] == "F2_Reason", _asm_spc[-1])
+
+_asm_record = {
+    "POST_DATE": "2026-07-20", "POST_URL": "https://x/asm/1",
+    "AUTHOR_NAME": "A. Author", "AUTHOR_HEADLINE": "Headline",
+    "AUTHOR_LINKEDIN_URL": "https://linkedin.com/in/a", "AUTHOR_LOCATION": "US",
+    "POST_TEXT_FULL": "Some post text.",
+}
+_asm_scrape_time = datetime(2026, 7, 20, 12, 0, tzinfo=timezone.utc)
+
+# THE REAL REGRESSION: a _verify_scores correction must survive assemble_row
+# into the row dict written to the sheet. Trip the band-mismatch guard, run
+# _verify_scores, then pass the corrected obj through assemble_row exactly as
+# scoring.py's real pipeline does, and assert the audit note is still there.
+_asm_scored = {"F1_Score": 47, "F2_Score": 0, "F3_Score": 0, "F4_Score": 0,
+               "F5_Score": 0, "Total_Score": 47, "ACTION": "Monitor",
+               "Auto_Skip_Reason": None, "F1_Reason": ""}
+_verify_scores(_asm_scored)
+_asm_row_out = _asm_row(_asm_record, _asm_scored, _asm_scrape_time)
+check("assemble_row: a band-mismatch correction survives into the row dict",
+      bool(_asm_row_out["F1_Reason"]) and "Band mismatch" in _asm_row_out["F1_Reason"],
+      _asm_row_out["F1_Reason"])
+check("assemble_row: F1_Reason is capped the same way F4_Reason is",
+      _asm_row_out["F1_Reason"] == _asm_scored["F1_Reason"][:_F4CAP])
+
+# A scored dict with NO F1_Reason key at all must still produce "" -- never a
+# KeyError, never None (Sheets cells need "").
+_asm_scored_bare = {"Total_Score": 30, "ACTION": "Monitor"}
+_asm_row_bare = _asm_row(_asm_record, _asm_scored_bare, _asm_scrape_time)
+check("assemble_row: missing F1_Reason key produces '' (not KeyError, not None)",
+      _asm_row_bare["F1_Reason"] == "", repr(_asm_row_bare["F1_Reason"]))
+check("assemble_row: missing F2_Reason key produces '' (not KeyError, not None)",
+      _asm_row_bare["F2_Reason"] == "", repr(_asm_row_bare["F2_Reason"]))
+
 # The rubric half of the same fix: Patch 54's text must forbid the ACTION
 # change in words, not only in code. Prose is what failed here, so this test
 # holds the sentence that replaced it.
@@ -3729,8 +3845,8 @@ check("col_letter: rejects negatives", _raises(lambda: _cl(-1), ValueError))
 # The two real call sites, so a schema change that crosses Z fails HERE.
 check("col_letter: the QUEUE's real width lands on AC", _cl(len(_QC)) == "AC",
       f"{len(_QC)} cols -> {_cl(len(_QC))}")
-check("col_letter: Scored Posts' real width lands on X",
-      _cl(len(_SPC)) == "X", f"{len(_SPC)} cols -> {_cl(len(_SPC))}")
+check("col_letter: Scored Posts' real width lands on Z",
+      _cl(len(_SPC)) == "Z", f"{len(_SPC)} cols -> {_cl(len(_SPC))}")
 
 # The pure function being right is not the same as main() USING it. A mutant
 # restoring chr(ord("A") + n - 1) at the call site survived every test above,
@@ -3749,8 +3865,8 @@ try:
     _asked.clear()
     _os.environ.update({"DUMP_TAB": _dr.SCORED_POSTS_TAB, "DUMP_FROM": "957", "DUMP_TO": "966"})
     _dr.main()
-    check("dump_rows.main asks for the SCORED POSTS range (24 cols -> X)",
-          _asked == [f"'{_dr.SCORED_POSTS_TAB}'!A957:X966"], str(_asked))
+    check("dump_rows.main asks for the SCORED POSTS range (26 cols -> Z)",
+          _asked == [f"'{_dr.SCORED_POSTS_TAB}'!A957:Z966"], str(_asked))
     # DUMP_FROM=1 used to succeed (row 1 IS the header, so 'Scored Posts'!A1:X10
     # was a real, if useless, request). Schema.rect refuses lo < 2 and raises
     # ValueError -- uncaught, that is a traceback and a nonzero exit from an
@@ -4951,8 +5067,8 @@ except Exception as _sm_exc:  # noqa: BLE001
 # the SAME ranges the call sites currently hardcode by hand.
 from src.core import SCORED as _SCORED, QUEUE as _QUEUE, ENGAGEMENT as _ENGAGEMENT
 
-check("Schema: SCORED_POSTS_COLUMNS is the live 24-column width",
-      len(_SPC) == 24, len(_SPC))
+check("Schema: SCORED_POSTS_COLUMNS is the live 26-column width",
+      len(_SPC) == 26, len(_SPC))
 check("Schema: QUEUE_COLUMNS is the live 29-column width",
       len(_QC) == 29, len(_QC))
 
@@ -4973,7 +5089,7 @@ check("Schema: SCORED_POSTS_COLUMNS full order is exactly the live header row",
           "Engage_Before", "ICP_Unverified", "F1_Score", "F2_Score", "F3_Score",
           "F4_Score", "F5_Score", "F4_Reason", "Comment_Suggestion",
           "Auto_Skip_Triggered", "Auto_Skip_Reason", "Actioned", "Comment_Status",
-          "Suppression_Reason",
+          "Suppression_Reason", "F1_Reason", "F2_Reason",
       ], _SPC)
 check("Schema: QUEUE_COLUMNS full order is exactly the live header row",
       _QC == [
@@ -5012,7 +5128,7 @@ check("Schema: ENGAGEMENT_LOG_COLUMNS has no duplicate names",
 # assert the implementation against itself and prove nothing. If Schema ever
 # disagrees with one of these, the fix is almost certainly to Schema, not to
 # the literal: the literal is frozen to what the live sheet actually is.
-check("Schema: SCORED.all()", _SCORED.all() == "'Scored Posts'!A2:X")
+check("Schema: SCORED.all()", _SCORED.all() == "'Scored Posts'!A2:Z")
 check("Schema: SCORED.cell(Comment_Status, 12)",
       _SCORED.cell("Comment_Status", 12) == "'Scored Posts'!W12")
 check("Schema: SCORED.cell(Suppression_Reason, 12)",
@@ -5074,7 +5190,7 @@ check("Schema: QUEUE.letter(Human_Review_Notes) -- the past-Z case",
 check("Schema: QUEUE.rect(215, 234) -- the exact dump_rows.py range",
       _QUEUE.rect(215, 234) == "'Comment_Review_Queue'!A215:AC234")
 check("Schema: SCORED.rect(957, 966)",
-      _SCORED.rect(957, 966) == "'Scored Posts'!A957:X966")
+      _SCORED.rect(957, 966) == "'Scored Posts'!A957:Z966")
 
 # ---- Schema validation: every bad call raises, nothing silently clamps ----
 check("Schema: unknown column via cell() raises",

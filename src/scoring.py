@@ -144,6 +144,16 @@ def score_batch(batch: list[dict], scrape_time: datetime, system_prompt: str) ->
 # lowest Total the threshold table maps to Monitor rather than Skip
 MIN_NON_SKIP_TOTAL = 24
 
+# The only Totals Patch 34 permits rounding within (43-44, 62-63). Named here
+# so the boundary is greppable instead of living as two bare literals inside
+# the band-mismatch guard below.
+TIEBREAKER_ZONES = frozenset({43, 44, 62, 63})
+
+# Ordinal rank of each ACTION, low to high. Used only to detect a non-Skip
+# ACTION that ranks BELOW the tier its Total plainly earns -- see the
+# band-mismatch guard below.
+_TIER_RANK = {"Skip": 0, "Monitor": 1, "Usually Engage": 2, "Engage": 3}
+
 
 def _plain_tier(total: int) -> str:
     """The threshold table's mapping, with NO tiebreaker and NO Patch 46
@@ -153,7 +163,8 @@ def _plain_tier(total: int) -> str:
     content-maximal composition), and reimplementing them here would fork the
     rubric into a fifth surface that nothing compares. This function exists
     only to answer a much narrower question -- what tier does this Total
-    plainly belong to -- for the invalid-Skip guard below."""
+    plainly belong to -- and serves two callers: the invalid-Skip guard and
+    the band-mismatch guard, both below."""
     if total >= 64:
         return "Engage"
     if total >= 45:
@@ -199,6 +210,44 @@ def _verify_scores(obj: dict) -> None:
             (obj.get("F1_Reason") or "")
             + f" [Invalid Skip corrected by orchestrator: Total {total} with no"
               f" Auto_Skip_Reason cannot be Skip; set to {corrected}]"
+        )
+
+    # BAND MISMATCH. A non-Skip ACTION that ranks BELOW the tier its Total
+    # plainly earns -- Monitor on a 50, Skip on a 53. Measured, not
+    # hypothetical: a whole-tab review of Scored Posts on 2026-08-05 found
+    # ELEVEN rows with Total >= 45 -- the only threshold that decides anything
+    # -- labelled Monitor or Skip instead of Usually Engage: rows 290, 368,
+    # 577, 696, 702, 703, 730, 734, 1063, 1250, 1267. Worst is row 734, a 53
+    # assigned Skip. Ten of the eleven are Monitor, so the invalid-Skip guard
+    # above never looked at them -- it only ever checks Skip. All eleven have
+    # Total == sum(F1..F5), so arithmetic was fine; the label just did not
+    # follow the factors.
+    #
+    # PROXY, STATED: this fires on a mechanical disagreement between ACTION
+    # and Total and knowingly cannot tell a model scoring error from an
+    # orchestrator artifact upstream of it -- that distinction would need the
+    # override trace. As of 2026-08-06 assemble_row copies F1_Reason into the
+    # row (it previously did not, so write_rows dropped this note on the
+    # floor), so the correction is now visible in the sheet; its provenance
+    # is still not recoverable beyond the audit string itself.
+    #
+    # Narrow ON PURPOSE, same shape as the invalid-Skip guard: never promotes
+    # (Patch 46's content-maximal promotion to Engage is untouched), skips the
+    # 43-44/62-63 tiebreaker zones (Patch 34 rounding is legitimate model
+    # judgment, not a mismatch), and honors the same Auto_Skip_Reason escape
+    # hatch. Unknown ACTION labels are left alone rather than guessed at.
+    action = obj.get("ACTION")
+    if (action != "Skip"
+            and action in _TIER_RANK
+            and _TIER_RANK[action] < _TIER_RANK[_plain_tier(total)]
+            and total not in TIEBREAKER_ZONES
+            and not (obj.get("Auto_Skip_Reason") or "").strip()):
+        corrected = _plain_tier(total)
+        obj["ACTION"] = corrected
+        obj["F1_Reason"] = (
+            (obj.get("F1_Reason") or "")
+            + f" [Band mismatch corrected by orchestrator: Total {total} ranks"
+              f" above {action}; set to {corrected}]"
         )
 
     if obj.get("ICP_Unverified") == "Yes" and obj.get("ACTION") == "Engage":
@@ -284,6 +333,14 @@ def assemble_row(record: dict, scored: dict, scrape_time: datetime) -> dict:
         "Actioned": "FALSE",
         "Comment_Status": CS_NOT_QUEUED,
         "Suppression_Reason": "",
+        # _verify_scores writes its override audit trail into obj["F1_Reason"]
+        # (Patch 41 arithmetic, invalid-Skip, band-mismatch, Patch 30) --
+        # copy it through so write_rows no longer drops it on the floor.
+        # F2_Reason is reserved for a future factor-2-specific note; nothing
+        # writes it yet, so it is always "". Both reuse F4_REASON_CAP: same
+        # write-boundary cap, no need for a separate constant per column.
+        "F1_Reason": (scored.get("F1_Reason") or "")[:F4_REASON_CAP],
+        "F2_Reason": (scored.get("F2_Reason") or "")[:F4_REASON_CAP],
     }
 
 
