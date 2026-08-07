@@ -8176,6 +8176,81 @@ check("canary MIN_POSTS is under the ~11/day eligible-supply floor, so a "
       "supply-bound day cannot trip it",
       _cy.MIN_POSTS < 11, str(_cy.MIN_POSTS))
 
+# WARM-UP SUPPRESSION. The dispatch check reads a TRAILING window, so on
+# launch day most of that window predates the dispatcher and the count is
+# meaninglessly low. A false alarm on day one is the fastest way to get a
+# canary muted, and a muted canary is worse than none -- it looks like
+# coverage. Caught in review 2026-08-07, before it fired.
+_cy_live = _cy.DISPATCHER_LIVE_FROM
+_cy_full = _cy_live + timedelta(hours=_cy.WINDOW_HOURS)
+check("canary DISPATCHER_LIVE_FROM is timezone-aware -- a naive value would "
+      "raise comparing against now_et()",
+      _cy.DISPATCHER_LIVE_FROM.tzinfo is not None)
+
+
+def _cy_main(at, n_dispatched, n_posts):
+    """Run main() end to end at a fixed clock with fixed inputs.
+
+    Driven through main() rather than asserting on source text: the previous
+    version of these three checks grepped poster_canary.py for the gating
+    expression, which would have passed just as happily if the gate were
+    written correctly and then never reached."""
+    alerts = []
+    saved = (_cy.now_et, _cy.sheets.get_values, _cy.requests.get, _cy.run_log.alert)
+    _cy.os.environ["GITHUB_REPOSITORY"] = "o/r"
+    _cy.os.environ["GITHUB_TOKEN"] = "tok"
+    try:
+        _cy.now_et = lambda: at.astimezone(_cy.ET)
+        _cy.sheets.get_values = lambda rng: [
+            ["Posted", (at - timedelta(hours=1)).astimezone(_cy.ET).isoformat()]
+        ] * n_posts
+        _cy.requests.get = lambda *a, **k: _CyResp(
+            [{"created_at": (at - timedelta(hours=1)).astimezone(
+                timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}] * n_dispatched)
+        _cy.run_log.alert = lambda s, b: alerts.append(s)
+        rc = _cy.main()
+    finally:
+        (_cy.now_et, _cy.sheets.get_values, _cy.requests.get, _cy.run_log.alert) = saved
+    return rc, alerts
+
+
+# Launch day: dispatches are meaninglessly low because most of the trailing
+# window predates the dispatcher. Must NOT alert.
+_cy_rc, _cy_al = _cy_main(_cy_live + timedelta(hours=2), 4, 20)
+check("canary during warm-up: 4 dispatches (floor 20) does NOT alert",
+      _cy_rc == 0 and _cy_al == [], f"rc={_cy_rc} alerts={_cy_al}")
+# One full window later the same number is a real regression. Must alert.
+_cy_rc, _cy_al = _cy_main(_cy_full + timedelta(minutes=1), 4, 20)
+check("canary after warm-up: the same 4 dispatches DOES alert -- the "
+      "suppression expires by itself, no manual step to undo",
+      _cy_rc == 1 and len(_cy_al) == 1, f"rc={_cy_rc} alerts={_cy_al}")
+# The POST floor is never suppressed: posting predates the dispatcher, so a
+# stoppage on launch day is real.
+_cy_rc, _cy_al = _cy_main(_cy_live + timedelta(hours=2), 4, 0)
+check("canary during warm-up still alerts on ZERO posts -- warm-up gates the "
+      "dispatch half only",
+      _cy_rc == 1 and len(_cy_al) == 1, f"rc={_cy_rc} alerts={_cy_al}")
+
+# TOKEN SCOPE. worker.js alerts by opening a GitHub issue, which needs
+# `Issues: Read and write`. The README said "Actions and Metadata, nothing
+# else" until 2026-08-07 -- a token built to that spec dispatches perfectly
+# and 403s on every alert, which is configured-looking, green and silent.
+# Exactly the SMTP failure this project already had. Documentation is the only
+# enforcement surface a hand-minted PAT has, so it is checked here.
+_disp_readme = open("dispatcher/README.md", encoding="utf-8").read()
+_disp_worker = open("dispatcher/src/worker.js", encoding="utf-8").read()
+check("dispatcher README grants Issues: Read and write -- without it every "
+      "Worker alert 403s into a log nobody reads",
+      "| Permissions → Issues | **Read and write** |" in _disp_readme)
+# 401 IS STRUCTURALLY UNREPORTABLE by the Worker: the alert uses the same
+# token whose failure it reports. Both surfaces must say so, or the next
+# reader trusts an alarm that provably cannot fire on the expiry case.
+check("worker.js states that a 401 cannot be self-reported and names the "
+      "canary as the expiry alarm",
+      "CANNOT REPORT A 401" in _disp_worker and "poster-canary.yml" in _disp_worker)
+check("dispatcher README states the same, next to the expiry warning",
+      "The Worker cannot alert you about this" in _disp_readme)
+
 # --- cross-surface parity: worker.js / wrangler.toml / the workflows -------
 # None of these four files can see each other at runtime and nothing else
 # compares them. Same drift mechanism the four model-facing surfaces have,

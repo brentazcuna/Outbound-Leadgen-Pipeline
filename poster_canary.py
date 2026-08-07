@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import requests
 
@@ -65,6 +65,26 @@ GH_TIMEOUT = 30
 #   must not page anyone. A real stoppage gives 0.
 MIN_DISPATCHES = int(os.environ.get("CANARY_MIN_DISPATCHES", "20"))
 MIN_POSTS = int(os.environ.get("CANARY_MIN_POSTS", "5"))
+
+# The Cloudflare Worker's first scheduled dispatch: 12:00 UTC on 2026-08-07,
+# the first */30 slot after its cron triggers were registered.
+#
+# WHY THIS EXISTS. The dispatch check measures a TRAILING 24h window, and for
+# the first day that window straddles hours in which no dispatcher existed.
+# A canary firing at 13:41 UTC on launch day would see ~4 dispatches against a
+# floor of 20 and open an issue -- a true reading of a meaningless number,
+# because most of the window predates the thing being measured. The hourly
+# GitHub cron makes that near-certain rather than hypothetical.
+#
+# A FALSE ALARM ON DAY ONE IS THE FASTEST WAY TO GET A CANARY MUTED, and a
+# muted canary is worse than no canary: it looks like coverage. So the
+# dispatch half is suppressed until a full window has elapsed since launch.
+#
+# Note what this does NOT do: the POST check stays live throughout, because
+# posting was already running before the dispatcher existed. And this expires
+# by itself -- there is no manual step to remember to undo, which is why it is
+# a date and not a threshold override. Past 2026-08-08 12:00 UTC it is inert.
+DISPATCHER_LIVE_FROM = datetime(2026, 8, 7, 12, 0, tzinfo=timezone.utc)
 
 
 def _dispatched_runs_since(repo: str, token: str, cutoff: datetime) -> int | None:
@@ -147,15 +167,23 @@ def main() -> int:
         _dispatched_runs_since(repo, token, cutoff) if repo and token else None
     )
 
+    warming_up = now < DISPATCHER_LIVE_FROM + timedelta(hours=WINDOW_HOURS)
+
     print("=" * 78)
     print(f"Poster canary   trailing {WINDOW_HOURS}h to {now.isoformat()}")
     print("=" * 78)
     print(f"  dispatched poster runs : "
-          f"{'unknown' if dispatches is None else dispatches}  (floor {MIN_DISPATCHES})")
+          f"{'unknown' if dispatches is None else dispatches}  (floor {MIN_DISPATCHES}"
+          f"{', SUPPRESSED -- warming up' if warming_up else ''})")
     print(f"  comments posted        : {posts}  (floor {MIN_POSTS})")
+    if warming_up:
+        print(f"  dispatcher went live {DISPATCHER_LIVE_FROM.isoformat()}; the "
+              f"trailing window is not yet fully after it, so the dispatch "
+              f"floor is not applied. It applies from "
+              f"{(DISPATCHER_LIVE_FROM + timedelta(hours=WINDOW_HOURS)).isoformat()}.")
 
     problems = []
-    if dispatches is not None and dispatches < MIN_DISPATCHES:
+    if dispatches is not None and not warming_up and dispatches < MIN_DISPATCHES:
         problems.append(
             f"Only {dispatches} workflow_dispatch poster runs in the last "
             f"{WINDOW_HOURS}h, against ~32 expected (floor {MIN_DISPATCHES}).\n"

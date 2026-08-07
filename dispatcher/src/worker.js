@@ -9,10 +9,25 @@
  *
  *   1. A DEAD DISPATCHER MUST NOT BE SILENT. The pipeline already spent ~3
  *      weeks live with alerting misconfigured, every alert going to an Actions
- *      log nobody reads while the run exited green. The failure mode here is
- *      identical in shape: an expired token returns 401 forever and posting
- *      quietly falls back to GitHub's ~10%. So a PERMANENT failure opens a
- *      GitHub issue, deduped by title exactly the way src/run_log.alert does.
+ *      log nobody reads while the run exited green. So a PERMANENT failure
+ *      opens a GitHub issue, deduped by title exactly the way
+ *      src/run_log.alert does.
+ *
+ *      THIS PATH CANNOT REPORT A 401, AND 401 IS THE EXPIRY CASE. The alert
+ *      is sent with the SAME token whose failure it is reporting, so when the
+ *      PAT expires the alert POST authenticates with the dead credential and
+ *      401s too. Nothing inside this Worker can fix that -- it is structural,
+ *      not a bug to be tidied. What actually covers token expiry is
+ *      poster-canary.yml, which runs on GitHub's own per-run GITHUB_TOKEN and
+ *      is independent of this PAT; that is why it counts dispatched runs
+ *      rather than only posted comments. Treat the issue-on-failure below as
+ *      covering 403/404/422 -- misconfiguration -- and treat the canary as
+ *      the expiry alarm.
+ *
+ *      The token needs `Issues: Read and write` for any of this to work at
+ *      all. `Actions: write` alone lets it dispatch and NOT alert, which
+ *      looks fine right up until the moment it matters. See
+ *      dispatcher/README.md step 2.
  *
  *   2. TRANSIENT FAILURES MUST NOT ALERT. GitHub returned HTTP 500 twice
  *      during one session on 2026-08-06; both retries succeeded. One missed
@@ -142,6 +157,12 @@ async function dispatch(env, token, workflow) {
 
   // Permanent. The subject line is deliberately stable across recurrences so
   // the dedupe in alert() collapses them onto one issue.
+  //
+  // On 401 this call is EXPECTED to fail -- see constraint 1 in the header.
+  // It is still made, because alert() logs every branch and a
+  // "[ALERT FAILED: HTTP 401]" line in the Worker log is itself the diagnosis
+  // for anyone who looks. The alarm that actually reaches a human in that
+  // case is poster-canary.yml.
   await alert(
     env,
     token,

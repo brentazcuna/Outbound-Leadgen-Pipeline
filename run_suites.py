@@ -137,8 +137,16 @@ SUITES = [
     #   routing drift, the UTC hour span, 204-not-200, the User-Agent GitHub
     #   requires, PERMANENT excluding 5xx, no credential in a tracked file,
     #   the canary's read-only env, and timeout-minutes 30.
+    # 1155 -> 1162: +7 from the review of that same branch, all three findings
+    # caught before anything fired. The warm-up trio is driven THROUGH main()
+    # rather than grepping the source for the gating expression -- a text
+    # assertion would pass just as happily on a gate written correctly and
+    # never reached. Plus three documentation checks, because a hand-minted
+    # PAT's only enforcement surface is the README that specifies it: it said
+    # "Actions and Metadata, nothing else", and a token built to that spec
+    # dispatches perfectly while 403ing every alert.
     # RECOUNTED from `grep -c '^PASS'`, not derived by addition. [2026-08-07]
-    ("tests_logic.py", 1155), # 1009 -> 1025: +16 for Stage 3's unipile client
+    ("tests_logic.py", 1162), # 1009 -> 1025: +16 for Stage 3's unipile client
                               # extraction -- src/unipile.py's transport seam
                               # (FakeTransport) gets FakeTransport-level
                               # coverage that requests-level mocking never

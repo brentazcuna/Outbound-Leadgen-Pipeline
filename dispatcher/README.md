@@ -105,10 +105,22 @@ Fine-grained tokens → Generate new token.**
 |---|---|
 | Repository access | **Only select repositories** → `brentazcuna/huddleup-pipeline` |
 | Permissions → Actions | **Read and write** |
+| Permissions → Issues | **Read and write** |
 | Permissions → Metadata | **Read-only** (mandatory, auto-selected) |
 | Expiration | your call — see the warning below |
 
 Nothing else. Do not grant Contents, Workflows, or org-level access.
+
+> **`Issues: Read and write` is not optional, and this README told you the
+> opposite until 2026-08-07.** The Worker alerts by opening a GitHub issue;
+> creating one requires that scope. With `Actions: write` alone the Worker
+> dispatches perfectly and every alert it raises 403s into a log nobody reads
+> — configured-looking, green, and silent, which is the exact failure this
+> project already lived through for three weeks with SMTP.
+>
+> **If your token already exists without it:** edit the token in GitHub and
+> add the permission. No rotation needed, and nothing to redeploy — the
+> Worker reads the same secret.
 
 > **Two things to know before you click generate.**
 >
@@ -120,8 +132,15 @@ Nothing else. Do not grant Contents, Workflows, or org-level access.
 >
 > **Fine-grained PATs cap at 366 days and expire silently.** When it does,
 > the Worker gets 401 on every tick and posting quietly falls back to ~10%.
-> The Worker opens a GitHub issue on 401 precisely because of this — but set
-> a calendar reminder anyway, and see *Removing the expiry cliff* below.
+>
+> **The Worker cannot alert you about this, and it is important to know why.**
+> Its alert is sent with the same token whose failure it is reporting, so on
+> 401 the alert POST 401s too. That is structural, not a bug. **The alarm that
+> actually fires on expiry is `poster-canary.yml`**, which runs on GitHub's
+> own per-run token and is independent of this PAT — it is why the canary
+> counts dispatched runs and not only posted comments. Set a calendar
+> reminder as well, and see *Removing the expiry cliff* below, which deletes
+> the problem rather than watching for it.
 
 ## Step 3A — Store the token, dashboard (you do this, not me)
 
