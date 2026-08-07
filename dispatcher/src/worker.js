@@ -1,0 +1,230 @@
+/**
+ * External scheduler for the HuddleUp poster.
+ *
+ * Fires `POST /repos/{repo}/actions/workflows/{file}/dispatches` on Cloudflare
+ * cron. See wrangler.toml for why (GitHub creates ~10% of our scheduled runs;
+ * dispatched runs bypass that policy entirely).
+ *
+ * DESIGN CONSTRAINTS, all of them learned the hard way on this project:
+ *
+ *   1. A DEAD DISPATCHER MUST NOT BE SILENT. The pipeline already spent ~3
+ *      weeks live with alerting misconfigured, every alert going to an Actions
+ *      log nobody reads while the run exited green. So a PERMANENT failure
+ *      opens a GitHub issue, deduped by title exactly the way
+ *      src/run_log.alert does.
+ *
+ *      THIS PATH CANNOT REPORT A 401, AND 401 IS THE EXPIRY CASE. The alert
+ *      is sent with the SAME token whose failure it is reporting, so when the
+ *      PAT expires the alert POST authenticates with the dead credential and
+ *      401s too. Nothing inside this Worker can fix that -- it is structural,
+ *      not a bug to be tidied. What actually covers token expiry is
+ *      poster-canary.yml, which runs on GitHub's own per-run GITHUB_TOKEN and
+ *      is independent of this PAT; that is why it counts dispatched runs
+ *      rather than only posted comments. Treat the issue-on-failure below as
+ *      covering 403/404/422 -- misconfiguration -- and treat the canary as
+ *      the expiry alarm.
+ *
+ *      The token needs `Issues: Read and write` for any of this to work at
+ *      all. `Actions: write` alone lets it dispatch and NOT alert, which
+ *      looks fine right up until the moment it matters. See
+ *      dispatcher/README.md step 2.
+ *
+ *   2. TRANSIENT FAILURES MUST NOT ALERT. GitHub returned HTTP 500 twice
+ *      during one session on 2026-08-06; both retries succeeded. One missed
+ *      dispatch of 32 is worth nothing. Alerting on it would train you to
+ *      ignore the issue that matters. Only 401/403/404/422 -- the ones that
+ *      stay broken until a human acts -- open an issue.
+ *
+ *   3. THIS WORKER IS NOT THE ONLY WATCHER. It cannot detect its own death.
+ *      poster-canary.yml counts dispatched runs from the GitHub side and is
+ *      what catches "the Worker stopped being invoked at all".
+ */
+
+const GH_API = "https://api.github.com";
+
+// GitHub REJECTS API requests with no User-Agent. Workers do not set one for
+// you. This is the single most common way a Worker->GitHub integration fails,
+// and it fails as a 403 that reads like a permissions problem.
+const UA = "huddleup-poster-dispatcher";
+
+// Same prefix src/run_log.py uses, so dispatcher alerts and pipeline alerts
+// land in one place and read as one stream.
+const ALERT_TITLE_PREFIX = "[HuddleUp pipeline]";
+
+// Status codes that will still be broken on the next cron tick. Everything
+// else (5xx, network errors, rate limits) is logged and left alone.
+const PERMANENT = new Set([401, 403, 404, 422]);
+
+function ghHeaders(token) {
+  return {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": UA,
+    "Content-Type": "application/json",
+  };
+}
+
+/**
+ * Number of an OPEN issue with this exact title, or null.
+ *
+ * `/issues` returns PULL REQUESTS too. Without the `pull_request` filter a PR
+ * whose title happened to match would swallow every later alert as a comment
+ * on itself -- the alert would look delivered while being invisible. Same bug
+ * src/run_log.py:_open_alert_issue guards against; same guard here.
+ */
+async function findOpenIssue(env, token, title) {
+  const resp = await fetch(
+    `${GH_API}/repos/${env.GH_REPO}/issues?state=open&per_page=100`,
+    { headers: ghHeaders(token) },
+  );
+  if (!resp.ok) return null;
+  const items = await resp.json();
+  for (const item of items) {
+    if (item.pull_request) continue;
+    if (item.title === title) return item.number;
+  }
+  return null;
+}
+
+/**
+ * Best-effort GitHub issue. MUST NOT THROW -- it is called from the failure
+ * path, and an exception escaping here would replace the failure being
+ * reported with an alerting failure, losing the original. Every branch logs,
+ * so `wrangler tail` stays a complete record even when the API call fails.
+ *
+ * Deduped by title: a bad token fails on all 32 dispatches a day, and 32
+ * identical issues would bury the one that matters. A recurrence becomes a
+ * comment on the open issue instead.
+ */
+async function alert(env, token, subject, body) {
+  const title = `${ALERT_TITLE_PREFIX} ${subject}`;
+  console.log(`[ALERT] ${title}\n${body}`);
+  try {
+    const existing = await findOpenIssue(env, token, title);
+    const url = existing
+      ? `${GH_API}/repos/${env.GH_REPO}/issues/${existing}/comments`
+      : `${GH_API}/repos/${env.GH_REPO}/issues`;
+    const payload = existing ? { body } : { title, body };
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: ghHeaders(token),
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) {
+      console.log(`[ALERT FAILED: HTTP ${resp.status}] ${await resp.text()}`);
+    }
+  } catch (err) {
+    console.log(`[ALERT FAILED: ${err}]`);
+  }
+}
+
+/**
+ * Dispatch one workflow. Returns true on success.
+ *
+ * A successful dispatch is HTTP 204 WITH NO BODY -- not 200. Treating "not an
+ * error status" as success is fine here, but do not expect JSON back.
+ */
+async function dispatch(env, token, workflow) {
+  let resp;
+  try {
+    resp = await fetch(
+      `${GH_API}/repos/${env.GH_REPO}/actions/workflows/${workflow}/dispatches`,
+      {
+        method: "POST",
+        headers: ghHeaders(token),
+        body: JSON.stringify({ ref: env.GH_REF }),
+      },
+    );
+  } catch (err) {
+    // Network-level failure. Transient by assumption -- see constraint 2.
+    console.log(`[dispatch ${workflow}] network error, not alerting: ${err}`);
+    return false;
+  }
+
+  if (resp.status === 204) {
+    console.log(`[dispatch ${workflow}] ok (204)`);
+    return true;
+  }
+
+  const detail = await resp.text();
+  if (!PERMANENT.has(resp.status)) {
+    console.log(
+      `[dispatch ${workflow}] transient HTTP ${resp.status}, not alerting: ${detail}`,
+    );
+    return false;
+  }
+
+  // Permanent. The subject line is deliberately stable across recurrences so
+  // the dedupe in alert() collapses them onto one issue.
+  //
+  // On 401 this call is EXPECTED to fail -- see constraint 1 in the header.
+  // It is still made, because alert() logs every branch and a
+  // "[ALERT FAILED: HTTP 401]" line in the Worker log is itself the diagnosis
+  // for anyone who looks. The alarm that actually reaches a human in that
+  // case is poster-canary.yml.
+  await alert(
+    env,
+    token,
+    `dispatcher cannot trigger ${workflow}`,
+    [
+      `The Cloudflare Worker got HTTP ${resp.status} dispatching \`${workflow}\`` +
+        ` on ref \`${env.GH_REF}\`. This will not fix itself.`,
+      "",
+      "Most likely, in order:",
+      "  - the fine-grained PAT expired (they cap at 366 days) -> 401",
+      "  - the PAT lost `Actions: read and write` on this repo -> 403",
+      "  - the workflow file or the ref was renamed -> 404 / 422",
+      "",
+      "Until this is fixed the poster falls back to GitHub's own cron, which",
+      "creates ~10% of its scheduled runs. Posting continues, at roughly a",
+      "third of the intended rate.",
+      "",
+      "Fix: mint a new token and `wrangler secret put GH_TOKEN`. See",
+      "dispatcher/README.md.",
+      "",
+      "```",
+      detail.slice(0, 1000),
+      "```",
+    ].join("\n"),
+  );
+  return false;
+}
+
+export default {
+  async scheduled(event, env, ctx) {
+    const token = env.GH_TOKEN;
+    if (!token) {
+      // Cannot alert -- alerting needs the same token. Logs only, which is
+      // exactly why README.md makes verifying the first dispatch a step.
+      console.log("[fatal] GH_TOKEN secret is not set; nothing dispatched.");
+      return;
+    }
+    // event.cron is the literal cron string from wrangler.toml, which is how
+    // one Worker serves two schedules. Matching on the hour field rather than
+    // the whole string keeps this from breaking if the poster cadence is
+    // retuned.
+    const workflow = event.cron.startsWith("20 5 ")
+      ? env.CANARY_WORKFLOW
+      : env.POSTER_WORKFLOW;
+    ctx.waitUntil(dispatch(env, token, workflow));
+  },
+
+  /**
+   * Manual health check: `curl https://<worker>.workers.dev/`.
+   * Deliberately does NOT dispatch and deliberately reveals nothing about the
+   * token -- it is a "is this Worker deployed and configured" probe, reachable
+   * by anyone who knows the URL.
+   */
+  async fetch(request, env) {
+    return new Response(
+      JSON.stringify({
+        worker: "huddleup-poster-dispatcher",
+        repo: env.GH_REPO,
+        ref: env.GH_REF,
+        token_configured: Boolean(env.GH_TOKEN),
+      }),
+      { headers: { "Content-Type": "application/json" } },
+    );
+  },
+};
