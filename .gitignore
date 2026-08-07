@@ -10,6 +10,15 @@ credentials.json
 service_account.json
 .DS_Store
 
+# Cloudflare Worker (dispatcher/). `.dev.vars` is the one that matters: it is
+# where wrangler puts local secret overrides, so it is the file most likely to
+# end up holding the GitHub PAT in plaintext. The deployed secret lives at
+# Cloudflare via `wrangler secret put` and is never on disk here.
+.dev.vars
+.dev.vars.*
+.wrangler/
+node_modules/
+
 # CLAUDE.md was ignored here from 2026-07-26 (the ECC install below) so a
 # reinstall could not sweep a generic-named file into `git add .`. REMOVED
 # 2026-08-02: the project now has its own, and the ignore silently kept it out

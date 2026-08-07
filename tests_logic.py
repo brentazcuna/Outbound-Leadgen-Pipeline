@@ -8082,6 +8082,153 @@ for _bt_path in ("src/generation.py", "src/scoring.py"):
     _bt_text = open(_bt_path, encoding="utf-8").read()
     check(f"no bare eligibility tuple in {_bt_path}", _bare_tuple not in _bt_text)
 
+# --- poster_canary.py + the external dispatcher [2026-08-07] ---------------
+# The canary exists to alert on ABSENCE, which is the one thing nothing else
+# here watches. Its own correctness therefore cannot be checked by "did the
+# pipeline stay green" -- it has to be tested directly.
+import poster_canary as _cy
+
+_CY_NOW = datetime(2026, 8, 7, 12, 0, tzinfo=_cy.ET)
+_CY_CUT = _CY_NOW - timedelta(hours=_cy.WINDOW_HOURS)
+
+
+def _cy_posts(values):
+    _saved = _cy.sheets.get_values
+    try:
+        _cy.sheets.get_values = lambda rng: values
+        return _cy._posts_since(_CY_CUT)
+    finally:
+        _cy.sheets.get_values = _saved
+
+
+# Only PS_POSTED counts, and only inside the window.
+check("canary._posts_since counts Posted rows inside the trailing window",
+      _cy_posts([["Posted", (_CY_NOW - timedelta(hours=1)).isoformat()],
+                 ["Posted", (_CY_NOW - timedelta(hours=23)).isoformat()]]) == 2)
+check("canary._posts_since excludes a Posted row older than the window",
+      _cy_posts([["Posted", (_CY_NOW - timedelta(hours=25)).isoformat()]]) == 0)
+# Failed:/Skipped:/posting rows all carry a Posted_At now (the 2026-08-04 fix
+# that made B2 able to trip). Counting any non-"Posted" status would silently
+# inflate the canary and hide a real stoppage behind failures.
+for _cy_bad in ("Failed: boom", "Skipped: expired before posting", "posting", ""):
+    check(f"canary._posts_since ignores Posted_Status {_cy_bad!r}",
+          _cy_posts([[_cy_bad, (_CY_NOW - timedelta(hours=1)).isoformat()]]) == 0)
+# Sheets returns SHORT rows for trailing-blank cells -- a row with no
+# Posted_At comes back as ["Posted"] or [], not ["Posted", ""]. Indexing it
+# blind would raise inside a scheduled job and the canary would go silent.
+check("canary._posts_since survives short/ragged sheet rows",
+      _cy_posts([["Posted"], [], ["Posted", "not-a-timestamp"],
+                 ["Posted", (_CY_NOW - timedelta(hours=1)).isoformat()]]) == 1)
+# A naive legacy stamp is read as ET, matching pacing.posted_in_last_hour.
+check("canary._posts_since reads a naive Posted_At as ET, not UTC",
+      _cy_posts([["Posted",
+                  (_CY_NOW - timedelta(hours=1)).replace(tzinfo=None).isoformat()]]) == 1)
+
+
+class _CyResp:
+    def __init__(self, runs): self._runs = runs
+    def raise_for_status(self): pass
+    def json(self): return {"workflow_runs": self._runs}
+
+
+def _cy_runs(fn):
+    _saved = _cy.requests.get
+    try:
+        _cy.requests.get = fn
+        return _cy._dispatched_runs_since("o/r", "tok", _CY_CUT)
+    finally:
+        _cy.requests.get = _saved
+
+
+def _cy_iso(hours_ago):
+    return (_CY_NOW - timedelta(hours=hours_ago)).astimezone(timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+
+
+check("canary._dispatched_runs_since counts runs inside the window",
+      _cy_runs(lambda *a, **k: _CyResp(
+          [{"created_at": _cy_iso(1)}, {"created_at": _cy_iso(23)},
+           {"created_at": _cy_iso(30)}])) == 2)
+# THE LOAD-BEARING ONE. A failed API read must be None, never 0: 0 means "the
+# dispatcher is dead" and would alert on the wrong thing, training the reader
+# to ignore the issue that matters. Mutation-verified -- returning 0 here
+# fails this and the next check by name.
+
+
+def _cy_boom(*a, **k):
+    raise RuntimeError("network down")
+
+
+check("canary._dispatched_runs_since returns None (not 0) when the API fails",
+      _cy_runs(_cy_boom) is None)
+check("canary._dispatched_runs_since filters by event=workflow_dispatch -- "
+      "counting scheduled runs too would mask a dead dispatcher",
+      "workflow_dispatch" in open("poster_canary.py", encoding="utf-8").read()
+      and _cy_runs(lambda *a, **k: _CyResp([]) if k.get("params", {}).get("event")
+                   == "workflow_dispatch" else _CyResp([{"created_at": _cy_iso(1)}])) == 0)
+
+# Thresholds are FLOORS far under the observed rate, not targets. If either
+# ever creeps up to the expected value the canary starts firing on ordinary
+# thin days and gets muted, which is worse than not having it.
+check("canary MIN_DISPATCHES is well under the ~32/day the Worker schedules",
+      _cy.MIN_DISPATCHES < 32, str(_cy.MIN_DISPATCHES))
+check("canary MIN_POSTS is under the ~11/day eligible-supply floor, so a "
+      "supply-bound day cannot trip it",
+      _cy.MIN_POSTS < 11, str(_cy.MIN_POSTS))
+
+# --- cross-surface parity: worker.js / wrangler.toml / the workflows -------
+# None of these four files can see each other at runtime and nothing else
+# compares them. Same drift mechanism the four model-facing surfaces have,
+# without a preflight to catch it -- so it is caught here.
+_wrangler = open("dispatcher/wrangler.toml", encoding="utf-8").read()
+_workerjs = open("dispatcher/src/worker.js", encoding="utf-8").read()
+_poster_yml = open(".github/workflows/poster.yml", encoding="utf-8").read()
+_canary_yml = open(".github/workflows/poster-canary.yml", encoding="utf-8").read()
+
+# worker.js routes the canary by matching this literal prefix against
+# event.cron. If the cron in wrangler.toml is retuned and the prefix is not,
+# the canary silently never fires and every tick dispatches the poster.
+check("worker.js canary cron prefix '20 5 ' matches a cron in wrangler.toml",
+      '"20 5 * * *"' in _wrangler and 'event.cron.startsWith("20 5 ")' in _workerjs)
+# The UTC hour span must cover the ET posting window in BOTH EDT and EST.
+# poster.yml already got this right; the Worker has to agree or it dispatches
+# into hours the poster will exit as out-of-window.
+check("wrangler.toml poster cron spans the same UTC hours as poster.yml",
+      "12-23,0-4" in _wrangler and "12-23,0-4" in _poster_yml)
+# GitHub rejects API calls with no User-Agent, as a 403 that reads like a
+# permissions failure. Workers set no default UA.
+check("worker.js sends a User-Agent header",
+      '"User-Agent"' in _workerjs)
+# 204 is success. Checking `resp.ok` or `=== 200` would treat a 202/301 as a
+# delivered dispatch.
+check("worker.js treats 204 -- not 200 -- as a successful dispatch",
+      "resp.status === 204" in _workerjs and "resp.status === 200" not in _workerjs)
+# Transient failures must not alert; permanent ones must. 500 in the PERMANENT
+# set would open an issue on every GitHub hiccup (two were observed in one
+# session on 2026-08-06) and the alert would get ignored.
+check("worker.js PERMANENT excludes 5xx, includes 401/403/404/422",
+      "new Set([401, 403, 404, 422])" in _workerjs)
+# No credential may ever land in a tracked file. wrangler.toml carries vars
+# only; the token is a `wrangler secret put` value.
+check("wrangler.toml declares GH_TOKEN nowhere -- it is a secret, not a var",
+      "GH_TOKEN" not in _wrangler.split("[vars]")[-1])
+# The canary is read-only by env as well as by code: no posting credential,
+# no billed-API credential.
+# Matched as a YAML BINDING (`NAME: ${{ secrets...`), not as a bare substring:
+# the file's own comment names these keys to explain why they are absent, and
+# a substring test would fail on the explanation. Mutation-verified -- adding
+# a real binding for any of the three fails this by name.
+for _cy_forbidden in ("UNIPILE_API_KEY", "ANTHROPIC_API_KEY", "APIFY_TOKEN"):
+    check(f"poster-canary.yml binds no {_cy_forbidden}",
+          f"{_cy_forbidden}: ${{{{" not in _canary_yml)
+# It needs actions:read to count dispatched runs and issues:write to alert.
+# Missing either degrades it to a green run that reports nothing.
+check("poster-canary.yml grants actions: read and issues: write",
+      "actions: read" in _canary_yml and "issues: write" in _canary_yml)
+# The 15-minute timeout killed two runs that never got a runner (2026-08-06).
+check("poster.yml timeout-minutes is 30, not the 15 that killed queuing runs",
+      "timeout-minutes: 30" in _poster_yml and "timeout-minutes: 15" not in _poster_yml)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

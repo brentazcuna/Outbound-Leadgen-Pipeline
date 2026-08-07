@@ -122,7 +122,23 @@ SUITES = [
     # computed by addition -- this branch and Stage 5 both added tests to this
     # file concurrently, which is the exact case the 971 note below warns
     # about. [2026-08-06]
-    ("tests_logic.py", 1131), # 1009 -> 1025: +16 for Stage 3's unipile client
+    # 1131 -> 1155: +24 for the external dispatcher and poster_canary.py.
+    #   +12 canary logic: the Posted-only / in-window count, ragged sheet rows
+    #   (trailing blanks come back SHORT, not as ""), a naive Posted_At read as
+    #   ET, and the load-bearing one -- a failed GitHub API read returns None,
+    #   never 0, because 0 would mean "dispatcher dead" and alert on the wrong
+    #   thing. Plus two floor sanity checks: both thresholds must stay well
+    #   under the observed rate or the canary fires on ordinary thin days and
+    #   gets muted.
+    #   +12 cross-surface parity between worker.js, wrangler.toml, poster.yml
+    #   and poster-canary.yml. These four cannot see each other at runtime and
+    #   nothing else compares them -- the same drift mechanism the four
+    #   model-facing surfaces have, minus a preflight. Covers the cron-prefix
+    #   routing drift, the UTC hour span, 204-not-200, the User-Agent GitHub
+    #   requires, PERMANENT excluding 5xx, no credential in a tracked file,
+    #   the canary's read-only env, and timeout-minutes 30.
+    # RECOUNTED from `grep -c '^PASS'`, not derived by addition. [2026-08-07]
+    ("tests_logic.py", 1155), # 1009 -> 1025: +16 for Stage 3's unipile client
                               # extraction -- src/unipile.py's transport seam
                               # (FakeTransport) gets FakeTransport-level
                               # coverage that requests-level mocking never

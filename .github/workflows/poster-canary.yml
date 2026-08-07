@@ -1,0 +1,60 @@
+name: poster-canary
+# Alerts when the poster STOPS. Read-only; see poster_canary.py for what it
+# checks and why it needs both of its two signals.
+#
+# DRIVEN FROM BOTH SIDES, ON PURPOSE. This workflow is scheduled twice over:
+#
+#   - By the Cloudflare Worker (dispatcher/wrangler.toml, "20 5 * * *"), once
+#     a day at 05:20 UTC -- after the ET day has closed even under EST. That
+#     is the reliable trigger: dispatched runs are not subject to GitHub's
+#     drop policy.
+#
+#   - By the hourly cron below, at GitHub's ~10% creation rate, so ~2-3
+#     firings a day.
+#
+# The redundancy is the entire design. A canary driven ONLY by the Worker
+# cannot report the Worker's own death -- the one failure it exists to catch.
+# A canary driven ONLY by GitHub cron fires at ~10% and could go days without
+# running. Together: the Worker guarantees a daily check while it is alive,
+# and GitHub's cron independently catches it once it is not.
+#
+# Duplicate firings are free. poster_canary.py measures a TRAILING 24h window
+# (not "yesterday"), so every firing returns the same answer, and
+# run_log.alert dedupes by title -- a multi-day outage is one issue with
+# comments, not one issue per firing.
+on:
+  schedule:
+    # Hourly. Dense on purpose: at a ~10% creation rate, 24 slots is what buys
+    # a few firings a day. A once-a-day cron here would fire about once every
+    # ten days and would not be a canary in any useful sense.
+    - cron: "41 * * * *"
+  workflow_dispatch: {}
+concurrency:
+  # Two schedulers drive this; they can land close together. Nothing here
+  # writes, so cancelling a duplicate is safe -- unlike poster-wake, where
+  # cancel-in-progress is false because a cancelled wake leaves a stale
+  # "posting" sentinel behind.
+  group: poster-canary
+  cancel-in-progress: true
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read      # checkout
+      actions: read       # count workflow_dispatch poster runs
+      issues: write       # run_log.alert opens/comments on the alert issue
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python poster_canary.py
+        env:
+          # GOOGLE_SERVICE_ACCOUNT_JSON is the only pipeline secret here.
+          # UNIPILE_* are absent, so this cannot post; ANTHROPIC_API_KEY and
+          # APIFY_TOKEN are absent, so it cannot incur a billed call. The
+          # read-only property is enforced by the env, not only by the code.
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

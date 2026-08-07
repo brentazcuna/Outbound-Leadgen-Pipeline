@@ -1,0 +1,61 @@
+name = "huddleup-poster-dispatcher"
+main = "src/worker.js"
+compatibility_date = "2026-08-07"
+
+# ---------------------------------------------------------------------------
+# WHY THIS WORKER EXISTS
+#
+# GitHub Actions does not create most of our scheduled runs. Measured
+# 2026-08-06 across three days, counting SCHEDULED runs only (workflow_dispatch
+# runs excluded -- an earlier count that included them read ~22% and was wrong):
+#
+#   UTC 2026-08-04: 7 of 68 scheduled slots ran
+#   UTC 2026-08-05: 9 of 68
+#   UTC 2026-08-06: 6 of 68
+#
+# ~10%. Manually dispatched runs are NOT subject to that drop policy -- every
+# dispatch fired by hand this session ran. So this Worker drives the poster
+# through workflow_dispatch on Cloudflare's cron instead.
+#
+# THE GITHUB CRON IN poster.yml STAYS. It is not replaced, it is backstopped.
+# If this Worker dies, throughput falls back to ~10% of 68 slots rather than to
+# zero, and poster-canary.yml is what tells you it happened. Double-driving is
+# safe: poster.yml has `concurrency: poster-wake, cancel-in-progress: false`,
+# and pacing.decide() re-gates spacing and the rolling-hour cap on every post,
+# so an extra wake no-ops rather than double-posting.
+# ---------------------------------------------------------------------------
+
+[triggers]
+crons = [
+  # POSTER. Every 30 min across the posting window.
+  #
+  # CLOUDFLARE CRON IS UTC ONLY and the posting window is defined in ET, which
+  # shifts. 08:00-23:59 ET is 12:00-03:59 UTC under EDT and 13:00-04:59 UTC
+  # under EST. Hours 12-23,0-4 covers BOTH year-round, which is why this range
+  # matches poster.yml's cron rather than being tighter. The extra hour at each
+  # end costs nothing: poster.run() gates precisely on ET-local time and an
+  # out-of-window wake returns "outside posting window" in seconds, before it
+  # reads the sheet.
+  #
+  # 32 in-window dispatches/day. Spacing (min 20 / max 40 min) plus
+  # MAX_POSTS_PER_HOUR = 3 already bound the actual rate, so this is enough to
+  # reach daily_post_cap = 25 without touching any pacing constant. Going
+  # denser buys nothing and only adds no-op runs.
+  "*/30 12-23,0-4 * * *",
+
+  # CANARY. Once a day at 05:20 UTC -- after the ET day has closed under EST
+  # too (23:59 EST = 04:59 UTC), so it always reports on a complete ET day.
+  # poster-canary.yml ALSO carries its own hourly GitHub cron; see the header
+  # of that file for why the check is deliberately driven from both sides.
+  "20 5 * * *",
+]
+
+# NO SECRETS IN THIS FILE. The GitHub token is set out-of-band with
+#   wrangler secret put GH_TOKEN
+# which stores it encrypted at Cloudflare and never writes it to disk here.
+# See dispatcher/README.md for the exact token scope.
+[vars]
+GH_REPO = "brentazcuna/huddleup-pipeline"
+GH_REF = "master"
+POSTER_WORKFLOW = "poster.yml"
+CANARY_WORKFLOW = "poster-canary.yml"

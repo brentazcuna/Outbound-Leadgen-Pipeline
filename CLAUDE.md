@@ -211,13 +211,26 @@ static.
   swap logic is already there waiting for it. Both caps are BLOCKED keys:
   `sheet_maintenance.py` refuses them in either mode, so either one moving is
   always a deliberate hand edit, never drift.
-- **Poster wakes now fire at ~22% of the cron, and this IS the binding
-  constraint.** Counted 2026-08-06 from `gh run list --workflow=poster.yml`
-  against the current 68-slot cron: **UTC day 08-05 fired 15 wakes of 68
-  (22%)**, 13 of them inside the 12:00-03:59 UTC window; 08-06 fired 4 by
-  14:46 UTC. **The rate FELL when the cron got denser, while the absolute number
-  of wakes ROSE** (15/day vs ~8/day mean on the old 22-slot cron) — GitHub drops
-  more aggressively at higher scheduled frequency.
+- **Poster wakes fire at ~10% of the cron, and this IS the binding
+  constraint.** **The ~22% this bullet said until 2026-08-07 was wrong: it
+  counted `workflow_dispatch` runs as scheduled ones**, and this session
+  dispatched a lot of them by hand. `gh run list` does not separate the two
+  unless you ask it to — **always filter `--event=schedule` when measuring
+  reliability, or you are measuring your own manual triggers.**
+  Scheduled-only creation against the 68-slot cron: **08-04 fired 7, 08-05
+  fired 9, 08-06 fired 6 — ~10%.** **The rate FELL when the cron got denser,
+  while the absolute number of wakes ROSE** (vs ~8/day mean on the old 22-slot
+  cron) — GitHub drops more aggressively at higher scheduled frequency.
+  - **An external dispatcher now exists: `dispatcher/` (Cloudflare Worker +
+    Cron Triggers), built 2026-08-07.** It drives `poster.yml` through
+    `workflow_dispatch` every 30 min across the window (~32/day), which is not
+    subject to the drop policy. **`poster.yml` keeps its own cron as a
+    backstop** — if the Worker dies, throughput falls back to ~10% rather than
+    to zero. **It is inert until someone completes `dispatcher/README.md`
+    steps 1-6** (Cloudflare account, fine-grained PAT, `wrangler secret put`,
+    `wrangler deploy`); nothing in the repo can tell you whether that happened.
+    `poster-canary.yml` can: it counts dispatched runs in the trailing 24h and
+    opens an issue below the floor.
   - **Mind the day boundary when combining these numbers.** Wake counts here are
     per UTC day (what `gh run list` gives you); posting counts and the cap are
     per **ET** day, and the window straddles midnight UTC. An earlier version of
@@ -243,7 +256,7 @@ static.
 
   **Mean ~37% ON THAT CRON — and never once near 5%.** (Everything from here to
   the end of this bullet describes the old 22-slot schedule. The live number is
-  ~22%; see the top of this bullet.) An earlier version said "1 wake fired on
+  ~10%; see the top of this bullet.) An earlier version said "1 wake fired on
   08-03 (~5%)" and called wake reliability the
   binding constraint. Both were wrong. The `1` was a count taken **mid-afternoon
   on 08-03** — true for the hours elapsed, then written down as a full day. Same
@@ -266,16 +279,19 @@ static.
     scheduler, which is when runs get dropped. Mitigation, not a fix. **It was
     justified by the bogus 5% figure — it is probably still a small win, but it
     was not the emergency it was sold as.**
-  - **The external-scheduler trigger this file set has been CROSSED, and the
-    answer is still "not yet."** The rule was: build an external
-    `workflow_dispatch` scheduler if measured reliability ever falls below ~25%.
-    It is ~22% as of 2026-08-06. Manually-dispatched runs do dodge the drop
-    policy, so the mechanism would work. **But the threshold was a proxy for
-    harm, and the harm is not occurring:** at ~15/day the backlog clears in 5.6
-    days against an earliest deadline 11 days out, so throughput would have to
-    halve before a comment expires (see the expiry measurement above).
-    **State a proxy as a proxy — when it fires, re-check the thing it stood
-    for rather than acting on the number.**
+  - **The external-scheduler trigger this file set was CROSSED and then ACTED
+    ON — the scheduler is built (`dispatcher/`, 2026-08-07).** The rule was:
+    build an external `workflow_dispatch` scheduler if measured reliability
+    ever falls below ~25%. It read ~22% on 2026-08-06 and the call at that
+    moment was "not yet", because the threshold was **a proxy for harm and the
+    harm was not occurring** — at ~15/day the backlog clears in 5.6 days
+    against an earliest deadline 11 days out. **Two things then changed that
+    answer, and neither was the number itself.** The 22% turned out to be ~10%
+    once dispatched runs were excluded, so the proxy had been under its
+    threshold by more than twice the margin measured. And the user asked for
+    the backlog to be caught up. **State a proxy as a proxy — when it fires,
+    re-check the thing it stood for rather than acting on the number**; here
+    the re-check is what found the measurement error, not the decision.
   - **The cheaper lever, if throughput is ever actually wanted, is
     `MAX_POSTS_PER_WAKE` (`src/pacing.py`), not more wakes.** It is the term
     that binds; raising 2 → 3 would lift ~15/day to ~22/day with

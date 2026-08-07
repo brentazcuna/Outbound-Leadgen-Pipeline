@@ -71,7 +71,20 @@ jobs:
     permissions:
       contents: read      # checkout
       issues: write       # run_log.alert opens/comments on alert issues
-    timeout-minutes: 15
+    # 15 -> 30 [2026-08-07]. Two runs died on 2026-08-06 at exactly ~15
+    # minutes having recorded ZERO steps: `created == started`, and
+    # `gh api .../jobs/{id}/logs` returned BlobNotFound. They never got a
+    # runner, and this timeout killed them while they were still queuing.
+    # Nothing else was running at those times, so it was runner scarcity, not
+    # the concurrency guard (it was misread as the guard first -- the guard
+    # queues, it does not cancel).
+    #
+    # A real wake finishes in ~2 minutes, so 30 costs nothing on the happy
+    # path; it only buys a queuing run more time to be given a runner. Raised
+    # WITH the external dispatcher rather than after it, because the
+    # dispatcher creates ~32 runs/day into the same runner pool -- it makes
+    # queuing more likely, not less. See dispatcher/README.md.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
