@@ -29,11 +29,61 @@ Cost: **$0**. 32 invocations/day is ~960/month against a free-plan limit of
 
 ---
 
-## Step 1 — Cloudflare account
+## Two ways in
+
+**Route A, the dashboard.** No CLI, no npm, everything in the browser. Use
+this one unless you have a reason not to — the Worker is a single file with
+no build step, so the CLI buys nothing here.
+
+**Route B, `wrangler`.** Steps 1B/3B/4B below. Needed only if you want
+`wrangler tail` for live logs or `wrangler dev` for local testing.
+
+> **`wrangler` would not install on Brent's machine, 2026-08-07.** Every
+> download over ~20 MiB dies mid-stream — `curl` moved exactly 20,972,544
+> bytes of the ~100 MB `workerd` binary and then failed to decrypt. Node
+> (`ERR_SSL_CIPHER_OPERATION_FAILED`), Python
+> (`DECRYPTION_FAILED_OR_BAD_RECORD_MAC`) and curl/schannel
+> (`SEC_E_DECRYPT_FAILURE`) all fail identically on the same URL, which makes
+> it a TLS-inspecting middlebox (antivirus or a proxy with a scan-size cap),
+> not an npm problem. Single-socket, extended retries and an unsandboxed shell
+> all made no difference. **If you hit this, take Route A** — it downloads
+> nothing.
+
+## Step 1A — Create the Worker in the dashboard
 
 Free plan. Cron Triggers are included on it; nothing here needs a paid tier.
 
-Install the CLI:
+1. **Workers & Pages → Create → Start with Hello World! → Deploy.**
+   Name it `huddleup-poster-dispatcher`.
+2. **Edit code**, delete the placeholder, paste all of
+   [`src/worker.js`](src/worker.js), **Deploy**.
+3. **Settings → Variables and Secrets**, add these four as **plain text**
+   (they are configuration, not secrets — they are in `wrangler.toml` in a
+   public-readable repo already):
+
+   | Name | Value |
+   |---|---|
+   | `GH_REPO` | `brentazcuna/huddleup-pipeline` |
+   | `GH_REF` | `master` |
+   | `POSTER_WORKFLOW` | `poster.yml` |
+   | `CANARY_WORKFLOW` | `poster-canary.yml` |
+
+4. **Settings → Triggers → Cron Triggers → Add**, twice:
+
+   | Cron | What it fires |
+   |---|---|
+   | `*/30 12-23,0-4 * * *` | the poster, ~32×/day |
+   | `20 5 * * *` | the canary, once/day |
+
+   **Both, and exactly these strings.** `worker.js` routes by matching
+   `20 5 ` against `event.cron`; a retuned cron with an unchanged prefix means
+   the canary silently never fires. `tests_logic.py` checks that pairing
+   against `wrangler.toml`, so **if you change a cron here, change it there
+   too** or the repo's record of what is deployed goes stale.
+
+Then skip to **Step 2**, and use **Step 3A** for the token.
+
+## Step 1B — Cloudflare account, via the CLI
 
 ```bash
 npm install -g wrangler
@@ -73,7 +123,16 @@ Nothing else. Do not grant Contents, Workflows, or org-level access.
 > The Worker opens a GitHub issue on 401 precisely because of this — but set
 > a calendar reminder anyway, and see *Removing the expiry cliff* below.
 
-## Step 3 — Store the token (you do this, not me)
+## Step 3A — Store the token, dashboard (you do this, not me)
+
+**Settings → Variables and Secrets → Add**, name `GH_TOKEN`, and set the type
+to **Secret**, not Text. Paste the value, save, and **Deploy**.
+
+Secret is the whole point: a Text variable is readable back out of the
+dashboard by anyone with account access, a Secret is not. If you pick the
+wrong type there is no fixing it in place — rotate the token.
+
+## Step 3B — Store the token, CLI
 
 ```bash
 cd dispatcher
@@ -83,7 +142,9 @@ wrangler secret put GH_TOKEN
 Paste at the prompt. It is encrypted at rest by Cloudflare, is never written
 to `wrangler.toml`, and cannot be read back out — only overwritten.
 
-## Step 4 — Deploy
+## Step 4B — Deploy from the CLI
+
+Route A already deployed in step 1A. This is the CLI equivalent:
 
 ```bash
 cd dispatcher
@@ -92,7 +153,7 @@ wrangler deploy
 
 ## Step 5 — Verify it actually works
 
-Do all three. A dispatcher that looks deployed and silently does nothing is
+Do all four. A dispatcher that looks deployed and silently does nothing is
 the exact failure this whole design is built around.
 
 **5a. Is it configured?**
@@ -104,8 +165,15 @@ curl https://huddleup-poster-dispatcher.<your-subdomain>.workers.dev/
 Expect `"token_configured": true`. This endpoint deliberately reveals nothing
 about the token itself.
 
-**5b. Does a dispatch actually reach GitHub?** Force one tick without waiting
-for the cron:
+**5b. Does a dispatch actually reach GitHub?**
+
+*Route A:* there is no "fire this cron now" button in the dashboard. Wait for
+the next `:00` or `:30` inside the window, then open **Workers & Pages →
+huddleup-poster-dispatcher → Logs** (enable Real-time logs first). You want
+`[dispatch poster.yml] ok (204)`. **204 is success, not 200** — if you see any
+other status, the table under *When it breaks* names it.
+
+*Route B:* force a tick without waiting:
 
 ```bash
 wrangler dev --test-scheduled
@@ -116,8 +184,6 @@ then in another terminal:
 ```bash
 curl "http://localhost:8787/__scheduled?cron=*/30+12-23,0-4+*+*+*"
 ```
-
-You should see `[dispatch poster.yml] ok (204)`. **204 is success, not 200.**
 
 **5c. Did GitHub create the run?**
 
@@ -146,7 +212,7 @@ lands.
 
 ## Watching it day to day
 
-Live logs:
+Live logs — **Workers & Pages → huddleup-poster-dispatcher → Logs**, or:
 
 ```bash
 wrangler tail
@@ -164,11 +230,11 @@ gh run list --workflow=poster.yml --limit 40
 |---|---|---|
 | Issue: `dispatcher cannot trigger poster.yml`, HTTP 401 | token expired or revoked | mint a new one (step 2), `wrangler secret put GH_TOKEN` |
 | Same, HTTP 403 | token lost `Actions: write`, **or the User-Agent header is missing** | check permissions; GitHub rejects UA-less requests as 403, which reads like a permissions error |
-| Same, HTTP 404 | workflow file renamed, or repo path wrong | fix `GH_REPO` / `POSTER_WORKFLOW` in `wrangler.toml` |
+| Same, HTTP 404 | workflow file renamed, or repo path wrong | fix `GH_REPO` / `POSTER_WORKFLOW` -- dashboard Variables, or `wrangler.toml` |
 | Same, HTTP 422 | `GH_REF` names a branch that does not exist | fix `GH_REF` |
-| Issue: `poster canary below floor`, dispatches low | Worker not firing | step 5a, then `wrangler tail` |
+| Issue: `poster canary below floor`, dispatches low | Worker not firing | step 5a, then the Logs tab (or `wrangler tail`) |
 | Issue: `poster canary below floor`, posts low but dispatches fine | downstream of the schedule | check `Config!breaker_tripped` and the latest poster run log |
-| Silence, and posting is thin | **the Worker is deployed but its cron was never registered** | `wrangler deployments list`, redeploy |
+| Silence, and posting is thin | **the Worker is deployed but its cron was never registered** -- the commonest Route A mistake, since code and triggers are saved separately | Settings -> Triggers, confirm BOTH crons are listed; or `wrangler deployments list` |
 
 Transient failures (5xx, network) are logged and **not** alerted. GitHub
 returned HTTP 500 twice in one session on 2026-08-06 and both retries

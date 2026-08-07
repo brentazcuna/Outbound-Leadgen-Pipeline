@@ -227,8 +227,12 @@ static.
     subject to the drop policy. **`poster.yml` keeps its own cron as a
     backstop** — if the Worker dies, throughput falls back to ~10% rather than
     to zero. **It is inert until someone completes `dispatcher/README.md`
-    steps 1-6** (Cloudflare account, fine-grained PAT, `wrangler secret put`,
-    `wrangler deploy`); nothing in the repo can tell you whether that happened.
+    steps 1-6** (Cloudflare Worker, fine-grained PAT, the secret, both cron
+    triggers); nothing in the repo can tell you whether that happened.
+    **`wrangler` does not install on Brent's machine** — every download over
+    ~20 MiB fails TLS decryption in Node, Python AND curl alike, which is a
+    middlebox, not npm. Route A in that README is the dashboard path and
+    needs no CLI.
     `poster-canary.yml` can: it counts dispatched runs in the trailing 24h and
     opens an issue below the floor.
   - **Mind the day boundary when combining these numbers.** Wake counts here are

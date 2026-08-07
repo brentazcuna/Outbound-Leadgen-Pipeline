@@ -163,7 +163,9 @@ def main() -> int:
             f"stopped -- poster.yml's own cron is still a backstop -- but it is "
             f"running at roughly a third of the intended rate.\n"
             f"Check: `curl https://<worker>.workers.dev/` for token_configured, "
-            f"then `wrangler tail`. See dispatcher/README.md."
+            f"then the Worker's Logs tab. Most likely the cron triggers were "
+            f"never registered -- code and triggers are saved separately in "
+            f"the Cloudflare dashboard. See dispatcher/README.md."
         )
     if posts < MIN_POSTS:
         problems.append(
