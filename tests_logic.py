@@ -77,6 +77,139 @@ check("cap next week untouched", rows[3]["Comment_Status"] == CS_NOT_QUEUED)
 check("cap tie keeps earlier", rows[5]["Comment_Status"] == CS_NOT_QUEUED and rows[4]["Comment_Status"] == "Suppressed_Author_Cap")
 check("cap reason names keeper", rows[1]["Suppression_Reason"].endswith("lower score."))
 
+# ---- P78: author weekly cap goes cross-run [2026-08-08] ----
+# apply_weekly_cap(rows, prior_author_weeks) suppresses a within-run survivor
+# that collides with an ALREADY-WRITTEN prior-run row -- score-blind, because
+# the prior row may already be public and cannot be un-posted. Triggering
+# case: Krista Leh, Ed.D., QIDs 331/332, both posted ET 2026-08-07.
+from src.core import CS_SUPPRESSED_AUTHOR as _CS_SAC
+from src.scoring import _load_prior_author_weeks as _lpaw
+
+# 1. Discriminating asymmetry test: a HIGHER score than anything that
+#    triggered within-batch suppression does NOT save the row from the
+#    cross-run pass -- proves cross-run suppression is not score-comparative.
+_p78_r1 = [row("P78x", "2026-07-14", 95)]  # highest score in this whole file's rows
+_p78_prior1 = {("P78x", iso_week_key(date(2026, 7, 14))): "https://prior/p78x/keeper"}
+_p78_n1 = apply_weekly_cap(_p78_r1, _p78_prior1)
+check("P78 cross-run: prior-week match suppresses a survivor regardless of its own score",
+      _p78_n1 == 1 and _p78_r1[0]["Comment_Status"] == _CS_SAC, str(_p78_n1))
+
+# 2. A prior row in a DIFFERENT week does not suppress.
+_p78_r2 = [row("P78y", "2026-07-14", 60)]
+_p78_prior2 = {("P78y", iso_week_key(date(2026, 7, 20))): "https://prior/p78y/other-week"}
+_p78_n2 = apply_weekly_cap(_p78_r2, _p78_prior2)
+check("P78 cross-run: prior row in a different week does not suppress",
+      _p78_n2 == 0 and _p78_r2[0]["Comment_Status"] == CS_NOT_QUEUED, str(_p78_n2))
+
+# 5. Cross-run Suppression_Reason is distinguishable from the within-batch one.
+check("P78 cross-run: reason does NOT end 'lower score.'",
+      not _p78_r1[0]["Suppression_Reason"].endswith("lower score."),
+      _p78_r1[0]["Suppression_Reason"])
+check("P78 cross-run: reason names the prior URL and says it's from an earlier run",
+      "https://prior/p78x/keeper" in _p78_r1[0]["Suppression_Reason"]
+      and ("earlier" in _p78_r1[0]["Suppression_Reason"].lower()
+           or "prior run" in _p78_r1[0]["Suppression_Reason"].lower()),
+      _p78_r1[0]["Suppression_Reason"])
+
+# 6. Within-batch pass runs FIRST; cross-run pass only touches survivors, and
+#    never re-labels a row pass 1 already suppressed. Two same-week rows for
+#    one author: within-batch suppresses the lower scorer with "lower score.";
+#    the survivor ALSO collides with prior_author_weeks and gets suppressed
+#    too, with the cross-run reason. Final: both suppressed, but the
+#    within-batch loser's reason is untouched.
+_p78_r6 = [row("P78z", "2026-07-14", 80), row("P78z", "2026-07-14", 40)]
+_p78_prior6 = {("P78z", iso_week_key(date(2026, 7, 14))): "https://prior/p78z/older-run"}
+_p78_n6 = apply_weekly_cap(_p78_r6, _p78_prior6)
+check("P78 ordering: both same-week rows end up suppressed (within-batch + cross-run)",
+      _p78_n6 == 2
+      and _p78_r6[0]["Comment_Status"] == _CS_SAC
+      and _p78_r6[1]["Comment_Status"] == _CS_SAC,
+      str(_p78_n6))
+check("P78 ordering: the within-batch LOSER keeps its 'lower score.' reason, "
+      "never re-labeled by the cross-run pass",
+      _p78_r6[1]["Suppression_Reason"].endswith("lower score."),
+      _p78_r6[1]["Suppression_Reason"])
+check("P78 ordering: the within-batch WINNER is the one carrying the cross-run reason",
+      not _p78_r6[0]["Suppression_Reason"].endswith("lower score.")
+      and "https://prior/p78z/older-run" in _p78_r6[0]["Suppression_Reason"],
+      _p78_r6[0]["Suppression_Reason"])
+
+# apply_weekly_cap is still callable with just `rows` -- existing single-arg
+# callers and every test above (before this block) are unaffected.
+check("P78: apply_weekly_cap(rows) single-arg call still works (prior defaults empty)",
+      apply_weekly_cap([row("P78single", "2026-07-14", 10)]) == 0)
+
+# 3 & 4. _load_prior_author_weeks: direct unit tests of the loader, stubbing
+# sheets.batch_get_values the same way other tests in this file stub sheets.*.
+# Column order matches the 5 ranges the loader requests, in request order:
+# Post_Date, Author_Name, ACTION, Comment_Status, Post_URL.
+_o_bgv_p78 = sheets.batch_get_values
+try:
+    # 3. A prior row the cap ITSELF already suppressed (Comment_Status ==
+    #    Suppressed_Author_Cap) must be EXCLUDED from the index -- else the
+    #    cap would self-reinforce.
+    sheets.batch_get_values = lambda ranges: [
+        [["2026-07-14"]],            # Post_Date
+        [["P78suppressed"]],         # Author_Name
+        [["Usually Engage"]],        # ACTION (eligible)
+        [[_CS_SAC]],                 # Comment_Status -- already suppressed
+        [["https://x/p78suppressed"]],  # Post_URL
+    ]
+    _idx3 = _lpaw()
+    check("P78 loader: a Suppressed_Author_Cap prior row is excluded from the index",
+          ("P78suppressed", iso_week_key(date(2026, 7, 14))) not in _idx3, str(_idx3))
+
+    # 4. A prior row whose ACTION is NOT eligible (e.g. "Monitor") is excluded.
+    sheets.batch_get_values = lambda ranges: [
+        [["2026-07-14"]],
+        [["P78monitor"]],
+        [["Monitor"]],               # ACTION -- not eligible
+        [[CS_NOT_QUEUED]],
+        [["https://x/p78monitor"]],
+    ]
+    _idx4 = _lpaw()
+    check("P78 loader: an ineligible-ACTION prior row (Monitor) is excluded from the index",
+          ("P78monitor", iso_week_key(date(2026, 7, 14))) not in _idx4, str(_idx4))
+
+    # Positive control alongside 3/4: an eligible, non-suppressed row with a
+    # parseable date DOES make it into the index -- proves the two exclusions
+    # above are real filters, not an empty-index tautology.
+    sheets.batch_get_values = lambda ranges: [
+        [["2026-07-14"]],
+        [["P78eligible"]],
+        [["Engage"]],
+        [[CS_NOT_QUEUED]],
+        [["https://x/p78eligible"]],
+    ]
+    _idx_pos = _lpaw()
+    check("P78 loader: an eligible, unsuppressed, dated prior row IS indexed",
+          _idx_pos.get(("P78eligible", iso_week_key(date(2026, 7, 14)))) == "https://x/p78eligible",
+          str(_idx_pos))
+
+    # Ragged-column hazard: 5 independently-truncated columns of different
+    # lengths must not silently misalign via a naive zip().
+    sheets.batch_get_values = lambda ranges: [
+        [["2026-07-14"], ["2026-07-15"]],   # Post_Date -- 2 rows
+        [["P78raggedA"], ["P78raggedB"]],   # Author_Name -- 2 rows
+        [["Engage"]],                        # ACTION -- 1 row (Sheets truncated it)
+        [[CS_NOT_QUEUED], [CS_NOT_QUEUED]],  # Comment_Status -- 2 rows
+        [["https://x/raggedA"], ["https://x/raggedB"]],  # Post_URL -- 2 rows
+    ]
+    _idx_ragged = _lpaw()
+    check("P78 loader: ragged columns are padded, not zip-truncated (row 0 survives)",
+          _idx_ragged.get(("P78raggedA", iso_week_key(date(2026, 7, 14)))) == "https://x/raggedA",
+          str(_idx_ragged))
+    check("P78 loader: ragged columns -- row 1's missing ACTION cell pads to \"\", "
+          "which is not eligible, so row 1 is excluded (not misaligned onto row 0's data)",
+          ("P78raggedB", iso_week_key(date(2026, 7, 15))) not in _idx_ragged, str(_idx_ragged))
+
+    # Empty result (first run ever) is legitimate, not an error.
+    sheets.batch_get_values = lambda ranges: [[], [], [], [], []]
+    check("P78 loader: empty Scored Posts -> empty index, no raise",
+          _lpaw() == {})
+finally:
+    sheets.batch_get_values = _o_bgv_p78
+
 # Competitor suppression REMOVED 2026-07-22 (field_map v1.4). Regression: the
 # mechanism must stay gone, and Run_Log's column mapping must stay stable (the
 # summary still carries competitor_suppressed as literal 0 so col N never shifts).
@@ -1804,7 +1937,8 @@ def _iso_records(n):
 
 _iso_events = []
 _o_iso = (_sc.read_existing_urls, _sc.build_system_prompt, _sc.score_batch,
-          _sc.assemble_row, _sc.apply_weekly_cap, _sc.write_rows)
+          _sc.assemble_row, _sc.apply_weekly_cap, _sc.write_rows,
+          _sc._load_prior_author_weeks)
 def _iso_setup(script, obj=None):
     """`obj` is the per-post dict the mocked score_batch returns. Defaults to
     {"ok": 1} -- which is itself an unmapped model key, so the unmapped_model_keys
@@ -1822,7 +1956,14 @@ def _iso_setup(script, obj=None):
         return [dict(_payload)] * len(batch)
     _sc.score_batch = _sb
     _sc.assemble_row = lambda rec, s, st: {"ACTION": "Skip", "u": rec["POST_URL"]}
-    _sc.apply_weekly_cap = lambda rows: 0
+    # Accepts the optional prior_author_weeks positional arg run() now passes
+    # -- P78. Untouched otherwise: still ignores it and reports 0, same as before.
+    _sc.apply_weekly_cap = lambda rows, prior=None: 0
+    # P78: run() now calls _load_prior_author_weeks() itself. Stubbed to a
+    # real (empty) return here so these pre-existing isolation tests never
+    # touch the network; the read-failure path gets its own dedicated test
+    # below, which stubs this to raise instead.
+    _sc._load_prior_author_weeks = lambda: {}
     _sc.write_rows = lambda rows: (_iso_events.append("write"), len(rows))[1]
 _iso_cfg = _NS2(scoring_batch_size=12)
 from datetime import datetime as _dt2, timezone as _tz2
@@ -1890,9 +2031,31 @@ try:
     except RuntimeError as exc:
         check("iso FM-2: all-batches-failed never becomes a quiet OK",
               "3 of 3 batches" in str(exc), str(exc))
+    # 7. P78 read-failure path: _load_prior_author_weeks raising must not
+    #    propagate out of run() -- the within-batch cap still applies, the
+    #    cross-run half is skipped, and the summary carries a non-empty note.
+    _iso_setup(["ok", "ok", "ok"])
+    _sc._load_prior_author_weeks = lambda: (_ for _ in ()).throw(RuntimeError("sheets down"))
+    _p78_wbcap_calls = []
+    def _p78_wbcap(rows, prior=None):
+        _p78_wbcap_calls.append(prior)
+        return 0
+    _sc.apply_weekly_cap = _p78_wbcap
+    _sum = _sc.run(_iso_records(6), _iso_t, _iso_cfg)
+    check("P78 read-failure: run() does not raise when _load_prior_author_weeks fails",
+          isinstance(_sum, dict))
+    check("P78 read-failure: within-batch cap still ran (apply_weekly_cap called)",
+          len(_p78_wbcap_calls) == 1, str(_p78_wbcap_calls))
+    check("P78 read-failure: cross-run half skipped -- apply_weekly_cap got {} not the raised index",
+          _p78_wbcap_calls[0] == {}, str(_p78_wbcap_calls))
+    check("P78 read-failure: summary carries a non-empty prior_author_cap_note",
+          bool(_sum.get("prior_author_cap_note"))
+          and "RuntimeError" in _sum["prior_author_cap_note"],
+          repr(_sum.get("prior_author_cap_note")))
 finally:
     (_sc.read_existing_urls, _sc.build_system_prompt, _sc.score_batch,
-     _sc.assemble_row, _sc.apply_weekly_cap, _sc.write_rows) = _o_iso
+     _sc.assemble_row, _sc.apply_weekly_cap, _sc.write_rows,
+     _sc._load_prior_author_weeks) = _o_iso
 
 # 5. Generation: a hard API failure drops THIS post in ONE call (no budget burn)
 #    and feeds the existing drop lane (B4 sees it via the normal ratio).
@@ -8373,6 +8536,33 @@ check("poster-canary.yml grants actions: read and issues: write",
 # The 15-minute timeout killed two runs that never got a runner (2026-08-06).
 check("poster.yml timeout-minutes is 30, not the 15 that killed queuing runs",
       "timeout-minutes: 30" in _poster_yml and "timeout-minutes: 15" not in _poster_yml)
+
+# ---- P78 anti-drift: docs/scoring_mechanism_map.md's "Author weekly cap" ----
+# guards-table row must name the function, not a line number that WILL drift.
+# Located by its leading cell text specifically -- NOT a whole-file regex,
+# which would hit the first `scoring.py:<digits>` occurrence anywhere in the
+# doc (e.g. the pipeline-diagram line or the "Where scoring sits" header),
+# a bug this repo has hit twice per project instructions.
+import re as _p78_re
+with open("docs/scoring_mechanism_map.md", encoding="utf-8") as _p78_f:
+    _p78_map_lines = _p78_f.readlines()
+_p78_awc_line = next(
+    (l for l in _p78_map_lines if l.startswith("| Author weekly cap |")), None
+)
+check("P78 anti-drift: 'Author weekly cap' row exists in scoring_mechanism_map.md",
+      _p78_awc_line is not None)
+if _p78_awc_line is not None:
+    # ASCII-fold the detail before it reaches check(). The row contains an
+    # en-dash and a "->" arrow glyph, and check() prints detail to a Windows
+    # console that is cp1252 -- so passing the raw line made the FAILURE path
+    # raise UnicodeEncodeError from inside check() and abort the whole suite
+    # with a traceback instead of a named FAIL. Found by mutation-testing this
+    # very check: the mutant WAS detected and the report is what broke.
+    _p78_awc_safe = _p78_awc_line.encode("ascii", "replace").decode("ascii").strip()
+    check("P78 anti-drift: that row names apply_weekly_cap",
+          "apply_weekly_cap" in _p78_awc_line, _p78_awc_safe)
+    check("P78 anti-drift: that row carries NO scoring.py:<digits> line reference",
+          _p78_re.search(r"scoring\.py:\d+", _p78_awc_line) is None, _p78_awc_safe)
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

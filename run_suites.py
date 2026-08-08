@@ -146,7 +146,36 @@ SUITES = [
     # "Actions and Metadata, nothing else", and a token built to that spec
     # dispatches perfectly while 403ing every alert.
     # RECOUNTED from `grep -c '^PASS'`, not derived by addition. [2026-08-07]
-    ("tests_logic.py", 1166), # 1162 -> 1166: +4 from P76 (count-windowed closer
+    ("tests_logic.py", 1187), # 1166 -> 1187: +21 from P78 (author weekly cap
+                              # goes cross-run). +19 for apply_weekly_cap's
+                              # new prior_author_weeks pass and the
+                              # _load_prior_author_weeks loader: the
+                              # discriminating asymmetry test (higher score
+                              # does not save a cross-run collision), a
+                              # different-week non-collision negative, the
+                              # single-arg-call-still-works regression, the
+                              # reason-string distinguishability pair,
+                              # within-batch-then-cross-run ordering (3
+                              # checks: both suppressed, loser's reason
+                              # untouched, winner carries the cross-run
+                              # reason), the loader's two exclusions
+                              # (Suppressed_Author_Cap prior rows;
+                              # ineligible-ACTION prior rows) each with a
+                              # positive-control counterpart, the
+                              # ragged-column padding hazard (2 checks), and
+                              # the empty-index-is-not-an-error case. +4 from
+                              # wiring run() to fail open on a read failure
+                              # (does not raise, within-batch cap still ran,
+                              # cross-run half skipped, note populated). +3
+                              # anti-drift on scoring_mechanism_map.md's
+                              # "Author weekly cap" guards-table row (exists,
+                              # names apply_weekly_cap, carries no
+                              # scoring.py:<digits> reference), located by its
+                              # leading cell text rather than a whole-file
+                              # regex. RECOUNTED from `grep -c '^PASS'`
+                              # against the post-edit tree, not derived by
+                              # arithmetic. [2026-08-08]
+                              # 1162 -> 1166: +4 from P76 (count-windowed closer
                               # census). Replaced the 3-test P59 date-window
                               # trio with 7 count-window equivalents: the
                               # discriminating boundary test (old scaffold

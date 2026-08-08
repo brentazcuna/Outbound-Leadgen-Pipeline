@@ -7,6 +7,37 @@ explicit *none found*), and a **fix**. Entries are tiered by whether the fix can
 be **verified before it is proposed** — the constraint this register was built
 under. Nothing is written up as *proposed* until its evidence exists.
 
+## S1 — author weekly cap scoped to a single scoring run [2026-08-08]
+
+**Classification:** scoring-stage mechanics defect (not a comment/verifier defect).
+
+**Finding.** The author weekly cap (one eligible row per author per Mon–Sun
+week of Post_Date) only ever grouped rows scored within the SAME run — it
+never read anything already written to Scored Posts. Two posts by the same
+author in the same calendar week, scraped on different days and therefore
+scored in different runs, could both survive as eligible and both get
+commented on, because neither run ever saw the other's row. Triggering case:
+Krista Leh, Ed.D. — Queue_IDs 331 (Post_Date 2026-07-27) and 332 (Post_Date
+2026-07-29), same Mon-anchored week (2026-07-27), both eligible, both posted
+ET 2026-08-07.
+
+**Fix.** `apply_weekly_cap` (`src/scoring.py`) now runs a second pass after
+its existing within-batch resolution: any survivor whose (Author_Name,
+calendar week) matches an already-written prior row is suppressed too,
+score-blind — the prior row may already be public and cannot be un-posted, so
+the newcomer always loses regardless of score. Full mechanics, the two
+proxies it declares (exact-name author matching; an eligible prior row
+consumes its week even if that row's comment never actually posted), and the
+non-retroactivity statement all live in `apply_weekly_cap`'s own docstring —
+this entry points at it rather than duplicating it.
+
+**Not retroactive.** Existing same-week duplicates already in the sheet —
+including the five other pending Krista Leh queue rows — are untouched by
+this fix. Cleaning those up is a manual queue-state decision for a human, out
+of scope for this patch.
+
+---
+
 ## V2 — the run-level flag rate is not a quality signal [2026-08-02]
 
 **Classification:** measurement defect, not a comment defect.

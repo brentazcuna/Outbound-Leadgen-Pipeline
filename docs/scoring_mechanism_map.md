@@ -21,7 +21,7 @@ Stage 2  DEDUP       normalized URL  OR  activity id · within-run, then vs shee
                          ↓  JSON per post
          CODE FIXUP  arithmetic re-check · ICP downgrade re-check
                          ↓
-         WEEKLY CAP  one row per author per Mon–Sun week
+         WEEKLY CAP  one row per author per Mon–Sun week (cross-run, see apply_weekly_cap)
                          ↓
          WRITE       Scored Posts tab · gist guard · row-count verify
                          ↓
@@ -195,12 +195,25 @@ copied the key. `F3_Reason` and `F5_Reason` are still not stored.
 | **FM-2** | >50% of scoring batches failed → raise loudly | `scoring.py:313` |
 | **B7** | scrape returned more than the derived ceiling | `main.py:83` |
 | **FM-1** | >50% of *freshly scraped* rows already past `Engage_Before` | `generation.py:115` |
-| Author weekly cap | 2+ eligible rows, same author, same Mon–Sun week → keep highest score | `scoring.py:168` |
+| Author weekly cap | 2+ eligible rows, same author, same Mon–Sun week → keep highest score within-run, THEN suppress any survivor matching an already-written prior week (cross-run) | `apply_weekly_cap` (src/scoring.py) |
 
 Every one protects **plumbing**. Not one asks whether a score was reasonable.
 Competitor suppression used to sit here and was **removed 2026-07-22 on Derek's
 call** (`scoring.py:12-14`) — competitor authors now score and flow normally, which
 is why rows 959/964/966 are candidates.
+
+### P78 — the weekly cap only saw one scoring run [2026-08-08]
+
+Before P78, `apply_weekly_cap` only ever grouped rows within the CURRENT
+scoring run, so two posts by the same author in the same Mon–Sun week,
+scraped on different days (different runs), could both survive and both get
+commented on. Triggering case: Krista Leh, Ed.D., QIDs 331 and 332
+(Post_Date 2026-07-27 and 2026-07-29, same week), both eligible, both posted
+ET 2026-08-07. Fix and full mechanics live in `apply_weekly_cap`'s own
+docstring in `src/scoring.py` — this section is a pointer, not a restatement.
+**Not retroactive:** existing same-week duplicate rows already in the sheet
+(the Krista Leh queue rows included) are untouched by this fix — cleaning
+those up is a manual queue-state decision for a human, out of scope here.
 
 ---
 

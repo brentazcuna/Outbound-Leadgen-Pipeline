@@ -93,6 +93,58 @@ def dedup(
     return fresh, xquery, len(unique) - len(fresh)
 
 
+def _load_prior_author_weeks() -> dict[tuple[str, str], str]:
+    """Cross-run index for the AUTHOR WEEKLY CAP (see apply_weekly_cap's
+    docstring for the full rule). Reads already-written Scored Posts rows —
+    Post_Date, Author_Name, ACTION, Comment_Status, Post_URL only — via a
+    single sheets.batch_get_values() call (5 unbounded-to-bottom column
+    ranges, not a whole-sheet read), and returns a mapping from
+    (Author_Name, iso_week_key(Post_Date)) to the Post_URL of a prior
+    qualifying row for that key.
+
+    A row qualifies when it is eligible (action_tier.is_eligible(ACTION)) AND
+    was not itself suppressed by this same cap (Comment_Status !=
+    CS_SUPPRESSED_AUTHOR) — a row the cap already suppressed must not consume
+    the author's week, or the cap would reinforce itself indefinitely. Rows
+    with an unparseable Post_Date are skipped, same as apply_weekly_cap does
+    for the current batch.
+
+    RAGGED-COLUMN HAZARD: each SCORED.col(name) range is read independently,
+    and Sheets truncates trailing blank rows from each range independently —
+    so the 5 returned column lists can come back different lengths even
+    though they're the same tab (the same hazard poster_canary.py's tests
+    cover for a different tab). Every column list is padded to the max length
+    among the 5 with "" before being zipped index-wise; zipping unequal-length
+    lists directly would silently truncate to the shortest and misalign rows,
+    not just under-count them.
+
+    An empty result (first run ever, or genuinely nothing eligible written
+    yet) is legitimate and is NOT an error — unlike read_existing_urls' B6
+    check, there is no sanity floor here.
+
+    DOES I/O. CAN raise (network/API errors) — the caller (run()) is
+    responsible for catching it and failing open."""
+    cols = ("Post_Date", "Author_Name", "ACTION", "Comment_Status", "Post_URL")
+    ranges = [SCORED.col(c) for c in cols]
+    columns = sheets.batch_get_values(ranges)
+    flat = [[(r[0] if r else "") for r in col] for col in columns]
+    height = max((len(c) for c in flat), default=0)
+    padded = [c + [""] * (height - len(c)) for c in flat]
+    index: dict[tuple[str, str], str] = {}
+    for i in range(height):
+        row = dict(zip(cols, (padded[j][i] for j in range(len(cols)))))
+        if not action_tier.is_eligible(row["ACTION"]):
+            continue
+        if row["Comment_Status"] == CS_SUPPRESSED_AUTHOR:
+            continue
+        d = parse_date(row["Post_Date"])
+        if d is None:
+            continue
+        key = (row["Author_Name"], iso_week_key(d))
+        index.setdefault(key, row["Post_URL"])
+    return index
+
+
 def read_existing_urls() -> tuple[set[str], set[str]]:
     values = sheets.get_values(SCORED.col("Post_URL"))
     urls = {normalize_url(row[0]) for row in values if row and row[0]}
@@ -238,11 +290,66 @@ def compute_times(record: dict, scrape_time: datetime) -> tuple[int | None, str 
     return hours, engage_before
 
 
-def apply_weekly_cap(rows: list[dict]) -> int:
-    """AUTHOR WEEKLY CAP: among newly scored Engage/Usually Engage rows,
-    one eligible row per author per Mon-Sun week of Post_Date. Highest
-    Total_Score kept; ties keep the earlier Post_Date. Scores untouched:
-    this is comment-eligibility suppression, not rescoring."""
+# AUTHOR WEEKLY CAP: how many eligible rows one author may keep per Mon-Sun
+# week of Post_Date. Named here so the ladder is greppable instead of a bare
+# literal buried in the slicing below.
+AUTHOR_ELIGIBLE_POSTS_PER_WEEK = 1
+
+
+def apply_weekly_cap(
+    rows: list[dict], prior_author_weeks: dict[tuple[str, str], str] | None = None
+) -> int:
+    """AUTHOR WEEKLY CAP: one eligible row per author per Mon-Sun week of
+    Post_Date (AUTHOR_ELIGIBLE_POSTS_PER_WEEK), suppressing the rest via
+    Comment_Status = Suppressed_Author_Cap. Scores untouched: this is
+    comment-eligibility suppression, not rescoring.
+
+    TWO PASSES, IN THIS ORDER, and the order is load-bearing:
+
+    1. WITHIN-BATCH, among `rows` itself — unchanged since this function's
+       original version. Group eligible rows by (Author_Name,
+       iso_week_key(Post_Date)); within a group, keep the top
+       AUTHOR_ELIGIBLE_POSTS_PER_WEEK by Total_Score (ties: earlier
+       Post_Date), suppress the rest with a reason ending "lower score."
+
+    2. CROSS-RUN, against `prior_author_weeks` — a second pass over whatever
+       survived step 1. `prior_author_weeks` is a
+       {(Author_Name, iso_week_key): prior_Post_URL} index built from rows
+       ALREADY WRITTEN to Scored Posts in an earlier scoring run (see
+       _load_prior_author_weeks). Any survivor whose (Author_Name, week) is
+       already in that index is suppressed too — REGARDLESS OF ITS OWN
+       SCORE — with a reason distinguishable from step 1's: it names the
+       prior row's Post_URL and says "earlier scoring run."
+
+    WHY THE CROSS-RUN SUPPRESSION IS SCORE-BLIND, AND MUST STAY THAT WAY: the
+    prior row was written in an earlier run and may already have a comment
+    generated, queued, or even posted by the time this run executes — it
+    cannot be un-posted. A score comparison could "win" against a row whose
+    comment is already public, which is not a real option, so the newcomer
+    always loses. This is the ONLY safe direction; step 1's within-batch
+    score comparison is fine because nothing in that batch has been written
+    or acted on yet.
+
+    THIS RULE HAS TWO STATED PROXIES, both deliberate and both incomplete:
+
+    - PROXY 1 — author identity is exact string equality on Author_Name.
+      Known miss: display-name variants defeat it (the live queue holds both
+      "Cheree C. R." and "Cheree R.", possibly the same person). No fuzzy
+      matching is implemented; this is a documented gap, not an oversight.
+
+    - PROXY 2 — an eligible prior row consumes its week even if its comment
+      was later rejected, expired, or never posted. `prior_author_weeks` is
+      built purely from Scored Posts (ACTION + Comment_Status), which has no
+      visibility into what happened to the row downstream in the queue. This
+      is the conservative direction (risk of under-engaging an author whose
+      earlier post never actually got a comment out), not the loose one
+      (double-engaging within a week); the looser rule would need queue-side
+      state that scoring doesn't have.
+
+    Returns the TOTAL suppressed across both passes. `prior_author_weeks`
+    defaults to {} so existing single-argument callers (and every existing
+    test) are unaffected."""
+    prior_author_weeks = prior_author_weeks or {}
     groups: dict[tuple[str, str], list[dict]] = {}
     for row in rows:
         if not action_tier.is_eligible(row["ACTION"]):
@@ -257,10 +364,30 @@ def apply_weekly_cap(rows: list[dict]) -> int:
             continue
         members.sort(key=lambda r: (-int(r["Total_Score"]), parse_date(r["Post_Date"])))
         keeper = members[0]
-        for loser in members[1:]:
+        for loser in members[AUTHOR_ELIGIBLE_POSTS_PER_WEEK:]:
             loser["Comment_Status"] = CS_SUPPRESSED_AUTHOR
             loser["Suppression_Reason"] = (
                 f"Same-author, same calendar week as {keeper['Post_URL']}, lower score."
+            )
+            suppressed += 1
+
+    # PASS 2 -- CROSS-RUN. Runs over the SURVIVORS of pass 1, so a row pass 1
+    # already suppressed is never re-labeled (its "lower score." reason is the
+    # accurate one -- it lost to a sibling in this very batch, not to history).
+    # Iterating `groups` rather than only the len>=2 groups is deliberate: the
+    # common cross-run case is a SINGLE new row for an author who already has a
+    # written row, which forms a group of one and pass 1 skips entirely.
+    for (author, week), members in groups.items():
+        prior_url = prior_author_weeks.get((author, week))
+        if prior_url is None:
+            continue
+        for row in members:
+            if row["Comment_Status"] == CS_SUPPRESSED_AUTHOR:
+                continue
+            row["Comment_Status"] = CS_SUPPRESSED_AUTHOR
+            row["Suppression_Reason"] = (
+                f"Same-author, same calendar week as {prior_url}, "
+                f"scored in an earlier run."
             )
             suppressed += 1
     return suppressed
@@ -468,7 +595,17 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
             unmapped.update(unmapped_model_keys(s))
         rows.extend(assemble_row(rec, s, scrape_time) for rec, s in zip(batch, scored))
 
-    author_suppressed = apply_weekly_cap(rows)
+    prior_author_weeks: dict[tuple[str, str], str] = {}
+    prior_index_note = ""
+    try:
+        prior_author_weeks = _load_prior_author_weeks()
+    except Exception as exc:
+        prior_index_note = (
+            f"cross-run author cap index unreadable, within-batch cap only: "
+            f"{type(exc).__name__}: {str(exc)[:120]}"
+        )
+        print(f"scoring: {prior_index_note}")
+    author_suppressed = apply_weekly_cap(rows, prior_author_weeks)
     all_rows = rows + null_rows
     written = write_rows(all_rows) if all_rows else 0
 
@@ -526,4 +663,9 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
             "model emitted keys nothing consumes and nothing declared "
             f"droppable: {', '.join(sorted(unmapped))}"
         ) if unmapped else "",
+        # Same shape and destination as the two notes above: empty string
+        # when the cross-run author-cap index read cleanly, populated when it
+        # didn't. A fail-open boundary -- see the try/except above -- never a
+        # halt, since the within-batch cap still ran regardless.
+        "prior_author_cap_note": prior_index_note,
     }
