@@ -26,7 +26,9 @@ pipeline is describing a state that ended. Measure before you repeat it.
 
 Measured 2026-08-03, run `30826244975`. **Every key in this table re-read
 directly off the Config tab 2026-08-06 and unchanged**, including
-`breaker_tripped` (still empty) and `unipile_account_id`:
+`breaker_tripped` (still empty) and `unipile_account_id`. **The WHOLE tab was
+then re-read 2026-08-08 13:40 UTC — all 18 rows, still unchanged**, and that
+read is what added the `regen_max_cycles` row below:
 
 | Key | Live | Note |
 |---|---|---|
@@ -36,7 +38,17 @@ directly off the Config tab 2026-08-06 and unchanged**, including
 | `weekend_post_cap` | **`25`** | was 0, then 3; **raised to 25 on 2026-08-04 (Brent, asked and confirmed)** so weekends match weekdays |
 | `verifier_enabled` | **absent** | falls back to the code default, `TRUE` |
 | `verifier_version` | `verifier_v8` | hand-edited 2026-08-03; agrees with the code default as of P75 |
-| `breaker_tripped` | **empty — NOT tripped** | measured 2026-08-04 by reading the Config tab directly. Was recorded "unknown" because `mode=report` does not print it; that was a tooling limit, not a real unknown. `dump_rows` still cannot read Config |
+| `breaker_tripped` | **empty — NOT tripped** | measured 2026-08-04 by reading the Config tab directly. Was recorded "unknown" because `mode=report` does not print it; that was a tooling limit, not a real unknown. `dump_rows` still cannot read Config. **Still empty 2026-08-08 13:40 UTC — the 08-08 B4 halt did NOT latch it** |
+| `regen_max_cycles` | **`2`** | **THE SHEET DEFINES IT, so the sheet wins.** Read 2026-08-08 13:40 UTC; agrees with `src/config.py`'s default, so the Stage 3 attempt ladder is exactly `max_cycles + 1` = **3**: generate → repair → regenerate. **Raising the regeneration budget is a CELL EDIT, not a code edit** — changing the `raw.get()` default alone is completely inert and every test still passes. Sheet note: "After 2 failed cycles, offenders are dropped (stay Not_Queued); >50% dropped trips B4" |
+
+**Verified ABSENT from the Config tab, 2026-08-08 13:40 UTC — these are CODE
+constants and editing them is real, not inert:** `CLOSER_CENSUS_RECENT_COMMENTS`
+(P76), `CLOSER_MAX_REUSE`, `CLOSER_FAMILY_MAX_SHARE`, `MAX_POSTS_PER_WAKE`.
+**Check this before writing a patch against any tunable.** The direction of the
+error is asymmetric: assuming a key is code when the sheet defines it ships an
+inert patch with a green suite and a title that claims a change (PR #54), and
+assuming it is sheet-defined when it is not sends you editing a cell that does
+not exist. The tab is 18 rows; read it.
 
 Pacing, **changed 2026-08-04 (Brent), read directly off the Config tab:**
 
