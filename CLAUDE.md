@@ -82,12 +82,27 @@ wakes, `Comment_Review_Queue` column U, and the `Engagement Log` row count
 | **2026-08-04** | **19** | mostly 182-215, plus 267, 280, 286 |
 | **2026-08-05** | **15** | 205-299, interleaved |
 | 2026-08-06 | 1 by 14:46 UTC | 344 |
-| **2026-08-07** | **24** | 203-364, interleaved — **first day the cap bound** |
+| **2026-08-07** | **25** | 203-364, interleaved — **first day the cap bound, and it bound exactly** |
 
 **The 43 above is a 2026-08-06 figure and the running total was NOT re-derived
-on 08-08.** Only ET 08-07 was counted (24, off the run summaries, at
-2026-08-08 11:01 UTC). Adding 24 to 43 would be wrong — 08-06 was still in
+on 08-08.** Only ET 08-07 was counted (25, off `Posted_At` in the queue, at
+2026-08-08 20:45 UTC). Adding 25 to 43 would be wrong — 08-06 was still in
 progress when its row was written. **Count it, do not add it.**
+
+**The 08-07 row said 24 until 2026-08-08 20:45 UTC**, tallied from poster run
+summaries. Recounting off `Posted_At` — the column `pacing.posted_today`
+itself reads — gives 25. **Prefer the sheet to the run summaries for any
+posted count:** the sheet is what the cap counts, so a sheet count and the
+cap message corroborate each other, while a run-summary tally is a separate
+artifact that can silently disagree.
+
+**Exactly two posts have ever FAILED**, both `Unipile 422 / Post cannot be
+found` — QID 328 (2026-08-07, issue #86) and QID 312 (2026-08-08, issue #92),
+~2% of attempts. **Not an aging-out problem:** the posts were 2 days and 7
+days old at the attempt, so queue latency is not the mechanism. A 422 on a
+specific post ID is external and permanent — the author deleted, privated, or
+restricted replies — and the row is correctly never retried. Successes
+followed both, so B2's consecutive-failure count is 0.
 
 **This claim has now been wrong three times and always in the same direction —
 always too low, always because a count was taken once and then written down as a
@@ -213,15 +228,24 @@ throughput falls to whatever generation delivers.
 
 - **`daily_post_cap` BINDS AS OF 2026-08-07. It did not before, and the thing
   that changed was the dispatcher going live, not any cap or pacing cell.**
-  **Counted 2026-08-08 11:01 UTC off every poster run summary in the ET 08-07
-  window: 24 posted** (QIDs 203-364), and from **03:48 UTC** onward every
+  **25 posted on ET 08-07 — the cap bound exactly, with nothing left to
+  explain.** Counted 2026-08-08 20:45 UTC off `Posted_At` in the queue, which
+  is the same column the cap itself counts. From **03:48 UTC** onward every
   remaining wake reported `daily cap 25 reached`. Below the cap the shaping
   limiters were spacing (~9 wakes) and `rolling hourly cap 3` (2 wakes);
   `MAX_POSTS_PER_WAKE` bound only once, one wake posting 2.
-  - **24 posted but the cap reported 25 — the gap is almost certainly the one
-    failed attempt** (issue #86, a Unipile 422 on a deleted or restricted post),
-    i.e. a failure consumes a cap slot. **That is arithmetic, not a verified
-    read of the counting code.** Check it before relying on it.
+  - **A FAILED ATTEMPT DOES NOT CONSUME A CAP SLOT.** `pacing.posted_today`
+    counts only rows whose `Posted_Status.strip() == "Posted"`; a `Failed:`
+    row does not match. Read from the code 2026-08-08, not inferred.
+  - **This bullet said "24 posted, and the gap to 25 is almost certainly the
+    failed attempt consuming a slot." BOTH HALVES WERE WRONG and they
+    cancelled.** The 24 came from tallying poster run summaries and was one
+    short; the slot-consumption mechanism does not exist. Two errors produced
+    a coherent-looking story, and the entry even flagged itself as "arithmetic,
+    not a verified read" — **that hedge did not help, because the arithmetic
+    was reconciling a gap it had invented.** When a number and a mechanism
+    disagree, re-count first; do not reach for a mechanism that closes the gap.
+    The corrected reading needs no mechanism at all.
   - **The superseded reading, kept because the direction of the error matters.**
     Until 2026-08-07 this bullet said the cap "DOES NOT BIND" and that
     throughput ≈ `in-window wakes × 2`. **That was correctly measured on
