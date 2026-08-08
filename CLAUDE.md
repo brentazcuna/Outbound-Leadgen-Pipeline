@@ -70,6 +70,12 @@ wakes, `Comment_Review_Queue` column U, and the `Engagement Log` row count
 | **2026-08-04** | **19** | mostly 182-215, plus 267, 280, 286 |
 | **2026-08-05** | **15** | 205-299, interleaved |
 | 2026-08-06 | 1 by 14:46 UTC | 344 |
+| **2026-08-07** | **24** | 203-364, interleaved — **first day the cap bound** |
+
+**The 43 above is a 2026-08-06 figure and the running total was NOT re-derived
+on 08-08.** Only ET 08-07 was counted (24, off the run summaries, at
+2026-08-08 11:01 UTC). Adding 24 to 43 would be wrong — 08-06 was still in
+progress when its row was written. **Count it, do not add it.**
 
 **This claim has now been wrong three times and always in the same direction —
 always too low, always because a count was taken once and then written down as a
@@ -170,13 +176,48 @@ static.
   gone this should fall back toward the scoring-side rate. Re-measure
   `Date_Added` before relying on it.
 
-- **`daily_post_cap` DOES NOT BIND. WAKES × `MAX_POSTS_PER_WAKE` DO.**
-  **Measured 2026-08-06 against actual run summaries, superseding every derived
-  figure below.** Observed output: **19 posts on 08-04 ET, 15 on 08-05** —
-  against a cap of `25` that was never reached, and no wake reported
-  `daily cap reached` or `no approved unposted rows`. On 08-05, **8 in-window
-  wakes fired and 7 of them posted exactly 2**, i.e. they stopped on
-  `per-wake ceiling 2 reached`. Throughput ≈ `in-window wakes × 2`.
+**EQUILIBRIUM BROKE ON 2026-08-07: DRAIN NOW EXCEEDS SUPPLY.** The dispatcher
+lifted posting to **24/day** against arrivals still around **15/day**. The
+backlog is what made 24 achievable, and it is being consumed at ~9/day. This
+is the first time the pipeline has been posting-bound rather than supply-bound,
+and it is not a steady state — **it ends when the backlog does**, after which
+throughput falls to whatever generation delivers.
+- **And generation delivered 5 on 2026-08-08, not 15.** The daily cycle
+  B4-halted (run `31253262662`, issue #87): 15 of 20 comments dropped, 5
+  queued. Root cause was the P57 closer census, fixed by **P76** (master
+  `cc081b9`, rubric v1.24) — the 30-day window had never once pruned a row
+  because its cutoff predated the repo's first commit, so the scaffold check
+  ran as an unbounded ratchet over the whole corpus. **P76 is NOT
+  live-verified**; nothing has generated under v1.24. Read the drop count on
+  the next cycle before assuming it worked.
+- **The P59 family-allowance ratchet is a KNOWN, UNFIXED defect.** During the
+  same halt the allowance fell `4 → 3 → 2` as drops shrank the projected batch
+  size, retroactively putting an already-legal family over its ceiling —
+  `src/generation.py`'s per-row `family_allowance(len(entries) + (len(rows) -
+  i))`. It contributed 6 of the 15 drops and never alone, so it was
+  deliberately left out of P76 to keep that patch's effect attributable
+  (recorded as rejected alternative 3 in the v1.24 entry). **Expect it to
+  surface once P57 stops masking it.**
+
+- **`daily_post_cap` BINDS AS OF 2026-08-07. It did not before, and the thing
+  that changed was the dispatcher going live, not any cap or pacing cell.**
+  **Counted 2026-08-08 11:01 UTC off every poster run summary in the ET 08-07
+  window: 24 posted** (QIDs 203-364), and from **03:48 UTC** onward every
+  remaining wake reported `daily cap 25 reached`. Below the cap the shaping
+  limiters were spacing (~9 wakes) and `rolling hourly cap 3` (2 wakes);
+  `MAX_POSTS_PER_WAKE` bound only once, one wake posting 2.
+  - **24 posted but the cap reported 25 — the gap is almost certainly the one
+    failed attempt** (issue #86, a Unipile 422 on a deleted or restricted post),
+    i.e. a failure consumes a cap slot. **That is arithmetic, not a verified
+    read of the counting code.** Check it before relying on it.
+  - **The superseded reading, kept because the direction of the error matters.**
+    Until 2026-08-07 this bullet said the cap "DOES NOT BIND" and that
+    throughput ≈ `in-window wakes × 2`. **That was correctly measured on
+    2026-08-06** — 19 posts on 08-04 ET, 15 on 08-05, cap never reached, 7 of 8
+    in-window wakes stopping on `per-wake ceiling 2 reached` — and it was
+    overtaken the next day by a change to a *different* subsystem. **A
+    throughput claim is a property of the whole wake-supply-pacing stack; any
+    one of them moving invalidates it.** Re-count, do not re-reason.
   - **The superseded derivation, kept because its failure is instructive.** It
     read: window 08:00-23:59 ET (959 min), uniform 20-40 min spacing (mean 30,
     `MIN_GAP_HARD_FLOOR_MIN = 20` under it) allows ~32/day; cron
@@ -211,8 +252,14 @@ static.
   swap logic is already there waiting for it. Both caps are BLOCKED keys:
   `sheet_maintenance.py` refuses them in either mode, so either one moving is
   always a deliberate hand edit, never drift.
-- **Poster wakes fire at ~10% of the cron, and this IS the binding
-  constraint.** **The ~22% this bullet said until 2026-08-07 was wrong: it
+- **Poster wakes fire at ~10% of the cron. That measurement still holds; the
+  "binding constraint" half of it STOPPED BEING TRUE on 2026-08-07**, when the
+  dispatcher started supplying ~32 `workflow_dispatch` wakes/day that the drop
+  policy does not touch. The scheduled cron is now the backstop, and its ~10%
+  is the floor throughput falls to if the Worker dies — not the live limit.
+  Everything below is still the correct way to MEASURE the rate; only its
+  consequence changed. Original wording, kept for the reasoning:
+  **~10% of the cron, and this IS the binding constraint.** **The ~22% this bullet said until 2026-08-07 was wrong: it
   counted `workflow_dispatch` runs as scheduled ones**, and this session
   dispatched a lot of them by hand. `gh run list` does not separate the two
   unless you ask it to — **always filter `--event=schedule` when measuring
@@ -226,9 +273,18 @@ static.
     `workflow_dispatch` every 30 min across the window (~32/day), which is not
     subject to the drop policy. **`poster.yml` keeps its own cron as a
     backstop** — if the Worker dies, throughput falls back to ~10% rather than
-    to zero. **It is inert until someone completes `dispatcher/README.md`
-    steps 1-6** (Cloudflare Worker, fine-grained PAT, the secret, both cron
-    triggers); nothing in the repo can tell you whether that happened.
+    to zero.
+    **IT IS LIVE. Measured 2026-08-08 11:01 UTC** — `gh run list
+    --workflow=poster.yml --json event` shows a clean 30-minute
+    `workflow_dispatch` cadence across the whole ET 08-07 window, **32 dispatched
+    runs**, alongside the cron runs firing independently. **This bullet said
+    "inert until someone completes `dispatcher/README.md` steps 1-6" and that
+    is now false** — someone completed them. The sentence that followed it,
+    "nothing in the repo can tell you whether that happened", was the real
+    defect: it is wrong, and it is why the state went unnoticed. **Filtering
+    `gh run list` by `--event=workflow_dispatch` tells you in one call**, and
+    the effect is not subtle — throughput went 15/day → 24/day and put the
+    pipeline on its `daily_post_cap` for the first time.
     **`wrangler` does not install on Brent's machine** — every download over
     ~20 MiB fails TLS decryption in Node, Python AND curl alike, which is a
     middlebox, not npm. Route A in that README is the dashboard path and
@@ -297,8 +353,11 @@ static.
     re-check the thing it stood for rather than acting on the number**; here
     the re-check is what found the measurement error, not the decision.
   - **The cheaper lever, if throughput is ever actually wanted, is
-    `MAX_POSTS_PER_WAKE` (`src/pacing.py`), not more wakes.** It is the term
-    that binds; raising 2 → 3 would lift ~15/day to ~22/day with
+    `MAX_POSTS_PER_WAKE` (`src/pacing.py`), not more wakes.** **STALE AS OF
+    2026-08-07: it is no longer the term that binds — `daily_post_cap` is, and
+    raising this constant would now move nothing.** The rest of the bullet
+    describes the pre-dispatcher regime. Raising 2 → 3 would have lifted
+    ~15/day to ~22/day with
     `MAX_POSTS_PER_HOUR = 3` still backstopping burstiness, which is the job
     that constant was given when the per-wake ceiling was cut 4 → 2. **It is a
     CODE constant, not a Config key** — verified absent from the Config tab
@@ -311,13 +370,21 @@ static.
   it needs no secret.** `run_log.alert()` posts to
   `/repos/{GITHUB_REPOSITORY}/issues` using the per-run `GITHUB_TOKEN`; both
   workflows grant `issues: write`. **Watch the repo and you get the mail.**
-  - **It has never fired in production.** Checked 2026-08-06: the repo has
-    **zero issues, open or closed** (`gh issue list --state all`, issues
-    confirmed enabled). That is consistent — 60 poster wakes reported
-    `'failures': 0` and the breaker is clear, so nothing should have alerted —
-    but it means the live path is **unproven end to end**. The unit-level
-    mutation checks are not the same as one real alert having landed. Treat a
-    quiet repo as "nothing has failed yet", not as "alerting is known to work."
+  - **IT HAS NOW FIRED IN PRODUCTION, TWICE, AND THE LIVE PATH IS PROVEN.**
+    Measured 2026-08-08 11:01 UTC: **issue #86** (2026-08-07 14:31 UTC, a poster
+    `Post attempt failed` — Unipile 422 on a deleted or restricted post) and
+    **issue #87** (2026-08-08 10:50 UTC, `Daily cycle FAILED`, the P76 B4 halt).
+    Both carry the run summary and a link to the run, both opened as real issues
+    rather than PRs, and **both were still open and unread when found** — which
+    is the part to act on. Watching the repo is the delivery mechanism and
+    nobody was watching.
+    - **This bullet said "never fired in production… unproven end to end",
+      correctly, on 2026-08-06.** It was overtaken within 36 hours. The
+      reasoning attached to it was sound and is worth keeping: a quiet repo
+      means "nothing has failed yet", never "alerting works". That inference is
+      no longer needed — the path is now demonstrated — but the shape of the
+      error is the same one this file keeps making: **a negative observation
+      written down as a standing property.**
   - **The history matters, because it was the largest gap in this project.**
     For ~3 weeks live, all six `ALERT_*` SMTP secrets were unset — five never
     existed at all. Every alert went to an Actions log nobody reads while the
