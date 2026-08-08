@@ -2041,9 +2041,19 @@ try:
         _p78_wbcap_calls.append(prior)
         return 0
     _sc.apply_weekly_cap = _p78_wbcap
-    _sum = _sc.run(_iso_records(6), _iso_t, _iso_cfg)
+    # Guarded on purpose. The whole point of this check is that run() does NOT
+    # raise; calling it bare means the regression it guards against escapes as
+    # an uncaught traceback and aborts the suite BEFORE check() is reached --
+    # so the build goes red without ever naming which test failed. Found by
+    # mutation-testing this very check (narrowing run()'s `except Exception`
+    # to `except ValueError`): the mutant was caught, and the report was not.
+    try:
+        _sum = _sc.run(_iso_records(6), _iso_t, _iso_cfg)
+    except Exception as _p78_exc:  # noqa: BLE001
+        _sum = _p78_exc
     check("P78 read-failure: run() does not raise when _load_prior_author_weeks fails",
-          isinstance(_sum, dict))
+          isinstance(_sum, dict),
+          f"raised {type(_sum).__name__}: {_sum}" if not isinstance(_sum, dict) else "")
     check("P78 read-failure: within-batch cap still ran (apply_weekly_cap called)",
           len(_p78_wbcap_calls) == 1, str(_p78_wbcap_calls))
     check("P78 read-failure: cross-run half skipped -- apply_weekly_cap got {} not the raised index",
