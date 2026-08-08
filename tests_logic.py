@@ -2358,7 +2358,7 @@ try:
     #    -> success in exactly 2 calls.
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": _P56_BAD}, {"comment": _P56_GOOD}])
-    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv, _vp, _rb = _gen._generate_one("GENSYS", row56, 2)
     check("P56 repair: minimal-edit attempt fixes the draft in 2 calls",
           _c == _P56_GOOD and len(_p56_calls) == 2, f"{_note} calls={len(_p56_calls)}")
     check("P56 repair: second call uses the repair prompt, NOT the rubric embed",
@@ -2371,7 +2371,7 @@ try:
     # 2. Repair fails -> falls through to a FULL regen with feedback (budget respected).
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": _P56_BAD}, {"comment": _P56_BAD}, {"comment": _P56_GOOD}])
-    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv, _vp, _rb = _gen._generate_one("GENSYS", row56, 2)
     check("P56 ladder: failed repair falls through to full regen and succeeds",
           _c == _P56_GOOD and len(_p56_calls) == 3, f"calls={len(_p56_calls)}")
     check("P56 ladder: third call is generation again (system prompt restored)",
@@ -2381,14 +2381,14 @@ try:
     # 3. Empty first output has nothing to edit -> attempt 1 is generation, not repair.
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": ""}, {"comment": _P56_GOOD}])
-    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv, _vp, _rb = _gen._generate_one("GENSYS", row56, 2)
     check("P56 ladder: empty output skips repair (no draft to edit)",
           _c == _P56_GOOD and _p56_calls[1][0] == "GENSYS", _p56_calls[1][0][:40])
 
     # 4. Budget: max_cycles=2 -> exactly 3 calls, then drop with the failure note.
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": _P56_BAD}] * 3)
-    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv, _vp, _rb = _gen._generate_one("GENSYS", row56, 2)
     check("P56 ladder: budget unchanged (3 calls max), drop carries the rule",
           _c is None and len(_p56_calls) == 3 and "P35 banned vocabulary: leverage" in _note,
           f"{_note} calls={len(_p56_calls)}")
@@ -2397,11 +2397,124 @@ try:
     _p56_calls.clear()
     _gen.complete_json = _p56_cj([{"comment": _P56_BAD_M, "mirrored_terms": ["pedagogy"]},
                                   {"comment": _P56_GOOD_M}])
-    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", row56, 2)
+    _c, _note, _m, _mv, _vp, _rb = _gen._generate_one("GENSYS", row56, 2)
     check("P56 repair: inherits mirror declarations (banned word survives the edit legally)",
           _c == _P56_GOOD_M and _m == ["pedagogy"], f"{_note} m={_m}")
 finally:
     _gen.complete_json = _o_p56
+
+# --- P77: repair is contradiction-bound on closer-type failures (D1), 0 is a
+# real declaration and must not be conflated with undeclared on repair-carry
+# (D2), and the retroactive-block diagnostic counts only the strictly-greater
+# case. No API call anywhere: complete_json is monkeypatched, same style as
+# the P56 block above.
+
+_p77_calls = []
+def _p77_cj(script):
+    def f(system, user, max_tokens=2000):
+        _p77_calls.append((system, user))
+        return script.pop(0)
+    return f
+
+_o_p77 = _gen.complete_json
+try:
+    # (a) A closer-novelty (P57) failure on attempt 0 must send attempt 1
+    # straight to full generation, NOT repair -- repair_system.md forbids
+    # changing the closer, which is exactly what this failure demands.
+    row77 = _srow("https://x/p77-novelty")
+    _P77_NOVEL_DRAFT = (
+        "Districts always repeat the same training day playbook every year "
+        "without asking why the follow-through fails to stick. Have you seen "
+        "this kind of pattern hold past the first month, or does it fade the "
+        "same way every time?")
+    _P77_FRESH = (
+        "Curious what you have seen work for keeping that energy from going "
+        "dark. It keeps within limits. Short one here.")
+    _seeded_novelty_counts = {"have you": 2, "districts always": 2}
+    _p77_calls.clear()
+    _gen.complete_json = _p77_cj([{"comment": _P77_NOVEL_DRAFT},
+                                  {"comment": _P77_FRESH}])
+    _c, _note, _m, _mv, _vp, _rb = _gen._generate_one(
+        "GENSYS", row77, 2, dict(_seeded_novelty_counts))
+    check("P77 ladder: closer-novelty failure skips repair, goes straight to regen",
+          _c == _P77_FRESH and len(_p77_calls) == 2 and _p77_calls[1][0] == "GENSYS",
+          f"{_note} calls={len(_p77_calls)} sys={_p77_calls[-1][0][:40] if _p77_calls else None}")
+
+    # (b) Same, for a family-budget (P59) failure.
+    row77b = _srow("https://x/p77-family")
+    _P77_FAMILY_DRAFT = (
+        "Districts always repeat the same training day playbook every year "
+        "without asking why the follow-through fails to stick. What approaches "
+        "have you seen actually work for keeping that energy alive past the "
+        "first month?")
+    _p77_calls.clear()
+    _gen.complete_json = _p77_cj(
+        [{"comment": _P77_FAMILY_DRAFT, "closer_move": 3},
+         {"comment": _P77_FRESH, "closer_move": 4}])
+    _c, _note, _m, _mv, _vp, _rb = _gen._generate_one(
+        "GENSYS", row77b, 2, {}, {3: 5}, 5, [])
+    check("P77 ladder: family-budget failure skips repair, goes straight to regen",
+          _c == _P77_FRESH and len(_p77_calls) == 2 and _p77_calls[1][0] == "GENSYS",
+          f"{_note} calls={len(_p77_calls)} sys={_p77_calls[-1][0][:40] if _p77_calls else None}")
+
+    # (c) Discriminating test: a NON-closer mechanical failure (banned
+    # vocabulary, the P56 fixtures) still gets a repair on attempt 1. Proves
+    # the fix gates on failure TYPE, not on disabling repair outright.
+    row77c = _srow("https://x/p77-nonclosure", text="Their pedagogy is the part nobody names. " + "x" * 400)
+    _p77_calls.clear()
+    _gen.complete_json = _p77_cj([{"comment": _P56_BAD}, {"comment": _P56_GOOD}])
+    _c, _note, _m, _mv, _vp, _rb = _gen._generate_one("GENSYS", row77c, 2)
+    check("P77 ladder: non-closer mechanical failure still gets a repair",
+          _c == _P56_GOOD and len(_p77_calls) == 2
+          and "mechanical-repair" in _p77_calls[1][0] and _p77_calls[1][0] != "GENSYS",
+          f"{_note} calls={len(_p77_calls)} sys={_p77_calls[-1][0][:40] if _p77_calls else None}")
+
+    # (d) closer_move=0 from a repair call is preserved, not overwritten by
+    # the draft's non-zero move. Attempt 0: non-closer banned-vocab failure
+    # (closer_move declared 3) so repair IS invoked; attempt 1 (repair)
+    # explicitly re-declares closer_move: 0.
+    row77d = _srow("https://x/p77-move-zero")
+    _p77_calls.clear()
+    _gen.complete_json = _p77_cj([{"comment": _P56_BAD, "closer_move": 3},
+                                  {"comment": _P56_GOOD, "closer_move": 0}])
+    _c, _note, _m, _mv, _vp, _rb = _gen._generate_one("GENSYS", row77d, 2)
+    check("P77 repair: closer_move=0 from repair is preserved, not overwritten by draft_move",
+          _c == _P56_GOOD and _mv == 0, f"{_note} closer_move={_mv}")
+
+    # (e) Same, for value_prop=0.
+    row77e = _srow("https://x/p77-vp-zero")
+    _p77_calls.clear()
+    _gen.complete_json = _p77_cj([{"comment": _P56_BAD, "value_prop": 5},
+                                  {"comment": _P56_GOOD, "value_prop": 0}])
+    _c, _note, _m, _mv, _vp, _rb = _gen._generate_one("GENSYS", row77e, 2)
+    check("P77 repair: value_prop=0 from repair is preserved, not overwritten by draft_vp",
+          _c == _P56_GOOD and _vp == 0, f"{_note} value_prop={_vp}")
+
+    # (f) Retroactive family-block diagnostic: counts the STRICTLY-GREATER
+    # case (family already over allowance before this attempt), not the
+    # legitimate at-ceiling case (counts == allowance, which budget also
+    # fails, correctly, but is not a retroactive overrun).
+    row77f = _srow("https://x/p77-retro")
+    _P77_RETRO_DRAFT = (
+        "Districts always change their approach after leadership turnover "
+        "without asking whether the shift solves the real problem underneath. "
+        "What has actually held up when you have watched it happen?")
+    # At-ceiling: counts[2] == allowance -> budget fails, retroactive stays 0.
+    _p77_calls.clear()
+    _gen.complete_json = _p77_cj([{"comment": _P77_RETRO_DRAFT, "closer_move": 2}] * 3)
+    _c, _note, _m, _mv, _vp, _rb_equal = _gen._generate_one(
+        "GENSYS", row77f, 2, {}, {2: 5}, 5, [])
+    check("P77 retroactive family block: counts strictly-greater, not equal-at-ceiling (equal case is 0)",
+          _c is None and _rb_equal == 0, f"{_note} retro={_rb_equal}")
+    # Over-ceiling: counts[2] == allowance + 1 -> retroactive fires every attempt.
+    _p77_calls.clear()
+    _gen.complete_json = _p77_cj([{"comment": _P77_RETRO_DRAFT, "closer_move": 2}] * 3)
+    _c, _note, _m, _mv, _vp, _rb_over = _gen._generate_one(
+        "GENSYS", row77f, 2, {}, {2: 6}, 5, [])
+    check("P77 retroactive family block: counts strictly-greater, not equal-at-ceiling (over case is >=1)",
+          _c is None and _rb_over >= 1, f"{_note} retro={_rb_over}")
+finally:
+    _gen.complete_json = _o_p77
 
 # 6. B4 fires in run() AFTER write_queue: survivors queued, histogram in message.
 _o_b4 = (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
@@ -2599,7 +2712,7 @@ try:
         _gcj_calls.append(1)
         raise _FakeAPIErr()
     _gen.complete_json = _gcj_raise
-    _c, _note, _m, _mv, _vp = _gen._generate_one("GENSYS", _srow("https://x/apifail"), 2)
+    _c, _note, _m, _mv, _vp, _rb = _gen._generate_one("GENSYS", _srow("https://x/apifail"), 2)
     check("iso generation: API failure drops the post with a labeled note",
           _c is None and _note.startswith("API failure: _FakeAPIErr"), _note)
     check("iso generation: exactly ONE call — no repair/regen budget burned",
@@ -3015,7 +3128,7 @@ _o_p57 = _gen.complete_json
 try:
     _seq = [{"comment": _REAL_C}, {"comment": _FRESH + " It keeps within limits. Short one here."}]
     _gen.complete_json = lambda s, u, max_tokens=2000: _seq.pop(0)
-    _c57, _n57, _m57, _mv57, _vp57 = _gen._generate_one("SYS", _srow("https://x/p57"), 2, dict(_counts))
+    _c57, _n57, _m57, _mv57, _vp57, _rb57 = _gen._generate_one("SYS", _srow("https://x/p57"), 2, dict(_counts))
     check("P57 ladder: a scaffold collision is retried, not silently accepted",
           _c57 is not None and "Walk into" not in _c57, str(_c57))
 finally:
