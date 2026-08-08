@@ -38,7 +38,7 @@ from .mechanical_checks import (check_closer_families, check_closer_novelty,
                                 closer_signature, family_allowance,
                                 family_share_report, uses_thesis_vocabulary)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_23.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_24.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 
@@ -203,52 +203,65 @@ def read_inflight_keys() -> set[str]:
     return _inflight_keys(rows_to_dicts(values, QUEUE_COLUMNS))
 
 
-CLOSER_CENSUS_WINDOW_DAYS = 30
+CLOSER_CENSUS_RECENT_COMMENTS = 100
 
 
-def _closer_counts(queue_rows: list[dict], today: date | None = None,
-                   window_days: int = CLOSER_CENSUS_WINDOW_DAYS) -> dict[str, int]:
-    """PURE [P57, windowed at P59]: how often each closer scaffold appears among
-    APPROVED comments within the last `window_days`. Rejected comments are
-    deliberately not counted -- they were already judged bad, and counting them
-    would penalise a novel closer that happens to share a scaffold with
-    something we threw away.
+def _recent_approved(queue_rows: list[dict],
+                     recent_n: int = CLOSER_CENSUS_RECENT_COMMENTS) -> list[dict]:
+    """PURE [P76]: the shared row-selection for the closer-scaffold census. Keeps
+    rows with Reviewer_Decision == "Approve", in original sheet order, then
+    returns the LAST `recent_n` of them -- the most recently appended approved
+    rows. Both _closer_counts and _closer_texts call this one selector so they
+    are structurally, not conventionally, looking at the same corpus.
 
-    THE WINDOW IS THE P59 FIX, and it is not cosmetic. Before it, this census
-    ran over ALL approved history: every opening bigram that reached the reuse
-    cap was banned PERMANENTLY, so the space of legal closers shrank every day
-    the corpus grew and generation got harder with no rule change. That is the
-    mechanism behind the B4 escalation from 2026-07-24 to 07-25. A row with an
-    unparseable or missing Date_Added is counted (fail closed: an undated row is
-    more likely recent than ancient, and over-counting is the safe direction for
-    a backstop)."""
-    cutoff = (today or date.today()) - timedelta(days=window_days)
+    THE WINDOW IS A COUNT, NOT A DAY SPAN, because the ratchet this guard
+    defends against is driven by comment COUNT, not elapsed time. P59's
+    30-day window was a real bound at P57 calibration volume (~2-3
+    comments/day) but silently became unbounded as throughput rose to
+    ~21/day: the repo's entire history never crossed 30 days, so the cutoff
+    (2026-07-09 as of the 2026-08-08 halt) predated the repo's own first
+    commit (2026-07-19) and had never once pruned a row. A day-bound
+    rescales with throughput; a count-bound directly caps the corpus size the
+    ratchet can ever see, independent of arrival rate. That's the mechanism
+    behind the 2026-08-08 B4 halt (Actions run 31253262662): 15 of 20 comments
+    dropped, all 15 carrying a P57 scaffold-reuse failure.
+
+    STATED AS A PROXY: sheet append order stands in for recency. It knowingly
+    misses a row inserted rather than appended, or a backfilled row -- either
+    would sort by position, not by its true Date_Added, and could be treated
+    as more or less recent than it actually is.
+
+    Rejected comments are deliberately not counted here -- they were already
+    judged bad, and counting them would penalise a novel closer that happens
+    to share a scaffold with something we threw away."""
+    approved = [r for r in queue_rows
+                if str(r.get("Reviewer_Decision", "")).strip() == "Approve"]
+    return approved[-recent_n:]
+
+
+def _closer_counts(queue_rows: list[dict],
+                   recent_n: int = CLOSER_CENSUS_RECENT_COMMENTS) -> dict[str, int]:
+    """PURE [P57, count-windowed at P76]: how often each closer scaffold appears
+    among the most recent `recent_n` APPROVED comments (see _recent_approved
+    for why this is a count, not a day span, and what the recency proxy
+    misses)."""
     counts: dict[str, int] = {}
-    for r in queue_rows:
-        if str(r.get("Reviewer_Decision", "")).strip() != "Approve":
-            continue
-        added = parse_date(str(r.get("Date_Added", "")).strip())
-        if added is not None and added < cutoff:
-            continue
+    for r in _recent_approved(queue_rows, recent_n):
         for sig in closer_signature(r.get("Generated_Comment", "")):
             counts[sig] = counts.get(sig, 0) + 1
     return counts
 
 
-def _closer_texts(queue_rows: list[dict], today: date | None = None,
-                  window_days: int = CLOSER_CENSUS_WINDOW_DAYS) -> list[tuple[str, str]]:
-    """PURE [P60]: (Queue_ID, comment) for APPROVED comments inside the window.
-    Same corpus and same window as _closer_counts -- the scaffold census and the
-    template check must agree about what 'recent' means, or one of them silently
-    polices a different history than the other."""
-    cutoff = (today or date.today()) - timedelta(days=window_days)
+def _closer_texts(queue_rows: list[dict],
+                  recent_n: int = CLOSER_CENSUS_RECENT_COMMENTS) -> list[tuple[str, str]]:
+    """PURE [P60, count-windowed at P76]: (Queue_ID, comment) for the same
+    corpus _closer_counts uses -- both call _recent_approved so the scaffold
+    census and the template check structurally agree about what 'recent'
+    means, rather than each re-deriving its own notion of the window (see
+    _recent_approved for the count-vs-days rationale and the recency-proxy
+    caveat)."""
     out: list[tuple[str, str]] = []
-    for r in queue_rows:
-        if str(r.get("Reviewer_Decision", "")).strip() != "Approve":
-            continue
-        added = parse_date(str(r.get("Date_Added", "")).strip())
-        if added is not None and added < cutoff:
-            continue
+    for r in _recent_approved(queue_rows, recent_n):
         text = r.get("Generated_Comment", "")
         if text:
             out.append((f"QID {r.get('Queue_ID','?')}", text))

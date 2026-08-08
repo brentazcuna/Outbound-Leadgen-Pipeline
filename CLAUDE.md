@@ -98,7 +98,7 @@ that "whether they should still ship is a live question for the architecture
 review, not a settled one." **26 of them shipped on 2026-08-04 and 08-05.**
 Confirmed 2026-08-06: every row in QIDs 175-215 reads `v1.8` / `verifier_v5`, and
 column U shows 26 `Posted`, 10 `Skipped: expired before posting`, 5 blank.
-Current is `v1.23` / `verifier_v8`.
+Current is `v1.24` / `verifier_v8` (rubric bumped at P76, 2026-08-08).
 - **The lesson is the mechanism, not the versions.** Flagging a row as an open
   question changes nothing about what the poster does — it reads
   `Reviewer_Decision == "Approve"` and posts. **An open question parked on a

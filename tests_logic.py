@@ -2472,18 +2472,88 @@ check("P59: statement share measured from the text",
       ends_with_question("A claim. And a question?") and
       not ends_with_question("A question? Then a claim."))
 
-# 7. The rolling window -- guards against L1 (the monotonic ratchet) returning.
-_old = (date.today() - timedelta(days=90)).isoformat()
-_new = date.today().isoformat()
-_row = lambda d: {"Reviewer_Decision": "Approve", "Date_Added": d,
-                  "Generated_Comment": "Walk into the building. What holds past October?"}
-check("P59: closers aged out of the window stop blocking (ratchet fixed)",
-      _gen._closer_counts([_row(_old)] * 5) == {},
-      str(_gen._closer_counts([_row(_old)] * 5)))
-check("P59: recent closers still counted",
-      _gen._closer_counts([_row(_new)] * 2).get("walk into") == 2)
-check("P59: undated rows are counted (fail closed)",
-      _gen._closer_counts([_row("")]).get("walk into") == 1)
+# --- P76: closer census window is a COUNT, not a date span [2026-08-08] ---
+# The P59 rolling DAY window never once pruned a row in production -- its
+# cutoff (2026-07-09 as of the 2026-08-08 halt) predated the repo's own first
+# commit (2026-07-19). Volume rose from ~2-3/day at P57 calibration to
+# ~21/day, and a day-bound rescales silently with throughput; a count-bound
+# does not. These tests replace the date-window trio above with the
+# count-window equivalent, same regression-guard intent: block L1 (the
+# monotonic ratchet) from returning.
+_p76_row = lambda qid, text: {"Reviewer_Decision": "Approve", "Queue_ID": qid,
+                              "Generated_Comment": text}
+_p76_old_rows = [_p76_row(f"OLD{i}",
+                          "Walk into the building. What holds past October?")
+                 for i in range(5)]
+_p76_fresh_rows = [_p76_row(f"F{i}",
+                            f"Consider the numbers next. What changes after {i}?")
+                   for i in range(_gen.CLOSER_CENSUS_RECENT_COMMENTS)]
+_p76_corpus = _p76_old_rows + _p76_fresh_rows  # 5 + 100 = 105 approved, oldest first
+
+# a. Discriminating boundary test: 5 old "Walk into..." rows are pushed out of
+#    the window by 100 newer distinct rows. Under the OLD unbounded ratchet
+#    (or under a mutant that forgets to slice) "walk into" would still be
+#    counted here; under the count window it must not be.
+check("P76: closers older than the most-recent-100 window are no longer counted",
+      not _gen._closer_counts(_p76_corpus).get("walk into"),
+      str(_gen._closer_counts(_p76_corpus).get("walk into")))
+
+# b. Recent closers still counted -- the guard must still function, not just
+#    stop functioning.
+_p76_recent_dupe = [_p76_row(f"R{i}",
+                             "Walk into the building. What holds past October?")
+                    for i in range(3)]
+check("P76: recent closers within the window are still counted",
+      _gen._closer_counts(_p76_recent_dupe).get("walk into") == 3,
+      str(_gen._closer_counts(_p76_recent_dupe)))
+
+# c. Rejected rows stay excluded under the new mechanism too (the P57 census
+#    test at line ~2313 already covers this with the default corpus; this
+#    checks it holds inside a count-windowed corpus specifically).
+_p76_mixed = [_p76_row("RJ1", "Walk into that room today. What holds now?")]
+_p76_mixed[0]["Reviewer_Decision"] = "Reject"
+_p76_mixed += _p76_fresh_rows[:3]
+check("P76: Reject rows are excluded from the count-window census",
+      "walk into" not in _gen._closer_counts(_p76_mixed),
+      str(_gen._closer_counts(_p76_mixed)))
+
+# d. Shared-selector invariant: _closer_counts and _closer_texts must derive
+#    from the IDENTICAL row set (_recent_approved), not merely produce
+#    coincidentally similar output. Cross-checked two ways: (1) manually
+#    tallying closer_signature() over _recent_approved(...) must equal what
+#    _closer_counts(...) reports; (2) the Queue_IDs implied by _closer_texts's
+#    "QID {id}" strings must exactly match the Queue_IDs of the rows
+#    _recent_approved actually selected.
+_p76_recent = _gen._recent_approved(_p76_corpus)
+check("P76: _recent_approved selects exactly the last CLOSER_CENSUS_RECENT_COMMENTS approved rows",
+      len(_p76_recent) == _gen.CLOSER_CENSUS_RECENT_COMMENTS and
+      _p76_recent[0]["Queue_ID"] == "F0" and _p76_recent[-1]["Queue_ID"] == "F99",
+      f"len={len(_p76_recent)} first={_p76_recent[0].get('Queue_ID')} last={_p76_recent[-1].get('Queue_ID')}")
+_p76_manual_counts: dict[str, int] = {}
+for _p76_r in _p76_recent:
+    for _p76_sig in _csig(_p76_r["Generated_Comment"]):
+        _p76_manual_counts[_p76_sig] = _p76_manual_counts.get(_p76_sig, 0) + 1
+check("P76: _closer_counts derives from exactly _recent_approved's row set",
+      _gen._closer_counts(_p76_corpus) == _p76_manual_counts,
+      str((_gen._closer_counts(_p76_corpus), _p76_manual_counts)))
+_p76_qids_from_texts = {t[0] for t in _gen._closer_texts(_p76_corpus)}
+_p76_qids_from_recent = {f"QID {r.get('Queue_ID', '?')}" for r in _p76_recent}
+check("P76: _closer_texts covers exactly the same Queue_IDs _recent_approved selected (shared-selector invariant)",
+      _p76_qids_from_texts == _p76_qids_from_recent,
+      str(_p76_qids_from_texts.symmetric_difference(_p76_qids_from_recent)))
+
+# e. The old "undated rows are counted (fail closed)" test tested DATE
+#    PARSING behaviour (parse_date("") returning None means an unparseable
+#    Date_Added fails open toward inclusion). P76 removes date parsing from
+#    this code path entirely -- there is no date field left to parse, so
+#    "undated row" is no longer a decision this code makes, and that
+#    coverage has nothing left to test. Replacement edge case: a row with an
+#    empty Generated_Comment must not contribute a _closer_texts entry (there
+#    is nothing to compare it against), while still being counted (or not)
+#    correctly by _closer_counts based on its Reviewer_Decision alone.
+check("P76: a row with an empty Generated_Comment contributes no _closer_texts entry",
+      len(_gen._closer_texts([{"Reviewer_Decision": "Approve", "Queue_ID": "E1",
+                               "Generated_Comment": ""}])) == 0)
 
 # 8. Column-position guard. Scored Posts W/X and the queue's U/V/X are written
 #    by hardcoded letter across generation.py, queue_sync.py and poster.py, so

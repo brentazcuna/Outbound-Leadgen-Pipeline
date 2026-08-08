@@ -146,7 +146,20 @@ SUITES = [
     # "Actions and Metadata, nothing else", and a token built to that spec
     # dispatches perfectly while 403ing every alert.
     # RECOUNTED from `grep -c '^PASS'`, not derived by addition. [2026-08-07]
-    ("tests_logic.py", 1162), # 1009 -> 1025: +16 for Stage 3's unipile client
+    ("tests_logic.py", 1166), # 1162 -> 1166: +4 from P76 (count-windowed closer
+                              # census). Replaced the 3-test P59 date-window
+                              # trio with 7 count-window equivalents: the
+                              # discriminating boundary test (old scaffold
+                              # pushed out of the last-100 window), recent
+                              # closers still counted, Reject rows still
+                              # excluded, the _recent_approved selection
+                              # itself, the _closer_counts/_recent_approved
+                              # cross-check, the _closer_texts/_recent_approved
+                              # shared-selector invariant (Queue_ID sets equal),
+                              # and the empty-Generated_Comment edge case that
+                              # replaced the retired date-parsing "undated row"
+                              # test. RECOUNTED from `grep -c '^PASS'`.
+                              # 1009 -> 1025: +16 for Stage 3's unipile client
                               # extraction -- src/unipile.py's transport seam
                               # (FakeTransport) gets FakeTransport-level
                               # coverage that requests-level mocking never
