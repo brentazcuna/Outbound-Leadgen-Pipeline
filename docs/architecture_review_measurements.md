@@ -413,7 +413,7 @@ gets written down **as a proxy**, with what it approximates and what it misses.
 | v1.21 | 17 | | verifier_v5 | 32 |
 | v1.8 | 32 | | | |
 
-Current is **v1.23 / verifier_v8**.
+Current is **v1.24 / verifier_v8** (rubric bumped at P76, 2026-08-08).
 
 **32 rows — 39% of the backlog — were generated under rubric v1.8 by
 verifier_v5, on 2026-07-25/26.** They predate the P59 closer-family reset, the
