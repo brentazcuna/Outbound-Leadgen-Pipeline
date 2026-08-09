@@ -62,10 +62,10 @@ check("week key sunday same wk", iso_week_key(date(2026,7,19)) == "2026-07-13")
 check("week key next monday", iso_week_key(date(2026,7,20)) == "2026-07-20")
 
 # Weekly cap: same author two posts same week -> lower score suppressed; tie -> earlier date kept
-def row(author, d, score, action="Usually Engage"):
+def row(author, d, score, action="Usually Engage", li_url=""):
     return {"Author_Name": author, "Post_Date": d, "Total_Score": score, "ACTION": action,
             "Post_URL": f"https://x/{author}/{d}/{score}", "Comment_Status": CS_NOT_QUEUED,
-            "Suppression_Reason": "", "Author_Headline": ""}
+            "Suppression_Reason": "", "Author_Headline": "", "Author_LI_URL": li_url}
 rows = [row("A","2026-07-14",60), row("A","2026-07-16",55), row("B","2026-07-14",50),
         row("A","2026-07-21",58), row("C","2026-07-15",47), row("C","2026-07-15",47)]
 rows[5]["Post_Date"] = "2026-07-13"  # C tie on score, earlier date should be kept
@@ -89,14 +89,14 @@ from src.scoring import _load_prior_author_weeks as _lpaw
 #    triggered within-batch suppression does NOT save the row from the
 #    cross-run pass -- proves cross-run suppression is not score-comparative.
 _p78_r1 = [row("P78x", "2026-07-14", 95)]  # highest score in this whole file's rows
-_p78_prior1 = {("P78x", iso_week_key(date(2026, 7, 14))): "https://prior/p78x/keeper"}
+_p78_prior1 = {("name:P78x", iso_week_key(date(2026, 7, 14))): "https://prior/p78x/keeper"}
 _p78_n1 = apply_weekly_cap(_p78_r1, _p78_prior1)
 check("P78 cross-run: prior-week match suppresses a survivor regardless of its own score",
       _p78_n1 == 1 and _p78_r1[0]["Comment_Status"] == _CS_SAC, str(_p78_n1))
 
 # 2. A prior row in a DIFFERENT week does not suppress.
 _p78_r2 = [row("P78y", "2026-07-14", 60)]
-_p78_prior2 = {("P78y", iso_week_key(date(2026, 7, 20))): "https://prior/p78y/other-week"}
+_p78_prior2 = {("name:P78y", iso_week_key(date(2026, 7, 20))): "https://prior/p78y/other-week"}
 _p78_n2 = apply_weekly_cap(_p78_r2, _p78_prior2)
 check("P78 cross-run: prior row in a different week does not suppress",
       _p78_n2 == 0 and _p78_r2[0]["Comment_Status"] == CS_NOT_QUEUED, str(_p78_n2))
@@ -118,7 +118,7 @@ check("P78 cross-run: reason names the prior URL and says it's from an earlier r
 #    too, with the cross-run reason. Final: both suppressed, but the
 #    within-batch loser's reason is untouched.
 _p78_r6 = [row("P78z", "2026-07-14", 80), row("P78z", "2026-07-14", 40)]
-_p78_prior6 = {("P78z", iso_week_key(date(2026, 7, 14))): "https://prior/p78z/older-run"}
+_p78_prior6 = {("name:P78z", iso_week_key(date(2026, 7, 14))): "https://prior/p78z/older-run"}
 _p78_n6 = apply_weekly_cap(_p78_r6, _p78_prior6)
 check("P78 ordering: both same-week rows end up suppressed (within-batch + cross-run)",
       _p78_n6 == 2
@@ -139,10 +139,111 @@ check("P78 ordering: the within-batch WINNER is the one carrying the cross-run r
 check("P78: apply_weekly_cap(rows) single-arg call still works (prior defaults empty)",
       apply_weekly_cap([row("P78single", "2026-07-14", 10)]) == 0)
 
+# ---- P79: author key derived from Author_LI_URL handle, name fallback
+# [2026-08-09] ----
+# Replaces the exact-Author_Name key with _author_key(row): li:<handle> when
+# Author_LI_URL parses, else name:<Author_Name>. Fixes the P78-documented gap
+# where "Cheree C. R." and "Cheree R." (both
+# linkedin.com/in/chereeraymsed) evaded the cap, and fixes the other
+# direction too -- two different people sharing a display name no longer
+# false-positive collide.
+from src.scoring import _author_key
+
+# P79-1. Two rows, different Author_Name, SAME /in/ handle (normalization
+# variants: trailing slash, mixed case, whitespace) -> collide in
+# apply_weekly_cap.
+_p79_r1 = [
+    row("Cheree C. R.", "2026-07-14", 70,
+        li_url="https://www.linkedin.com/in/chereeraymsed/"),
+    row("Cheree R.", "2026-07-14", 90,
+        li_url="  HTTPS://www.linkedin.com/in/ChereeRaymsed?trk=public  "),
+]
+_p79_n1 = apply_weekly_cap(_p79_r1)
+check("P79-1: different display names, same LI handle (normalization variants) -> collide",
+      _p79_n1 == 1
+      and {_p79_r1[0]["Comment_Status"], _p79_r1[1]["Comment_Status"]}
+          == {CS_NOT_QUEUED, _CS_SAC},
+      str((_p79_n1, _p79_r1[0]["Comment_Status"], _p79_r1[1]["Comment_Status"])))
+
+# P79-2. Two rows, SAME Author_Name, DIFFERENT handles -> no collision (the
+# false positive P79 fixes relative to P78's raw-name key).
+_p79_r2 = [
+    row("Jordan Smith", "2026-07-14", 70,
+        li_url="https://www.linkedin.com/in/jordansmith-abc123"),
+    row("Jordan Smith", "2026-07-14", 60,
+        li_url="https://www.linkedin.com/in/jordansmith-xyz789"),
+]
+_p79_n2 = apply_weekly_cap(_p79_r2)
+check("P79-2: same display name, different LI handles -> neither suppressed",
+      _p79_n2 == 0
+      and _p79_r2[0]["Comment_Status"] == CS_NOT_QUEUED
+      and _p79_r2[1]["Comment_Status"] == CS_NOT_QUEUED,
+      str((_p79_n2, _p79_r2[0]["Comment_Status"], _p79_r2[1]["Comment_Status"])))
+
+# P79-3. Blank / missing / non-/in/ Author_LI_URL falls back to Author_Name --
+# identical behavior to old P78 for that case: two such rows, same name,
+# still collide.
+_p79_r3 = [
+    row("P79fallback", "2026-07-14", 80, li_url=""),
+    row("P79fallback", "2026-07-14", 50, li_url="https://www.linkedin.com/company/not-a-profile"),
+]
+_p79_n3 = apply_weekly_cap(_p79_r3)
+check("P79-3: blank/non-/in/ Author_LI_URL falls back to Author_Name, same-name rows still collide",
+      _p79_n3 == 1
+      and {_p79_r3[0]["Comment_Status"], _p79_r3[1]["Comment_Status"]}
+          == {CS_NOT_QUEUED, _CS_SAC},
+      str((_p79_n3, _p79_r3[0]["Comment_Status"], _p79_r3[1]["Comment_Status"])))
+
+# P79-4. Handle normalization: trailing slash, query string, mixed case,
+# surrounding whitespace all fold to the identical _author_key string.
+_p79_variants = [
+    "https://www.linkedin.com/in/janedoe123",
+    "https://www.linkedin.com/in/janedoe123/",
+    "https://www.linkedin.com/in/JaneDoe123",
+    "https://www.linkedin.com/in/janedoe123?trk=profile",
+    "  https://www.linkedin.com/in/janedoe123  ",
+]
+_p79_keys = {_author_key({"Author_Name": "irrelevant", "Author_LI_URL": u}) for u in _p79_variants}
+check("P79-4: handle normalization -- slash/query/case/whitespace variants all yield one key",
+      len(_p79_keys) == 1 and next(iter(_p79_keys)) == "li:janedoe123",
+      str(_p79_keys))
+
+# P79-5. A handle key and a display-name key must never collide, even when
+# the raw strings are byte-identical -- the li:/name: prefixes doing their
+# job.
+_p79_by_name = _author_key({"Author_Name": "chereeraymsed", "Author_LI_URL": ""})
+_p79_by_handle = _author_key({"Author_Name": "Someone Else",
+                               "Author_LI_URL": "https://www.linkedin.com/in/chereeraymsed"})
+check("P79-5: a name-fallback key and a handle key never collide even with identical raw text",
+      _p79_by_name != _p79_by_handle
+      and _p79_by_name == "name:chereeraymsed"
+      and _p79_by_handle == "li:chereeraymsed",
+      str((_p79_by_name, _p79_by_handle)))
+
+# P79-7. End-to-end: prior_author_weeks keyed by handle H under one display
+# name suppresses a NEW row with a DIFFERENT display name but the SAME
+# handle H in the same week (the cross-run pass, P79-flavored).
+_p79_prior7 = {
+    (_author_key({"Author_Name": "Cheree C. R.",
+                  "Author_LI_URL": "https://www.linkedin.com/in/chereeraymsed"}),
+     iso_week_key(date(2026, 7, 14))): "https://prior/p79/cheree-cr"
+}
+_p79_r7 = [row("Cheree R.", "2026-07-14", 99,
+                li_url="https://www.linkedin.com/in/chereeraymsed")]
+_p79_n7 = apply_weekly_cap(_p79_r7, _p79_prior7)
+check("P79-7: cross-run pass suppresses a different display name sharing the prior row's handle",
+      _p79_n7 == 1 and _p79_r7[0]["Comment_Status"] == _CS_SAC
+      and "https://prior/p79/cheree-cr" in _p79_r7[0]["Suppression_Reason"],
+      str((_p79_n7, _p79_r7[0]["Comment_Status"], _p79_r7[0]["Suppression_Reason"])))
+
 # 3 & 4. _load_prior_author_weeks: direct unit tests of the loader, stubbing
 # sheets.batch_get_values the same way other tests in this file stub sheets.*.
-# Column order matches the 5 ranges the loader requests, in request order:
-# Post_Date, Author_Name, ACTION, Comment_Status, Post_URL.
+# Column order matches the 6 ranges the loader requests, in request order:
+# Post_Date, Author_Name, ACTION, Comment_Status, Post_URL, Author_LI_URL.
+# None of these stub rows carry a parseable Author_LI_URL, so the loader's
+# index key falls back to name:<Author_Name> here -- P79's handle-keyed path
+# is covered separately below (P79 loader tests).
+from src.scoring import _author_key as _ak
 _o_bgv_p78 = sheets.batch_get_values
 try:
     # 3. A prior row the cap ITSELF already suppressed (Comment_Status ==
@@ -154,10 +255,11 @@ try:
         [["Usually Engage"]],        # ACTION (eligible)
         [[_CS_SAC]],                 # Comment_Status -- already suppressed
         [["https://x/p78suppressed"]],  # Post_URL
+        [[""]],                      # Author_LI_URL -- absent, falls back to name key
     ]
     _idx3 = _lpaw()
     check("P78 loader: a Suppressed_Author_Cap prior row is excluded from the index",
-          ("P78suppressed", iso_week_key(date(2026, 7, 14))) not in _idx3, str(_idx3))
+          (_ak({"Author_Name": "P78suppressed", "Author_LI_URL": ""}), iso_week_key(date(2026, 7, 14))) not in _idx3, str(_idx3))
 
     # 4. A prior row whose ACTION is NOT eligible (e.g. "Monitor") is excluded.
     sheets.batch_get_values = lambda ranges: [
@@ -166,10 +268,11 @@ try:
         [["Monitor"]],               # ACTION -- not eligible
         [[CS_NOT_QUEUED]],
         [["https://x/p78monitor"]],
+        [[""]],
     ]
     _idx4 = _lpaw()
     check("P78 loader: an ineligible-ACTION prior row (Monitor) is excluded from the index",
-          ("P78monitor", iso_week_key(date(2026, 7, 14))) not in _idx4, str(_idx4))
+          (_ak({"Author_Name": "P78monitor", "Author_LI_URL": ""}), iso_week_key(date(2026, 7, 14))) not in _idx4, str(_idx4))
 
     # Positive control alongside 3/4: an eligible, non-suppressed row with a
     # parseable date DOES make it into the index -- proves the two exclusions
@@ -180,13 +283,14 @@ try:
         [["Engage"]],
         [[CS_NOT_QUEUED]],
         [["https://x/p78eligible"]],
+        [[""]],
     ]
     _idx_pos = _lpaw()
     check("P78 loader: an eligible, unsuppressed, dated prior row IS indexed",
-          _idx_pos.get(("P78eligible", iso_week_key(date(2026, 7, 14)))) == "https://x/p78eligible",
+          _idx_pos.get((_ak({"Author_Name": "P78eligible", "Author_LI_URL": ""}), iso_week_key(date(2026, 7, 14)))) == "https://x/p78eligible",
           str(_idx_pos))
 
-    # Ragged-column hazard: 5 independently-truncated columns of different
+    # Ragged-column hazard: 6 independently-truncated columns of different
     # lengths must not silently misalign via a naive zip().
     sheets.batch_get_values = lambda ranges: [
         [["2026-07-14"], ["2026-07-15"]],   # Post_Date -- 2 rows
@@ -194,19 +298,39 @@ try:
         [["Engage"]],                        # ACTION -- 1 row (Sheets truncated it)
         [[CS_NOT_QUEUED], [CS_NOT_QUEUED]],  # Comment_Status -- 2 rows
         [["https://x/raggedA"], ["https://x/raggedB"]],  # Post_URL -- 2 rows
+        [[""]],                              # Author_LI_URL -- 1 row (also truncated)
     ]
     _idx_ragged = _lpaw()
     check("P78 loader: ragged columns are padded, not zip-truncated (row 0 survives)",
-          _idx_ragged.get(("P78raggedA", iso_week_key(date(2026, 7, 14)))) == "https://x/raggedA",
+          _idx_ragged.get((_ak({"Author_Name": "P78raggedA", "Author_LI_URL": ""}), iso_week_key(date(2026, 7, 14)))) == "https://x/raggedA",
           str(_idx_ragged))
     check("P78 loader: ragged columns -- row 1's missing ACTION cell pads to \"\", "
           "which is not eligible, so row 1 is excluded (not misaligned onto row 0's data)",
-          ("P78raggedB", iso_week_key(date(2026, 7, 15))) not in _idx_ragged, str(_idx_ragged))
+          (_ak({"Author_Name": "P78raggedB", "Author_LI_URL": ""}), iso_week_key(date(2026, 7, 15))) not in _idx_ragged, str(_idx_ragged))
 
     # Empty result (first run ever) is legitimate, not an error.
-    sheets.batch_get_values = lambda ranges: [[], [], [], [], []]
+    sheets.batch_get_values = lambda ranges: [[], [], [], [], [], []]
     check("P78 loader: empty Scored Posts -> empty index, no raise",
           _lpaw() == {})
+
+    # ---- P79 loader tests: _load_prior_author_weeks keys prior rows by
+    # handle too, not just name. ----
+    # 6. A populated Author_LI_URL makes the index key li:<handle>-shaped,
+    #    not the raw display name -- proves the loader's key derivation was
+    #    actually switched to _author_key, not just the fallback path above.
+    sheets.batch_get_values = lambda ranges: [
+        [["2026-07-14"]],
+        [["Cheree C. R."]],
+        [["Usually Engage"]],
+        [[CS_NOT_QUEUED]],
+        [["https://x/p79handle"]],
+        [["https://www.linkedin.com/in/chereeraymsed"]],
+    ]
+    _idx_p79handle = _lpaw()
+    check("P79 loader: a prior row with Author_LI_URL is keyed li:<handle>, not the raw name",
+          _idx_p79handle.get(("li:chereeraymsed", iso_week_key(date(2026, 7, 14)))) == "https://x/p79handle"
+          and ("name:Cheree C. R.", iso_week_key(date(2026, 7, 14))) not in _idx_p79handle,
+          str(_idx_p79handle))
 finally:
     sheets.batch_get_values = _o_bgv_p78
 

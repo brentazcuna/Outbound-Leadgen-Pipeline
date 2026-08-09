@@ -146,7 +146,26 @@ SUITES = [
     # "Actions and Metadata, nothing else", and a token built to that spec
     # dispatches perfectly while 403ing every alert.
     # RECOUNTED from `grep -c '^PASS'`, not derived by addition. [2026-08-07]
-    ("tests_logic.py", 1187), # 1166 -> 1187: +21 from P78 (author weekly cap
+    ("tests_logic.py", 1194), # 1187 -> 1194: +7 from P79 (author key derived
+                              # from Author_LI_URL handle, name fallback).
+                              # 6 new behavioral checks on apply_weekly_cap /
+                              # _author_key directly: same-handle-different-name
+                              # collision (P79-1), same-name-different-handle
+                              # non-collision (P79-2, the false positive P79
+                              # fixes), blank/non-/in/ URL falls back to the
+                              # name key unchanged from P78 (P79-3), handle
+                              # normalization folds slash/query/case/whitespace
+                              # variants to one key (P79-4), a handle key and a
+                              # name-fallback key never collide even on
+                              # identical raw text (P79-5), and the cross-run
+                              # pass suppressing a different display name that
+                              # shares a prior row's handle (P79-7). +1 more on
+                              # _load_prior_author_weeks: a populated
+                              # Author_LI_URL produces an li:<handle>-shaped
+                              # index key rather than the raw name. RECOUNTED
+                              # from `grep -c '^PASS'` against the post-edit
+                              # tree, not derived by arithmetic. [2026-08-09]
+                              # 1166 -> 1187: +21 from P78 (author weekly cap
                               # goes cross-run). +19 for apply_weekly_cap's
                               # new prior_author_weeks pass and the
                               # _load_prior_author_weeks loader: the

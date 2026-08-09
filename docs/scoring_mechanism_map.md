@@ -215,6 +215,20 @@ docstring in `src/scoring.py` — this section is a pointer, not a restatement.
 (the Krista Leh queue rows included) are untouched by this fix — cleaning
 those up is a manual queue-state decision for a human, out of scope here.
 
+### P79 — author identity keyed by LinkedIn handle, not display name [2026-08-09]
+
+P78's cross-run key was exact string equality on `Author_Name`, a known,
+documented gap: the same person can appear under two display names ("Cheree
+C. R." vs "Cheree R.", both `linkedin.com/in/chereeraymsed`) and evade the
+cap. `_author_key` (`src/scoring.py`) now derives the key from the LinkedIn
+handle parsed out of `Author_LI_URL`, falling back to `Author_Name` when no
+handle is parseable. Both `apply_weekly_cap` and `_load_prior_author_weeks`
+use this same helper for the author half of their tuple keys, so the two
+passes can never key differently. Full mechanics — the normalization rule,
+what P79 fixes in each direction, and what it still misses — live in
+`_author_key`'s and `apply_weekly_cap`'s own docstrings in `src/scoring.py`;
+this section is a pointer, not a restatement.
+
 ---
 
 ## 7. The knobs, and what each one costs

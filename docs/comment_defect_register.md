@@ -38,6 +38,34 @@ of scope for this patch.
 
 ---
 
+## S2 — author weekly cap keyed by exact display name [2026-08-09]
+
+**Classification:** scoring-stage mechanics defect (not a comment/verifier defect).
+
+**Finding.** S1/P78's cross-run author key was exact string equality on
+`Author_Name`. The same person can post under two different display names —
+the live queue held both "Cheree C. R." and "Cheree R.", both
+`linkedin.com/in/chereeraymsed` — and the cap never saw them as the same
+author, so both weeks' worth of eligible rows could survive and both get
+commented on.
+
+**Fix.** `_author_key` (`src/scoring.py`) replaces the raw-`Author_Name` key
+used by both `apply_weekly_cap` and `_load_prior_author_weeks`. It parses the
+LinkedIn handle out of `Author_LI_URL` (the `/in/<handle>` segment,
+normalized) and uses that as the primary identity, prefixed `li:`; when no
+handle is parseable it falls back to `name:<Author_Name>`, preserving P78's
+old behavior for that case. Full mechanics, what this fixes in both
+directions (the Cheree collision, and the reverse case of two different
+people sharing a display name no longer false-positive colliding), and what
+it still misses (a changed vanity URL; a person with a handle on one row and
+none on another) all live in `_author_key`'s own docstring — this entry
+points at it rather than duplicating it.
+
+**Not retroactive.** Existing same-week duplicate rows already in the sheet
+are untouched by this fix, same as S1.
+
+---
+
 ## V2 — the run-level flag rate is not a quality signal [2026-08-02]
 
 **Classification:** measurement defect, not a comment defect.
