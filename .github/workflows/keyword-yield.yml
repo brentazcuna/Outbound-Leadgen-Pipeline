@@ -1,0 +1,69 @@
+name: Keyword yield study (measure, do not change production)
+# Scrapes each of the 22 production keywords (TIER1_QUERIES + TIER2_QUERIES +
+# MANDATE_QUERIES, src/apify_client.py) SEPARATELY -- one Apify run per
+# keyword -- so returns can be attributed to a keyword by construction
+# instead of by trusting the actor's own query.search field. Joins the
+# results to already-scored outcomes in Scored Posts to report per-keyword
+# yield. Writes NOTHING to the spreadsheet.
+#
+# APIFY_TOKEN and GOOGLE_SERVICE_ACCOUNT_JSON are the only secrets in env.
+# ANTHROPIC_API_KEY is deliberately ABSENT, so a billed scoring call is
+# impossible by construction.
+#
+# COST. Step 1 (pre-check) is $0 -- a GET against an already-billed dataset.
+# Pass 1 (gated on confirm=yes) costs 22 * max_posts * $0.004/post, e.g.
+# 22 * 50 * 0.004 = $4.40 at the defaults. Pass 2 (gated separately on
+# deep=yes, only for keywords that saturated pass 1) adds
+# len(saturating keywords) * deep_max_posts * $0.004 on top. Leave confirm
+# and deep at their defaults ("no") to see the cost estimates before
+# spending anything.
+on:
+  workflow_dispatch:
+    inputs:
+      max_posts:
+        description: "Pass-1 per-keyword maxPosts."
+        required: false
+        default: "50"
+      deep_max_posts:
+        description: "Pass-2 per-keyword maxPosts (saturating keywords only)."
+        required: false
+        default: "250"
+      posted_limit:
+        description: "Apify postedLimit for both passes: any/1h/24h/week/month/3months/6months/year."
+        required: false
+        default: "week"
+      confirm:
+        description: "'yes' to spend on pass 1. Anything else prints the cost estimate and stops."
+        required: false
+        default: "no"
+      deep:
+        description: "'yes' to run pass 2 against saturating keywords. Anything else prints the pass-2 cost and stops (pass 1's report still prints)."
+        required: false
+        default: "no"
+jobs:
+  keyword-yield:
+    runs-on: ubuntu-latest
+    # Up to 22 sequential actor runs in pass 1, potentially more in pass 2;
+    # each self-limits at run_scrape's own 1800s poll timeout and a failed
+    # keyword is caught and skipped rather than killing the sweep.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      # Every input goes through env, never ${{ }} interpolation into the
+      # script: a workflow_dispatch input is controllable by anyone who can
+      # trigger the workflow, so interpolating it into `run:` would be shell
+      # injection. keyword_yield.py validates each one against its own rules.
+      - name: Run keyword yield study (no Anthropic key in env; no sheet writes)
+        run: python keyword_yield.py
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          KEYWORD_YIELD_MAX_POSTS: ${{ inputs.max_posts }}
+          KEYWORD_YIELD_DEEP_MAX_POSTS: ${{ inputs.deep_max_posts }}
+          KEYWORD_YIELD_POSTED_LIMIT: ${{ inputs.posted_limit }}
+          KEYWORD_YIELD_CONFIRM: ${{ inputs.confirm }}
+          KEYWORD_YIELD_DEEP: ${{ inputs.deep }}
