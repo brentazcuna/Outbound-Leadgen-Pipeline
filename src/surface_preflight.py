@@ -738,6 +738,19 @@ def check_scoring_input_contract(emitted_keys: list[str] | None = None,
     was never wired into scoring) would silently ship a scoring prompt whose
     real field set doesn't match either doc, and nothing would fail.
 
+    QUERY's part of that claim was itself wrong until P80 (2026-08-09), and
+    in the OTHER direction from AUTHOR_LOCATION/POST_URL: it was never
+    "written to the sheet and stopped there" -- there was no Query column at
+    all, so map_record's QUERY key was computed and silently discarded
+    every time, reaching neither the sheet nor _post_block. As of P80,
+    QUERY genuinely IS written to Scored Posts (column AA, "Query") and does
+    stop there -- it still never reaches _post_block/the scoring prompt, so
+    the field_map claim is now true rather than aspirational. This docstring
+    stated the old, false version as fact rather than flagging it as wrong;
+    see docs/PENDING_field_map_query_patch.md for the field_map.md line-43
+    correction this leaves outstanding (a rubric-patcher-skill edit, out of
+    scope for a plain code change).
+
     Two legs, both exact-set-equality:
       1. rubric vs emitted -- the rubric's declared **Input format:** fenced
          block must name exactly the keys _post_block emits, no more, no

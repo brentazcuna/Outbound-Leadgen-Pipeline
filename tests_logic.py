@@ -518,20 +518,24 @@ check("band mismatch -> still ends at Usually Engage with Patch 30 in play (orde
 # ---- F1_Reason/F2_Reason: the override audit trail reaching the sheet ----
 # Appended 2026-08-06. SCORED_POSTS_COLUMNS grew from 24 to 26 columns
 # (A-X -> A-Z) so assemble_row can copy _verify_scores' correction notes
-# into the row dict instead of write_rows silently discarding them.
+# into the row dict instead of write_rows silently discarding them. Query was
+# appended after them at P80 (2026-08-09, A-Z -> A-AA), so F1_Reason/F2_Reason
+# are now third-from-last/second-from-last, not last-but-one/last.
 from src.scoring import assemble_row as _asm_row, F4_REASON_CAP as _F4CAP
 from src.core import SCORED_POSTS_COLUMNS as _asm_spc
 
-check("F1_Reason is the last-but-one column of SCORED_POSTS_COLUMNS",
-      _asm_spc[-2] == "F1_Reason", _asm_spc[-2])
-check("F2_Reason is the last column of SCORED_POSTS_COLUMNS",
-      _asm_spc[-1] == "F2_Reason", _asm_spc[-1])
+check("F1_Reason is the third-from-last column of SCORED_POSTS_COLUMNS",
+      _asm_spc[-3] == "F1_Reason", _asm_spc[-3])
+check("F2_Reason is the second-from-last column of SCORED_POSTS_COLUMNS",
+      _asm_spc[-2] == "F2_Reason", _asm_spc[-2])
+check("Query is the last column of SCORED_POSTS_COLUMNS",
+      _asm_spc[-1] == "Query", _asm_spc[-1])
 
 _asm_record = {
     "POST_DATE": "2026-07-20", "POST_URL": "https://x/asm/1",
     "AUTHOR_NAME": "A. Author", "AUTHOR_HEADLINE": "Headline",
     "AUTHOR_LINKEDIN_URL": "https://linkedin.com/in/a", "AUTHOR_LOCATION": "US",
-    "POST_TEXT_FULL": "Some post text.",
+    "POST_TEXT_FULL": "Some post text.", "QUERY": "sample query",
 }
 _asm_scrape_time = datetime(2026, 7, 20, 12, 0, tzinfo=timezone.utc)
 
@@ -558,6 +562,17 @@ check("assemble_row: missing F1_Reason key produces '' (not KeyError, not None)"
       _asm_row_bare["F1_Reason"] == "", repr(_asm_row_bare["F1_Reason"]))
 check("assemble_row: missing F2_Reason key produces '' (not KeyError, not None)",
       _asm_row_bare["F2_Reason"] == "", repr(_asm_row_bare["F2_Reason"]))
+
+# ---- Query: record["QUERY"] reaching the row dict [P80, 2026-08-09] -------
+# Unlike F1_Reason/F2_Reason (sourced from `scored`), Query is sourced
+# directly from `record["QUERY"]` -- map_record() always sets that key, so
+# this uses direct indexing, not .get(), matching Post_URL/Author_Location.
+check("assemble_row: Query is copied from record['QUERY']",
+      _asm_row_out["Query"] == "sample query", _asm_row_out["Query"])
+check("assemble_row: row dict projected through SCORED_POSTS_COLUMNS has the "
+      "right width (write_rows' own projection)",
+      len([_asm_row_out[c] for c in _asm_spc]) == len(_asm_spc),
+      len(_asm_spc))
 
 # ---- unmapped model keys: name the silent drop [2026-08-06] ----------------
 # assemble_row is a hand-written dict and SCORED_POSTS_COLUMNS is a separate
@@ -734,6 +749,78 @@ none_a = {"POST_URL": "https://www.linkedin.com/company/some-company/posts/"}
 none_b = {"POST_URL": "https://www.linkedin.com/company/other-company/posts/"}
 uniq3, xq3, _ = dedup([none_a, none_b], set(), set())
 check("dedup does not falsely match two unparseable (no-activity-id) URLs", len(uniq3) == 2 and xq3 == 0, f"len={len(uniq3)} xq={xq3}")
+
+# ---- dedup(): Layer-1 QUERY accumulation onto the survivor [P80, 2026-08-09] ----
+from src.scoring import _merge_queries as _mq
+
+# 1. A post matched by 3 keyword queries collapses to ONE surviving row whose
+#    QUERY holds all three, sorted, semicolon-joined -- not just the first.
+_q_url = "https://www.linkedin.com/posts/jane-doe_test-activity-7500000000000000099-abcd"
+_q1 = {"POST_URL": _q_url, "QUERY": "zebra keyword", "AUTHOR_NAME": "First Record"}
+_q2 = {"POST_URL": _q_url, "QUERY": "apple keyword", "AUTHOR_NAME": "Second Record"}
+_q3 = {"POST_URL": _q_url, "QUERY": "mango keyword", "AUTHOR_NAME": "Third Record"}
+_q_uniq, _q_xq, _ = dedup([_q1, _q2, _q3], set(), set())
+check("dedup: 3-keyword match collapses to 1 surviving row",
+      len(_q_uniq) == 1 and _q_xq == 2, f"len={len(_q_uniq)} xq={_q_xq}")
+check("dedup: survivor's QUERY holds all 3 values, sorted, semicolon-joined",
+      _q_uniq[0]["QUERY"] == "apple keyword;mango keyword;zebra keyword",
+      _q_uniq[0]["QUERY"])
+# 3. Survivor identity/order preserved: still the FIRST record in list order
+#    (its other fields, e.g. AUTHOR_NAME, are untouched by the merge).
+check("dedup: the survivor is still record 1 (first-in-list-order), "
+      "not silently swapped for a later duplicate",
+      _q_uniq[0]["AUTHOR_NAME"] == "First Record", _q_uniq[0]["AUTHOR_NAME"])
+check("dedup: the survivor is the SAME dict identity as the input record "
+      "(mutated in place, not replaced)",
+      _q_uniq[0] is _q1)
+
+# 2. Blank/missing QUERY values never produce stray separators: no leading/
+#    trailing ";", no ";;" from an empty part.
+_qb_url = "https://www.linkedin.com/posts/jane-doe_test-activity-7500000000000000098-abcd"
+_qb1 = {"POST_URL": _qb_url, "QUERY": ""}
+_qb2 = {"POST_URL": _qb_url}  # no QUERY key at all -- must not KeyError
+_qb3 = {"POST_URL": _qb_url, "QUERY": "real query"}
+_qb4 = {"POST_URL": _qb_url, "QUERY": None}
+_qb_uniq, _qb_xq, _ = dedup([_qb1, _qb2, _qb3, _qb4], set(), set())
+check("dedup: blank/missing QUERY values merge in without KeyError",
+      _qb_xq == 3, _qb_xq)
+check("dedup: mixed blank + real QUERY values produce ONLY the real value, "
+      "no leading/trailing ';' and no ';;'",
+      _qb_uniq[0]["QUERY"] == "real query", repr(_qb_uniq[0]["QUERY"]))
+
+# All-blank QUERY values across every contributing record -> "".
+_qz_url = "https://www.linkedin.com/posts/jane-doe_test-activity-7500000000000000097-abcd"
+_qz1 = {"POST_URL": _qz_url, "QUERY": ""}
+_qz2 = {"POST_URL": _qz_url}
+_qz3 = {"POST_URL": _qz_url, "QUERY": None}
+_qz_uniq, _, _ = dedup([_qz1, _qz2, _qz3], set(), set())
+check("dedup: all-blank QUERY values across every duplicate produce ''",
+      _qz_uniq[0].get("QUERY", "") == "", repr(_qz_uniq[0].get("QUERY")))
+
+# Determinism / no-duplicate-parts guard directly on the helper: same query
+# string appearing on both sides must not appear twice in the joined result,
+# and the result must not depend on which side already "won".
+check("_merge_queries: repeated identical query does not duplicate",
+      _mq("shared query", "shared query") == "shared query",
+      _mq("shared query", "shared query"))
+check("_merge_queries: order-independent (sorted output regardless of "
+      "which argument arrives first)",
+      _mq("zebra", "apple") == _mq("apple", "zebra") == "apple;zebra",
+      (_mq("zebra", "apple"), _mq("apple", "zebra")))
+check("_merge_queries: merging an existing multi-value cell with a new "
+      "duplicate does not grow the part count",
+      _mq("apple;zebra", "apple") == "apple;zebra", _mq("apple;zebra", "apple"))
+
+# Layer 2 (cross-sheet) must NOT be touched by any of this: dedup() still
+# drops a record that matches existing_urls, and does so without needing or
+# looking at QUERY at all (existing_urls carries no QUERY information).
+_l2_fresh, _, _l2_dropped = dedup(
+    [{"POST_URL": "https://www.linkedin.com/posts/x-activity-1", "QUERY": "q"}],
+    {normalize_url("https://www.linkedin.com/posts/x-activity-1")}, set(),
+)
+check("dedup: Layer 2 (cross-sheet) still drops on existing_urls, unaffected "
+      "by the QUERY accumulation change", _l2_fresh == [] and _l2_dropped == 1,
+      f"fresh={_l2_fresh} dropped={_l2_dropped}")
 
 # Mechanical checks against the 5 REAL approved/rejected queue comments
 real_comments = [
@@ -4367,8 +4454,8 @@ check("col_letter: rejects negatives", _raises(lambda: _cl(-1), ValueError))
 # The two real call sites, so a schema change that crosses Z fails HERE.
 check("col_letter: the QUEUE's real width lands on AC", _cl(len(_QC)) == "AC",
       f"{len(_QC)} cols -> {_cl(len(_QC))}")
-check("col_letter: Scored Posts' real width lands on Z",
-      _cl(len(_SPC)) == "Z", f"{len(_SPC)} cols -> {_cl(len(_SPC))}")
+check("col_letter: Scored Posts' real width lands on AA",
+      _cl(len(_SPC)) == "AA", f"{len(_SPC)} cols -> {_cl(len(_SPC))}")
 
 # The pure function being right is not the same as main() USING it. A mutant
 # restoring chr(ord("A") + n - 1) at the call site survived every test above,
@@ -4387,8 +4474,8 @@ try:
     _asked.clear()
     _os.environ.update({"DUMP_TAB": _dr.SCORED_POSTS_TAB, "DUMP_FROM": "957", "DUMP_TO": "966"})
     _dr.main()
-    check("dump_rows.main asks for the SCORED POSTS range (26 cols -> Z)",
-          _asked == [f"'{_dr.SCORED_POSTS_TAB}'!A957:Z966"], str(_asked))
+    check("dump_rows.main asks for the SCORED POSTS range (27 cols -> AA)",
+          _asked == [f"'{_dr.SCORED_POSTS_TAB}'!A957:AA966"], str(_asked))
     # DUMP_FROM=1 used to succeed (row 1 IS the header, so 'Scored Posts'!A1:X10
     # was a real, if useless, request). Schema.rect refuses lo < 2 and raises
     # ValueError -- uncaught, that is a traceback and a nonzero exit from an
@@ -5589,8 +5676,8 @@ except Exception as _sm_exc:  # noqa: BLE001
 # the SAME ranges the call sites currently hardcode by hand.
 from src.core import SCORED as _SCORED, QUEUE as _QUEUE, ENGAGEMENT as _ENGAGEMENT
 
-check("Schema: SCORED_POSTS_COLUMNS is the live 26-column width",
-      len(_SPC) == 26, len(_SPC))
+check("Schema: SCORED_POSTS_COLUMNS is the live 27-column width",
+      len(_SPC) == 27, len(_SPC))
 check("Schema: QUEUE_COLUMNS is the live 29-column width",
       len(_QC) == 29, len(_QC))
 
@@ -5611,7 +5698,7 @@ check("Schema: SCORED_POSTS_COLUMNS full order is exactly the live header row",
           "Engage_Before", "ICP_Unverified", "F1_Score", "F2_Score", "F3_Score",
           "F4_Score", "F5_Score", "F4_Reason", "Comment_Suggestion",
           "Auto_Skip_Triggered", "Auto_Skip_Reason", "Actioned", "Comment_Status",
-          "Suppression_Reason", "F1_Reason", "F2_Reason",
+          "Suppression_Reason", "F1_Reason", "F2_Reason", "Query",
       ], _SPC)
 check("Schema: QUEUE_COLUMNS full order is exactly the live header row",
       _QC == [
@@ -5650,7 +5737,7 @@ check("Schema: ENGAGEMENT_LOG_COLUMNS has no duplicate names",
 # assert the implementation against itself and prove nothing. If Schema ever
 # disagrees with one of these, the fix is almost certainly to Schema, not to
 # the literal: the literal is frozen to what the live sheet actually is.
-check("Schema: SCORED.all()", _SCORED.all() == "'Scored Posts'!A2:Z")
+check("Schema: SCORED.all()", _SCORED.all() == "'Scored Posts'!A2:AA")
 check("Schema: SCORED.cell(Comment_Status, 12)",
       _SCORED.cell("Comment_Status", 12) == "'Scored Posts'!W12")
 check("Schema: SCORED.cell(Suppression_Reason, 12)",
@@ -5712,7 +5799,7 @@ check("Schema: QUEUE.letter(Human_Review_Notes) -- the past-Z case",
 check("Schema: QUEUE.rect(215, 234) -- the exact dump_rows.py range",
       _QUEUE.rect(215, 234) == "'Comment_Review_Queue'!A215:AC234")
 check("Schema: SCORED.rect(957, 966)",
-      _SCORED.rect(957, 966) == "'Scored Posts'!A957:Z966")
+      _SCORED.rect(957, 966) == "'Scored Posts'!A957:AA966")
 
 # ---- Schema validation: every bad call raises, nothing silently clamps ----
 check("Schema: unknown column via cell() raises",

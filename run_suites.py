@@ -146,7 +146,31 @@ SUITES = [
     # "Actions and Metadata, nothing else", and a token built to that spec
     # dispatches perfectly while 403ing every alert.
     # RECOUNTED from `grep -c '^PASS'`, not derived by addition. [2026-08-07]
-    ("tests_logic.py", 1194), # 1187 -> 1194: +7 from P79 (author key derived
+    ("tests_logic.py", 1208), # 1194 -> 1208: +14 from P80 (Query column
+                              # persisted end-to-end: SCORED_POSTS_COLUMNS
+                              # append, dedup() Layer-1 QUERY accumulation,
+                              # assemble_row copying it through). 1 position
+                              # pin (Query is the new last column; the two
+                              # existing F1_Reason/F2_Reason position checks
+                              # were edited in place, not counted as new). 2
+                              # on assemble_row (record["QUERY"] copied
+                              # through; the row dict's width still matches
+                              # SCORED_POSTS_COLUMNS when projected the same
+                              # way write_rows does). 11 on dedup()/
+                              # _merge_queries: a 3-keyword match collapsing
+                              # to one row with all 3 queries sorted and
+                              # joined, survivor identity/order unchanged
+                              # (same dict, first-in-list-order), blank/
+                              # missing QUERY merging without KeyError, mixed
+                              # blank+real producing only the real value with
+                              # no stray ";", an all-blank set producing "",
+                              # three determinism/no-duplicate-parts checks
+                              # directly on _merge_queries, and Layer 2
+                              # (cross-sheet) staying untouched. RECOUNTED via
+                              # `python tests_logic.py | grep -c '^PASS'`
+                              # against the post-edit tree, not derived by
+                              # addition. [2026-08-09]
+                              # 1187 -> 1194: +7 from P79 (author key derived
                               # from Author_LI_URL handle, name fallback).
                               # 6 new behavioral checks on apply_weekly_cap /
                               # _author_key directly: same-handle-different-name
