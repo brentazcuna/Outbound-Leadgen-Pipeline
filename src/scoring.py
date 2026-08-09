@@ -93,14 +93,62 @@ def dedup(
     return fresh, xquery, len(unique) - len(fresh)
 
 
+AUTHOR_LI_HANDLE_RE = re.compile(r"/in/([^/?#]+)")
+
+
+def _author_key(row: dict) -> str:
+    """Shared author-identity key for the AUTHOR WEEKLY CAP (used by both
+    _load_prior_author_weeks and apply_weekly_cap so the two halves of the
+    cap can never key differently — see apply_weekly_cap's docstring, PROXY
+    1). P79.
+
+    Primary: the LinkedIn handle parsed out of row.get("Author_LI_URL", "")
+    via AUTHOR_LI_HANDLE_RE (the `/in/<handle>` segment). The handle is
+    stable across display-name edits, which is the whole point — P78's
+    Author_Name equality was defeated by "Cheree C. R." vs "Cheree R.", both
+    the same person (linkedin.com/in/chereeraymsed). Normalized by
+    stripping surrounding whitespace and lowercasing, then prefixed
+    `li:` so this key space can never collide with the fallback below (a
+    handle string and a display-name string can be byte-identical and must
+    still not match one another). Trailing slash / query / fragment are
+    already excluded by the regex character class; stripped again
+    defensively in case a caller hands in something the regex wouldn't
+    have matched cleanly.
+
+    Fallback: if Author_LI_URL is missing, blank, or has no parseable
+    `/in/` segment, key on `name:<Author_Name>` instead — whitespace
+    stripped, but NOT lowercased. P78 compared Author_Name with exact
+    (case-sensitive) string equality; the fallback keeps that behavior
+    unchanged rather than quietly loosening it, since lowercasing display
+    names was never asked for and could introduce its own false
+    collisions (e.g. two distinct people whose names differ only in
+    casing — unlikely, but not this patch's call to make).
+
+    Known misses, both accepted (see apply_weekly_cap's docstring for the
+    full proxy statement):
+    - A changed LinkedIn vanity URL still defeats this, same shape as a
+      changed display name, just rarer.
+    - A person who has a handle on one row and none on another (or two
+      unparseable URLs of different shapes) still evades the cap via the
+      name fallback — no worse than P78's old behavior for that case."""
+    li_url = (row.get("Author_LI_URL") or "").strip()
+    m = AUTHOR_LI_HANDLE_RE.search(li_url)
+    if m:
+        handle = m.group(1).strip().rstrip("/").lower()
+        return f"li:{handle}"
+    return f"name:{row['Author_Name'].strip()}"
+
+
 def _load_prior_author_weeks() -> dict[tuple[str, str], str]:
     """Cross-run index for the AUTHOR WEEKLY CAP (see apply_weekly_cap's
     docstring for the full rule). Reads already-written Scored Posts rows —
-    Post_Date, Author_Name, ACTION, Comment_Status, Post_URL only — via a
-    single sheets.batch_get_values() call (5 unbounded-to-bottom column
-    ranges, not a whole-sheet read), and returns a mapping from
-    (Author_Name, iso_week_key(Post_Date)) to the Post_URL of a prior
-    qualifying row for that key.
+    Post_Date, Author_Name, ACTION, Comment_Status, Post_URL, Author_LI_URL
+    only — via a single sheets.batch_get_values() call (6
+    unbounded-to-bottom column ranges, not a whole-sheet read), and returns a
+    mapping from (_author_key(row), iso_week_key(Post_Date)) to the Post_URL
+    of a prior qualifying row for that key. P79: the key is now
+    _author_key(row) (LinkedIn-handle-first, Author_Name fallback), not raw
+    Author_Name — see _author_key's docstring.
 
     A row qualifies when it is eligible (action_tier.is_eligible(ACTION)) AND
     was not itself suppressed by this same cap (Comment_Status !=
@@ -111,10 +159,10 @@ def _load_prior_author_weeks() -> dict[tuple[str, str], str]:
 
     RAGGED-COLUMN HAZARD: each SCORED.col(name) range is read independently,
     and Sheets truncates trailing blank rows from each range independently —
-    so the 5 returned column lists can come back different lengths even
+    so the 6 returned column lists can come back different lengths even
     though they're the same tab (the same hazard poster_canary.py's tests
     cover for a different tab). Every column list is padded to the max length
-    among the 5 with "" before being zipped index-wise; zipping unequal-length
+    among the 6 with "" before being zipped index-wise; zipping unequal-length
     lists directly would silently truncate to the shortest and misalign rows,
     not just under-count them.
 
@@ -124,7 +172,7 @@ def _load_prior_author_weeks() -> dict[tuple[str, str], str]:
 
     DOES I/O. CAN raise (network/API errors) — the caller (run()) is
     responsible for catching it and failing open."""
-    cols = ("Post_Date", "Author_Name", "ACTION", "Comment_Status", "Post_URL")
+    cols = ("Post_Date", "Author_Name", "ACTION", "Comment_Status", "Post_URL", "Author_LI_URL")
     ranges = [SCORED.col(c) for c in cols]
     columns = sheets.batch_get_values(ranges)
     flat = [[(r[0] if r else "") for r in col] for col in columns]
@@ -140,7 +188,7 @@ def _load_prior_author_weeks() -> dict[tuple[str, str], str]:
         d = parse_date(row["Post_Date"])
         if d is None:
             continue
-        key = (row["Author_Name"], iso_week_key(d))
+        key = (_author_key(row), iso_week_key(d))
         index.setdefault(key, row["Post_URL"])
     return index
 
@@ -307,16 +355,16 @@ def apply_weekly_cap(
     TWO PASSES, IN THIS ORDER, and the order is load-bearing:
 
     1. WITHIN-BATCH, among `rows` itself — unchanged since this function's
-       original version. Group eligible rows by (Author_Name,
+       original version. Group eligible rows by (_author_key(row),
        iso_week_key(Post_Date)); within a group, keep the top
        AUTHOR_ELIGIBLE_POSTS_PER_WEEK by Total_Score (ties: earlier
        Post_Date), suppress the rest with a reason ending "lower score."
 
     2. CROSS-RUN, against `prior_author_weeks` — a second pass over whatever
        survived step 1. `prior_author_weeks` is a
-       {(Author_Name, iso_week_key): prior_Post_URL} index built from rows
-       ALREADY WRITTEN to Scored Posts in an earlier scoring run (see
-       _load_prior_author_weeks). Any survivor whose (Author_Name, week) is
+       {(_author_key(row), iso_week_key): prior_Post_URL} index built from
+       rows ALREADY WRITTEN to Scored Posts in an earlier scoring run (see
+       _load_prior_author_weeks). Any survivor whose (author key, week) is
        already in that index is suppressed too — REGARDLESS OF ITS OWN
        SCORE — with a reason distinguishable from step 1's: it names the
        prior row's Post_URL and says "earlier scoring run."
@@ -332,10 +380,23 @@ def apply_weekly_cap(
 
     THIS RULE HAS TWO STATED PROXIES, both deliberate and both incomplete:
 
-    - PROXY 1 — author identity is exact string equality on Author_Name.
-      Known miss: display-name variants defeat it (the live queue holds both
-      "Cheree C. R." and "Cheree R.", possibly the same person). No fuzzy
-      matching is implemented; this is a documented gap, not an oversight.
+    - PROXY 1 — author identity is _author_key(row) (see its docstring):
+      primarily the LinkedIn handle parsed from Author_LI_URL, falling back
+      to exact string equality on Author_Name when no handle is parseable.
+      P79 (this patch) replaced the old Author_Name-only key. What it FIXES:
+      the live queue held both "Cheree C. R." and "Cheree R.", the same
+      person (linkedin.com/in/chereeraymsed) — those two rows now collide,
+      where under P78 they did not. It also fixes the OTHER direction: two
+      genuinely different people who happen to share a display name
+      previously collided as false positives under P78 (a legitimate post
+      wrongly suppressed); keying on the handle separates them. What it
+      still MISSES: (a) a changed LinkedIn vanity URL defeats the primary
+      key too, same shape as a changed display name, just rarer; (b) a row
+      with no parseable Author_LI_URL falls back to `name:<Author_Name>`, so
+      a person who has a handle on one row and none on another still evades
+      the cap — no worse than P78's old behavior for that case, not newly
+      fixed. No fuzzy matching is implemented; both misses are documented
+      gaps, not oversights.
 
     - PROXY 2 — an eligible prior row consumes its week even if its comment
       was later rejected, expired, or never posted. `prior_author_weeks` is
@@ -344,7 +405,10 @@ def apply_weekly_cap(
       is the conservative direction (risk of under-engaging an author whose
       earlier post never actually got a comment out), not the loose one
       (double-engaging within a week); the looser rule would need queue-side
-      state that scoring doesn't have.
+      state that scoring doesn't have. Confirmed live: on 2026-08-08 QID 251
+      (Jeanne Schopf) was hand-kept during triage because its only same-week
+      sibling, QID 312, failed to post with a Unipile 422 and its comment
+      never reached the author.
 
     Returns the TOTAL suppressed across both passes. `prior_author_weeks`
     defaults to {} so existing single-argument callers (and every existing
@@ -357,7 +421,7 @@ def apply_weekly_cap(
         d = parse_date(row["Post_Date"])
         if d is None:
             continue
-        groups.setdefault((row["Author_Name"], iso_week_key(d)), []).append(row)
+        groups.setdefault((_author_key(row), iso_week_key(d)), []).append(row)
     suppressed = 0
     for members in groups.values():
         if len(members) < 2:
