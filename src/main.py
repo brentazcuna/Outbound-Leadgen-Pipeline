@@ -67,7 +67,25 @@ def daily() -> None:
             # defined whatever shape the API returns.
             scrape_time = finished_at if scrape_time is None else max(scrape_time, finished_at)
             items = apify_client.fetch_items(run["defaultDatasetId"])
-            records.extend(apify_client.map_record(i) for i in items)
+            # map_record's query_fallback is a single STRING, and this lane
+            # runs `queries` (plural, currently 22) as one Apify call -- the
+            # actor's response only tells us which lane a post came from, not
+            # which of the 22 keywords matched it (query.search is populated
+            # by the actor itself, when it is populated at all; this fallback
+            # only fires when it is not). Passing all 22 queries joined would
+            # look like real per-post attribution and would not be: it is
+            # noise dressed up as data. Passing nothing (the "" default)
+            # keeps the QUERY cell silently blank, which is worse -- it reads
+            # as "no query info exists" rather than "info was lost". The lane
+            # id (the part of `label` before ":") plus the query count is
+            # honest about exactly what is known: one of these N queries
+            # found this post, unknown which. Rejected alternative: the full
+            # joined query list -- it does not rescue attribution on its own,
+            # it just makes the column noisy; a short marker makes the column
+            # honest about the loss instead.
+            lane_id = label.split(":", 1)[0].strip()
+            query_fallback = f"lane:{lane_id} (unattributed, {len(queries)} queries)"
+            records.extend(apify_client.map_record(i, query_fallback) for i in items)
             lanes_run.append(label)
         if scrape_time is None:
             raise RuntimeError("No scrape completed")

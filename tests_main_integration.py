@@ -107,7 +107,10 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
 
     main.apify_client.run_scrape = fake_run_scrape
     main.apify_client.fetch_items = lambda ds: [{"n": k} for k in range(items_by_ds.get(ds, 0))]
-    main.apify_client.map_record = lambda i: i
+    # main.py now calls map_record(i, query_fallback) with a lane-derived
+    # fallback string (P80) -- accept the extra arg without using it, since
+    # no scenario here asserts on the fallback value itself.
+    main.apify_client.map_record = lambda i, query_fallback="": i
 
     # trip_breaker writes to the Config tab via sheets. It was previously
     # unmocked and safe only because B7 never fired at 0 records; the moment a

@@ -173,15 +173,16 @@ CONFIG_TAB = "Config"
 RUN_LOG_TAB = "Run_Log"
 ACCOUNTS_TAB = "Accounts"
 
-# Scored Posts: 26 columns, A-Z, exact order (verified live 2026-07-18;
-# F1_Reason and F2_Reason APPENDED as columns Y/Z on 2026-08-06).
+# Scored Posts: 27 columns, A-AA, exact order (verified live 2026-07-18;
+# F1_Reason and F2_Reason APPENDED as columns Y/Z on 2026-08-06; Query
+# APPENDED as column AA at P80, 2026-08-09).
 SCORED_POSTS_COLUMNS = [
     "Scrape_Date", "Post_Date", "Post_URL", "Author_Name", "Author_Headline",
     "Author_LI_URL", "Author_Location", "Post_Text", "Total_Score", "ACTION",
     "Engage_Before", "ICP_Unverified", "F1_Score", "F2_Score", "F3_Score",
     "F4_Score", "F5_Score", "F4_Reason", "Comment_Suggestion",
     "Auto_Skip_Triggered", "Auto_Skip_Reason", "Actioned", "Comment_Status",
-    "Suppression_Reason", "F1_Reason", "F2_Reason",
+    "Suppression_Reason", "F1_Reason", "F2_Reason", "Query",
 ]
 # F1_Reason (Y) and F2_Reason (Z) APPENDED 2026-08-06, obeying the same
 # append-never-insert rule as QUEUE_COLUMNS below: every A1 range for this
@@ -199,6 +200,24 @@ SCORED_POSTS_COLUMNS = [
 # the sheet. F1_Reason and F2_Reason exist to let that audit trail actually
 # reach the tab; they do not add a new check, they surface one that already
 # ran and was being thrown away.
+#
+# Query (AA) APPENDED at P80, 2026-08-09, obeying the same rule -- it goes on
+# the end for the same reason F1_Reason/F2_Reason did. It exists for the same
+# "computed but discarded" reason those two did: src/apify_client.py's
+# map_record() already computes a QUERY key
+# (`_dig(item, "query", "search", default=query_fallback)`) for every record,
+# but until this append there was no column for it and assemble_row() never
+# copied it into the row dict, so write_rows silently discarded it on every
+# single row, always. Query surfaces a value that was already being computed
+# and thrown away; it does not add a new computation.
+#
+# The cell can hold MORE THAN ONE query string, semicolon-joined: Layer 1
+# (cross-query, in-batch) dedup in scoring.dedup() collapses a post matched by
+# several keyword queries down to one surviving row, and as of P80 it
+# accumulates every collapsed record's QUERY value onto that survivor instead
+# of discarding the losers' values along with the rest of their record. The
+# joined string is sorted and deduplicated so the same underlying set of
+# queries always produces the same cell text.
 
 # Comment_Review_Queue: 29 columns, A-AC, header at ROW 1 (normalized
 # 2026-07-18; Date_Added appended 2026-07-22 per Derek — the date the queue row

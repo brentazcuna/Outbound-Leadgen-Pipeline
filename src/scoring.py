@@ -53,6 +53,25 @@ def build_system_prompt() -> str:
     return text
 
 
+def _merge_queries(existing: str, new: str) -> str:
+    """Combine two QUERY cell values into one stable, deduplicated,
+    semicolon-joined string.
+
+    Splits both on ";", strips whitespace, drops blank parts (so a missing
+    or empty QUERY never contributes a stray separator), unions what is left,
+    and SORTS before rejoining -- sorted so the same underlying set of
+    queries always produces the same string, regardless of which record
+    happened to arrive first. If every contributing value is blank, returns
+    "". Pure; never raises on None (treated the same as "")."""
+    parts = set()
+    for value in (existing, new):
+        for part in (value or "").split(";"):
+            part = part.strip()
+            if part:
+                parts.add(part)
+    return ";".join(sorted(parts))
+
+
 def dedup(
     records: list[dict], existing_urls: set[str], existing_activity_ids: set[str] = frozenset()
 ) -> tuple[list[dict], int, int]:
@@ -65,9 +84,22 @@ def dedup(
     shapes to the same id, so matching on it too closes that gap. A record
     with an unparseable URL (activity id None) is never matched by id --
     only real, non-null ids are compared, so unparseable URLs never
-    collapse into each other."""
+    collapse into each other.
+
+    Layer 1 does not just count a collapsed duplicate and drop it: since P80
+    it accumulates the loser's QUERY value onto the SURVIVING record's QUERY
+    field via _merge_queries(), in place, so a post matched by several
+    keyword queries keeps all of them (sorted, semicolon-joined) instead of
+    only the first query that happened to find it. The dedup KEY and which
+    record survives (first-in-list-order) are unchanged -- only the
+    survivor's QUERY value is enriched. Layer 2 (cross-sheet, against
+    existing_urls/existing_activity_ids) is NOT touched: it only has URL/
+    activity-id sets from the sheet, never the sheet row's actual QUERY
+    cell, so there is nothing on that side to accumulate onto."""
     seen_urls: set[str] = set()
     seen_activity_ids: set[str] = set()
+    survivors_by_url: dict[str, dict] = {}
+    survivors_by_activity: dict[str, dict] = {}
     unique: list[dict] = []
     xquery = 0
     for r in records:
@@ -76,10 +108,17 @@ def dedup(
         is_dupe = url_key in seen_urls or (activity_key is not None and activity_key in seen_activity_ids)
         if is_dupe:
             xquery += 1
+            survivor = survivors_by_url.get(url_key)
+            if survivor is None and activity_key is not None:
+                survivor = survivors_by_activity.get(activity_key)
+            if survivor is not None:
+                survivor["QUERY"] = _merge_queries(survivor.get("QUERY", ""), r.get("QUERY", ""))
             continue
         seen_urls.add(url_key)
+        survivors_by_url[url_key] = r
         if activity_key is not None:
             seen_activity_ids.add(activity_key)
+            survivors_by_activity[activity_key] = r
         unique.append(r)
     fresh = []
     for r in unique:
@@ -567,6 +606,11 @@ def assemble_row(record: dict, scored: dict, scrape_time: datetime) -> dict:
         # write-boundary cap, no need for a separate constant per column.
         "F1_Reason": (scored.get("F1_Reason") or "")[:F4_REASON_CAP],
         "F2_Reason": (scored.get("F2_Reason") or "")[:F4_REASON_CAP],
+        # QUERY comes from the Apify record (map_record already computed it,
+        # possibly enriched by dedup()'s Layer-1 accumulation), not from the
+        # model's JSON -- direct indexing, not .get(), matching Post_URL/
+        # Author_Location above: map_record() always sets this key.
+        "Query": record["QUERY"],
     }
 
 
