@@ -356,12 +356,21 @@ agencies exist and we have never once searched for them by name or by headline.
 The measurement says our current instrument does not reach them; it says
 nothing about whether they post.
 
-**The `TIER_14` defect is now a live problem for any future arm.** Any probe
-ranked on this regex would count Texas independent districts as regional
-agencies and mis-rank the result — the same class of error as the code-69
-mistake it was built to detect. It needs an `ISD` disambiguation (state, or
-`Intermediate`/`Independent` context) before it is used to score another arm.
-This belongs in `docs/comment_defect_register.md`.
+**The `TIER_14` defect was a live problem for any future arm — FIXED
+2026-08-10, PR #103.** Any probe ranked on the old regex would have counted
+Texas independent districts as regional agencies and mis-ranked the result —
+the same class of error as the code-69 mistake the instrument was built to
+detect. The fix disambiguates `ISD`, states the proxy boundary it knowingly
+gives up (Michigan districts named only "…Schools"), and **remeasured `RATES`
+under the corrected regex** (run `31404184535`) rather than leaving the old
+conversion table in place — which matters, because §6e's contaminated 30.8%
+came out of that table.
+
+One detail from that work worth carrying forward: its first mutation reported
+a **false SURVIVED** because the mutated regex was unbalanced, so `re.compile`
+raised at import and the suite died before printing any `FAIL`. That is
+exactly the trap CLAUDE.md names under Verification, and the diff is what
+caught it.
 
 ### 6g — recommendation
 
