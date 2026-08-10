@@ -408,6 +408,83 @@ _inv_auto_hot = {"F1_Score":20,"F2_Score":20,"F3_Score":0,"F4_Score":0,"F5_Score
                  "Total_Score":46,"ACTION":"Skip",
                  "Auto_Skip_Reason":"Non-US author, no US district scope","F1_Reason":""}
 _verify_scores(_inv_auto_hot)
+
+# --- Patch 46 content-maximal promotion, enforced in code -------------------
+# Triggering measurement: stability sweep 31438246567 returned F1=4 F2=20 F3=10
+# F4=20 F5=8 / Total 62 / ICP_Unverified=No on ALL TEN runs and still split
+# Engage:7 / Usually Engage:3. Every input identical; the rule has no judgment
+# in it. These cases pin the conjunction, the zone, the ordering against Patch
+# 30, and the two ways the exception must NOT fire.
+_cm = {"F1_Score":4,"F2_Score":20,"F3_Score":10,"F4_Score":20,"F5_Score":8,
+       "Total_Score":62,"ACTION":"Usually Engage","ICP_Unverified":"No",
+       "F1_Reason":"","F4_Reason":""}
+_verify_scores(_cm)
+check("P46: content-maximal 62 promoted to Engage",
+      _cm["ACTION"] == "Engage" and "Content-maximal" in _cm["F4_Reason"], str(_cm["ACTION"]))
+
+# The note goes to F4_Reason because Patch 46 names that field, not F1_Reason
+# where every other guard in _verify_scores writes.
+check("P46: note lands in F4_Reason, not F1_Reason",
+      "Content-maximal" in _cm["F4_Reason"] and "Content-maximal" not in _cm["F1_Reason"])
+
+# ORDERING against Patch 30. Patch 46 promotes FIRST, then the ICP downgrade
+# applies -- so a content-maximal row with ICP_Unverified=Yes must land on
+# Usually Engage carrying BOTH notes. Moving the promotion below the ICP block
+# leaves this row on Usually Engage with only one note, which is why the
+# F4_Reason assertion is what discriminates.
+_cm_icp = {"F1_Score":4,"F2_Score":20,"F3_Score":10,"F4_Score":20,"F5_Score":8,
+           "Total_Score":62,"ACTION":"Usually Engage","ICP_Unverified":"Yes",
+           "F1_Reason":"","F4_Reason":""}
+_verify_scores(_cm_icp)
+check("P46 then P30: promoted row with ICP_Unverified lands on Usually Engage",
+      _cm_icp["ACTION"] == "Usually Engage"
+      and "Content-maximal" in _cm_icp["F4_Reason"]
+      and "downgraded" in _cm_icp["F1_Reason"], str(_cm_icp["ACTION"]))
+
+# NOT content-maximal: one factor below maximum. Same Total, same zone.
+# Without the conjunction check this promotes and the rubric is contradicted.
+_cm_no = {"F1_Score":6,"F2_Score":20,"F3_Score":10,"F4_Score":18,"F5_Score":8,
+          "Total_Score":62,"ACTION":"Usually Engage","ICP_Unverified":"No",
+          "F1_Reason":"","F4_Reason":""}
+_verify_scores(_cm_no)
+check("P46: 62 that is NOT content-maximal is left alone",
+      _cm_no["ACTION"] == "Usually Engage" and "Content-maximal" not in (_cm_no["F4_Reason"] or ""),
+      str(_cm_no["ACTION"]))
+
+# OUT OF ZONE: the rubric says this exception does NOT apply in 43-44. A
+# content-maximal composition cannot reach 43-44 with a valid F1/F5, so this
+# uses a synthetic row purely to pin the zone check itself.
+_cm_zone = {"F1_Score":0,"F2_Score":20,"F3_Score":10,"F4_Score":20,"F5_Score":0,
+            "Total_Score":50,"ACTION":"Usually Engage","ICP_Unverified":"No",
+            "F1_Reason":"","F4_Reason":""}
+_verify_scores(_cm_zone)
+check("P46: content-maximal OUTSIDE the 62-63 zone is not promoted",
+      _cm_zone["ACTION"] == "Usually Engage", str(_cm_zone["ACTION"]))
+
+# The Auto_Skip_Reason escape hatch. DISCRIMINATING by construction: the row
+# carries ACTION="Usually Engage" so it reaches the guard, and an auto-skip
+# reason so the clause must stop it. A Skip-labelled row would test nothing --
+# the "Usually Engage" scope already excludes it, and a test that passes with
+# the clause deleted discriminates nothing (see THE 43/44 NOTE in
+# action_tier.py for the precedent this repo set on exactly that mistake).
+_cm_auto = {"F1_Score":4,"F2_Score":20,"F3_Score":10,"F4_Score":20,"F5_Score":8,
+            "Total_Score":62,"ACTION":"Usually Engage","ICP_Unverified":"No",
+            "Auto_Skip_Reason":"Hiring/recruiting post","F1_Reason":"","F4_Reason":""}
+_verify_scores(_cm_auto)
+check("P46: an auto-skip reason blocks the promotion",
+      _cm_auto["ACTION"] == "Usually Engage", str(_cm_auto["ACTION"]))
+
+# BOUNDARY, pinned deliberately: a content-maximal 62 labelled Monitor is NOT
+# promoted. Patch 46 modifies the round-DOWN (whose outcome is Usually
+# Engage); a Monitor at 62 is a band mismatch inside a zone the band guard
+# skips, which is a separate open gap. This test is what stops a later session
+# widening the scope to RANK < Engage without deciding that question.
+_cm_monitor = {"F1_Score":4,"F2_Score":20,"F3_Score":10,"F4_Score":20,"F5_Score":8,
+               "Total_Score":62,"ACTION":"Monitor","ICP_Unverified":"No",
+               "F1_Reason":"","F4_Reason":""}
+_verify_scores(_cm_monitor)
+check("P46: content-maximal 62 labelled Monitor is left alone (separate gap)",
+      _cm_monitor["ACTION"] == "Monitor", str(_cm_monitor["ACTION"]))
 check("invalid-Skip guard leaves a REAL auto-skip alone even when factors were "
       "not zeroed (Total 46 + reason present -> still Skip)",
       _inv_auto_hot["ACTION"] == "Skip" and "Invalid Skip" not in _inv_auto_hot["F1_Reason"],

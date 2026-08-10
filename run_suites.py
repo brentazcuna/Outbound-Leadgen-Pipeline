@@ -146,7 +146,16 @@ SUITES = [
     # "Actions and Metadata, nothing else", and a token built to that spec
     # dispatches perfectly while 403ing every alert.
     # RECOUNTED from `grep -c '^PASS'`, not derived by addition. [2026-08-07]
-    ("tests_logic.py", 1241), # 1237 -> 1241: +4 net, score_roster_sample.py's
+    ("tests_logic.py", 1248), # 1241 -> 1248: +7 for the Patch 46 content-maximal
+                              # promotion enforced in code (src/scoring.py's
+                              # _verify_scores). Pins the conjunction, the
+                              # 62-63 zone, the ordering against Patch 30, the
+                              # Auto_Skip_Reason escape, and the deliberate
+                              # BOUNDARY that a content-maximal 62 labelled
+                              # Monitor is NOT promoted. RECOUNTED via
+                              # `python tests_logic.py | grep -c '^PASS'`.
+                              # [2026-08-11]
+                              # 1237 -> 1241: +4 net, score_roster_sample.py's
                               # static safety scan (new sibling to
                               # rescore_sample.py's own scan): no sheet-write
                               # helper call, no run_scrape call, the
