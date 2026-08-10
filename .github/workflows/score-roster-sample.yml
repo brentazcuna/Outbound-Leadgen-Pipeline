@@ -47,6 +47,10 @@ on:
         description: "Cap on how many candidate records get scored (ROSTER_MAX). 40 default -- the script refuses outright above 60."
         required: false
         default: "40"
+      stats:
+        description: 'Type "yes" for the FREE concurrent-employer population report: scores nothing, calls no model, returns before the spend gate. Ignores the rows cap (it is a cost guard and this pass has no cost).'
+        required: false
+        default: ""
       datasets:
         description: "Comma-separated Apify dataset id override (ROSTER_DATASETS). Blank = the script's two built-in roster datasets."
         required: false
@@ -73,6 +77,7 @@ jobs:
         run: python score_roster_sample.py
         env:
           ROSTER_CONFIRM: ${{ inputs.confirm }}
+          ROSTER_STATS: ${{ inputs.stats }}
           ROSTER_MAX: ${{ inputs.rows }}
           ROSTER_DATASETS: ${{ inputs.datasets }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

@@ -61,11 +61,15 @@ Run (dry run, default -- prints the plan, calls nothing billed):
     python score_roster_sample.py
 Run (confirmed, spends money):
     ROSTER_CONFIRM=yes python score_roster_sample.py
+Run (FREE population sizing -- scores nothing, calls no model, returns before
+the spend gate; ignores ROSTER_MAX because that guard is about cost):
+    ROSTER_STATS=yes python score_roster_sample.py
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
@@ -87,6 +91,13 @@ ROSTER_DATASETS = (
     else DEFAULT_ROSTER_DATASETS
 )
 ROSTER_CONFIRM = os.environ.get("ROSTER_CONFIRM", "no")
+# ROSTER_STATS=yes: report concurrent-employer statistics and exit WITHOUT
+# scoring anything. Free -- fetch_items() is a GET against an already-collected
+# dataset and nothing below calls the model. Exists to size the population a
+# Patch 56 (concurrent-employer conflict resolution) would touch, on
+# production-representative data rather than on a roster sample enriched for
+# agency staff. Checked BEFORE the ROSTER_CONFIRM gate, so it can never spend.
+ROSTER_STATS = os.environ.get("ROSTER_STATS", "no")
 ROSTER_MAX = int(os.environ.get("ROSTER_MAX", "40"))
 ROSTER_REPORT_PATH = os.environ.get("ROSTER_REPORT_PATH", "roster_report.md")
 
@@ -241,7 +252,69 @@ def build_plan() -> dict | None:
         "candidate_count": len(deduped),
         "capped": capped,
         "sampled": sampled,
+        # Full deduped list, uncapped. ROSTER_STATS reads THIS: the
+        # ROSTER_MAX guard is a COST guard, and the stats pass spends
+        # nothing, so truncating it there would throw away free evidence
+        # for no reason.
+        "candidates": deduped,
     }
+
+
+# Institutional-employer detector. STATED AS A PROXY: it stands in for "this
+# organisation is a US public K-12 district or regional service agency", i.e.
+# an F1 20/14 entity. It knowingly misses agencies whose NAME carries no type
+# token -- "Oakland Schools" is a Michigan ISD and does not match -- which is
+# the same gap docs/lane_b_resa_isd_plan_2026-08-10.md records at 6c for the
+# rubric's own token list and at 13b for a hand-written version of this very
+# regex. So every count it produces is a FLOOR, never a total, and the report
+# says so. It is a sizing instrument for one decision; it must never tier a row.
+_INSTITUTIONAL = re.compile(
+    r"(\bISD\b|\bRESA\b|\bESD\b|\bBOCES\b|\bESC\b|\bIU\s*\d+\b|\bUSD\b|\bCSD\b"
+    r"|intermediate unit|intermediate school district|school district"
+    r"|public schools|county office of education|educational service"
+    r"|education service|area education agency|\bESU\b)",
+    re.I,
+)
+
+
+def employer_stats_report(plan: dict) -> str:
+    """FREE. Sizes the population a concurrent-employer rule would touch.
+    Scores nothing and calls no model."""
+    rows = plan.get("candidates") or plan["sampled"]
+    multi = [r for r in rows
+             if "more than one current position" in (r.get("AUTHOR_DATA_GAPS") or "")]
+    outranked = [r for r in multi
+                 if (r.get("AUTHOR_CONCURRENT_COMPANIES") or "")
+                 and _INSTITUTIONAL.search(r.get("AUTHOR_CONCURRENT_COMPANIES") or "")
+                 and not _INSTITUTIONAL.search(r.get("AUTHOR_CURRENT_COMPANY") or "")]
+    n = len(rows)
+    lines = [
+        "# Concurrent-employer population sizing",
+        "",
+        "FREE — no post was scored and no model was called. `ROSTER_STATS=yes` "
+        "returns before the spend gate.",
+        "",
+        f"- rows examined: **{n}**",
+        f"- rows whose author lists MORE THAN ONE current position: "
+        f"**{len(multi)}** ({100*len(multi)/n:.1f}%)" if n else "- no rows",
+        f"- of those, rows where a CONCURRENT employer looks institutional and "
+        f"the PRIMARY does not: **{len(outranked)}** "
+        f"({100*len(outranked)/n:.1f}% of all rows)" if n else "",
+        "",
+        "**Read the second number as a FLOOR.** The detector is a name-token "
+        "proxy and misses agencies whose name carries no token (\"Oakland "
+        "Schools\" is a Michigan ISD and does not match). The true rate is "
+        "higher by an unmeasured amount.",
+        "",
+        "## The outranked rows",
+        "",
+        "| Author | Primary (scored today) | Concurrent (institutional) |",
+        "|---|---|---|",
+    ]
+    for r in outranked:
+        lines.append(f"| {r.get('AUTHOR_NAME','')} | {r.get('AUTHOR_CURRENT_COMPANY','')} "
+                     f"| {r.get('AUTHOR_CONCURRENT_COMPANIES','')} |")
+    return "\n".join(lines)
 
 
 def dry_run_report(plan: dict) -> str:
@@ -478,7 +551,9 @@ def main() -> int:
     if plan is None:
         return 2
 
-    if ROSTER_CONFIRM.strip() != "yes":
+    if ROSTER_STATS.strip() == "yes":
+        report = employer_stats_report(plan)
+    elif ROSTER_CONFIRM.strip() != "yes":
         report = dry_run_report(plan)
     else:
         report = run_confirmed(plan)
