@@ -40,9 +40,39 @@ the same way and the code gives no hint of it at the call site.
 ## The fix, in order
 
 1. **First**, add `Query` as the header of column **AA** on the Scored Posts
-   tab — cell `AA1`, exact string `Query`, no trailing space. Nothing else; the
-   26 existing headers must not move.
+   tab. This is **TWO API calls, not one** — see below. Exact string `Query`,
+   no trailing space. Nothing else; the 26 existing headers must not move.
 2. **Then** merge this PR.
+
+### Step 1 is two calls: widen the grid, THEN write the cell
+
+**Writing `AA1` directly fails.** A Google Sheet has a fixed grid size, and the
+Scored Posts tab's grid was exactly 26 columns wide — so cell `AA1` did not
+exist to be written to. The first attempt returned:
+
+```
+Range ('Scored Posts'!AA1) exceeds grid limits. Max rows: 2582, max columns: 26
+```
+
+The working sequence, performed 2026-08-09:
+
+1. `spreadsheets.batchUpdate` → `updateSheetProperties` with
+   `gridProperties.columnCount = 27` on `sheetId: 0` (Scored Posts). Widening
+   the grid alone adds an empty, unnamed column and is harmless.
+2. `spreadsheets.values.update` on `'Scored Posts'!AA1` = `Query`.
+3. Re-read `'Scored Posts'!1:1` and confirm 27 headers in `SCORED_POSTS_COLUMNS`
+   order. **Read it back — do not assume the write landed**, which is the same
+   discipline the v1.6 incident taught.
+
+**This is exactly what `sheets.ensure_columns` does for you** and why the
+asymmetry above matters more than it first appears: `ensure_columns` handles the
+grid resize *and* the header write, so a Queue column append is genuinely one
+call, while a Scored Posts append is two plus a verification. Doing it by hand
+means doing both halves.
+
+A note for whoever adds column AB: the grid is now 27 wide, so the next append
+needs the same widen-first sequence. This does not get easier until Scored Posts
+is wired to `ensure_columns` the way the Queue tab is.
 
 Step 1 alone is harmless while the code is still at 26 columns: `verify_header`
 compares only `actual_row[:26]`, so a 27th header it does not know about is
