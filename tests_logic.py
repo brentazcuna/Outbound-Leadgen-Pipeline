@@ -3406,10 +3406,11 @@ _lane_label, _lane_q, _lane_ov = _ap.LANES[0]
 
 check("lane: exactly one lane ships", len(_ap.LANES) == 1, str([l[0] for l in _ap.LANES]))
 check("lane: override pins code 67", _lane_ov == {"authorsIndustryId": ["67"]}, str(_lane_ov))
-check("lane: 22 queries", len(_lane_q) == 22, str(len(_lane_q)))
+check("lane: 15 queries (P81 cut 7 on measured yield)", len(_lane_q) == 15,
+      str(len(_lane_q)))
 # A duplicated query is not cosmetic: it doubles that query's Apify spend and
 # inflates the raw count B7 measures, for zero extra posts after Layer 1 dedup.
-check("lane: no duplicate queries", len(set(_lane_q)) == 22,
+check("lane: no duplicate queries", len(set(_lane_q)) == 15,
       str([q for q in set(_lane_q) if _lane_q.count(q) > 1]))
 check("lane: the dead query stays dead (0 posts in code 67, 1 in code 105)",
       "cell phone policy school district" not in _lane_q)
@@ -3430,17 +3431,35 @@ check("B7: ceiling exceeds the theoretical max",
 check("B7: theoretical max is queries x maxPosts",
       _ap.theoretical_max_records() == len(_lane_q) * _ap.BASE_INPUT["maxPosts"],
       str(_ap.theoretical_max_records()))
-# The measured raw volume of arms D + H, the configuration this lane ships, must
-# sit under the ceiling -- otherwise B7 trips on the first live run by design.
-check("B7: the arms' measured 384 raw records do not trip the ceiling",
-      384 <= _ap.b7_ceiling(), f"384 vs ceiling {_ap.b7_ceiling()}")
+# A legitimately-large live cycle must sit under the ceiling -- otherwise B7
+# trips by design on a healthy run.
+#
+# THIS CHECK USED TO READ `384 <= b7_ceiling()`, the measured raw volume of
+# probe arms D + H. P81 did not merely change that number, it INVALIDATED the
+# check: at 15 queries x maxPosts 20 the theoretical max is 300, so 384 records
+# cannot be returned at all. The old assertion still PASSED (384 <= 405) while
+# asserting that a volume above the theoretical maximum fits under the ceiling,
+# which is vacuous. It survived the cut silently, and a passing vacuous check is
+# worse than a failing one.
+#
+# 384 also belonged to a configuration that no longer exists: 22 queries on a
+# MONTH window. The shipped config is 15 queries on a 24h window, whose measured
+# raw volume is ~65-97 records/cycle (docs/derek_update_2026-08-08_sourcing_and_
+# scoring.md). The guard is now stated against the bound that actually
+# constrains a live run, and it is derived, not a literal.
+check("B7: a full-bore cycle (every query returning its cap) does not trip B7",
+      _ap.theoretical_max_records() <= _ap.b7_ceiling(),
+      f"max={_ap.theoretical_max_records()} vs ceiling={_ap.b7_ceiling()}")
+# And the observed live volume must sit under it with real room, not just fit.
+check("B7: observed live volume (~97 peak) clears the ceiling with margin",
+      97 * 2 <= _ap.b7_ceiling(), f"194 vs ceiling {_ap.b7_ceiling()}")
 
 # Prove the derivation is LIVE, not a constant that happens to be large enough
 # today. Add a query and both numbers must move together, keeping the inequality.
 _o_lanes = list(_ap.LANES)
 try:
     _max0, _ceil0 = _ap.theoretical_max_records(), _ap.b7_ceiling()
-    _ap.LANES[0] = (_lane_label, _lane_q + ["fake 23rd query"], _lane_ov)
+    _ap.LANES[0] = (_lane_label, _lane_q + ["fake 16th query"], _lane_ov)
     _max1, _ceil1 = _ap.theoretical_max_records(), _ap.b7_ceiling()
     check("B7: adding a query raises the theoretical max", _max1 > _max0, f"{_max0}->{_max1}")
     check("B7: adding a query raises the ceiling with it", _ceil1 > _ceil0,
@@ -3449,7 +3468,7 @@ try:
           _ceil1 > _max1, f"ceiling={_ceil1} max={_max1}")
 finally:
     _ap.LANES[:] = _o_lanes
-check("B7: lane list restored after the liveness probe", len(_ap.LANES[0][1]) == 22,
+check("B7: lane list restored after the liveness probe", len(_ap.LANES[0][1]) == 15,
       str(len(_ap.LANES[0][1])))
 
 # maxPosts is an OVERRIDABLE key and run_scrape applies each lane's overrides to
@@ -3474,7 +3493,7 @@ try:
 finally:
     _ap.LANES[:] = _o_lanes
 check("B7: shipped bound is unchanged by the override cases",
-      _ap.theoretical_max_records() == 440 and _ap.b7_ceiling() == 594,
+      _ap.theoretical_max_records() == 300 and _ap.b7_ceiling() == 405,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
 # The lane's overrides must reach the ACTOR PAYLOAD, and must not touch

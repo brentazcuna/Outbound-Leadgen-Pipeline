@@ -110,14 +110,39 @@ def _request_with_retry(method: str, url: str, *, max_retries: int, **kw):
         return resp
     raise RuntimeError("unreachable")  # loop always returns or raises
 
+# P81, 2026-08-09: CUT FROM 22 QUERIES TO 15 on measured per-keyword yield.
+# Every query below was scraped in ITS OWN Apify run (one run per query, so
+# attribution is by construction, not by trusting the actor's query.search),
+# maxPosts 50, postedLimit "week" -- run 31296918242, measured 05:43 UTC.
+# Full table: docs/keyword_effectiveness_2026-08-09.md.
+#
+# The seven cut, with what each returned in a FULL WEEK:
+#   "literacy coaching"                       0 posts
+#   "Title I reading intervention"            0 posts
+#   "literacy coach interventionist"          0 posts
+#   "district professional learning"          0 posts
+#   "career pathways students"               50+ posts, ~1 eligible (rate 0.02)
+#   "professional development follow through" 10 posts, 0 eligible (modal
+#                                             auto-skip: hiring/recruiting)
+#   "instructional coaching implementation"    6 posts, 0 eligible
+#
+# The four zeros are REAL zeros, not failures -- all 22 runs succeeded, so an
+# empty return is a measurement. Note "literacy coaching" returned 0 while
+# "teacher coaching cycles" returned 8 and is KEPT: the topic is not too
+# narrow, that exact phrasing is dead on LinkedIn. A query returning nothing
+# still costs an actor run every cycle.
+#
+# "AI policy schools" is DELIBERATELY KEPT despite a 0.07 rate: 46 posts/week
+# is real volume on a real topic, so the phrasing is attracting the wrong
+# authors rather than the topic being wrong. The recommendation was to REWORD
+# it and no replacement has been chosen. Do not cut it as an obvious follow-up.
 TIER1_QUERIES = [
     "#scienceofreading", "MTSS literacy", "literacy implementation",
-    "literacy coaching", "phonics instruction", "#structuredliteracy",
+    "phonics instruction", "#structuredliteracy",
 ]
 TIER2_QUERIES = [
     "classroom phonics instruction", "district literacy team",
-    "elementary reading teacher", "Title I reading intervention",
-    "literacy coach interventionist",
+    "elementary reading teacher",
 ]
 
 # The KB mandate/consultant topics, measured as probe arm H against code 67:
@@ -132,19 +157,27 @@ TIER2_QUERIES = [
 # the pain points ICP 02.2 states about itself in `02 ICP Playbooks`.
 #
 # `cell phone policy school district` is the eighth mandate area and is
-# DELIBERATELY ABSENT: it returned 0 posts in code 67 and 1 in code 105. Twelve
-# topics minus that one = 11, and 11 + the 11 literacy queries above = 22.
+# DELIBERATELY ABSENT: it returned 0 posts in code 67 and 1 in code 105.
 #
-# DUPLICATION IS INTENTIONAL. scrape_probe.BROAD_QUERIES holds the same 11
-# strings PLUS the dead query, and the two lists must NOT be derived from each
-# other: the probe is a frozen record of an experiment, and arms G and H stay
-# reproducible only while their query list is exactly what they ran with.
+# THE ARITHMETIC, RESTATED FOR P81. It used to read: twelve topics minus that
+# dead one = 11, and 11 + the 11 literacy queries above = 22. P81 then cut four
+# of these mandate queries and three literacy ones on measured yield, so the
+# count is now 11 - 4 = 7 mandate + (6-1) TIER1 + (5-2) TIER2 = **15**.
+# `cell phone policy school district` is still excluded and is now one of FIVE
+# mandate topics that are not queried -- it was excluded on measurement before
+# ever shipping, the other four on measurement after.
+#
+# DUPLICATION IS INTENTIONAL, AND P81 WIDENED THE GAP ON PURPOSE.
+# scrape_probe.BROAD_QUERIES still holds the ORIGINAL 11 strings plus the dead
+# query, and must NOT be updated to match this list. The probe is a frozen
+# record of an experiment: arms G and H stay reproducible only while their
+# query list is exactly what they ran with. The two lists were never derived
+# from each other and now differ by four more strings -- that divergence is
+# correct and is not drift.
 MANDATE_QUERIES = [
     "chronic absenteeism district", "school improvement plan", "AI policy schools",
-    "MTSS implementation", "career pathways students", "dyslexia screening",
-    "instructional coaching implementation", "professional development follow through",
+    "MTSS implementation", "dyslexia screening",
     "sustaining implementation schools", "teacher coaching cycles",
-    "district professional learning",
 ]
 
 BASE_INPUT = {

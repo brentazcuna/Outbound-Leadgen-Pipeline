@@ -146,7 +146,19 @@ SUITES = [
     # "Actions and Metadata, nothing else", and a token built to that spec
     # dispatches perfectly while 403ing every alert.
     # RECOUNTED from `grep -c '^PASS'`, not derived by addition. [2026-08-07]
-    ("tests_logic.py", 1208), # 1194 -> 1208: +14 from P80 (Query column
+    ("tests_logic.py", 1209), # 1208 -> 1209: +1 net from P81 (22 -> 15 scrape
+                              # queries). No new behavior; the B7 volume guard
+                              # was ONE check and is now TWO. The old
+                              # `384 <= b7_ceiling()` did not just go stale, it
+                              # went VACUOUS -- at 15 queries the theoretical
+                              # max is 300, so 384 records cannot be returned,
+                              # and the assertion still passed while comparing
+                              # a volume above the maximum against the ceiling.
+                              # Replaced by a derived full-bore check plus an
+                              # observed-volume margin check. RECOUNTED via
+                              # `python tests_logic.py | grep -c '^PASS'`.
+                              # [2026-08-09]
+                              # 1194 -> 1208: +14 from P80 (Query column
                               # persisted end-to-end: SCORED_POSTS_COLUMNS
                               # append, dedup() Layer-1 QUERY accumulation,
                               # assemble_row copying it through). 1 position
