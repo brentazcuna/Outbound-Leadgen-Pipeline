@@ -41,21 +41,36 @@ query.search                       → QUERY  [sheet-only]
      (e.g. `"literacy coaching;mandate compliance"`). A reader expecting one
      query string per cell will see this and should not assume it means
      several distinct posts or an error.
-   - **It may not be a real query at all.** `src/main.py`'s per-lane loop
-     now passes a `query_fallback` string to `map_record()`:
-     `f"lane:{lane_id} (unattributed, {len(queries)} queries)"` (e.g.
-     `"lane:A (unattributed, 22 queries)"`). This fires whenever the Apify
-     actor itself did not populate `query.search` on the item -- which,
-     empirically, is most of the time; no caller passed a fallback before
-     P80, so before P80 this cell (had it existed) would have been blank on
-     nearly every row. This marker is deliberately NOT a specific keyword: it
-     says "one of these N queries found this post, unknown which" rather
-     than looking like real per-keyword attribution it cannot back up.
+   - **It may not be a real query at all -- but this is now known to be
+     RARE.** `src/main.py`'s per-lane loop passes a `query_fallback` string
+     to `map_record()`: `f"lane:{lane_id} (unattributed, {len(queries)}
+     queries)"` (e.g. `"lane:A (unattributed, 15 queries)"`). It fires only
+     when the Apify actor did not populate `query.search` on the item.
+     This marker is deliberately NOT a specific keyword: it says "one of
+     these N queries found this post, unknown which" rather than looking
+     like real per-keyword attribution it cannot back up.
+
+     **CORRECTION, 2026-08-09.** An earlier version of this bullet said the
+     fallback fires "empirically, most of the time", and that the cell would
+     have been blank on nearly every row before P80. **Both were wrong.**
+     The keyword-yield study's free pre-check (run 31296918242, 05:43 UTC)
+     read an already-billed production dataset and found
+     `item["query"]["search"]` populated on **383 of 383 rows -- 100%**.
+     The actor does supply per-post attribution, so the `Query` cell will
+     normally carry a real keyword string and the lane marker is the edge
+     case, not the norm.
+
+     The error came from inferring the actor's behaviour from OUR code: no
+     caller passed a fallback, and no `Query` column existed, so the value
+     was discarded either way -- which says nothing about whether the actor
+     sent one. **A field being thrown away is not evidence that it was never
+     populated.** The measurement was available for the cost of a dataset
+     read the whole time.
 
 ## Proposed replacement text for line 43
 
 ```
-query.search                       → QUERY  [sheet-only, column AA] — may be a SEMICOLON-JOINED, SORTED, DEDUPLICATED list of multiple queries (scoring.dedup() Layer-1 accumulates every cross-query duplicate's QUERY value onto the surviving row, src/scoring.py); may instead read a lane-fallback marker of the form `lane:<id> (unattributed, <n> queries)` (src/main.py) when the Apify actor did not populate query.search on the item, which is the common case
+query.search                       → QUERY  [sheet-only, column AA] — populated by the actor on 100% of rows (383/383, measured 2026-08-09); may be a SEMICOLON-JOINED, SORTED, DEDUPLICATED list of multiple queries (scoring.dedup() Layer-1 accumulates every cross-query duplicate's QUERY value onto the surviving row, src/scoring.py); RARELY reads a lane-fallback marker of the form `lane:<id> (unattributed, <n> queries)` (src/main.py) when the actor did not populate query.search on an item
 ```
 
 A shorter alternative, if the skill run prefers to keep the table row
