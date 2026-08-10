@@ -896,7 +896,31 @@ Two eligibility gains are directly attributable: Natalie Pruitt 44 → **51** an
 
 **Location:** F1 = 7 tier row; this log entry; header version line (Patches 1–55 → 1–56); filename `v7_patched55` → `v7_patched56`; `SCORING_RUBRIC_VERSION` in `src/core.py`.
 
-**Deployed:** Documentation and code landed 2026-08-11 on a branch. **NOT deployed to master — held pending the controlled rescore above.**
+**Rescore result — MECHANISM NOT EXERCISED. Efficacy untested; do not ship on this evidence.** Patched run `31437704964` against the 33-row roster sample, read against the two-run noise floor already established for those rows.
+
+**Zero rows scored F1 = 7 under the patch.** The roster sample contains no consultant clearing criteria (1) and (2), so the gate this patch modifies never fired. That was predicted before spending: the affected subpopulation is consultants with ≥ 2,000 followers sitting at totals 42–44, and a 33-row agency-staff sample does not reliably contain one. **The run tested safety, not efficacy, and only the safety half is answered.**
+
+| Comparison | F1 moved | Total moved | Eligibility flips |
+|---|---|---|---|
+| v54 baseline vs v54 control (**noise floor**) | 7 | 15 | **0** |
+| v55 vs **v56** (Patch 56 is the only delta) | 5 | 14 | **2** |
+
+**Both flips are on rows this patch cannot touch**, which is the safety answer: Justin Bruno moved F1 14 → 20 (a district-vs-agency call Patch 56 does not mention), and Jenelle Williams flipped with **F1 unchanged at 4** while her total moved 35 → 53. Neither involves the F1 = 7 consultant gate.
+
+**THE FINDING THAT MATTERS MORE THAN EITHER PATCH: the scorer's `Total_Score` is unstable by up to ~18 points on the same post.** Across four runs at essentially fixed configuration:
+
+| Row | base | control | v55 | v56 | range |
+|---|---|---|---|---|---|
+| Jenelle Williams | 49 | 49 | **35** | **53** | **18** |
+| Natalie Pruitt (2nd post) | 50 | 50 | 50 | **62** | **12** |
+| Justin Bruno | 41 | 44 | 44 | 47 | 6 |
+| Michelle Slater | 55 | 56 | 50 | 55 | 6 |
+
+**This corrects the Patch 55 entry's reading of its own control.** That entry observed 0 eligibility flips in one unpatched pair and treated tier stability as a property. It is not — it was a single draw. Noise flips tiers; this run shows two with no mechanism available. **Patch 55's coordinator conclusion still stands**, because it never rested on the flip count: three rows held F1 = 7 across two independent unpatched runs and moved to 14 under the patch, and that reproduced again here (Natalie Pruitt 14, Catherine Landry 14 under v56 — now two independent patched runs).
+
+**What follows:** the eligible counts across the four runs — 5, 5, 6, 8 of 33 — are **not** a measurement of patch effect. At this variance a 33-row single-run comparison cannot resolve a change of the size Patch 56 makes. Verifying it needs a sample deliberately enriched for consultants near the floor, and K-fold runs on each side. `rescore_sample.py --stability K` exists for exactly this and has a K=25 precedent from the verifier calibration work.
+
+**Deployed:** Documentation and code landed 2026-08-11 on a branch. **NOT deployed to master, and should not be merged on current evidence** — the patch is unverified, and the instability above means the instrument that would verify it needs building first.
 
 ### Resolved — Post_URL duplicate (Dr. Lynne Kulich), not a live bug
 
