@@ -220,34 +220,72 @@ CONTROL_CLAIMED_DISTINCT = 156
 # against a baseline it was never measured on.
 EXPECTED_BASELINE = (488, 483)
 
-# Conversion rates measured by calibrate_icp_proxy.py against 488 already-scored
-# rows (workflow run 30207116045, 2026-07-26). (us_rate, non_us_rate) per tier.
+# Conversion rates, (us_rate, non_us_rate) per tier.
 #
-# Non-US converts at ~1% in every tier (2 eligible of 188 non-US rows), which is
-# the auto-skip working: Patch 8 kills non-US authors with no US district scope.
-# So predicted eligible is effectively a US-only quantity, and an arm that lifts
-# raw volume without lifting US volume has not helped.
+# REMEASURED 2026-08-10 by workflow run 31404184535 against 1620 scored rows,
+# under the FIXED TIER_14 (the ISD disambiguation, defect register S3).
+# Supersedes run 30222395403 (488 rows, 2026-07-27), which superseded run
+# 30207116045.
 #
-# F1~14 carries n=2 and therefore NO signal -- it is scored at the unmatched
-# rate and flagged in the output rather than pretending 0.0% is a measurement.
+# THE WHOLE TABLE IS REMEASURED TOGETHER, ALWAYS. Editing one line leaves the
+# others quietly stale, because the tiers share a row population: pulling rows
+# out of one bucket changes the rate of whichever bucket they land in. That was
+# true when the consultant tier was added (218 rows out of `unmatched`) and it
+# is true here.
+#
+# TWO CHANGES ARE MIXED IN THIS TABLE AND ONLY ONE OF THEM IS THE ISD FIX.
+# The row count grew 488 -> 1620 between measurements, and that -- not the
+# regex -- moved almost every number. Do not read this table as the effect of
+# S3. The ISD fix was isolated separately, by two runs over the SAME 1620 rows
+# on the same day (31401515482 old regex vs 31404184535 fixed):
+#
+#   F1~14      4/13 = 30.8%  ->  4/8 = 50.0%   (-5 rows, ZERO eligible lost)
+#   unmatched  80/782        ->  80/786        (+4 rows, no eligible gained)
+#   consultant 154/591       ->  154/592       (+1 row,  no eligible gained)
+#   every other tier         ->  byte-identical
+#
+# All five displaced rows were INELIGIBLE, which is the finding: the Texas
+# independent districts were pure noise diluting the tier, not conversions
+# being reassigned. Five moved rather than seven because TIER_20 is checked
+# first and had already claimed two of the seven on their leadership titles --
+# 15 RAW REGEX MATCHES is a different quantity from 13 ROWS ASSIGNED to the
+# tier, and conflating them is how this repo has miscounted before.
+#
+# Non-US still converts near zero in every tier (11 eligible of 591 non-US
+# rows) -- the auto-skip working, Patch 8 killing non-US authors with no US
+# district scope. So predicted eligible remains effectively a US-only
+# quantity, and an arm that lifts raw volume without lifting US volume has not
+# helped.
+#
+# PREDICTED-ELIGIBLE FIGURES ARE NOW ON A DIFFERENT RATE TABLE than every arm
+# recorded on CACHED_ARMS. Those were computed against the 488-row rates. A new
+# prediction is NOT comparable to A/B/D/F/G/H's recorded numbers -- the counts
+# (returned, novel, novel_us) still are, because they are counted facts rather
+# than derived ones. This is the same trap the 45.3 -> 36.7 note at the top of
+# this file describes; re-reading it before quoting any delta is cheaper than
+# re-learning it.
 RATES = {
-    # (us_rate, non_us_rate) per tier, measured 2026-07-27 by
-    # calibrate_icp_proxy.py against the same 488 scored rows -- workflow run
-    # 30222395403, which supersedes run 30207116045.
-    #
-    # The WHOLE table was remeasured, not just the new row: adding the
-    # consultant tier pulled 218 rows out of `unmatched`, which changed the
-    # rates of the buckets they left. Updating only the consultant line would
-    # have left the others quietly stale.
-    "F1~20 district leadership": (0.704, 0.000),   # 19/27 US, 0/6 non-US
-    "F1~14 regional agency":     (0.337, 0.010),   # n=2, NO SIGNAL: unmatched fallback
-    "F1~4-7 coach/specialist":   (0.440, 0.200),   # 11/25 US, 1/5 non-US
-    "F1~4 consultant/PD (02.2)": (0.338, 0.015),   # 51/151 US, 1/67 non-US
-    "negative (teacher/tutor)":  (0.167, 0.000),   # 1/6 US, 0/6 non-US
-    "unmatched":                 (0.337, 0.010),   # 30/89 US, 1/102 non-US
-    "blank":                     (0.337, 0.010),   # n=2, treated as unmatched
+    "F1~20 district leadership": (0.529, 0.083),   # 46/87 US,   2/24 non-US
+    "F1~14 regional agency":     (0.183, 0.003),   # NO SIGNAL: unmatched fallback
+    "F1~4-7 coach/specialist":   (0.329, 0.111),   # 26/79 US,   1/9 non-US
+    "F1~4 consultant/PD (02.2)": (0.355, 0.039),   # 147/414 US, 7/178 non-US
+    "negative (teacher/tutor)":  (0.125, 0.000),   # 1/8 US,     0/19 non-US
+    "unmatched":                 (0.183, 0.003),   # 79/431 US,  1/355 non-US
+    "blank":                     (0.183, 0.003),   # n=8, treated as unmatched
 }
 # n < 15 in calibration -- report the number but do not let it decide anything.
+#
+# F1~14 STAYS FLAGGED, and the remeasurement settled it rather than leaving it
+# a judgement call. Its n had grown 2 -> 13 as the sheet grew, within sight of
+# this threshold -- but the count was CONTAMINATED, not informative. Under the
+# fixed regex (run 31404184535) the tier MEASURES n=8, still under 15, and 4 of
+# those 8 are one independent Wilson Dyslexia Therapist whose headline merely
+# names Bucks County Intermediate Unit. So the honest count of genuine regional
+# agencies is 4, exactly as predicted before the run.
+#
+# A rising denominator is not rising signal. Un-flagging on the raw 13 would
+# have promoted a bucket that was 5/13 Texas districts to a decision input.
+# Revisit only when the CORRECTED n reaches 15.
 NO_SIGNAL_TIERS = {"F1~14 regional agency", "blank"}
 
 # HOW TO READ ARMS F AND G. Splitting the consultant tier out of `unmatched`
@@ -345,7 +383,10 @@ def report(arm: str, label: str, rows: list[dict], xquery: int = 0,
     print("  novel by proxy tier:")
     for t in ORDER:
         if tiers.get(t):
-            flag = "   [n=2 in calibration, NO SIGNAL]" if t in NO_SIGNAL_TIERS else ""
+            # Do NOT restate n here. It was hardcoded "n=2" and went stale
+            # silently while the real count grew to 13 -- a number printed
+            # beside a warning is read as the warning's evidence.
+            flag = "   [NO SIGNAL in calibration]" if t in NO_SIGNAL_TIERS else ""
             us_t = sum(1 for r in novel if r["tier"] == t and r["us"])
             print(f"    {t:28} {tiers[t]:4}  (US {us_t}){flag}")
     per_q = collections.Counter(r["query"] for r in novel)

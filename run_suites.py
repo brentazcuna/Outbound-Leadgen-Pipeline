@@ -146,7 +146,49 @@ SUITES = [
     # "Actions and Metadata, nothing else", and a token built to that spec
     # dispatches perfectly while 403ing every alert.
     # RECOUNTED from `grep -c '^PASS'`, not derived by addition. [2026-08-07]
-    ("tests_logic.py", 1209), # 1208 -> 1209: +1 net from P81 (22 -> 15 scrape
+    ("tests_logic.py", 1237), # 1233 -> 1237: +4 net from the RATES remeasurement
+                              # (run 31404184535). Four source-grep parity
+                              # checks became real object assertions against
+                              # the imported RATES/NO_SIGNAL_TIERS -- a grep
+                              # passes just as happily on a table that is
+                              # present and wrong. Adds the invariant that
+                              # every NO_SIGNAL tier is PRICED at the unmatched
+                              # fallback (a tier could otherwise be flagged in
+                              # the output and still move predictions), the
+                              # probability-pair shape, the "non-US below US in
+                              # every tier" Patch 8 property the arms are read
+                              # through, and the provenance run id. RECOUNTED
+                              # via `grep -c '^PASS'`. Mutation-verified with
+                              # three more mutants: giving F1~14 its own rate,
+                              # inverting a US/non-US pair, and dropping a tier
+                              # from RATES each kill one named test.
+                              # [2026-08-10]
+                              # 1209 -> 1233: +24 for the ISD disambiguation
+                              # (S3). tier_of had never been executed by any
+                              # suite despite being the instrument that ranks
+                              # probe arms. 6 real Texas districts from the
+                              # 2026-08-10 measurement, 2 precedence checks
+                              # (superintendent still F1~20, coach still
+                              # F1~4-7), 6 genuine-agency regressions, 3 STATED
+                              # PROXY BOUNDARY pins for the Michigan districts
+                              # the fix knowingly gives up, 1 source-level
+                              # anti-drift check that a bare \bISD\b
+                              # alternative cannot come back quietly, and 4 on
+                              # scrape_probe parity. Mutation-verified with
+                              # four mutants, diffed against a pre-mutation
+                              # BACKUP rather than against HEAD: re-adding bare
+                              # \bISD\b kills 10 named tests, deleting the
+                              # boundary docstring 1, un-flagging F1~14 from
+                              # NO_SIGNAL_TIERS 1, restoring the hardcoded
+                              # "n=2" flag text 1. The first mutant reported a
+                              # false SURVIVED on its first run -- the mutated
+                              # regex was unbalanced, so re.compile raised at
+                              # import and the suite died before printing any
+                              # FAIL. Exactly the trap the project instructions
+                              # name; the diff is what caught it.
+                              # RECOUNTED via `python tests_logic.py |
+                              # grep -c '^PASS'`. [2026-08-10]
+                              # 1208 -> 1209: +1 net from P81 (22 -> 15 scrape
                               # queries). No new behavior; the B7 volume guard
                               # was ONE check and is now TWO. The old
                               # `384 <= b7_ceiling()` did not just go stale, it
