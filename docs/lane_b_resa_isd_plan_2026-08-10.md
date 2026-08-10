@@ -1119,3 +1119,55 @@ benefit-to-cost ratio (1 real gain, 0 outcome-changing false positives) **does
 not transfer to production**. Required before writing Patch 56: a
 production-representative stratified rescore. `rescore_sample.py` already
 does exactly this shape and was built for this exact field.
+
+### 13f — PRODUCTION SIZING: the rule would mostly promote consultants. Do not ship it.
+
+Run [31434967338](https://github.com/brentazcuna/huddleup-pipeline/actions/runs/31434967338),
+**free**, against dataset `ZCnLAn19TGz0qr1Gc` — 383 items from a real daily
+cycle, 2026-08-03, production queries under code 67.
+
+```
+rows examined                                     339
+authors with MORE THAN ONE current position       154   (45.4%)
+institutional CONCURRENT, non-institutional PRIMARY 20   (5.9%, a FLOOR)
+```
+
+**45.4% independently reproduces `author_profile.py`'s measured 45.1%** on a
+different sample — the docstring's figure holds.
+
+The affected population is **~6% of production rows**, far more tractable than
+the enriched roster sample's 12%. But the composition is what matters, and it
+is the opposite of the roster sample's:
+
+| Author | Primary | Institutional concurrent |
+|---|---|---|
+| **Rob Mitchell** | **Mitchell Structured Literacy** | Bucks County Intermediate Unit |
+| Kelly Maxwell | **Elevating Fluency** | Blaine County School District No. 61 |
+| John Collins Ed.D | Southwest Baptist University | MVBT School District |
+| karen maas | SNHU's Global Education Movement | Gilbert Public Schools, + 2 |
+
+**These are consultants and vendors with a district affiliation, not ICP whose
+employers came back in the wrong order.** Rob Mitchell is decisive: he is the
+independent Wilson Dyslexia Therapist from §6e whose four rows inflated the
+F1≈14 tier's apparent conversion rate in the first place. Promoting him to
+agency-leader tier would be wrong — and he already reaches `Engage` on content
+without any help from F1.
+
+**So the roster sample's benefit-to-cost ratio did not transfer, exactly as
+§13e warned it might not.** In the enriched sample the rule recovered one real
+ICP and harmed nobody. In production it would promote a handful of consultants
+to the tier reserved for district and agency leadership, corrupting the one
+factor that encodes "this is our buyer."
+
+**Recommendation: do NOT ship Patch 56 as designed.** The `max(current
+employers)` rule is wrong for the population it actually meets.
+
+**What remains defensible, for a later session with Derek's input:** the
+tension is real — Jenelle Williams genuinely loses `Usually Engage` — but the
+discriminator is *which role the post is written from*, and that is a judgment,
+not a lookup. A rule that asks the model to make that judgment explicitly and
+record it in `F1_Reason` is writable; a rule that mechanically takes the
+highest tier is not. That is a bigger change than this thread should make on
+its own evidence.
+
+**Cost of finding this out: $0.00.** The sizing pass scores nothing.
