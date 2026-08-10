@@ -7,17 +7,21 @@ exists.
 > **PHASES 0–4 HAVE RUN — see §6, §7, §8, §9, §10. Measured 2026-08-10.**
 > Total spend **~$0.62** (~$0.21 Apify + ~$0.41 Anthropic).
 >
-> **VERDICT: do not build lane B on current evidence — but not for a sourcing
-> reason.** Roster targeting works and supply is abundant, enumerable and 100%
-> US. The lane is capped by the rubric: F2+F4 are 40 of 80 points and
-> literacy-gated, while regional service agencies are multi-domain. **One
-> genuine, correctly-tiered, eligible post out of 33** (§10e). An MTSS post —
-> our own sourcing topic — scored **38** (§10d).
+> **VERDICT: do not build lane B on current evidence.** Roster targeting works
+> and supply is abundant, enumerable and 100% US — but only **one genuine,
+> correctly-tiered, eligible post came out of 33** (§10e).
 >
-> **Read §10f first.** The live question is a positioning decision for Derek,
-> not a scraper change. Two well-evidenced `rubric-patcher` items fall out of
-> it regardless (§10b, §10c), and §9e records a build landmine if the lane is
-> ever revived.
+> **§10d's explanation of WHY was wrong and §11 corrects it.** The cap is not
+> a literacy gate unfairly rejecting substantive posts; it is that this lane's
+> supply is largely **low-substance institutional content** — a procurement
+> advert, an alumni mixer, two CPR-training recaps, and "Hit that subscribe
+> button!". F4 scored those 0 correctly. **Read §11 before §10d.**
+>
+> **One real defect survives: the F1 coordinator instability (§12)** — two rows
+> with the byte-identical headline `"Regional Coordinator, Region 4 ESC"`
+> scored F1 = 7 and F1 = 14. That is the subject of scoring Patch 55.
+> §10c (the `experience[0]` mismatch) also stands, and §9e records a build
+> landmine if the lane is ever revived.
 
 ---
 
