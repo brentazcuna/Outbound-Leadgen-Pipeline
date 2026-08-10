@@ -1,6 +1,41 @@
-# PENDING: `rubrics/field_map.md:43` correction (needs rubric-patcher)
+# RESOLVED 2026-08-09 — applied as field_map **v1.8**
 
-**Do not apply this directly.** `rubrics/field_map.md` is one of the
+**This file is history. The correction it describes has SHIPPED**, via the
+`rubric-patcher` skill, as field_map patch v1.8. Read `rubrics/field_map.md`
+for the live text; nothing here is outstanding.
+
+## The trap this file contained, kept because it nearly shipped
+
+The "Proposed replacement text" below reads
+`QUERY  [sheet-only, column AA] — ...`. **That form would have broken
+`check_scoring_input_contract`.** The parser tests for the *exact substring*
+`[sheet-only]` (`src/surface_preflight.py`, Leg 2):
+
+```python
+if "[sheet-only]" in target:
+    continue
+```
+
+`[sheet-only, column AA]` does **not** contain `[sheet-only]` — the closing
+bracket moved. The row would have been reclassified as a rubric input and the
+preflight would have failed with "field_map.md ... maps ['QUERY'] as rubric
+inputs but _post_block never emits them". Mutation-verified before shipping;
+the mutation reproduces that exact error.
+
+**The general rule: `[sheet-only]` is a machine-read token, not a label.**
+Extra detail goes AFTER the closing bracket, never inside it. v1.8 records
+this as a rejected alternative so the next reader of this table does not
+reinvent it.
+
+This is also a small lesson about hand-off notes: a document written to
+specify an edit can carry a defect that the edit itself would surface, and
+this one was only caught because the skill's Step 5 says to run the preflight
+rather than trust the write-up.
+
+---
+
+**Original content follows, unchanged apart from the correction already
+recorded inside it. Do not apply this directly.** `rubrics/field_map.md` is one of the
 model-facing/field-map surfaces CLAUDE.md's "Editing rules" section covers --
 every edit to it goes through the `rubric-patcher` skill, which is out of
 scope for a plain code change. This file records precisely what that skill
