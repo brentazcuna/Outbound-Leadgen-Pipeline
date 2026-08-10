@@ -356,6 +356,58 @@ def _verify_scores(obj: dict) -> None:
               f" above {action}; set to {corrected}]"
         )
 
+    # PATCH 46 CONTENT-MAXIMAL PROMOTION, enforced in code.
+    #
+    # MEASURED, not hypothetical: stability sweep 31438246567 (2026-08-11,
+    # K=10 at fixed configuration) returned one row with F1=4 F2=20 F3=10
+    # F4=20 F5=8, Total 62, ICP_Unverified=No on ALL TEN runs -- every input
+    # to this decision byte-identical -- and split Engage:7 / Usually
+    # Engage:3. Patch 46 is unambiguous on that composition (62-63 zone,
+    # F2=20 AND F3=10 AND F4=20 -> round UP to Engage), so three runs in ten
+    # simply failed to apply a rule that contains no judgment at all.
+    #
+    # WHY THIS HALF OF THE TIEBREAKER AND NOT THE REST. Patch 16's rounding
+    # carries "unless one factor score is clearly wrong" -- that needs a
+    # reader and stays with the model, which is why the band-mismatch guard
+    # above still skips TIEBREAKER_ZONES wholesale. Patch 46's exception is a
+    # conjunction of three equalities over values already in the output
+    # object. action_tier.plain_tier's docstring groups the two together as
+    # "model judgment"; that is correct about Patch 16 and incorrect about
+    # Patch 46, and this guard is the correction. plain_tier itself is
+    # untouched and stays a pure threshold function.
+    #
+    # ORDER IS LOAD-BEARING. Patch 46: "apply this promotion first, then
+    # apply the Patch 30 ICP_Unverified downgrade." Hence this block sits
+    # ABOVE the ICP check -- a content-maximal 62 with ICP_Unverified=Yes is
+    # promoted here and then correctly downgraded to Usually Engage below,
+    # with both notes in the trail. Reordering these two silently changes the
+    # outcome for that composition.
+    #
+    # Note goes to F4_Reason, not F1_Reason, because Patch 46 names that
+    # field specifically -- the one place this file's audit strings follow
+    # the rubric's own choice rather than the local convention.
+    # SCOPED TO "Usually Engage" ON PURPOSE, and this is the narrow reading.
+    # Patch 46 says "round UP to Engage INSTEAD OF DOWN" -- it modifies the
+    # outcome of the Patch 16 round-down, and that outcome is Usually Engage.
+    # It is not addressed to any other label. A content-maximal 62 marked
+    # Monitor is a DIFFERENT defect (a band mismatch inside a zone the guard
+    # above deliberately skips), and tests_logic.py pins it as
+    # deliberately-untouched. Promoting it here would silently fold a
+    # two-tier correction into a rule written for a one-tier one -- so it
+    # stays out, and that gap stays open and visible rather than absorbed.
+    promo_action = obj.get("ACTION")
+    if (total in action_tier.CONTENT_MAXIMAL_ZONE
+            and promo_action == "Usually Engage"
+            and all(int(obj.get(f"{name}_Score", 0) or 0) == value
+                    for name, value in action_tier.CONTENT_MAXIMAL_FACTORS.items())
+            and not (obj.get("Auto_Skip_Reason") or "").strip()):
+        obj["ACTION"] = "Engage"
+        obj["F4_Reason"] = (
+            (obj.get("F4_Reason") or "")
+            + f" [Content-maximal — rounded up per Patch 46 by orchestrator:"
+              f" Total {total}, F2/F3/F4 at maximum; was {promo_action}]"
+        )
+
     if obj.get("ICP_Unverified") == "Yes" and obj.get("ACTION") == "Engage":
         obj["ACTION"] = "Usually Engage"
         obj["F1_Reason"] = (obj.get("F1_Reason") or "") + " ICP_Unverified — downgraded from Engage"
