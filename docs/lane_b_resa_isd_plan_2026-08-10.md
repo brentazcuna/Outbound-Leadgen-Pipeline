@@ -1,0 +1,771 @@
+# Lane B — RESA/ISD leaders. Plan v2.
+
+Written 2026-08-10. v1 of this plan (same file, earlier today) is superseded;
+§1 records what it got wrong, because the error is the reason this version
+exists.
+
+> **PHASES 0–3 HAVE RUN — see §6, §7, §8, §9. Measured 2026-08-10.**
+> Total spend **~$0.21**. Phase 0 killed the corpus path, Phase 1 killed the
+> headline path, **Phase 2 and Phase 3 PASSED** — roster targeting works, and
+> supply is abundant and 100% US. **The open question is no longer sourcing, it
+> is whether a literacy-gated rubric will score what the roster finds (§9b/§9f).**
+> §9e records a build landmine that must be fixed before the lane ships.
+> Phases 4–6 have NOT run.
+
+---
+
+## 1. What v1 got wrong
+
+v1 proposed re-running probe arms — a discovery arm and a role-anchored arm —
+against candidate industry codes, at ~$2–4 each.
+
+**That was a clone of the arm A/B experiment, and arms A and B already
+answered it.** Code 69 returned 26 US authors of 266 and 32 of 126. Paying
+Apify again to re-rank the same population with different words is spending
+credit to re-learn a measured result.
+
+The deeper mistake: **v1 inherited the probe's cost shape without asking
+whether the question needed it.** Every arm in `scrape_probe.py` was sized to
+*rank populations* — 200+ posts, so novelty and US-rate have a real
+denominator. But the first question about a new lane is not "how much does it
+yield," it is "**does this filter return anything at all**." That question is
+answered by 5 posts, not 250. v1 priced every step at ranking scale.
+
+**The rule this plan runs on:** separate the *does-it-work* question (cents)
+from the *how-much-does-it-yield* question (dollars), and never pay for the
+second until the first has passed.
+
+---
+
+## 2. What the free research turned up
+
+I read the actor's live input schema and the public agency rosters instead of
+assuming either. Four findings, and three of them are new to this project.
+
+### Finding 1 — the population is a bounded, published roster
+
+Educational service agencies are not an open search space like "people who post
+about literacy." They are enumerable:
+
+- **553 agencies across 45 states** ([AESA](https://www.aesa.us/about-aesa/)).
+  Seven states have none (DE, ID, LA, ME, NV, SC, TN).
+- **AESA's member directory is public — no login** — and currently shows
+  **480 results** with name, address, and website
+  ([members.aesa.us/directory](https://members.aesa.us/directory/Find)).
+  Paginated at 50, filterable by state.
+- State counts are individually documented: **MI 56 ISDs**, **NY 38 BOCES**,
+  **NE 17 ESUs**, **WA 9 ESDs**, and so on.
+
+This is the difference between lane A and lane B, and it is why lane B should
+**not** imitate lane A. Lane A is topic-anchored discovery into an unbounded
+population. Lane B can be **roster-anchored** against a list we can obtain for
+free.
+
+### Finding 2 — `authorKeywords` filters on the HEADLINE, and our one test of it is suspect
+
+From the actor's live schema, read today:
+
+> **authorKeywords** — *"Scrape posts of profile-authors whose profiles contain
+> at least one of these keywords in the **headline or job title** sections."*
+> Type: **string**, not array.
+
+This matters more than any industry code, because **F1 is scored from
+`AUTHOR_HEADLINE` + `AUTHOR_CURRENT_COMPANY` and the rubric explicitly forbids
+inferring role from post text** (`docs/scoring_mechanism_map.md` §4).
+`authorKeywords` is the only filter on the actor that reads the same field the
+rubric reads. It maps 1:1 onto the definition of the tier we are trying to find.
+
+We have used it once. [src/apify_client.py:230](src/apify_client.py:230):
+
+> `# NEVER add authorKeywords (0 results with these filters, tested 2026-06).`
+
+**Two independent reasons that zero is likely a false negative:**
+
+1. **"with these filters."** June 2026 predates the code-67 discovery
+   (2026-07-27) by a month, so that test ran on top of `authorsIndustryId: 69`
+   — the code we now know excludes our ICP by construction. A zero from
+   `69 AND keyword` says nothing about `keyword` alone.
+2. **The type is `string`, not `array`.** `docs/apify_capability_map.md:106`
+   already flags this: *"if we did [pass an array], that alone could explain
+   the zero."* Everything else in `BASE_INPUT` that takes a list is an array,
+   so an array is the natural thing to have passed.
+
+That doc concluded "not worth re-testing without a reason." **This lane is the
+reason.** And the retest costs about **$0.02**.
+
+### Finding 3 — two roster-targeting fields exist and have never been used
+
+| Field | Schema description (read today) |
+|---|---|
+| `authorsCompanies` | *"posts of profile-authors assigned to LinkedIn **Company Names** of these companies"* |
+| `authorUrls` | *"List of LinkedIn **profile or company URLs**"* |
+
+Either turns the AESA roster directly into a scrape target. `authorUrls` is the
+stronger of the two — it takes URLs, which are unambiguous, whereas
+`authorsCompanies` takes *names* and name-matching is where this will get soft.
+
+**Concrete feasibility risk, found in one search and worth stating before we
+rely on it:** agency LinkedIn pages are inconsistently typed. Oakland Schools
+(MI ISD) is `linkedin.com/company/oakland-schools`, but Capital Region BOCES is
+`linkedin.com/school/capital-region-boces/` — a **School** page, not a Company
+page. Whether the actor's author-company matching spans both page types is
+unknown and is a Phase 2 test, not an assumption.
+
+### Finding 4 — the industry-code space is smaller than assumed, and two codes were never tried
+
+From the actor's own referenced code list, the education-adjacent codes in full:
+
+| Code | Label | Tried? |
+|---|---|---|
+| 67 | Primary and Secondary Education | ✅ lane A |
+| 69 | Education Administration Programs | ✅ arms A, B — lost |
+| 105 | Professional Training and Coaching | ✅ arms F, G — lost to 67 |
+| **1999** | **Education** | ❌ **never** — the umbrella code |
+| 68 | Higher Education | ❌ never (probably not our ICP) |
+| 132, 2018–2029 | e-learning, vocational, cosmetology, flight, language… | not applicable |
+
+**There is no dedicated code for regional service agencies.** So "find the right
+industry code" has a bounded answer set of essentially one untried candidate,
+**1999**, and the honest expectation is that industry code is simply the wrong
+axis for this population. That is a finding, not a failure — it redirects the
+lane onto headline and roster targeting, which is where §2's other findings
+point anyway.
+
+---
+
+## 3. The replanned approach
+
+Three instruments, each answering a different question, ordered strictly by
+cost. **Total spend through Phase 2 is under $1.**
+
+### Phase 0 — free, no Apify spend at all
+
+**0a. Mine the corpus we already paid for.** ~1,582 keyed Scored Posts rows,
+each with a headline, an ACTION, and — since P80 — a real `Query` string.
+Apply `calibrate_icp_proxy.TIER_14` to every headline and report: how many
+regional-agency authors has lane A *already* surfaced, what did they score, and
+which query found them?
+
+Three outcomes, all decisive and all free:
+- Lane A already finds them → the lane's marginal value is small; redesign
+  around what lane A misses, or drop it.
+- Zero in 1,582 → strong evidence this population barely posts, which is a
+  reason to stop before spending anything.
+- A handful, all from one or two queries → those queries are the seed for
+  Phase 2 and we did not guess them.
+
+**0b. Re-run `calibrate-icp-proxy.yml`** (free, read-only). It was calibrated on
+488 rows; the corpus is now ~3.2x that. The `F1~14 regional agency` rate is
+currently `n=2, NO SIGNAL: unmatched fallback` — a number that looks like a
+measurement and is not one. Everything downstream that quotes "predicted
+eligible" for this tier is uninterpretable until this has a denominator.
+
+**0c. Pull the AESA roster.** 480 public entries, paginated by state, no login.
+Free. Produces the agency-name list and the state distribution.
+
+### Phase 1 — the ~$0.02 question: does `authorKeywords` work at all?
+
+One run. `authorKeywords: "BOCES"` (a **string**), **no industry filter**,
+`maxPosts: 3`, `postedLimit: week`.
+
+Read: does it return posts, and do the returned authors' headlines actually
+contain the keyword? Then repeat for `"intermediate school district"` and
+`"educational service"`.
+
+Three runs, ~9 posts, **~$0.04 total**, plus $0.001 per zero-result query.
+
+**This single test is the highest-information-per-dollar step in the plan.** If
+`authorKeywords` works, lane B becomes a headline-targeted lane that hits the
+exact field F1 is scored from, and the industry-code question mostly evaporates.
+If it returns zero *without* an industry filter and passed as a string, the June
+result is confirmed rather than suspected, and we close it for good with a
+corrected code comment.
+
+### Phase 2 — the ~$0.10 question: does roster targeting work?
+
+Only if Phase 1 is inconclusive or we want the roster anyway.
+
+`authorUrls: [<5 agency LinkedIn URLs from the AESA roster>]`, `maxPosts: 3`,
+no other filter. **Deliberately include one `/school/` page and one `/company/`
+page** — that is the Finding-3 risk and this is what tests it.
+
+Then the same 5 agencies via `authorsCompanies` with plain names, to see
+whether name-matching or URL-matching is the usable path.
+
+~30 posts, **~$0.12**.
+
+### Phase 3 — only now, the yield question (~$2–5)
+
+Whichever instrument survived Phases 1–2, run at ranking scale against a
+control. This is the *only* step priced like a probe arm, and it runs against a
+mechanism already proven to return rows — which is exactly what v1 got backwards.
+
+Report **US rate first** (code 69's ~10% is the thing that killed it), then
+`TIER_14` share, then novelty against the sheet.
+
+### Phase 4 — real scoring, ~$5–15
+
+The ICP proxy is blind to F2/F4, which are **40 of the 80 points**, and this
+lane's whole question is whether F1=14 authors clear the 45 floor **on
+content**. Ceiling is 14+20+10+20+10 = 74, so they need 31 of 60 content points
+— reachable, unmeasured. Score ~30 posts live.
+
+Plus **Derek's eyeball on 10 headlines**. He knows whether these are his buyers.
+
+### Phase 5 — build, only if 1–4 pass
+
+Small by design: one `LANES` tuple, its own queries and overrides.
+`theoretical_max_records()` and `b7_ceiling()` re-derive automatically — verify,
+do not edit. Extend the existing two-lane test at
+[tests_main_integration.py:321](tests_main_integration.py:321). **Decide the
+Anthropic scoring-cost guard before merge** — every post this lane returns gets
+scored on Opus whether or not it qualifies.
+
+### Phase 6 — verify it added *steady-state* supply
+
+`measure_replenishment.py` reads Run_Log, no scraping needed. The recurring
+error in this project is reading a first-cycle backlog skim as a rate: arm D's
+100% novelty was a 30-day backlog, and the famous `~84 eligible/day` was two
+proxy predictions summed and quoted as an outcome. Measure a week.
+
+---
+
+## 4. What this plan will not do
+
+- **No re-test of code 69 at ranking scale.** Measured, lost, closed.
+- **No cloning of lane A's shape.** Different population, different instrument
+  (headline/roster, not topic), different filter axis.
+- **No `maxPosts` increase.** Measured not to bind.
+- **No rubric change.** If Phase 4 shows F1=14 authors landing at 43–44, that is
+  the F1-weight question (`docs/scoring_mechanism_map.md` §8) and it routes
+  through `rubric-patcher` as Derek's positioning call, not through the scraper.
+
+## 5. Cost
+
+| Phase | Spend |
+|---|---|
+| 0 — corpus mining, proxy recalibration, AESA roster | **$0.00** |
+| 1 — `authorKeywords` presence test | ~$0.04 |
+| 2 — roster targeting presence test | ~$0.12 |
+| 3 — yield at ranking scale | $2–5 |
+| 4 — live scoring sample | $5–15 |
+
+**Under $0.20 buys the answer to "is there a working instrument for this
+population."** Everything expensive sits behind that gate.
+
+---
+
+## 6. PHASE 0 RESULTS — measured 2026-08-10, $0.00 spent
+
+### 6a/6b — proxy recalibration, run [31401515482](https://github.com/brentazcuna/huddleup-pipeline/actions/runs/31401515482)
+
+**1,620 rows** (was 488 at the 2026-07-26 calibration). Headline numbers:
+
+```
+F1~14 regional agency          4/13 =  30.8%      US rows: 4/13 = 30.8%
+F1~20 district leadership     48/111 = 43.2%
+F1~4 consultant/PD (02.2)    154/591 = 26.1%
+base rate (all rows)         315/1620 = 19.4%
+```
+
+Read naively that is encouraging — the tier converts at 30.8% against a 19.4%
+base rate, and 13/13 are US against a 63.5% US base. **Do not read it naively.
+It does not survive looking at the rows.**
+
+### 6c — the AESA roster is obtainable, and it exposed a vocabulary gap
+
+The public directory is server-side rendered, 480 entries, no login, filterable
+by state. A first page confirms the naming conventions and shows the roster
+carries names our vocabulary does not: **`COE` (California County Offices of
+Education)**, `Education Collaborative` (MA), `ACES` (CT), `ESU` (NE),
+`Area Education Agency` (IA), `Regional Computing Consortium` (MN).
+
+`calibrate_icp_proxy.TIER_14` covers none of those. So the 13 above is a
+**floor**, and the natural next question was how much it undercounts.
+
+### 6d — the scan that undercut everything above
+
+All 1,620 headlines were pulled and scanned against the live `TIER_14` regex
+plus a wider AESA-derived vocabulary. Two findings, both decisive.
+
+**Finding 1 — the wider vocabulary found essentially nothing.** One additional
+row, and it is a false positive (an India-based principal, "CBSE Resource
+Person CoE Pune"). **Zero BOCES, zero County Office of Education, zero AEA,
+zero ESU, zero ESD** in 1,620 scored rows. The blind spot was real as a concern
+and empty in practice.
+
+**Finding 2 — `TIER_14` is a broken instrument, and `\bISD\b` is why.** In
+Texas, ISD means ***Independent* School District** — an ordinary local
+district. In Michigan it means ***Intermediate* School District** — the
+regional agency we want. The regex cannot tell them apart. Of the 15 raw
+matches, **7 are Texas independent districts** (Amarillo, Alamo Heights,
+Austin, Fort Bend ×2, Fort Worth, Houston).
+
+Resolving all 15 by hand:
+
+| Row | Headline (abbrev.) | F1 | Score | ACTION | Genuine regional agency? |
+|---|---|---|---|---|---|
+| 549 | First District RESA Literacy Leadership | 14 | 51 | Usually Engage | ✅ **GA RESA — the only eligible one** |
+| 1172 | First District RESA Literacy Leadership | 14 | 31 | Monitor | ✅ same author |
+| 692 | Regional Coordinator, Region 4 ESC | 7 | 44 | Monitor | ✅ TX ESC — one point under the floor |
+| 297 | Director, Tuscarora Intermediate Unit 11 | 0 | 0 | Skip | ✅ PA IU — post was off-topic (CS standards) |
+| 603 | Wilson Dyslexia Therapist, Bucks County IU | 7 | 67 | **Engage** | ⚠️ independent practitioner |
+| 900 | " (same author) | 7 | 61 | Usually Engage | ⚠️ same |
+| 618 | " (same author) | 7 | 59 | Usually Engage | ⚠️ same |
+| 1120 | " (same author) | 7 | 42 | Monitor | ⚠️ same |
+| 195 | Retired Superintendent, Amarillo ISD | 7 | 59 | Usually Engage | ❌ TX district |
+| 285 | Asst Superintendent, Alamo Heights ISD | 20 | 57 | Usually Engage | ❌ TX district |
+| 1592 | Curriculum Designer, Houston ISD | 4 | 37 | Monitor | ❌ TX district |
+| 950 | Educator, Fort Bend ISD | 4 | 27 | Monitor | ❌ TX district |
+| 1209 | Educator, Fort Bend ISD | 4 | 31 | Monitor | ❌ TX district |
+| 378 | Austin ISD Teacher of the Year | 0 | 0 | Skip | ❌ TX district |
+| 1207 | Teacher (HST), Fort Worth ISD | 0 | 0 | Skip | ❌ TX district |
+
+(195 and 285 land in the `F1~20` bucket because `TIER_20` matches
+"superintendent" first — which is why the calibration reports 13, not 15. The
+reconciliation is exact and is a useful check that the scan and the workflow
+agree.)
+
+### 6e — what the 30.8% actually was
+
+The four "eligible regional agency" rows are **549, 603, 618, 900**. Three of
+those four are **the same person** — an independent Wilson Dyslexia Therapist
+running his own practice, whose headline merely *mentions* Bucks County
+Intermediate Unit. He is correctly scored F1 = 7, a consultant, not an agency
+leader.
+
+**Exactly one genuine regional-agency author has ever produced an eligible
+post, in 1,620 scored rows: row 549, First District RESA, score 51.**
+
+The tier's apparent above-base-rate conversion is an artifact of one prolific
+consultant appearing four times. This is precisely the failure mode CLAUDE.md
+warns about — a rate on a small denominator that dissolves when you read the
+rows — and it is why `NO_SIGNAL_TIERS` exists. **n went 2 → 13 and the tier is
+still not measuring what its name says.**
+
+### 6f — what this does and does not establish
+
+**Establishes:** lane A (code 67 + 15 literacy/mandate topic queries) surfaces
+roughly **three distinct genuine regional-agency authors per 1,620 posts
+scored** — Tuscarora IU 11, First District RESA, Region 4 ESC — and one of them
+has ever cleared the eligibility floor. Whatever else is true, **this lane
+cannot be built by re-weighting or re-wording lane A.**
+
+**Does NOT establish that the population is absent from LinkedIn.** 553
+agencies exist and we have never once searched for them by name or by headline.
+The measurement says our current instrument does not reach them; it says
+nothing about whether they post.
+
+**The `TIER_14` defect was a live problem for any future arm — FIXED
+2026-08-10, PR #103.** Any probe ranked on the old regex would have counted
+Texas independent districts as regional agencies and mis-ranked the result —
+the same class of error as the code-69 mistake the instrument was built to
+detect. The fix disambiguates `ISD`, states the proxy boundary it knowingly
+gives up (Michigan districts named only "…Schools"), and **remeasured `RATES`
+under the corrected regex** (run `31404184535`) rather than leaving the old
+conversion table in place — which matters, because §6e's contaminated 30.8%
+came out of that table.
+
+One detail from that work worth carrying forward: its first mutation reported
+a **false SURVIVED** because the mutated regex was unbalanced, so `re.compile`
+raised at import and the suite died before printing any `FAIL`. That is
+exactly the trap CLAUDE.md names under Verification, and the diff is what
+caught it.
+
+### 6g — recommendation
+
+**Proceed to Phase 1, and only Phase 1.** The $0.04 `authorKeywords` test is now
+the *only* remaining way to answer whether this population is reachable, because
+Phase 0 has ruled out finding them through the corpus we already have. If
+`authorKeywords` works, the lane is viable and cheap to target. If it returns
+zero as a bare string with no industry filter, the June 2026 result is confirmed
+rather than suspected, and **lane B should be closed** — with the finding
+written down so it is not reopened a third time.
+
+**Do not fund Phases 3–4 on current evidence.** One eligible post in 1,620 rows
+is not a basis for a $5–15 scoring run.
+
+**Side observation, out of scope, worth someone's attention:** row 285 is a
+**job advertisement** ("Join Our Team: Dyslexia Teacher at Woodridge
+Elementary") that scored **57 → Usually Engage**. The rubric has a
+primary-purpose hiring test and the keyword study found hiring posts are the
+modal auto-skip for one query. This one got through.
+
+---
+
+## 7. PHASE 1 RESULTS — `authorKeywords` is not a usable instrument
+
+Measured 2026-08-10 15:43–15:45 UTC, five actor runs, **~$0.03 total**.
+
+| # | Input | Run | Items |
+|---|---|---|---|
+| 1 | `searchQueries:["literacy"]` **+** `authorKeywords:"teacher"` | `4ot48hLbOtyHz3lG4` | **0** |
+| 2 | `searchQueries:["literacy"]`, no `authorKeywords` — **CONTROL** | `OHYNYL3OqjCYZTSrz` | **3** |
+| 3 | `authorKeywords:"teacher"` alone, no `searchQueries` | `b8KRwx0KzLkAnfgrJ` | 3 |
+| 4 | `authorKeywords:"BOCES"` alone | `G0ltmzQeFaIS7dYCe` | **0** |
+| 5 | `authorKeywords:"intermediate school district"` alone | `dhSaupXKr92ilcq72` | **0** |
+
+### 7a — the June 2026 zero is explained, and BOTH of my hypotheses were wrong
+
+Runs 1 and 2 are the same input with one field changed. Adding
+`authorKeywords` takes 3 items to 0. So **`authorKeywords` and `searchQueries`
+are mutually exclusive** — supplying both returns nothing.
+
+That is the mechanism behind `apify_client.py:230`. It is **not** the
+array-vs-string type issue that `docs/apify_capability_map.md:106` speculated
+about (run 1 passed a bare string and still returned 0), and it is **not** the
+code-69 confound I proposed in §2 Finding 2 (run 1 carried no industry filter
+at all). The original code comment's *conclusion* was right; nobody had
+identified the *reason*, and the two reasons that got written down were both
+wrong.
+
+**Both stale claims need correcting** — `src/apify_client.py:230` and
+`docs/apify_capability_map.md:106`. `apify_client.py`'s `BASE_INPUT` is scrape
+config, so per CLAUDE.md that edit routes through `rubric-patcher`, not a
+drive-by fix.
+
+### 7b — standalone, it does not filter on the headline as documented
+
+Run 3 returned 3 authors for `"teacher"`. Only **one** has "teacher" in the
+headline ("Teacher at Pak future Quran academy"). The other two:
+
+- *"President/Executive Director of Wave Brand Enterprise Inc. …"* (US)
+- *"Advocate, Comparative Legal system of Islam and British (Sharia & Law)"* (PK)
+
+Neither contains the keyword anywhere in the headline, and 2 of 3 are non-US.
+The schema promises *"headline or job title sections"*; the behaviour is looser
+than that, and the returned set looks closer to recent global posts than to a
+filtered population.
+
+### 7c — on the target vocabulary it returns nothing
+
+`BOCES` → 0. `intermediate school district` → 0. Both standalone, both in a
+month window, both on the configuration that *does* return items for
+`"teacher"`.
+
+### 7d — verdict
+
+**The headline-targeting path for lane B is closed.** `authorKeywords` cannot
+be combined with topic queries, does not filter precisely when used alone, and
+returns nothing for the vocabulary this lane needs. §6g's stated close
+condition is met for this path.
+
+**This does NOT close lane B.** Phase 2 — `authorUrls` / `authorsCompanies`
+roster targeting — is a *different mechanism* and remains untested. Closing the
+lane on Phase 1 alone would conflate "the headline filter doesn't work" with
+"roster targeting doesn't work," and the roster path has the better prior:
+`authorUrls` takes unambiguous URLs rather than fuzzy strings, and the AESA
+roster (§6c) is already obtainable for free.
+
+**Recommendation: run Phase 2 (~$0.12). It is now the deciding test for the
+whole lane.** If roster targeting also fails, lane B closes with two
+independent mechanisms measured and the finding written down. If it works, the
+lane becomes a roster lane — which was always the design that made it *not* a
+clone of lane A.
+
+---
+
+## 8. PHASE 2 RESULTS — roster targeting WORKS. The lane is viable.
+
+Measured 2026-08-10 15:51 UTC, two runs, **~$0.04** (10 posts). Test targets
+were chosen deliberately: **three of the five agencies are ones that already
+appear in our own Scored Posts** (Region 4 ESC, Tuscarora IU 11, First District
+RESA), so a zero would be attributable to the mechanism rather than to supply.
+
+### 8a — `authorsCompanies` finds EMPLOYEES, and they are the right people
+
+Run `rU0wyGc6UmbDGEHbd`, 4 agency names, no `searchQueries`, no industry
+filter, `maxPosts: 3`, month window → **3 posts, 3 individual authors, 3 US.**
+
+| Author | Headline |
+|---|---|
+| Jenelle Williams, EdS | *Disciplinary Literacy Task Force Co-Chair, Literacy Consultant, and Leadership and Continuous Improvement Specialist* |
+| Jack Mann, CTPTO | *Department Director, Business Operations* |
+| Dandridge Floyd | *CHRO \| Enterprise Operations, Organizational Performance and Governance* |
+
+All three are employees of the four named agencies by construction of the
+filter. **Jenelle Williams is exactly the target ICP** — regional-agency
+literacy leadership. **100% US**, against code 69's ~10% and lane A's 63.5%.
+
+Note the field the filter returns: `query.authorsCompany`. It works standalone,
+with no `searchQueries` — unlike `authorKeywords`, it is not mutually exclusive
+with anything, it simply works.
+
+### 8b — `authorUrls` works, and the `/school/` page risk is resolved
+
+Run `Fx2gZa8uKEde4n6bY`, 5 agency URLs → **7 posts**, attributed by
+`query.targetUrl`:
+
+| Target | Returned | Type |
+|---|---|---|
+| `/company/oakland-schools` | 3 | org account (**hit `maxPosts` cap**) |
+| `/company/region-4-esc` | 3 | org account (**hit `maxPosts` cap**) |
+| `/school/capital-region-boces/` | 1 | **a profile** — Michelle K. Chank, *Deputy Director for the Northeastern Regional Information Center (NERIC) at Capital Region BOCES* |
+| `/company/tuscarora-intermediate-unit-11` | 0 | — |
+| `/company/first-district-resa-educational-technology-center` | 0 | — |
+
+**The `/school/` page type works** — §2 Finding 3 flagged this as the concrete
+feasibility risk and it is now closed. It even returned an employee profile
+rather than the org account.
+
+`authorUrls` mostly returns the **org's own posts** (`author.type: "company"`).
+The rubric caps org accounts at F1 = 14 — the exact tier this lane targets — so
+those are eligible-capable, though org marketing content will likely score
+poorly on F4 (problem signal). **`authorsCompanies` is the more valuable of the
+two** because it returns the humans.
+
+### 8c — supply signal: better than expected, and the cap bound
+
+**Two of five targets saturated `maxPosts: 3` in a month window.** Oakland
+Schools and Region 4 ESC both returned exactly 3, meaning their true monthly
+volume is higher and was truncated. Two small agencies returned 0.
+
+So per-agency supply is **highly uneven** — big ISDs post regularly, small ones
+barely. Against **553 agencies**, even a low per-agency rate multiplies into
+real volume, but **do not extrapolate from n=5 with a binding cap.** Sizing this
+properly is Phase 3's job, and it is now worth funding.
+
+### 8d — WITHDRAWN. There is no Finding B blocker; it was fixed six days ago.
+
+> **This section was wrong and is kept because the error is instructive.
+> Corrected 2026-08-10.**
+>
+> It claimed `AUTHOR_CURRENT_COMPANY` is blank on every scraped row and that
+> lane B was therefore blocked. **That stopped being true before this session
+> started.** `src/author_profile.py` is on master, wired into `map_record`, and
+> reads the `experience` list correctly. Verified: `map_record` against the
+> recorded Melinda Mavros shape returns the company; suites green (1209/74/25).
+>
+> **How the error happened, because it is the exact failure CLAUDE.md keeps
+> naming.** I read Finding B out of `docs/apify_capability_map.md` — a document
+> dated 2026-08-04 — and treated a dated measurement as current state. The file
+> itself said "[MEASURED 2026-08-04]". Nothing about it claimed to be live.
+>
+> **The "independent corroboration" was not corroboration.** I reported that
+> projecting `author.experience.companyName` out of the Phase 2 dataset came
+> back empty, and called it the defect reproducing on new data. It was not:
+> that was the *Apify MCP's* dot-notation projection failing to flatten an
+> array — a different tool, with a superficially identical symptom, telling us
+> nothing about `_dig` or `author_profile`. **A second symptom is not a second
+> measurement when it comes from a different instrument.**
+>
+> The surviving concern is real but different, and it is relocated to §8d′.
+
+### 8d′ — the real risk: agency names that carry no agency-type token
+
+The observation that prompted §8d still matters, once the wrong cause is
+stripped out. Two of the three `authorsCompanies` authors have headlines with
+no agency signal — *"Department Director, Business Operations"* and *"CHRO |
+Enterprise Operations…"*. With `AUTHOR_CURRENT_COMPANY` working, the scorer now
+*does* see the employer, so the pipeline is not blind. The question is whether
+the employer **name** is enough.
+
+Patch 49 keys the F1 = 14 tier off agency-type tokens — ISD, RESA, ESD, IU,
+BOCES, ESC — plus a functional test for unlisted agencies. Against the roster:
+
+| Agency | Name carries a token? |
+|---|---|
+| Capital Region BOCES | ✅ BOCES |
+| First District RESA | ✅ RESA |
+| Tuscarora Intermediate Unit 11 | ✅ Intermediate Unit |
+| Region 4 ESC | ✅ ESC |
+| **Oakland Schools** | ❌ — a Michigan ISD whose name says only "Schools" |
+| **ACES** (CT), **ACCEPT Education Collaborative** (MA) | ❌ |
+
+**This is the same shape as the COE gap in §6c** and as the `\bISD\b`
+ambiguity in §6d: the vocabulary is state-specific and the rubric's list is not
+exhaustive. Patch 49's functional test ("serves multiple districts, does not
+enroll students") is the intended catch, and it fails open — but it relies on
+the model recognizing an unfamiliar agency name, which is not a mechanism.
+
+**This is a rubric question, not a code defect**, and it routes through
+`rubric-patcher`. It should be settled with Phase 4's live scoring — score a
+roster sample and read the `F1_Reason` values to see whether the agency was
+recognized — rather than argued in advance.
+
+Look again at the §8a headlines. Two of the three — *"Department Director,
+Business Operations"* and *"CHRO | Enterprise Operations…"* — **contain no
+signal that the author works at a regional service agency at all.**
+
+F1 is scored from `AUTHOR_HEADLINE` **+ `AUTHOR_CURRENT_COMPANY`**. And per
+`docs/apify_capability_map.md` Finding B, **`AUTHOR_CURRENT_COMPANY` is blank
+on every row this pipeline has ever scraped** — `_dig` bails because
+`author.experience` is a list, not a dict, so the field silently returns `""`
+forever.
+
+**Roster targeting delivers precisely the authors whose headline does not
+identify them but whose company does.** Feed these three into scoring today and
+the agency affiliation — the entire basis for F1 = 14 — is invisible. They
+would score on headline alone: one plausibly at the consultant tier, two
+unclassifiable.
+
+**Independent corroboration, found in passing:** projecting
+`author.experience.companyName` out of the Phase 2 dataset returned *empty for
+all three rows*, for the same reason `_dig` fails — the field is an array. The
+defect reproduces on brand-new data, not just on history.
+
+**Lane B and Finding B are the same project.** Building the lane first would
+ship a scrape that works into a scorer that cannot see what it found.
+
+### 8e — verdict and recommendation
+
+**Phase 2 passes. The lane is viable and it is genuinely not a clone of lane
+A** — no topic queries, no industry code, a bounded published roster, and a
+100% US population by construction.
+
+Recommended order (**revised 2026-08-10** after §8d was withdrawn — there is no
+prerequisite fix, so the lane is not blocked on anything):
+
+1. **Phase 3** — size real supply against a proper roster sample with a
+   non-binding `maxPosts`. Worth the $2–5 now. Two of five targets saturated at
+   `maxPosts: 3`, so the current numbers are a floor, not an estimate.
+2. **Phase 4** — live scoring on a roster sample. Read the `F1_Reason` values,
+   not just the totals: that is what answers §8d′, whether an agency whose name
+   carries no type token (Oakland Schools, ACES) gets recognized at F1 = 14.
+   Plus Derek's eyeball on whether these are his buyers.
+3. **Build**, if 3 and 4 hold.
+
+Carry into whatever `rubric-patcher` run comes out of this: the two stale
+explanations for `authorKeywords` (§7a), and §8d′'s agency-naming question.
+
+---
+
+## 9. PHASE 3 RESULTS — supply is abundant. The literacy gate is the constraint.
+
+Measured 2026-08-10 16:04–16:06 UTC, two runs, **~$0.14** (34 posts).
+
+### 9a — Phase 2's supply number was a cap artifact, ~8x low
+
+Same four agencies, same window, `maxPosts` 3 → 25:
+
+| `maxPosts` | Items | Run |
+|---|---|---|
+| 3 | 3 | `rU0wyGc6UmbDGEHbd` |
+| **25** | **25** | `jmfqtG8SM1yZqmvmV` |
+
+**`maxPosts` is a GLOBAL cap for `authorsCompanies`, not per-company** — 4
+companies at a cap of 3 returned 3, not 12. So §8a's "3 posts from 4 agencies"
+measured the cap, not the population, and 25 is *also* cap-bound: the 25 posts
+span only **2026-08-05 → 08-10, about 5 days**, inside a month window.
+
+**True supply is therefore ≥ 5 posts/day from four agencies (~1.25 per agency
+per day), and the real figure is higher than that** — still truncated.
+
+### 9b — the population quality is excellent on every axis except one
+
+Of the 25: **25/25 US** (against lane A's 63.5% and code 69's ~10%), and
+**25/25 individual profiles**, not org accounts. `authorsCompanies` returns
+humans, which is what the F1 = 14 tier is about.
+
+Roles found include **five Regional Coordinators**, two Deputy Directors
+(Capital Region BOCES), a Director of AI Strategy and a Learning Design
+Consultant (Oakland Schools), and a Director of Innovation (Tuscarora IU 11).
+These are exactly the tier the lane was built for.
+
+**Two dilutions, both real:**
+
+1. **Job function.** `authorsCompanies` returns *everyone who works there*.
+   Seven of 25 are marketing, communications, PR, graphic design, event
+   planning, or IT infrastructure — a digital marketing specialist, a graphic
+   designer, an event planner. Their posts are org promotion and will score
+   near zero. **~28% structural waste, and it is paid-for waste** — every one
+   gets scraped at $0.004 and scored on Opus.
+2. **Topic — and this is the binding one.** Read the on-target roles again:
+   Regional Coordinator **MTSS-B**, Regional Coordinator **RISE Elementary and
+   Middle Math**, Regional Coordinator **School Health**, Assistant Director
+   **Emergency Management & School Safety**, Deputy Director **NERIC**
+   (information center), Director of **AI Strategy**. **A full-service regional
+   agency does everything, and almost none of it is literacy.**
+
+### 9c — `authorsCompanies` DOES compose with `searchQueries` (unlike `authorKeywords`)
+
+Run `BRjcTBHk7WxjSCo2N`: 4 agencies **+** `searchQueries: ["literacy"]` →
+**9 items**, dataset carrying `query.search`. It does not zero out. **This is
+the design the lane wants: roster × topic**, and it is the single most useful
+thing Phase 3 found.
+
+**But it is not a clean AND, and the evidence is on the face of it.** Of the 9,
+about 7 are attributable to the four agencies (Justin Bruno and Jenelle
+Williams ×2 at Oakland Schools, Natalie Pruitt at Region 4 ESC, Jigar Patel at
+Tuscarora IU 11, an Oakland Schools event manager). But **Michelle Slater
+appears twice** — *"Occupational Therapist … Founder, Eye Learn Pro |
+Healthcare Tech"* — who is plainly not employed by any of the four. And
+`query.authorsCompany`, which the roster-only run emitted, is **absent from
+every row here**.
+
+So when both filters are supplied the company constraint is applied loosely, or
+on some pages only. Precision is roughly **7/9**, far better than an unfiltered
+topic search but not exact. **Do not describe this as an intersection.** It
+needs its own measurement at larger n before any lane is built on it.
+
+### 9d — the honest supply estimate, stated as an extrapolation
+
+4 agencies produced **9 literacy-topic posts in a month** ≈ 2.25 per agency per
+month. Against 553 agencies that is ~1,245/month ≈ **41/day raw** — a number
+that would dwarf lane A.
+
+**Do not believe that number, and do not put it in front of Derek.** It is an
+extrapolation from **n=4**, and this project has been burned by exactly this
+shape before (the `~84 eligible/day` that was two proxy predictions summed and
+quoted as an outcome). Four specific reasons it is too high:
+
+1. **The sample is biased upward.** Oakland Schools and Region 4 ESC are among
+   the largest ESAs in the country (Region 4 alone: 201–500 employees, 1.2M
+   students). AESA's 553 includes many tiny agencies. Two of the five Phase 2
+   targets returned **zero**.
+2. **~2 of 9 are leakage** (§9c), so the literacy count is inflated.
+3. **Name-matching at scale is unsolved.** `authorsCompanies` takes *LinkedIn
+   company names*, and the AESA roster carries legal names. "Oakland Schools"
+   worked; nobody has tested how many of 553 resolve.
+4. **Eligibility is unmeasured.** Raw posts are not eligible posts. That is
+   Phase 4 and nothing here substitutes for it.
+
+**The defensible claim is the qualitative one:** supply from this population is
+real, abundant, 100% US, and reachable — and the binding constraint has moved
+from "can we find them" (answered: yes) to "will their posts clear a
+literacy-gated rubric" (unanswered).
+
+### 9e — BUILD LANDMINE: `theoretical_max_records()` would trip B7 immediately
+
+`apify_client.theoretical_max_records()` computes:
+
+```python
+sum(len(queries) * (overrides or {}).get("maxPosts", BASE_INPUT["maxPosts"])
+    for _, queries, overrides in LANES)
+```
+
+A roster lane using `authorsCompanies` **with no `searchQueries`** has
+`len(queries) == 0`, contributing **zero** to the ceiling. B7 would then trip on
+the first record the lane returns — a breaker firing on a completely legitimate
+configuration, which is the exact trap the derived ceiling was written to
+remove.
+
+The derivation assumes queries are the only thing that multiplies volume. A
+roster lane breaks that assumption. **Whoever builds Phase 5 must fix the
+derivation before adding the lane** — and note the existing comment says the
+derived form is "structurally untrippable by any legitimate config change,"
+which is true only for query-shaped lanes. Found by reading, not by running;
+worth a test that appends a query-less lane and asserts the ceiling moves.
+
+### 9f — recommendation
+
+**Phase 3 passes on supply and raises one serious question on topic.**
+
+Go to **Phase 4**, and design it around the thing that is actually uncertain:
+
+- Score **~30 roster posts** live — deliberately mixed: some literacy-topic
+  (from the combined filter), some the agency's general output (MTSS, math,
+  safety, AI). The question is not "do these score" but **"where is the
+  cliff"** — how far from literacy can a regional-agency post drift and still
+  clear 45.
+- **Read `F1_Reason`, not just totals.** It answers §8d′: does the scorer
+  recognize "Oakland Schools" as a regional agency at F1 = 14, or miss it for
+  lack of a type token?
+- **Derek's eyeball on 10 headlines.** Five Regional Coordinators at a Texas
+  ESC is a concrete thing to react to, and his answer may be that the
+  non-literacy ones are fine to engage — which would be an F2/F4 positioning
+  decision (`rubric-patcher`, Phase D of the 2026-07-27 plan), not a scraper
+  question.
+
+**If the literacy gate kills most of this supply, the lane is not the answer —
+the rubric is**, and that is Derek's call rather than ours.

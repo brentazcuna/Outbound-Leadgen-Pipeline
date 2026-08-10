@@ -146,7 +146,22 @@ SUITES = [
     # "Actions and Metadata, nothing else", and a token built to that spec
     # dispatches perfectly while 403ing every alert.
     # RECOUNTED from `grep -c '^PASS'`, not derived by addition. [2026-08-07]
-    ("tests_logic.py", 1237), # 1233 -> 1237: +4 net from the RATES remeasurement
+    ("tests_logic.py", 1241), # 1237 -> 1241: +4 net, score_roster_sample.py's
+                              # static safety scan (new sibling to
+                              # rescore_sample.py's own scan): no sheet-write
+                              # helper call, no run_scrape call, the
+                              # ROSTER_CONFIRM spend gate exists, and -- one
+                              # notch stricter than rescore_sample.py, which
+                              # is allowed a read-only sheets import -- no
+                              # import of the sheets module in any form at
+                              # all. Merged with the S3 floor raises below,
+                              # which landed on master concurrently: the two
+                              # are independent (+24 and +4 for the ISD
+                              # disambiguation and RATES remeasurement, +4
+                              # here), so the floors ADD rather than replace.
+                              # RECOUNTED via
+                              # `python tests_logic.py | grep -c '^PASS'`.
+                              # [2026-08-11]
                               # (run 31404184535). Four source-grep parity
                               # checks became real object assertions against
                               # the imported RATES/NO_SIGNAL_TIERS -- a grep

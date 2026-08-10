@@ -1,0 +1,92 @@
+name: Score roster sample (manual, billed)
+# Does the scoring model recognize a regional education service agency (ISD,
+# ESC, BOCES, county office of education, etc.) as the F1=14 tier when the
+# employer NAME carries no agency-type token -- and where is the "literacy
+# cliff," the point at which F2/F4 literacy-gated points cost a topically
+# adjacent post (MTSS, math, school health, school safety, AI strategy) its
+# Total_Score >= 45 eligibility? See score_roster_sample.py's module
+# docstring for the full Q1/Q2 framing. This is a MEASUREMENT, not a
+# decision -- it does not itself conclude whether a rubric patch is needed.
+#
+# LIVE, BILLED ANTHROPIC CALLS when confirm=yes. Nothing runs unless confirm
+# is exactly "yes" -- the default is a dry run that prints the plan and a
+# char-count cost estimate and exits 0, having made ZERO Anthropic calls (see
+# score_roster_sample.py's estimate_cost() docstring for why the dry-run
+# estimate is a char-count heuristic rather than a count_tokens() call).
+# NEVER WRITES TO ANY SHEET, in either mode -- score_roster_sample.py does
+# not import the sheets module at all (a stricter constraint than
+# rescore_sample.py, which is allowed to import it read-only) and
+# tests_logic.py statically scans the script's source to enforce that no
+# sheets import and no sheet-write helper call appears anywhere in it.
+# Reading the two EXISTING Apify datasets is FREE (a GET against
+# already-collected data); this workflow's job can never trigger a scrape,
+# because score_roster_sample.py never calls run_scrape.
+#
+# SECRETS. ONLY ANTHROPIC_API_KEY (this scores posts) and APIFY_TOKEN (to
+# READ the two existing datasets' items, never to start an actor run) are
+# passed to this job. GOOGLE_SERVICE_ACCOUNT_JSON is deliberately ABSENT from
+# the env block below -- not because the script wouldn't ask for it (it
+# never does; it has no sheets dependency to need it), but as a second,
+# structural guarantee on top of the code-level one: even if this script
+# somehow tried to touch the sheet, the job would have no credential to do it
+# with. Same asymmetry-by-design posture rescore-sample.yml and
+# generation-probe.yml state for their own secret scopes, one notch
+# stricter here because the underlying script has one fewer capability to
+# begin with.
+#
+# fetch-depth: not needed -- this script never shells out to git, so the
+# actions/checkout@v4 default (shallow) is sufficient.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "yes" to actually spend. Anything else is a dry run.'
+        required: false
+        default: "no"
+      rows:
+        description: "Cap on how many candidate records get scored (ROSTER_MAX). 40 default -- the script refuses outright above 60."
+        required: false
+        default: "40"
+      datasets:
+        description: "Comma-separated Apify dataset id override (ROSTER_DATASETS). Blank = the script's two built-in roster datasets."
+        required: false
+        default: ""
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    # 30: at ROSTER_MAX<=60 and BATCH_SIZE=12 this is at most 5 batches, the
+    # same worst case rescore-sample.yml sizes its own timeout around, but
+    # this job has no sheet read/write round-trip to add latency on top of
+    # the Anthropic calls, so 30 rather than that workflow's 45 is enough
+    # headroom.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      # Inputs go through env, never ${{ }} interpolated into the shell: a
+      # workflow_dispatch input is controllable by anyone who can trigger the
+      # workflow. The script validates them again itself.
+      - name: Score roster sample
+        run: python score_roster_sample.py
+        env:
+          ROSTER_CONFIRM: ${{ inputs.confirm }}
+          ROSTER_MAX: ${{ inputs.rows }}
+          ROSTER_DATASETS: ${{ inputs.datasets }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: roster-report
+          # Both files: the .raw.json is written before the report is built,
+          # so it survives a formatting failure that would otherwise lose
+          # billed scores. if: always() above means a failed/partial run
+          # still uploads whatever was written.
+          path: |
+            roster_report.md
+            roster_report.raw.json
+          if-no-files-found: warn

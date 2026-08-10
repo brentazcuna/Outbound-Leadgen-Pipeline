@@ -125,6 +125,22 @@ we do not currently log how many scraped posts fail the age filter.
 
 ### Finding B — `AUTHOR_CURRENT_COMPANY` is not structurally absent
 
+> **FIXED AND SHIPPED — this section describes a defect that no longer exists.
+> Verified 2026-08-10.** `src/author_profile.py` now owns the seven author
+> fields and reads the `experience` LIST correctly; `map_record` calls
+> `author_profile.build(...).as_rubric_fields()` instead of `_dig` for them.
+> Verified two ways: `map_record` run against the exact Melinda Mavros shape
+> recorded below returns `AUTHOR_CURRENT_COMPANY = 'Department of Education,
+> Western Australia'`, and the offline suites are green.
+> The `experience[0]`-as-primary-role proxy is stated as a proxy in
+> `author_profile.py`'s docstring, with measured miss rates and with
+> `author.currentPosition` rejected on evidence (empty on all 383 rows).
+>
+> **Read the rest of this section as history, not as live state.** On
+> 2026-08-10 it caused a real error: a session cited "blank on every row ever
+> scraped" as a live blocker for the lane B plan, six days after it stopped
+> being true. A dated finding is a measurement, not a status.
+
 > **CONFIRMED 2026-08-04.** This section was written as a hypothesis and then
 > tested against dataset `ZCnLAn19TGz0qr1Gc` at no cost. The hypothesis held
 > exactly. The confirming evidence is at the end of the section; the reasoning
