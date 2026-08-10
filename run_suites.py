@@ -146,7 +146,18 @@ SUITES = [
     # "Actions and Metadata, nothing else", and a token built to that spec
     # dispatches perfectly while 403ing every alert.
     # RECOUNTED from `grep -c '^PASS'`, not derived by addition. [2026-08-07]
-    ("tests_logic.py", 1209), # 1208 -> 1209: +1 net from P81 (22 -> 15 scrape
+    ("tests_logic.py", 1213), # 1209 -> 1213: +4 net, score_roster_sample.py's
+                              # static safety scan (new sibling to
+                              # rescore_sample.py's own scan): no sheet-write
+                              # helper call, no run_scrape call, the
+                              # ROSTER_CONFIRM spend gate exists, and -- one
+                              # notch stricter than rescore_sample.py, which
+                              # is allowed a read-only sheets import -- no
+                              # import of the sheets module in any form at
+                              # all. RECOUNTED via
+                              # `python tests_logic.py | grep -c '^PASS'`.
+                              # [2026-08-11]
+                              # 1208 -> 1209: +1 net from P81 (22 -> 15 scrape
                               # queries). No new behavior; the B7 volume guard
                               # was ONE check and is now TWO. The old
                               # `384 <= b7_ceiling()` did not just go stale, it

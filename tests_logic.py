@@ -7807,6 +7807,37 @@ check("rescore_sample.py: references RESCORE_CONFIRM (the spend gate exists "
       "and nothing runs billed work without it)",
       "RESCORE_CONFIRM" in _rs_src)
 
+# --- score_roster_sample.py: static safety scan ------------------------------
+# score_roster_sample.py makes LIVE BILLED Anthropic calls and is untracked
+# (never committed the way src/ files are) -- same discipline as
+# rescore_sample.py's own scan just above, ONE NOTCH STRICTER: that script may
+# import sheets read-only (sheets.get_values); this one may not import the
+# sheets module in ANY form, because it has no baseline to read and no reason
+# to touch the sheet at all.
+_ros_src = _pl70.Path(__file__).parent.joinpath("score_roster_sample.py").read_text(encoding="utf-8")
+
+_ros_write_calls = [name for name in _SHEET_WRITE_HELPERS if f"{name}(" in _ros_src]
+check("score_roster_sample.py: no sheet-write call anywhere in source "
+      f"(scanned for {_SHEET_WRITE_HELPERS})",
+      _ros_write_calls == [], str(_ros_write_calls))
+
+check("score_roster_sample.py: never calls run_scrape (reading an existing "
+      "dataset must stay free -- no actor run)",
+      "run_scrape(" not in _ros_src, _ros_src.count("run_scrape("))
+
+check("score_roster_sample.py: references ROSTER_CONFIRM (the spend gate "
+      "exists and nothing runs billed work without it)",
+      "ROSTER_CONFIRM" in _ros_src)
+
+# Stricter than rescore_sample.py: no import of the sheets module in ANY
+# form. Each substring below names exactly which spelling matched, so a
+# failure says which one rather than just "something".
+_ROS_SHEETS_IMPORT_FORMS = ["import sheets", "from src.sheets", "src.sheets."]
+_ros_sheets_import_hits = [s for s in _ROS_SHEETS_IMPORT_FORMS if s in _ros_src]
+check("score_roster_sample.py: no import of the sheets module in any form "
+      f"(scanned for {_ROS_SHEETS_IMPORT_FORMS})",
+      _ros_sheets_import_hits == [], str(_ros_sheets_import_hits))
+
 # --- check_author_population (apify_client) + map_record's author_profile wiring.
 # Offline, inline fixtures -- no Apify call, no network.
 
