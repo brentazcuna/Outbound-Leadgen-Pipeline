@@ -1019,3 +1019,103 @@ best post this lane produced — scored **50 at F1 = 14**. At F1 = 7 it is **43*
 which lands in the Patch 16 tiebreaker zone and **rounds down to Monitor**.
 The ambiguity is exactly the difference between engaging and not engaging on
 the one post that worked.
+
+---
+
+## 13. The `experience[0]` proxy — the CODE IS CORRECT. This is a Patch 54 question.
+
+Investigated 2026-08-11. **Nothing in `src/author_profile.py` needs fixing**, and
+the evidence is the mapped record for the triggering author:
+
+```
+HEADLINE:    Disciplinary Literacy Task Force Co-Chair, Literacy Consultant,
+             and Leadership and Continuous Improvement Specialist
+PRIMARY:     Grand Valley State University
+CONCURRENT:  MAISA GELN, Oakland Schools
+GAPS:        author lists more than one current position
+```
+
+**Every current employer was extracted, the gap flag fired, and all of it
+reached the model** (Patches 52/53/54 ship the 15-key contract). The module is
+doing exactly what its docstring promises. "The primary employer" is simply not
+a well-defined concept for this person — which that docstring already says:
+**45.1% of authors hold more than one current employer**, and picking "the first
+entry tagged Present" was considered and rejected because 50.7% have more than
+one of those too.
+
+**So the fix cannot live in the extractor**, and `author_profile.py` forbids it
+explicitly: *"Tiering, ICP_Unverified, 'is this a school district', any keyword
+list of org types — none of that belongs in this module… a design regression,
+not a feature."* Choosing among employers requires knowing the tier ladder. That
+lives in the rubric.
+
+### 13a — measured: it DOES change ACTION, reproducibly
+
+Substituting the agency tier for the primary on the affected rows, across all
+three runs:
+
+| Run | Actions that would flip |
+|---|---|
+| baseline v54 | 1 — Jenelle Williams 37 → 47 |
+| control v54 | 1 — Jenelle Williams 37 → 47 |
+| patched v55 | 2 — Jenelle Williams 43 → 53 and 35 → 45 |
+
+**Reproduced in all three independent runs, so it is not noise.** This is a real
+defect with a real cost: the most on-target author the lane found is scored as a
+university consultant and loses `Usually Engage`.
+
+### 13b — measured: the false-positive risk is far smaller than it looks
+
+Of 33 rows, **16 (48%)** hold multiple current employers — corroborating the
+45.1% in the docstring. Four have an institutional-looking concurrent employer
+and a non-institutional primary:
+
+| Author | Primary | Concurrent |
+|---|---|---|
+| Meghan Warren | **VENT Fitness** | Capital Region BOCES |
+| Michelle Slater ×2 | **Eye Learn Pro** (healthcare tech) | Capital Region BOCES |
+| Kimberly D. Parrott | Houston Christian University | Region IV ESC |
+
+A naive "score the highest employer" rule promotes a fitness-company employee
+and a healthcare-tech founder to the regional-agency tier. **But none of them
+changes an ACTION** — their posts fail on content regardless. **F1 is 14 of 80;
+it can only flip a post already close on content.** The false positives are
+absorbed by the factors that actually decide eligibility.
+
+**And my own detector reproduced the §6c naming gap:** the regex above misses
+"Oakland Schools" — no type token — so it did not flag the one true positive it
+was written to find. Jenelle Williams was found by hand. A rule written on that
+regex would have shipped with the same blind spot.
+
+### 13c — the design that falls out, and why it is safe by construction
+
+**Do not take the max tier and stop there.** Instead: on a concurrent-employer
+conflict, score F1 on the **highest-tiering current employer**, and leave
+Patch 54's `ICP_Unverified = Yes` untouched — so **Patch 30 caps the result at
+`Usually Engage`**. No row can reach `Engage` through this path.
+
+That cap does the safety work for free. Michelle Slater would rise 55 → 65 and
+**still land on `Usually Engage`** — her outcome does not change at all. Jenelle
+Williams reaches `Usually Engage`, which is the intended effect. The rule can
+only move rows *into* the eligible band, never past it.
+
+It also honours the module boundary: the code keeps reporting facts, and the
+model does the tiering.
+
+### 13d — what this changes about Patch 54, stated plainly
+
+Patch 54 decided a concurrent-employer conflict **never** changes a factor
+score — *"a human should confirm which hat this author was wearing."* That was
+right for a workflow with a human in it. **Under full automation the flag
+reaches nobody**, so the conflict currently resolves silently in whichever
+direction `experience[0]` happens to point. Patch 56 would replace "flag it" with
+"resolve it upward, capped."
+
+### 13e — NOT PATCHED YET, and the gate is representativeness
+
+Class 3, and the population is **~48% of all authors** — this is not a narrow
+rule. The 33-row sample is deliberately enriched for agency staff, so its
+benefit-to-cost ratio (1 real gain, 0 outcome-changing false positives) **does
+not transfer to production**. Required before writing Patch 56: a
+production-representative stratified rescore. `rescore_sample.py` already
+does exactly this shape and was built for this exact field.
