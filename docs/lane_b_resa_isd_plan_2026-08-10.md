@@ -935,3 +935,83 @@ operations — the things they actually post about — or only on literacy?* If 
 answer is only literacy, this population is small and lane A already reaches
 the literacy half of it. If the answer is broader, that is an F2/F4 decision,
 and lane B becomes worth building the moment it lands.
+
+---
+
+## 11. CORRECTION to §10d — F4 was right. I misread which factor was gating.
+
+Written 2026-08-11 during the `rubric-patcher` run, from the **post text** in
+`roster_report.raw.json` rather than the factor scores alone.
+
+§10d said the literacy gate caps this population and presented F4 = 0 as
+evidence. **That conflated two different factors.** F2 is the literacy gate.
+F4 is a problem-signal test that says, in its own tier text, *"Does not need
+to be literacy-specific."* Reading the posts F4 scored 0:
+
+| Author | The actual post |
+|---|---|
+| Dr. Steven Snead, Oakland Schools | *"Hit that subscribe button!"* |
+| Dr. Jorgannie Carter, Region 4 ESC | *"Learn more about how to become a Region 4 and/or OMNIA Partners vendor. #procurement #suppliers"* |
+| Michelle K. Chank, Capital Region BOCES | RPI Alumni Association "Summer Sendoff" welcome event |
+| Max Toliver Jr., Region 4 ESC | CPR / Stop the Bleed training recap — *"It was an honor to partner with…"* |
+| Brandy Bowlen, Region 4 ESC | *"Well said!! I'm so proud… transportation team… completing their CPR certification"* |
+| Catherine Landry, Region 4 ESC (F4=6) | *"5 days, 300 miles driven… WHAT A GREAT WEEK!!!!!"* |
+| Erica Gil, Region 4 ESC (F4=6) | *"I'm excited to announce that beginning Monday, I'll be joining…"* — a job announcement |
+
+**F4 = 0 is correct on every one of these.** They are celebratory recaps,
+a procurement advert, an alumni mixer, and a subscribe prompt. F4 did not
+reject them for not being about literacy; it recorded that they contain no
+problem to engage. Across all 33 rows only three have `F3 >= 7` with `F4 <= 6`,
+and reading them, at most one (Jigar Patel's CS-standards keynote, which does
+gesture at rural districts being left out) is arguable. That is judgment
+noise, not a rule gap.
+
+**So the finding inverts.** The lane's supply is not "substantive non-literacy
+professional content unfairly gated by a literacy rubric." It is
+**mostly low-substance organizational content** — celebration, promotion,
+announcements. A full-service regional agency posts like an institution,
+because much of what its staff post *is* institutional.
+
+**What survives from §10:** the F1 instability (§10b) — strengthened, see §12
+— and the `experience[0]` proxy mismatch (§10c). **What does not survive:**
+the claim that F2/F4 unfairly cap this population, and with it the §10f
+framing that the lane is waiting on an F2/F4 positioning decision. **The
+positioning question is still worth asking Derek, but this run is not evidence
+for it.**
+
+**The lesson, and it is the same one this file keeps recording.** §10d reasoned
+from a column of numbers and produced a tidy causal story that fit them. The
+posts were one field away the whole time, in a file the instrument had already
+written. **Read the artifact, not the aggregate** — the instrument was built
+to quote `F4_Reason` verbatim for exactly this reason, and §10d still managed
+to summarize past it.
+
+## 12. The F1 coordinator instability — the one real defect this run found
+
+Strengthened by re-reading the raw scores. **Two rows carry the byte-identical
+headline `"Regional Coordinator, Region 4 ESC"` and were scored F1 = 7 and
+F1 = 14.** Same person, same employer, same string. That is not a judgment
+difference; it is the same input producing two outputs.
+
+| F1 | Headline |
+|---|---|
+| **7** | Regional Coordinator, Region 4 ESC |
+| **14** | Regional Coordinator, Region 4 ESC |
+| 7 | Regional Coordinator - MTSS-B |
+| 7 | Regional Coordinator – RISE Elementary and Middle Math |
+| 14 | Regional Coordinator- School Health at Region 4 ESC |
+| 14 | Regional Coordinator @ Region 4 ESC \| District Advancement Champion |
+| 0 | Managing Program Coordinator II - Student Services |
+
+The visible pattern: coordinators of an **instructional** programme (MTSS,
+math) draw 7; coordinators of a non-instructional domain (school health) or
+with extra leadership signal draw 14. Patch 49 names "director, **coordinator**,
+or equivalent" at 14 and "instructional coach" at 7 — so a coordinator *of
+instruction* sits precisely on that seam, and "same leadership-level bar as
+ISD/RESA leader" invites re-litigating it per post.
+
+**It is material, not cosmetic.** Natalie Pruitt's literacy post — the single
+best post this lane produced — scored **50 at F1 = 14**. At F1 = 7 it is **43**,
+which lands in the Patch 16 tiebreaker zone and **rounds down to Monitor**.
+The ambiguity is exactly the difference between engaging and not engaging on
+the one post that worked.
