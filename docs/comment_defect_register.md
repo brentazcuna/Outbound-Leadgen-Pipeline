@@ -114,21 +114,55 @@ arm's rank. The two named districts are pinned as `ISD PROXY BOUNDARY` tests,
 not left in prose: a boundary asserted only in prose is not tested until
 something discriminates it.
 
-**`NO_SIGNAL_TIERS` — F1~14 stays flagged, and this made the case stronger.**
+**`NO_SIGNAL_TIERS` — F1~14 stays flagged, and the remeasurement settled it.**
 Its n had grown 2 → 13 as the sheet grew, within sight of the 15 threshold. But
-the count was contaminated, not informative: the honest post-fix n of genuine
-regional agencies is **~4**. A rising denominator is not rising signal.
-Un-flagging on the raw count would have promoted a mostly mis-classified bucket
-to a decision input. Revisit only after re-running `calibrate_icp_proxy` under
-the fixed regex and seeing the *corrected* n reach 15.
+the count was contaminated, not informative. Under the fixed regex the tier
+**measures n=8** — still under 15 — and 4 of those 8 are the therapist rows, so
+the honest count of genuine regional agencies is **4**, exactly as predicted
+before the run. A rising denominator is not rising signal: un-flagging on the
+raw 13 would have promoted a bucket that was 5/13 Texas districts to a decision
+input. Revisit only when the *corrected* n reaches 15.
 
-**Consequence not fixed here:** the `RATES` table was measured 2026-07-27 under
-the old regex, so moving rows out of F1~14 leaves every rate slightly stale in
-the way that table's own header warns about — the whole table needs remeasuring
-together, never one line edited. It is a free Sheets read
-(`calibrate-icp-proxy.yml`, no model call). Noted at the table.
+**Remeasured, and the fix is confirmed live.** Run `31404184535`
+(`calibrate-icp-proxy.yml`, free — no billable key in that job's env) against
+all 1,620 rows under the fixed regex, paired against run `31401515482` on
+`master` earlier the same day: same sheet, same hour, **only the regex
+differs**, which makes it a controlled before/after rather than a re-derivation.
 
-**Verification.** +24 tests in `tests_logic.py` (floor 1209 → 1233); `tier_of`
+| Tier | old regex | fixed | Δ |
+|---|---|---|---|
+| **F1~14 regional agency** | 4/13 = 30.8% | **4/8 = 50.0%** | −5 rows, **0 eligible lost** |
+| unmatched | 80/782 | 80/786 | +4 rows, 0 eligible gained |
+| consultant/PD | 154/591 | 154/592 | +1 row, 0 eligible gained |
+| every other tier | — | byte-identical | — |
+
+All five displaced rows were **ineligible**. That is the finding: the Texas
+districts were noise diluting the tier, not conversions being reassigned. The
+residual n=8 is exactly the composition predicted before the run — 4 genuine
+agencies plus the 4 therapist rows — so `NO_SIGNAL` stands on a measurement now
+rather than on an estimate.
+
+**Correction to this entry's first draft: five rows moved, not seven.** The
+seven Texas districts are seven *raw regex matches*; only five were *assigned*
+to F1~14, because `tier_of` checks `TIER_20` first and two of them carry
+leadership titles that claim them earlier. Both numbers are correct and they
+count different things — 15 raw matches, 13 tier assignments. Conflating a
+match count with an assignment count is an error this repo has published
+before (the "187 − 26 = 156" arithmetic in `scrape_probe.classify`'s
+docstring), which is why it is written down rather than quietly fixed.
+
+**`RATES` remeasured, whole-table.** The old table was 488 rows from
+2026-07-27; it is now the 1,620-row measurement. **Two changes are mixed in it
+and only one is S3** — the row count grew 488 → 1,620 between measurements, and
+that, not the regex, moved almost every number (F1~20 US 0.704 → 0.529,
+unmatched US 0.337 → 0.183). Do not read the new table as the effect of this
+fix; the fix's effect is the controlled pair above. Consequence recorded at the
+table: predicted-eligible figures are now on a different rate table than every
+arm on `CACHED_ARMS`, so a new prediction is **not** comparable to A/B/D/F/G/H's
+recorded numbers — their *counts* still are, being counted facts rather than
+derived ones.
+
+**Verification.** +28 tests in `tests_logic.py` (floor 1209 → 1237); `tier_of`
 had never been executed by any suite. Mutation-verified with four mutants,
 each diffed against a pre-mutation **backup** rather than against HEAD.
 Re-adding bare `\bISD\b` kills 10 named tests. That mutant reported a false

@@ -86,7 +86,17 @@ TIER_20 = re.compile(
 # TIER_14 matches, SEVEN were Texas independent districts -- Amarillo ISD,
 # Alamo Heights ISD, Austin ISD, Fort Bend ISD (x2), Fort Worth ISD, Houston
 # ISD. Only four were genuine regional agencies (Tuscarora Intermediate Unit
-# 11, First District RESA x2, Region 4 ESC). That is ~47% contamination on the
+# 11, First District RESA x2, Region 4 ESC).
+#
+# READ 15 AND 13 AS DIFFERENT QUANTITIES. Fifteen headlines MATCH the regex;
+# only thirteen are ASSIGNED to this tier, because tier_of checks TIER_20 first
+# and two of the seven Texas rows carry leadership titles that claim them
+# earlier. So the fix displaces FIVE rows, not seven -- confirmed by running
+# the same sheet under both regexes on 2026-08-10 (13 -> 8). Quoting the raw
+# match count as though it were the tier count is the kind of conflation this
+# repo has already published once.
+#
+# That is ~47% contamination on the
 # instrument that RANKS PROBE ARMS: scrape_probe.py imports tier_of and RATES
 # keys off these tier names, so an arm heavy in Texas districts would have been
 # scored as if it had found regional agencies -- the same class of error as the

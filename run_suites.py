@@ -146,7 +146,24 @@ SUITES = [
     # "Actions and Metadata, nothing else", and a token built to that spec
     # dispatches perfectly while 403ing every alert.
     # RECOUNTED from `grep -c '^PASS'`, not derived by addition. [2026-08-07]
-    ("tests_logic.py", 1233), # 1209 -> 1233: +24 for the ISD disambiguation
+    ("tests_logic.py", 1237), # 1233 -> 1237: +4 net from the RATES remeasurement
+                              # (run 31404184535). Four source-grep parity
+                              # checks became real object assertions against
+                              # the imported RATES/NO_SIGNAL_TIERS -- a grep
+                              # passes just as happily on a table that is
+                              # present and wrong. Adds the invariant that
+                              # every NO_SIGNAL tier is PRICED at the unmatched
+                              # fallback (a tier could otherwise be flagged in
+                              # the output and still move predictions), the
+                              # probability-pair shape, the "non-US below US in
+                              # every tier" Patch 8 property the arms are read
+                              # through, and the provenance run id. RECOUNTED
+                              # via `grep -c '^PASS'`. Mutation-verified with
+                              # three more mutants: giving F1~14 its own rate,
+                              # inverting a US/non-US pair, and dropping a tier
+                              # from RATES each kill one named test.
+                              # [2026-08-10]
+                              # 1209 -> 1233: +24 for the ISD disambiguation
                               # (S3). tier_of had never been executed by any
                               # suite despite being the instrument that ranks
                               # probe arms. 6 real Texas districts from the

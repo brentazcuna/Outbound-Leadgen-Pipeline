@@ -8877,19 +8877,45 @@ check("ISD anti-drift: TIER_14 carries no BARE \\bISD\\b alternative",
       _isd_re.search(r"[(|]\\bISD\\b[|)]", _ISD_T14.pattern) is None,
       _ISD_T14.pattern)
 
-# scrape_probe's parity with this module, scanned as source: importing it pulls
-# in the Apify client, which is not this suite's business.
+# scrape_probe's parity with this module. It imports offline with no token read
+# (verified 2026-08-10), so these are real object assertions rather than source
+# greps -- a grep passes just as happily on a table that is present and wrong.
+from scrape_probe import RATES as _SP_RATES, NO_SIGNAL_TIERS as _SP_NOSIG
+
+check("ISD: F1~14 stays in NO_SIGNAL_TIERS (measured n=8, of which 4 genuine)",
+      _T14 in _SP_NOSIG, str(sorted(_SP_NOSIG)))
+check("ISD: RATES keys are exactly ORDER -- no tier unpriced, none orphaned",
+      set(_SP_RATES) == set(_ISD_ORDER),
+      str(set(_SP_RATES) ^ set(_ISD_ORDER)))
+
+# Every NO_SIGNAL tier must PRICE at the unmatched fallback. This is the whole
+# meaning of the flag: the tier is reported but priced as if the proxy said
+# nothing. A tier could sit in NO_SIGNAL_TIERS and still carry its own measured
+# rate, which would flag it in the output while letting it move predictions --
+# flagged and load-bearing at the same time, the worst of both.
+for _ns in sorted(_SP_NOSIG):
+    check(f"ISD: NO_SIGNAL tier '{_ns}' is priced at the unmatched fallback",
+          _SP_RATES[_ns] == _SP_RATES["unmatched"],
+          f"{_SP_RATES[_ns]} vs {_SP_RATES['unmatched']}")
+
+check("ISD: every RATES value is a (us, non_us) pair of probabilities",
+      all(isinstance(v, tuple) and len(v) == 2
+          and all(isinstance(x, float) and 0.0 <= x <= 1.0 for x in v)
+          for v in _SP_RATES.values()))
+# "Predicted eligible is effectively a US-only quantity" is an actual claim the
+# RATES comment makes and that arms are read through. Pin it.
+check("ISD: non-US rate is below the US rate in every tier (Patch 8 property)",
+      all(v[1] < v[0] for v in _SP_RATES.values()),
+      str({k: v for k, v in _SP_RATES.items() if v[1] >= v[0]}))
+
+# Source-level, because it IS a source-level property: the flag string must not
+# carry a hardcoded n.
 with open("scrape_probe.py", encoding="utf-8") as _sp_f:
     _sp_src = _sp_f.read()
-check("ISD: F1~14 stays in NO_SIGNAL_TIERS (honest n is ~4, not 13)",
-      _isd_re.search(r"NO_SIGNAL_TIERS\s*=\s*\{[^}]*" + _isd_re.escape(f'"{_T14}"'),
-                     _sp_src) is not None)
 check("ISD: the NO SIGNAL flag text hardcodes no n (it went stale at n=2)",
       _isd_re.search(r'flag\s*=\s*"[^"]*\bn\s*=', _sp_src) is None)
-check("ISD: every RATES key is a real tier name from ORDER",
-      all(f'"{t}"' in _sp_src for t in _ISD_ORDER))
-check("ISD: ORDER still names the F1~14 tier exactly as RATES keys it",
-      _T14 in _ISD_ORDER and _T20 in _ISD_ORDER and _T47 in _ISD_ORDER)
+check("ISD: RATES records the run id it was remeasured by",
+      "31404184535" in _sp_src)
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
