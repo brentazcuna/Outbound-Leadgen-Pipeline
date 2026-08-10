@@ -846,7 +846,19 @@ The plumbing was measured first (runs `30925024338` / `30925956606`, −4 eligib
 
 **Location:** F1 = 14 tier row; F1 = 7 tier row; Regional education service agency note (Patch 49); this log entry; header version line (Patches 1–54 → 1–55); filename `v7_patched54` → `v7_patched55`; `SCORING_RUBRIC_VERSION` in `src/core.py`.
 
-**Deployed:** Documentation and code landed 2026-08-11. **Rescore result: see the entry appended below after the paired run.**
+**Rescore result — PARTIAL, and the blast radius is NOT established.** Paired re-run of the same 33 rows on the patched branch (run `31432317291`, 2026-08-11) against the `v7_patched54` baseline (run `31410796896`).
+
+*On target, and mechanistically attributable:* **all three coordinator rows moved F1 7 → 14**, which is the only movement Patch 55 can cause, and two crossed the eligibility floor — Natalie Pruitt 44 → **51** (`Monitor` → `Usually Engage`, the exact row the patch was written for) and Catherine Landry's MTSS-B post 38 → **45** (`Monitor` → `Usually Engage`). Erica Gil moved 30 → 37 and correctly stayed `Monitor` — her post is a job announcement, so the F1 fix did not rescue a post that has nothing to engage.
+
+*Off target, and NOT attributable to this patch:* **nine rows changed F1 and eighteen changed total, most of which Patch 55 cannot touch.** A Graphic Designer and a Marketing Content Specialist moved F1 0 → 4; Max Toliver's second row moved F1 14 → **0**; Dr. Steven Snead moved 14 → **4**; Jenelle Williams moved 49 → **35** on one row (an eligibility flip in the WRONG direction) and 49 → 47 on another. None of these carry a coordinator title at a regional service agency.
+
+**This is scoring nondeterminism, not patch effect, and the experiment could not separate the two.** `docs/architecture_review_measurements.md` already records that the scorer returns different `ACTION` for identical input, and `rescore_sample.py --stability` exists for exactly this reason. **A single paired before/after against a nondeterministic scorer has no control**, so the aggregate "5 of 33 eligible → 6 of 33" is uninterpretable — it mixes the patch with a noise process of unknown and evidently large amplitude.
+
+**What the patch entry can honestly claim:** the three rows the patch targets all moved in the intended direction, and the mechanism is specific enough that no other cause is available for those three. **What it cannot claim:** any statement about net eligible yield, or that no unintended row moved.
+
+**Required before this decides a live batch:** a control re-run of the same 33 rows at **unchanged** `v7_patched54` to establish the noise floor, or K-fold runs on each side. Until that exists, treat this patch as verified on its target and unverified on its side effects.
+
+**Deployed:** Documentation and code landed 2026-08-11 on branch `lane-b-phase4-results`. **NOT deployed to master** — held pending the control run above.
 
 ### Resolved — Post_URL duplicate (Dr. Lynne Kulich), not a live bug
 
