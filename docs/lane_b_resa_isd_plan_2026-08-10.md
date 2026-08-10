@@ -4,13 +4,20 @@ Written 2026-08-10. v1 of this plan (same file, earlier today) is superseded;
 §1 records what it got wrong, because the error is the reason this version
 exists.
 
-> **PHASES 0–3 HAVE RUN — see §6, §7, §8, §9. Measured 2026-08-10.**
-> Total spend **~$0.21**. Phase 0 killed the corpus path, Phase 1 killed the
-> headline path, **Phase 2 and Phase 3 PASSED** — roster targeting works, and
-> supply is abundant and 100% US. **The open question is no longer sourcing, it
-> is whether a literacy-gated rubric will score what the roster finds (§9b/§9f).**
-> §9e records a build landmine that must be fixed before the lane ships.
-> Phases 4–6 have NOT run.
+> **PHASES 0–4 HAVE RUN — see §6, §7, §8, §9, §10. Measured 2026-08-10.**
+> Total spend **~$0.62** (~$0.21 Apify + ~$0.41 Anthropic).
+>
+> **VERDICT: do not build lane B on current evidence — but not for a sourcing
+> reason.** Roster targeting works and supply is abundant, enumerable and 100%
+> US. The lane is capped by the rubric: F2+F4 are 40 of 80 points and
+> literacy-gated, while regional service agencies are multi-domain. **One
+> genuine, correctly-tiered, eligible post out of 33** (§10e). An MTSS post —
+> our own sourcing topic — scored **38** (§10d).
+>
+> **Read §10f first.** The live question is a positioning decision for Derek,
+> not a scraper change. Two well-evidenced `rubric-patcher` items fall out of
+> it regardless (§10b, §10c), and §9e records a build landmine if the lane is
+> ever revived.
 
 ---
 
@@ -769,3 +776,162 @@ Go to **Phase 4**, and design it around the thing that is actually uncertain:
 
 **If the literacy gate kills most of this supply, the lane is not the answer —
 the rubric is**, and that is Derek's call rather than ours.
+
+---
+
+## 10. PHASE 4 RESULTS — the roster works. The rubric is what caps this lane.
+
+Measured 2026-08-10, run
+[31410796896](https://github.com/brentazcuna/huddleup-pipeline/actions/runs/31410796896),
+33 posts, 3 batches, 0 batch failures. Estimated **$0.41** (the dry-run
+heuristic errs high). Instrument: `score_roster_sample.py`, production's own
+`map_record` + `score_batch`.
+
+```
+ACTION:  Skip 15 | Monitor 13 | Usually Engage 5
+Clears the 45 floor: 5 of 33 (15.2%)
+F1:  14 -> 11 rows | 7 -> 3 | 4 -> 11 | 0 -> 8
+```
+
+### 10a — Q1 ANSWERED: the no-token agency name IS recognized. §8d′ is refuted.
+
+The worry was that "Oakland Schools" — a Michigan ISD whose name carries no
+agency-type token — would be missed. It is not. Verbatim `F1_Reason`:
+
+> *"Director of AI Strategy at Oakland Schools (**Oakland Schools is a Michigan
+> ISD**) — director-level leadership at a regional/intermediate education
+> agency, scores 14 per Patch 49."*
+
+> *"Supervisor of Curriculum & Assessment at Oakland Schools (**a Michigan
+> ISD/regional education service agency**) — leadership/curriculum role scored
+> F1=14 per Patch 49."*
+
+**Patch 49's functional test works, and the model supplies the world knowledge
+the token list does not.** No rubric patch is needed for the naming question.
+The COE/ACES concern in §6c and §8d′ should be considered closed unless
+contrary evidence appears — and note this was settled by *reading the reasons*,
+which is exactly why the instrument quotes them.
+
+### 10b — but F1 is UNSTABLE on this population, and it is a real rubric gap
+
+**Natalie Pruitt, same person, same employer, two posts, two different tiers**
+— with explicitly contradictory reasoning:
+
+> *"Regional Coordinator at Region 4 ESC … Coordinator role scored at the
+> **instructional/coach tier (7)**, not the 14 leader tier."*
+
+> *"Regional Coordinator at Region 4 ESC — a **leadership/coordinator role** at
+> a regional education service agency (ESC), scored at the ISD/RESA/ESD/ESC
+> tier **F1=14** per Patch 49."*
+
+Across the sample, three Regional Coordinators scored 7 and three scored 14.
+Patch 49 puts "director, coordinator, or equivalent" at 14 and an
+*instructional coach* at 7 — and **"Regional Coordinator" sits exactly on that
+seam.** It is the single most common title this population carries, so the
+ambiguity is not an edge case here; it is the modal case.
+
+**This is a well-evidenced `rubric-patcher` item.** It is worth 7 points on the
+most common title in the lane, and 7 points is the difference between 38 and
+45.
+
+### 10c — the `experience[0]` proxy fails hardest on exactly this population
+
+**Jenelle Williams is the most on-target author in the entire sample** —
+*"Disciplinary Literacy Task Force Co-Chair, Literacy Consultant, and
+Leadership and Continuous Improvement Specialist."* Her
+`AUTHOR_CURRENT_COMPANY` resolved to **Grand Valley State University**, so she
+scored **F1 = 4**, not 14.
+
+The model saw the problem and said so:
+
+> *"Concurrent companies **MAISA GELN and Oakland Schools** would sit at a
+> higher regional/ISD tier (14) — ICP_Unverified set and both flagged per
+> Patch 54."*
+
+So `AUTHOR_CONCURRENT_COMPANIES` is doing its job; the *tier* still comes from
+the primary, and `experience[0]` picked the university. `author_profile.py`'s
+docstring predicted this precisely — **45.1% of authors hold more than one
+current employer** — and this lane's population is disproportionately
+multi-affiliated: agency staff who also teach at universities and sit on state
+task forces (MAISA GELN is Michigan's literacy network).
+
+**The stated proxy is behaving as documented. It is simply a worse fit here
+than in lane A**, and that is a finding about the lane, not a defect in the
+module.
+
+### 10d — Q2 ANSWERED: the literacy cliff is structural, not marginal
+
+F1 = 14 plus a typical F5 = 8 gives a **22-point floor**. Clearing 45 needs 23
+more from F2 + F3 + F4, and F2/F4 are literacy-gated. Observed:
+
+| Post topic (all genuine agency staff) | F2 | Total | ACTION |
+|---|---|---|---|
+| Literacy (Natalie Pruitt) | **20** | **50** | **Usually Engage** |
+| MTSS-B (Catherine Landry) | 14 | 38 | Monitor |
+| Elementary/middle math (Erica Gil) | 6 | 30 | Monitor |
+| CS standards (Jigar Patel) | 0 | 28 | Monitor |
+| School safety / emergency mgmt (Max Toliver ×2) | 0 | 25 | Monitor |
+| School health (Brandy Bowlen) | 0 | 25 | Monitor |
+| Finance & operations (Jorgannie Carter) | 0 | 25 | Monitor |
+| Curriculum & Assessment (Steven Snead) | 0 | 22 | Skip |
+| Regional information center / IT (Michelle Chank) | 0 | 22 | Skip |
+
+**A regional-agency leader posting about anything other than literacy is
+structurally incapable of clearing 45.** With F2 = 0 and F4 = 0 the ceiling is
+~32 even with a perfect F3.
+
+**MTSS is the sharpest data point.** It is named explicitly in the Drive KB's
+own `Post_Quality_Screening_Criteria.md` as a HuddleUp sourcing area, it is one
+of our own production queries, and an MTSS post from a Region 4 ESC coordinator
+scored **38 — seven points short.**
+
+### 10e — who actually cleared the floor, and why it is worse than 5/33
+
+Of the 5 rows above 45:
+
+| Author | Total | Genuine roster hit? |
+|---|---|---|
+| Natalie Pruitt, Region 4 ESC | 50 | ✅ **the only one** |
+| Michelle Slater ×2, *Eye Learn Pro* | 55, 55 | ❌ §9c leakage — not agency staff |
+| Jenelle Williams ×2, *Grand Valley State University* | 49, 49 | ⚠️ agency-affiliated, scored as a university consultant (§10c) |
+
+**One genuine, correctly-tiered, eligible regional-agency post out of 33.**
+Two of the five are the leakage author the combined filter let through, and two
+are eligible *despite* their F1, not because of it.
+
+### 10f — VERDICT: do not build lane B on current evidence
+
+The sourcing question is answered and the answer is good: the roster is
+enumerable, reachable, 100% US, and supplies ~5 posts/day from four agencies.
+**None of that helps, because the rubric will not score what the roster
+finds.**
+
+The lane's yield is gated by a constraint that has nothing to do with sourcing:
+**F2 + F4 are 40 of 80 points and literacy-gated, while regional service
+agencies are multi-domain by definition.** That was Phase D of the 2026-07-27
+execution plan, written ten months of pipeline-time ago and never resolved:
+
+> *"If Derek wants non-literacy verticals as such … that is an F2/F4 rubric
+> patch, i.e. a positioning decision about what HuddleUp sells, not a query
+> change."*
+
+**Phase 4 has now measured that plan's prediction and confirmed it**, on a real
+population, with numbers. A pure accreditation post by a superintendent was
+projected at ~43; an MTSS post by an ESC coordinator measured 38.
+
+**Two things are worth doing regardless of whether the lane ever ships**, both
+`rubric-patcher` items and both well-evidenced by this run:
+
+1. **Resolve "Regional Coordinator" at 7 vs 14** (§10b). Modal title in this
+   population, 7 points, currently decided by coin-flip.
+2. **Decide whether a multi-affiliated author should tier on the *highest*
+   concurrent employer rather than the primary** (§10c). The data to do it is
+   already flagged in `AUTHOR_CONCURRENT_COMPANIES` and already surfaced in
+   `F1_Reason`; nothing reads it.
+
+**The question for Derek is not "should we add lane B."** It is: *do we want to
+engage regional-agency leaders on MTSS, school safety, career pathways and
+operations — the things they actually post about — or only on literacy?* If the
+answer is only literacy, this population is small and lane A already reaches
+the literacy half of it. If the answer is broader, that is an F2/F4 decision,
+and lane B becomes worth building the moment it lands.
