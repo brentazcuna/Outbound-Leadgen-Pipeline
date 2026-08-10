@@ -15,18 +15,34 @@ sheets, no env, no clock, no network. Every value a caller needs is either a
 constant here or a function of the `total` / `action` it is given.
 
 WHAT THIS MODULE DELIBERATELY DOES NOT OWN
-Two pieces of the ladder stay out, on purpose:
+Two pieces of the ladder stay out of `plain_tier`, on purpose:
 
 1. The Patch 34 tiebreaker rounding (the 43-44 / 62-63 zones round down
    "unless a factor score is clearly wrong").
 2. The Patch 46 content-maximal promotion to Engage.
 
-Both are model judgment about a specific post, not a table lookup --
-reimplementing either here would fork the rubric into a fifth surface that
-nothing compares. `plain_tier` answers a narrower question only: what tier
-does this Total plainly belong to, with no tiebreaker and no promotion
-applied. (This is the same reasoning `_plain_tier`'s docstring carried in
-scoring.py before the move; it is not new.)
+`plain_tier` answers a narrower question only: what tier does this Total
+plainly belong to, with no tiebreaker and no promotion applied. (This is the
+same reasoning `_plain_tier`'s docstring carried in scoring.py before the
+move; it is not new.)
+
+**CORRECTED 2026-08-11 — these two are NOT the same kind of thing, and this
+docstring used to say they were.** It read: "Both are model judgment about a
+specific post, not a table lookup." That is true of (1), whose "unless a
+factor score is clearly wrong" clause needs a reader. It is FALSE of (2):
+Patch 46 is a conjunction of three equalities over values already present in
+the scoring output. **Measured** by stability sweep 31438246567 — a row
+returned F1=4 F2=20 F3=10 F4=20 F5=8 / Total 62 / ICP_Unverified=No on all
+ten runs at fixed configuration and still split Engage:7 / Usually Engage:3.
+Calling a mechanical rule "judgment" is what left it with the model long
+enough to be got wrong 30% of the time.
+
+So (2) is now ENFORCED IN CODE — in `scoring._verify_scores`, beside Patch 41
+and Patch 30, not here. This module carries only its CONSTANTS
+(`CONTENT_MAXIMAL_ZONE`, `CONTENT_MAXIMAL_FACTORS`); `plain_tier` still
+implements neither piece, so its contract is unchanged. That is not a fifth
+surface: code enforcing a rubric rule is established practice here (Patches
+18, 29, 30, 41, 50 all do it), and `check_surfaces()` is untouched.
 
 A STATED PROXY
 `is_eligible` is the whole comment-supply gate -- the only place "does this
@@ -89,11 +105,13 @@ ELIGIBLE_ACTIONS = frozenset({"Engage", "Usually Engage"})
 
 def plain_tier(total: int) -> str:
     """The threshold table's mapping, with NO tiebreaker and NO Patch 46
-    promotion applied. Those two are deliberately absent: both are model
-    judgment about a specific post (the 43-44 / 62-63 zones round down
-    "unless a factor score is clearly wrong", and Patch 46 promotes only on a
-    content-maximal composition), and reimplementing them here would fork the
-    rubric into a fifth surface that nothing compares. This function exists
+    promotion applied. Those two are deliberately absent, for two DIFFERENT
+    reasons (see the module docstring's 2026-08-11 correction): the 43-44 /
+    62-63 rounding is model judgment — it rounds down "unless a factor score
+    is clearly wrong" — while Patch 46's content-maximal promotion is purely
+    mechanical and is enforced in `scoring._verify_scores`, which is where
+    rule enforcement lives. Neither belongs in a threshold lookup. This
+    function exists
     only to answer a much narrower question -- what tier does this Total
     plainly belong to -- and serves two callers in scoring.py: the
     invalid-Skip guard and the band-mismatch guard."""
