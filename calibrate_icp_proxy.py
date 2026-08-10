@@ -28,6 +28,27 @@ Stated explicitly, per the rubric-patcher house rule. It is a stand-in for
 "would this author score F1 >= 4 in the real rubric" -- nothing more. It is an
 AGGREGATE comparator for ranking probe arms. It must never be used to decide
 anything about a single post.
+
+WHAT THE F1~14 TIER KNOWINGLY MISSES [2026-08-10]
+Named here because "exceptions default closed" only works if the closed
+direction is written down. The regional-agency tier now requires explicit
+evidence of a REGIONAL agency and takes the safe branch when a headline is
+ambiguous, so it under-counts in two known ways:
+
+  1. A genuine intermediate district that never spells the word out --
+     "Char-Em ISD", "Kent ISD" -- is no longer counted. That is deliberate:
+     the same three letters mean INDEPENDENT school district in Texas, and
+     an independent district is an ordinary local district, not a regional
+     agency. See the TIER_14 comment for the measurement.
+  2. A headline that merely MENTIONS an agency still matches. Four of the 15
+     raw matches measured 2026-08-10 belong to one independent Wilson
+     Dyslexia Therapist whose headline names Bucks County Intermediate Unit;
+     the proxy reads affiliation off a substring and cannot tell "employed
+     by" from "trained at". Nothing here fixes that, and it is the reason
+     the honest post-fix n for this tier is ~4 rather than ~8.
+
+Both misses push the same way -- toward NOT claiming the tier -- which is the
+direction that cannot inflate a probe arm's rank.
 """
 from __future__ import annotations
 
@@ -52,9 +73,45 @@ TIER_20 = re.compile(
     r"|curriculum director|literacy director)\b",
     re.I,
 )
+#
+# ISD IS AMBIGUOUS, AND THE AMBIGUITY IS GEOGRAPHIC -- the same acronym-care
+# problem one step deeper than the word-boundary one above. In Michigan and
+# Ohio, ISD expands to INTERMEDIATE School District: the regional service
+# agency this tier exists for. In Texas it expands to INDEPENDENT School
+# District: an ordinary local district, which is F1=20 for its leadership and
+# F1=0 for its teachers, and never F1=14. A word boundary cannot separate them
+# because the surface form is identical.
+#
+# MEASURED 2026-08-10 against all 1,620 'Scored Posts' headlines. Of 15 raw
+# TIER_14 matches, SEVEN were Texas independent districts -- Amarillo ISD,
+# Alamo Heights ISD, Austin ISD, Fort Bend ISD (x2), Fort Worth ISD, Houston
+# ISD. Only four were genuine regional agencies (Tuscarora Intermediate Unit
+# 11, First District RESA x2, Region 4 ESC).
+#
+# READ 15 AND 13 AS DIFFERENT QUANTITIES. Fifteen headlines MATCH the regex;
+# only thirteen are ASSIGNED to this tier, because tier_of checks TIER_20 first
+# and two of the seven Texas rows carry leadership titles that claim them
+# earlier. So the fix displaces FIVE rows, not seven -- confirmed by running
+# the same sheet under both regexes on 2026-08-10 (13 -> 8). Quoting the raw
+# match count as though it were the tier count is the kind of conflation this
+# repo has already published once.
+#
+# That is ~47% contamination on the
+# instrument that RANKS PROBE ARMS: scrape_probe.py imports tier_of and RATES
+# keys off these tier names, so an arm heavy in Texas districts would have been
+# scored as if it had found regional agencies -- the same class of error as the
+# code-69 industry mistake the probe was built to detect.
+#
+# So bare ISD no longer establishes this tier. It counts only alongside an
+# explicit "intermediate" in the same headline; ambiguous headlines take the
+# safe branch and fall through to the role-based tiers below, where a Texas
+# superintendent still lands on TIER_20 (checked first) and a Texas
+# instructional coach still lands on TIER_4_7. What this knowingly gives up is
+# stated in the module docstring -- do not re-add `\bISD\b` without reading it.
 TIER_14 = re.compile(
-    r"(\bISD\b|\bRESA\b|\bESD\b|\bBOCES\b|\bESC\b|\bIU\s*\d+\b"
+    r"(\bRESA\b|\bESD\b|\bBOCES\b|\bESC\b|\bIU\s*\d+\b"
     r"|intermediate school district|intermediate unit"
+    r"|\bintermediate\b[^.;|]{0,40}\bISD\b|\bISD\b[^.;|]{0,40}\bintermediate\b"
     r"|regional education service|educational service (district|center))",
     re.I,
 )
