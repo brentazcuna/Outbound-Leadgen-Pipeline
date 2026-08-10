@@ -135,7 +135,7 @@ points — are taste, applied to a third of the post.
 
 ## 5. Code vs model — who actually enforces what
 
-The rubric has **51 patches**. Grepping `src/` for patch enforcement returns **five**:
+The rubric has **56 patches**. Grepping `src/` for patch enforcement returns **six** (**Patch 46 added 2026-08-11** — see the row below and the note after this table):
 
 | Patch | What code enforces | Where |
 |---|---|---|
@@ -144,8 +144,24 @@ The rubric has **51 patches**. Grepping `src/` for patch enforcement returns **f
 | 30 | `ICP_Unverified = Yes` + `Engage` → `Usually Engage` | `scoring.py:147`, again `generation.py:249` |
 | 41 | `Total_Score` = sum of factors, corrected if not | `scoring.py:143-146` |
 | 50 | `Engage_Before = POST_DATE + 21 days`, null if no date | `scoring.py:152-165` |
+| **46** | **content-maximal 62–63 (F2=20 ∧ F3=10 ∧ F4=20) promoted `Usually Engage` → `Engage`, before the Patch 30 downgrade** | `scoring.py` `_verify_scores` |
 
-**Four of those five are mechanical** — batch size, string strip, arithmetic, date
+**Patch 46 is enforced in code as of 2026-08-11, and the reason is measured.** Stability
+sweep [31438246567](https://github.com/brentazcuna/huddleup-pipeline/actions/runs/31438246567)
+scored one fixed batch ten times at fixed configuration: a row returned
+`F1=4 F2=20 F3=10 F4=20 F5=8`, `Total 62`, `ICP_Unverified=No` on **all ten
+runs** — every input to the decision byte-identical — and split
+`Engage: 7 / Usually Engage: 3`. Patch 46 has no judgment in it (three
+equalities), so three runs in ten simply failed to apply it.
+
+**Only the mechanical half moved.** Patch 16's rounding carries *"unless one
+factor score is clearly wrong"*, which needs a reader and stays with the model;
+the band-mismatch guard still skips `TIEBREAKER_ZONES` wholesale. And the
+promotion fires **only on `Usually Engage`** — Patch 46 corrects the round-DOWN,
+whose outcome is that label. A content-maximal 62 marked `Monitor` is a
+different defect and is deliberately left alone, pinned by its own test.
+
+**Five of those six are mechanical** — batch size, string strip, arithmetic, date
 maths. **Patch 30 is the only judgment code re-checks.**
 
 The other 46 patches — every auto-skip rule, every F1 tier note, the practitioner

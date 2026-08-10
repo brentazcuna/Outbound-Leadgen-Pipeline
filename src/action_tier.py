@@ -64,6 +64,20 @@ MIN_NON_SKIP_TOTAL = 24
 # inert at the one call site that reads this today.
 TIEBREAKER_ZONES = frozenset({43, 44, 62, 63})
 
+# PATCH 46's content-maximal exception, as data. Scoped to the 62-63 zone ONLY
+# (the rubric says so explicitly: "This exception does NOT apply in the 43-44
+# zone"), and defined by an exact conjunction over three factor scores.
+#
+# This is the half of the tiebreaker that is NOT model judgment. Patch 16's
+# rounding carries "unless one factor score is clearly wrong", which needs a
+# reader; Patch 46 is three equalities over values already in the output
+# object. `plain_tier` deliberately implements neither -- see its docstring --
+# and that stays true: these constants exist for the guard in
+# scoring._verify_scores, which is where rule enforcement lives (Patch 41,
+# Patch 30, the invalid-Skip and band-mismatch invariants are all there).
+CONTENT_MAXIMAL_ZONE = frozenset({62, 63})
+CONTENT_MAXIMAL_FACTORS = {"F2": 20, "F3": 10, "F4": 20}
+
 # Ordinal rank of each ACTION, low to high. Public: callers doing rank
 # comparisons (e.g. the band-mismatch guard) need membership tests
 # (`action in RANK`) as well as ordering, so this cannot be private.
