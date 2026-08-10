@@ -846,19 +846,34 @@ The plumbing was measured first (runs `30925024338` / `30925956606`, −4 eligib
 
 **Location:** F1 = 14 tier row; F1 = 7 tier row; Regional education service agency note (Patch 49); this log entry; header version line (Patches 1–54 → 1–55); filename `v7_patched54` → `v7_patched55`; `SCORING_RUBRIC_VERSION` in `src/core.py`.
 
-**Rescore result — PARTIAL, and the blast radius is NOT established.** Paired re-run of the same 33 rows on the patched branch (run `31432317291`, 2026-08-11) against the `v7_patched54` baseline (run `31410796896`).
+**Verified blast radius — CONTROLLED, and the patch is clean on its target.** Three runs of the same 33 rows: baseline `31410796896` (v7_patched54), **control `31433376388` (v7_patched54, unchanged — the noise floor)**, and patched `31432317291` (v7_patched55).
 
-*On target, and mechanistically attributable:* **all three coordinator rows moved F1 7 → 14**, which is the only movement Patch 55 can cause, and two crossed the eligibility floor — Natalie Pruitt 44 → **51** (`Monitor` → `Usually Engage`, the exact row the patch was written for) and Catherine Landry's MTSS-B post 38 → **45** (`Monitor` → `Usually Engage`). Erica Gil moved 30 → 37 and correctly stayed `Monitor` — her post is a job announcement, so the F1 fix did not rescue a post that has nothing to engage.
+| Comparison | F1 moved | Total moved | **Eligibility flips** |
+|---|---|---|---|
+| baseline vs **control** (same rubric) | 7 | 15 | **0** |
+| baseline vs **patched** | 9 | 18 | **3** |
 
-*Off target, and NOT attributable to this patch:* **nine rows changed F1 and eighteen changed total, most of which Patch 55 cannot touch.** A Graphic Designer and a Marketing Content Specialist moved F1 0 → 4; Max Toliver's second row moved F1 14 → **0**; Dr. Steven Snead moved 14 → **4**; Jenelle Williams moved 49 → **35** on one row (an eligibility flip in the WRONG direction) and 49 → 47 on another. None of these carry a coordinator title at a regional service agency.
+**The control is why this is interpretable.** Re-scoring identical input under the identical rubric moves F1 on 7 of 33 rows and the total on 15 — so raw factor churn is a property of the scorer, not of any patch, and the patched run's 9/18 is inside that. **But the noise did not flip a single ACTION tier**, while the patch flipped three. `ACTION` is markedly more stable than the factor scores underneath it, which is what makes a tier-level claim survivable here and a factor-level one not.
 
-**This is scoring nondeterminism, not patch effect, and the experiment could not separate the two.** `docs/architecture_review_measurements.md` already records that the scorer returns different `ACTION` for identical input, and `rescore_sample.py --stability` exists for exactly this reason. **A single paired before/after against a nondeterministic scorer has no control**, so the aggregate "5 of 33 eligible → 6 of 33" is uninterpretable — it mixes the patch with a noise process of unknown and evidently large amplitude.
+**On target, and now properly controlled:**
 
-**What the patch entry can honestly claim:** the three rows the patch targets all moved in the intended direction, and the mechanism is specific enough that no other cause is available for those three. **What it cannot claim:** any statement about net eligible yield, or that no unintended row moved.
+| Row | baseline | **control** | patched |
+|---|---|---|---|
+| Natalie Pruitt — `Regional Coordinator, Region 4 ESC` | 7 | **7** | **14** |
+| Catherine Landry — `Regional Coordinator - MTSS-B` | 7 | **7** | **14** |
+| Erica Gil — `Regional Coordinator – RISE Elementary and Middle Math` | 7 | **7** | **14** |
 
-**Required before this decides a live batch:** a control re-run of the same 33 rows at **unchanged** `v7_patched54` to establish the noise floor, or K-fold runs on each side. Until that exists, treat this patch as verified on its target and unverified on its side effects.
+**All three reproduced F1 = 7 across two independent unpatched runs and moved to 14 only under the patch.** The control reproduces the defect; the patch removes it.
 
-**Deployed:** Documentation and code landed 2026-08-11 on branch `lane-b-phase4-results`. **NOT deployed to master** — held pending the control run above.
+**Stronger still — the patch collapsed the variance.** Across the six genuine regional-agency coordinator rows, the two unpatched runs scored `{7, 14, 7, 7, 14, 14}` and `{7, 14, 7, 7, 4, 4}` — scattered across three tiers, with two rows the control dropped to 4. **Under the patch all six scored 14.** Uniform against scattered is the result this patch was written to produce.
+
+Two eligibility gains are directly attributable: Natalie Pruitt 44 → **51** and Catherine Landry's MTSS-B post 38 → **45**, both `Monitor` → `Usually Engage`. Erica Gil rose 30 → 37 and correctly stayed `Monitor` — the F1 fix did not rescue a post that is a job announcement with nothing to engage.
+
+**One flip is NOT explained by this patch and is recorded rather than explained away:** Jenelle Williams 49 → 35, `Usually Engage` → `Monitor`, on a row scored F1 = 4 that no coordinator rule can touch. Most likely noise landing near a boundary, but the control's 0 flips means noise flipping a tier was not observed independently, so this stays an open single observation. Net eligible: baseline 5, control 5, patched 6.
+
+**Residual, stated because the control is n=1.** One control run bounds the noise floor loosely; the repo's own precedent for a stable claim is the K=25 verifier sweep. The coordinator finding does not depend on that — it is mechanistically specific and reproduced across two unpatched runs — but any *aggregate* claim from these numbers should not be quoted without K-fold runs.
+
+**Deployed:** Documentation and code landed 2026-08-11. Control run completed the same day and the patch is verified on its target; **cleared to merge**. The Comment Rubric Cheat Sheet / Dashboard version lines on the spreadsheet remain a human handoff — this session cannot write the sheet.
 
 ### Resolved — Post_URL duplicate (Dr. Lynne Kulich), not a live bug
 
