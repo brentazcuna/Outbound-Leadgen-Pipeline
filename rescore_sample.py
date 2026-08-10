@@ -208,13 +208,13 @@ CACHE_READ_PER_M = 0.50
 CHARS_PER_TOKEN_ESTIMATE = 4.0
 
 # Output tokens per scored post, UNMEASURED, derived from the output schema's
-# shape (rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched55.md's Output
+# shape (rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched56.md's Output
 # Schema block): 20 fields, several free-text *_Reason strings. Deliberately
 # generous so the dry-run estimate errs high rather than low.
 OUTPUT_TOKENS_PER_POST_ESTIMATE = 220
 
 # SAMPLING AID ONLY -- copied verbatim from the rubric's OWN published private-
-# school keyword list (rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched55.md,
+# school keyword list (rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched56.md,
 # line 65 as of Patches 52/53/54 -- shifted from line 64 when the Input format
 # block and the new AUTHOR_LOCATION note grew the file above it; the keyword
 # list's CONTENT is unchanged by this patch, only its line number moved --

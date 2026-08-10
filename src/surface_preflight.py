@@ -45,7 +45,7 @@ from .scoring import _post_block
 VERIFIER_PROMPT_PATH = Path(__file__).parent.parent / "prompts" / "verifier_system.md"
 SCORING_PROMPT_PATH = (
     Path(__file__).parent.parent / "rubrics"
-    / "HuddleUp_Claude_Scoring_Prompt_v7_patched55.md"
+    / "HuddleUp_Claude_Scoring_Prompt_v7_patched56.md"
 )
 FIELD_MAP_PATH = Path(__file__).parent.parent / "rubrics" / "field_map.md"
 

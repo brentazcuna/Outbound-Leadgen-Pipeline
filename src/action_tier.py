@@ -52,7 +52,7 @@ coverage" there without first finding a mutation it actually catches.
 """
 from __future__ import annotations
 
-# Threshold table lower bounds (rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched55.md).
+# Threshold table lower bounds (rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched56.md).
 ENGAGE_MIN = 64
 USUALLY_ENGAGE_MIN = 45
 # Lowest Total the threshold table maps to Monitor rather than Skip.
