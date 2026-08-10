@@ -607,7 +607,7 @@ check("MODEL_KEYS_CONSUMED and MODEL_KEYS_INTENTIONALLY_DROPPED are disjoint "
 # test rather than leaving it asserting a stale 21.
 from pathlib import Path as _UMK_Path
 _umk_rub = (_UMK_Path(__file__).parent / "rubrics"
-            / "HuddleUp_Claude_Scoring_Prompt_v7_patched54.md").read_text(encoding="utf-8")
+            / "HuddleUp_Claude_Scoring_Prompt_v7_patched55.md").read_text(encoding="utf-8")
 _umk_schema_at = _umk_rub.find("### Output Schema")
 _umk_block = _umk_rub[_umk_schema_at:_umk_rub.find("```", _umk_rub.find("```json", _umk_schema_at) + 7)]
 _umk_declared = set(_umk_re.findall(r'^\s*"([A-Za-z0-9_]+)":', _umk_block, _umk_re.MULTILINE))
@@ -641,7 +641,7 @@ check("unmapped_model_keys: a non-dict never raises, yields []",
 # holds the sentence that replaced it.
 import pathlib as _p54_pathlib
 _p54_text = (_p54_pathlib.Path(__file__).parent / "rubrics"
-             / "HuddleUp_Claude_Scoring_Prompt_v7_patched54.md").read_text(encoding="utf-8")
+             / "HuddleUp_Claude_Scoring_Prompt_v7_patched55.md").read_text(encoding="utf-8")
 check("Patch 54 states that a concurrent-employer conflict never changes ACTION",
       "NEVER changes `ACTION`" in _p54_text and "NEVER a reason to skip" in _p54_text)
 

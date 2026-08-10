@@ -4,13 +4,24 @@ Written 2026-08-10. v1 of this plan (same file, earlier today) is superseded;
 §1 records what it got wrong, because the error is the reason this version
 exists.
 
-> **PHASES 0–3 HAVE RUN — see §6, §7, §8, §9. Measured 2026-08-10.**
-> Total spend **~$0.21**. Phase 0 killed the corpus path, Phase 1 killed the
-> headline path, **Phase 2 and Phase 3 PASSED** — roster targeting works, and
-> supply is abundant and 100% US. **The open question is no longer sourcing, it
-> is whether a literacy-gated rubric will score what the roster finds (§9b/§9f).**
-> §9e records a build landmine that must be fixed before the lane ships.
-> Phases 4–6 have NOT run.
+> **PHASES 0–4 HAVE RUN — see §6, §7, §8, §9, §10. Measured 2026-08-10.**
+> Total spend **~$0.62** (~$0.21 Apify + ~$0.41 Anthropic).
+>
+> **VERDICT: do not build lane B on current evidence.** Roster targeting works
+> and supply is abundant, enumerable and 100% US — but only **one genuine,
+> correctly-tiered, eligible post came out of 33** (§10e).
+>
+> **§10d's explanation of WHY was wrong and §11 corrects it.** The cap is not
+> a literacy gate unfairly rejecting substantive posts; it is that this lane's
+> supply is largely **low-substance institutional content** — a procurement
+> advert, an alumni mixer, two CPR-training recaps, and "Hit that subscribe
+> button!". F4 scored those 0 correctly. **Read §11 before §10d.**
+>
+> **One real defect survives: the F1 coordinator instability (§12)** — two rows
+> with the byte-identical headline `"Regional Coordinator, Region 4 ESC"`
+> scored F1 = 7 and F1 = 14. That is the subject of scoring Patch 55.
+> §10c (the `experience[0]` mismatch) also stands, and §9e records a build
+> landmine if the lane is ever revived.
 
 ---
 
@@ -769,3 +780,242 @@ Go to **Phase 4**, and design it around the thing that is actually uncertain:
 
 **If the literacy gate kills most of this supply, the lane is not the answer —
 the rubric is**, and that is Derek's call rather than ours.
+
+---
+
+## 10. PHASE 4 RESULTS — the roster works. The rubric is what caps this lane.
+
+Measured 2026-08-10, run
+[31410796896](https://github.com/brentazcuna/huddleup-pipeline/actions/runs/31410796896),
+33 posts, 3 batches, 0 batch failures. Estimated **$0.41** (the dry-run
+heuristic errs high). Instrument: `score_roster_sample.py`, production's own
+`map_record` + `score_batch`.
+
+```
+ACTION:  Skip 15 | Monitor 13 | Usually Engage 5
+Clears the 45 floor: 5 of 33 (15.2%)
+F1:  14 -> 11 rows | 7 -> 3 | 4 -> 11 | 0 -> 8
+```
+
+### 10a — Q1 ANSWERED: the no-token agency name IS recognized. §8d′ is refuted.
+
+The worry was that "Oakland Schools" — a Michigan ISD whose name carries no
+agency-type token — would be missed. It is not. Verbatim `F1_Reason`:
+
+> *"Director of AI Strategy at Oakland Schools (**Oakland Schools is a Michigan
+> ISD**) — director-level leadership at a regional/intermediate education
+> agency, scores 14 per Patch 49."*
+
+> *"Supervisor of Curriculum & Assessment at Oakland Schools (**a Michigan
+> ISD/regional education service agency**) — leadership/curriculum role scored
+> F1=14 per Patch 49."*
+
+**Patch 49's functional test works, and the model supplies the world knowledge
+the token list does not.** No rubric patch is needed for the naming question.
+The COE/ACES concern in §6c and §8d′ should be considered closed unless
+contrary evidence appears — and note this was settled by *reading the reasons*,
+which is exactly why the instrument quotes them.
+
+### 10b — but F1 is UNSTABLE on this population, and it is a real rubric gap
+
+**Natalie Pruitt, same person, same employer, two posts, two different tiers**
+— with explicitly contradictory reasoning:
+
+> *"Regional Coordinator at Region 4 ESC … Coordinator role scored at the
+> **instructional/coach tier (7)**, not the 14 leader tier."*
+
+> *"Regional Coordinator at Region 4 ESC — a **leadership/coordinator role** at
+> a regional education service agency (ESC), scored at the ISD/RESA/ESD/ESC
+> tier **F1=14** per Patch 49."*
+
+Across the sample, three Regional Coordinators scored 7 and three scored 14.
+Patch 49 puts "director, coordinator, or equivalent" at 14 and an
+*instructional coach* at 7 — and **"Regional Coordinator" sits exactly on that
+seam.** It is the single most common title this population carries, so the
+ambiguity is not an edge case here; it is the modal case.
+
+**This is a well-evidenced `rubric-patcher` item.** It is worth 7 points on the
+most common title in the lane, and 7 points is the difference between 38 and
+45.
+
+### 10c — the `experience[0]` proxy fails hardest on exactly this population
+
+**Jenelle Williams is the most on-target author in the entire sample** —
+*"Disciplinary Literacy Task Force Co-Chair, Literacy Consultant, and
+Leadership and Continuous Improvement Specialist."* Her
+`AUTHOR_CURRENT_COMPANY` resolved to **Grand Valley State University**, so she
+scored **F1 = 4**, not 14.
+
+The model saw the problem and said so:
+
+> *"Concurrent companies **MAISA GELN and Oakland Schools** would sit at a
+> higher regional/ISD tier (14) — ICP_Unverified set and both flagged per
+> Patch 54."*
+
+So `AUTHOR_CONCURRENT_COMPANIES` is doing its job; the *tier* still comes from
+the primary, and `experience[0]` picked the university. `author_profile.py`'s
+docstring predicted this precisely — **45.1% of authors hold more than one
+current employer** — and this lane's population is disproportionately
+multi-affiliated: agency staff who also teach at universities and sit on state
+task forces (MAISA GELN is Michigan's literacy network).
+
+**The stated proxy is behaving as documented. It is simply a worse fit here
+than in lane A**, and that is a finding about the lane, not a defect in the
+module.
+
+### 10d — Q2 ANSWERED: the literacy cliff is structural, not marginal
+
+F1 = 14 plus a typical F5 = 8 gives a **22-point floor**. Clearing 45 needs 23
+more from F2 + F3 + F4, and F2/F4 are literacy-gated. Observed:
+
+| Post topic (all genuine agency staff) | F2 | Total | ACTION |
+|---|---|---|---|
+| Literacy (Natalie Pruitt) | **20** | **50** | **Usually Engage** |
+| MTSS-B (Catherine Landry) | 14 | 38 | Monitor |
+| Elementary/middle math (Erica Gil) | 6 | 30 | Monitor |
+| CS standards (Jigar Patel) | 0 | 28 | Monitor |
+| School safety / emergency mgmt (Max Toliver ×2) | 0 | 25 | Monitor |
+| School health (Brandy Bowlen) | 0 | 25 | Monitor |
+| Finance & operations (Jorgannie Carter) | 0 | 25 | Monitor |
+| Curriculum & Assessment (Steven Snead) | 0 | 22 | Skip |
+| Regional information center / IT (Michelle Chank) | 0 | 22 | Skip |
+
+**A regional-agency leader posting about anything other than literacy is
+structurally incapable of clearing 45.** With F2 = 0 and F4 = 0 the ceiling is
+~32 even with a perfect F3.
+
+**MTSS is the sharpest data point.** It is named explicitly in the Drive KB's
+own `Post_Quality_Screening_Criteria.md` as a HuddleUp sourcing area, it is one
+of our own production queries, and an MTSS post from a Region 4 ESC coordinator
+scored **38 — seven points short.**
+
+### 10e — who actually cleared the floor, and why it is worse than 5/33
+
+Of the 5 rows above 45:
+
+| Author | Total | Genuine roster hit? |
+|---|---|---|
+| Natalie Pruitt, Region 4 ESC | 50 | ✅ **the only one** |
+| Michelle Slater ×2, *Eye Learn Pro* | 55, 55 | ❌ §9c leakage — not agency staff |
+| Jenelle Williams ×2, *Grand Valley State University* | 49, 49 | ⚠️ agency-affiliated, scored as a university consultant (§10c) |
+
+**One genuine, correctly-tiered, eligible regional-agency post out of 33.**
+Two of the five are the leakage author the combined filter let through, and two
+are eligible *despite* their F1, not because of it.
+
+### 10f — VERDICT: do not build lane B on current evidence
+
+The sourcing question is answered and the answer is good: the roster is
+enumerable, reachable, 100% US, and supplies ~5 posts/day from four agencies.
+**None of that helps, because the rubric will not score what the roster
+finds.**
+
+The lane's yield is gated by a constraint that has nothing to do with sourcing:
+**F2 + F4 are 40 of 80 points and literacy-gated, while regional service
+agencies are multi-domain by definition.** That was Phase D of the 2026-07-27
+execution plan, written ten months of pipeline-time ago and never resolved:
+
+> *"If Derek wants non-literacy verticals as such … that is an F2/F4 rubric
+> patch, i.e. a positioning decision about what HuddleUp sells, not a query
+> change."*
+
+**Phase 4 has now measured that plan's prediction and confirmed it**, on a real
+population, with numbers. A pure accreditation post by a superintendent was
+projected at ~43; an MTSS post by an ESC coordinator measured 38.
+
+**Two things are worth doing regardless of whether the lane ever ships**, both
+`rubric-patcher` items and both well-evidenced by this run:
+
+1. **Resolve "Regional Coordinator" at 7 vs 14** (§10b). Modal title in this
+   population, 7 points, currently decided by coin-flip.
+2. **Decide whether a multi-affiliated author should tier on the *highest*
+   concurrent employer rather than the primary** (§10c). The data to do it is
+   already flagged in `AUTHOR_CONCURRENT_COMPANIES` and already surfaced in
+   `F1_Reason`; nothing reads it.
+
+**The question for Derek is not "should we add lane B."** It is: *do we want to
+engage regional-agency leaders on MTSS, school safety, career pathways and
+operations — the things they actually post about — or only on literacy?* If the
+answer is only literacy, this population is small and lane A already reaches
+the literacy half of it. If the answer is broader, that is an F2/F4 decision,
+and lane B becomes worth building the moment it lands.
+
+---
+
+## 11. CORRECTION to §10d — F4 was right. I misread which factor was gating.
+
+Written 2026-08-11 during the `rubric-patcher` run, from the **post text** in
+`roster_report.raw.json` rather than the factor scores alone.
+
+§10d said the literacy gate caps this population and presented F4 = 0 as
+evidence. **That conflated two different factors.** F2 is the literacy gate.
+F4 is a problem-signal test that says, in its own tier text, *"Does not need
+to be literacy-specific."* Reading the posts F4 scored 0:
+
+| Author | The actual post |
+|---|---|
+| Dr. Steven Snead, Oakland Schools | *"Hit that subscribe button!"* |
+| Dr. Jorgannie Carter, Region 4 ESC | *"Learn more about how to become a Region 4 and/or OMNIA Partners vendor. #procurement #suppliers"* |
+| Michelle K. Chank, Capital Region BOCES | RPI Alumni Association "Summer Sendoff" welcome event |
+| Max Toliver Jr., Region 4 ESC | CPR / Stop the Bleed training recap — *"It was an honor to partner with…"* |
+| Brandy Bowlen, Region 4 ESC | *"Well said!! I'm so proud… transportation team… completing their CPR certification"* |
+| Catherine Landry, Region 4 ESC (F4=6) | *"5 days, 300 miles driven… WHAT A GREAT WEEK!!!!!"* |
+| Erica Gil, Region 4 ESC (F4=6) | *"I'm excited to announce that beginning Monday, I'll be joining…"* — a job announcement |
+
+**F4 = 0 is correct on every one of these.** They are celebratory recaps,
+a procurement advert, an alumni mixer, and a subscribe prompt. F4 did not
+reject them for not being about literacy; it recorded that they contain no
+problem to engage. Across all 33 rows only three have `F3 >= 7` with `F4 <= 6`,
+and reading them, at most one (Jigar Patel's CS-standards keynote, which does
+gesture at rural districts being left out) is arguable. That is judgment
+noise, not a rule gap.
+
+**So the finding inverts.** The lane's supply is not "substantive non-literacy
+professional content unfairly gated by a literacy rubric." It is
+**mostly low-substance organizational content** — celebration, promotion,
+announcements. A full-service regional agency posts like an institution,
+because much of what its staff post *is* institutional.
+
+**What survives from §10:** the F1 instability (§10b) — strengthened, see §12
+— and the `experience[0]` proxy mismatch (§10c). **What does not survive:**
+the claim that F2/F4 unfairly cap this population, and with it the §10f
+framing that the lane is waiting on an F2/F4 positioning decision. **The
+positioning question is still worth asking Derek, but this run is not evidence
+for it.**
+
+**The lesson, and it is the same one this file keeps recording.** §10d reasoned
+from a column of numbers and produced a tidy causal story that fit them. The
+posts were one field away the whole time, in a file the instrument had already
+written. **Read the artifact, not the aggregate** — the instrument was built
+to quote `F4_Reason` verbatim for exactly this reason, and §10d still managed
+to summarize past it.
+
+## 12. The F1 coordinator instability — the one real defect this run found
+
+Strengthened by re-reading the raw scores. **Two rows carry the byte-identical
+headline `"Regional Coordinator, Region 4 ESC"` and were scored F1 = 7 and
+F1 = 14.** Same person, same employer, same string. That is not a judgment
+difference; it is the same input producing two outputs.
+
+| F1 | Headline |
+|---|---|
+| **7** | Regional Coordinator, Region 4 ESC |
+| **14** | Regional Coordinator, Region 4 ESC |
+| 7 | Regional Coordinator - MTSS-B |
+| 7 | Regional Coordinator – RISE Elementary and Middle Math |
+| 14 | Regional Coordinator- School Health at Region 4 ESC |
+| 14 | Regional Coordinator @ Region 4 ESC \| District Advancement Champion |
+| 0 | Managing Program Coordinator II - Student Services |
+
+The visible pattern: coordinators of an **instructional** programme (MTSS,
+math) draw 7; coordinators of a non-instructional domain (school health) or
+with extra leadership signal draw 14. Patch 49 names "director, **coordinator**,
+or equivalent" at 14 and "instructional coach" at 7 — so a coordinator *of
+instruction* sits precisely on that seam, and "same leadership-level bar as
+ISD/RESA leader" invites re-litigating it per post.
+
+**It is material, not cosmetic.** Natalie Pruitt's literacy post — the single
+best post this lane produced — scored **50 at F1 = 14**. At F1 = 7 it is **43**,
+which lands in the Patch 16 tiebreaker zone and **rounds down to Monitor**.
+The ambiguity is exactly the difference between engaging and not engaging on
+the one post that worked.
