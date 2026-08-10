@@ -240,7 +240,7 @@ RATES = {
     # rates of the buckets they left. Updating only the consultant line would
     # have left the others quietly stale.
     "F1~20 district leadership": (0.704, 0.000),   # 19/27 US, 0/6 non-US
-    "F1~14 regional agency":     (0.337, 0.010),   # n=2, NO SIGNAL: unmatched fallback
+    "F1~14 regional agency":     (0.337, 0.010),   # NO SIGNAL: unmatched fallback
     "F1~4-7 coach/specialist":   (0.440, 0.200),   # 11/25 US, 1/5 non-US
     "F1~4 consultant/PD (02.2)": (0.338, 0.015),   # 51/151 US, 1/67 non-US
     "negative (teacher/tutor)":  (0.167, 0.000),   # 1/6 US, 0/6 non-US
@@ -248,7 +248,26 @@ RATES = {
     "blank":                     (0.337, 0.010),   # n=2, treated as unmatched
 }
 # n < 15 in calibration -- report the number but do not let it decide anything.
+#
+# F1~14 STAYS FLAGGED, and the 2026-08-10 ISD disambiguation made the case
+# stronger rather than weaker. The tier's n had grown from 2 to 13 as the sheet
+# grew, which was within sight of the 15 threshold -- but the count was
+# CONTAMINATED, not informative: 7 of 15 raw matches over the full 1,620-row
+# sheet were Texas INDEPENDENT districts and 4 more were one independent
+# therapist whose headline merely names an intermediate unit. The honest n of
+# genuine regional agencies is ~4. A rising denominator is not the same as
+# rising signal, and un-flagging on the raw count would have promoted a mostly
+# mis-classified bucket to a decision input. Revisit only after re-running
+# calibrate_icp_proxy under the fixed regex and seeing the CORRECTED n reach 15.
 NO_SIGNAL_TIERS = {"F1~14 regional agency", "blank"}
+
+# The RATES table above was measured 2026-07-27 under the OLD TIER_14, when
+# bare ISD still matched. The ISD fix moves rows out of F1~14 and into
+# unmatched / coach / consultant, so every rate in the table is now slightly
+# stale in the way the table's own header warns about -- the whole thing needs
+# remeasuring together, not one line edited. It is a free Sheets read
+# (calibrate-icp-proxy.yml, no model call). The F1~14 row itself does not move:
+# it is the unmatched fallback by construction, and stays so.
 
 # HOW TO READ ARMS F AND G. Splitting the consultant tier out of `unmatched`
 # made the proxy visibly weaker: proxy-positive vs proxy-negative fell from
@@ -345,7 +364,10 @@ def report(arm: str, label: str, rows: list[dict], xquery: int = 0,
     print("  novel by proxy tier:")
     for t in ORDER:
         if tiers.get(t):
-            flag = "   [n=2 in calibration, NO SIGNAL]" if t in NO_SIGNAL_TIERS else ""
+            # Do NOT restate n here. It was hardcoded "n=2" and went stale
+            # silently while the real count grew to 13 -- a number printed
+            # beside a warning is read as the warning's evidence.
+            flag = "   [NO SIGNAL in calibration]" if t in NO_SIGNAL_TIERS else ""
             us_t = sum(1 for r in novel if r["tier"] == t and r["us"])
             print(f"    {t:28} {tiers[t]:4}  (US {us_t}){flag}")
     per_q = collections.Counter(r["query"] for r in novel)

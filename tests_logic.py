@@ -8804,6 +8804,93 @@ if _p78_awc_line is not None:
     check("P78 anti-drift: that row carries NO scoring.py:<digits> line reference",
           _p78_re.search(r"scoring\.py:\d+", _p78_awc_line) is None, _p78_awc_safe)
 
+# ---- ICP proxy: ISD is ambiguous (Texas INDEPENDENT vs Michigan INTERMEDIATE)
+# [2026-08-10] ----
+#
+# tier_of is the instrument scrape_probe.py ranks arms with (it imports tier_of
+# and RATES keys off these tier names), and it had never been executed by any
+# suite. MEASURED 2026-08-10 over all 1,620 'Scored Posts' headlines: 7 of 15
+# raw F1~14 matches were Texas independent districts. The six district names
+# below are the real offending rows, not invented fixtures.
+import re as _isd_re
+from calibrate_icp_proxy import ORDER as _ISD_ORDER, TIER_14 as _ISD_T14, tier_of as _tier_of
+import calibrate_icp_proxy as _icp_mod
+
+_T14 = "F1~14 regional agency"
+_T20 = "F1~20 district leadership"
+_T47 = "F1~4-7 coach/specialist"
+
+for _tx in ["Amarillo ISD", "Alamo Heights ISD", "Austin ISD",
+            "Fort Bend ISD", "Fort Worth ISD", "Houston ISD"]:
+    check(f"ISD: Texas independent district '{_tx}' is not a regional agency",
+          _tier_of(_tx) != _T14, _tier_of(_tx))
+
+# Precedence is unchanged, and it is what keeps the fix from costing anything
+# on the rows that matter: a Texas district's leadership still tiers at 20 and
+# its coaches still tier at 4-7, because those tiers are role-based and were
+# never reading the acronym.
+check("ISD: Texas superintendent still tiers F1~20 (TIER_20 checked first)",
+      _tier_of("Superintendent, Houston ISD") == _T20,
+      _tier_of("Superintendent, Houston ISD"))
+check("ISD: Texas instructional coach still tiers F1~4-7",
+      _tier_of("Instructional Coach at Austin ISD") == _T47,
+      _tier_of("Instructional Coach at Austin ISD"))
+
+# The four genuine regional agencies from the same measurement still match.
+for _ra in ["Tuscarora Intermediate Unit 11", "First District RESA", "Region 4 ESC"]:
+    check(f"ISD: genuine regional agency '{_ra}' still tiers F1~14",
+          _tier_of(_ra) == _T14, _tier_of(_ra))
+check("ISD: spelled-out intermediate school district still tiers F1~14",
+      _tier_of("Char-Em Intermediate School District") == _T14,
+      _tier_of("Char-Em Intermediate School District"))
+check("ISD: ISD counts when 'intermediate' is present in the same headline",
+      _tier_of("Ottawa Area Intermediate School District (ISD)") == _T14,
+      _tier_of("Ottawa Area Intermediate School District (ISD)"))
+check("ISD: other agency acronyms untouched (BOCES)",
+      _tier_of("Assistant Director, Capital Region BOCES") == _T14,
+      _tier_of("Assistant Director, Capital Region BOCES"))
+check("ISD: IU-plus-digit untouched",
+      _tier_of("Curriculum Supervisor, IU 13") == _T14,
+      _tier_of("Curriculum Supervisor, IU 13"))
+check("ISD: acronym word boundaries still hold (no match inside ordinary words)",
+      _ISD_T14.search("premium curriculum, wisdom and hard work") is None)
+
+# STATED PROXY BOUNDARY. These two are GENUINE Michigan intermediate districts
+# that the fixed proxy deliberately does not claim, because their headlines
+# carry no evidence separating them from a Texas independent district. Pinned
+# as tests rather than left in prose: per project instructions, a boundary
+# asserted only in prose is not tested until something discriminates it, and
+# these are exactly the rows a future "recall regression" would try to re-add
+# bare \bISD\b to recover.
+check("ISD PROXY BOUNDARY: bare 'Kent ISD' is knowingly NOT claimed",
+      _tier_of("Kent ISD") != _T14, _tier_of("Kent ISD"))
+check("ISD PROXY BOUNDARY: bare 'Char-Em ISD' is knowingly NOT claimed",
+      _tier_of("Char-Em ISD") != _T14, _tier_of("Char-Em ISD"))
+check("ISD PROXY BOUNDARY: the docstring states what the tier misses",
+      "KNOWINGLY MISSES" in (_icp_mod.__doc__ or ""))
+
+# Anti-drift on the pattern itself: a bare \bISD\b alternative -- one sitting
+# directly between a group opener/alternation bar and the next bar/closer, with
+# no 'intermediate' context -- is the exact defect, and re-adding one must cost
+# a named failure rather than silently restoring 47% contamination.
+check("ISD anti-drift: TIER_14 carries no BARE \\bISD\\b alternative",
+      _isd_re.search(r"[(|]\\bISD\\b[|)]", _ISD_T14.pattern) is None,
+      _ISD_T14.pattern)
+
+# scrape_probe's parity with this module, scanned as source: importing it pulls
+# in the Apify client, which is not this suite's business.
+with open("scrape_probe.py", encoding="utf-8") as _sp_f:
+    _sp_src = _sp_f.read()
+check("ISD: F1~14 stays in NO_SIGNAL_TIERS (honest n is ~4, not 13)",
+      _isd_re.search(r"NO_SIGNAL_TIERS\s*=\s*\{[^}]*" + _isd_re.escape(f'"{_T14}"'),
+                     _sp_src) is not None)
+check("ISD: the NO SIGNAL flag text hardcodes no n (it went stale at n=2)",
+      _isd_re.search(r'flag\s*=\s*"[^"]*\bn\s*=', _sp_src) is None)
+check("ISD: every RATES key is a real tier name from ORDER",
+      all(f'"{t}"' in _sp_src for t in _ISD_ORDER))
+check("ISD: ORDER still names the F1~14 tier exactly as RATES keys it",
+      _T14 in _ISD_ORDER and _T20 in _ISD_ORDER and _T47 in _ISD_ORDER)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

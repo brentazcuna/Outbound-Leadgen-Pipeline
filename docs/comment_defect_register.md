@@ -1,6 +1,6 @@
 # Comment-generation defect register
 
-**Opened:** 2026-07-30 · **Last updated:** 2026-08-03 · **Rubric:** v1.23 · **Verifier:** verifier_v8 (advisory)
+**Opened:** 2026-07-30 · **Last updated:** 2026-08-10 · **Rubric:** v1.23 · **Verifier:** verifier_v8 (advisory)
 
 Every entry carries an **ID**, a **classification**, a **triggering case** (or an
 explicit *none found*), and a **fix**. Entries are tiered by whether the fix can
@@ -63,6 +63,78 @@ points at it rather than duplicating it.
 
 **Not retroactive.** Existing same-week duplicate rows already in the sheet
 are untouched by this fix, same as S1.
+
+---
+
+## S3 — the ICP headline proxy read Texas ISDs as regional agencies [2026-08-10]
+
+**Classification:** measurement-instrument defect (not a comment or scoring
+defect). Nothing it produced ever reached a live comment — but it is the
+instrument used to decide *where to scrape next*, so a wrong reading spends
+Apify budget on the wrong population.
+
+**Finding.** `TIER_14` in `calibrate_icp_proxy.py` matched `\bISD\b` to
+identify the F1=14 "regional service agency" tier. The acronym is ambiguous
+and the ambiguity is geographic: in Michigan and Ohio it expands to
+**Intermediate** School District (genuinely F1=14), in Texas to **Independent**
+School District — an ordinary local district, F1=20 for its leadership and
+F1=0 for its teachers. A word boundary cannot separate them, and the file's
+existing acronym-care comment (about `IU`/`ESC`/`ESD` boundaries) shows the
+discipline being applied one level too shallow.
+
+**Measured 2026-08-10** against all 1,620 `Scored Posts` headlines. Of 15 raw
+`TIER_14` matches:
+
+| Rows | What they actually are |
+|---|---|
+| 7 | Texas **independent** districts — Amarillo, Alamo Heights, Austin, Fort Bend (x2), Fort Worth, Houston ISD |
+| 4 | Genuine regional agencies — Tuscarora Intermediate Unit 11, First District RESA (x2), Region 4 ESC |
+| 4 | One independent Wilson Dyslexia Therapist whose headline merely *names* Bucks County Intermediate Unit |
+
+~47% contamination on the tier. `scrape_probe.py` imports `tier_of` and keys
+`RATES` off these tier names, so an arm heavy in Texas districts would have
+been ranked as though it had found regional agencies — the same class of error
+as the code-69 industry mistake the probe was built to detect.
+
+**Fix.** Bare `\bISD\b` no longer establishes the tier. It counts only
+alongside an explicit `intermediate` in the same headline; ambiguous headlines
+take the safe branch and fall through to the role-based tiers, where a Texas
+superintendent still lands on `TIER_20` (checked first) and a Texas
+instructional coach on `TIER_4_7`. Exceptions default closed, per project
+instructions.
+
+**Stated as a proxy, with its boundary.** The module docstring now carries a
+`WHAT THE F1~14 TIER KNOWINGLY MISSES` section naming both losses: a genuine
+intermediate district that never spells the word out (`Char-Em ISD`, `Kent
+ISD`) is no longer claimed, and a headline that merely *mentions* an agency
+still matches — the therapist rows above, which the proxy cannot distinguish
+from employment because it reads affiliation off a substring. Both misses push
+toward *not* claiming the tier, the only direction that cannot inflate an
+arm's rank. The two named districts are pinned as `ISD PROXY BOUNDARY` tests,
+not left in prose: a boundary asserted only in prose is not tested until
+something discriminates it.
+
+**`NO_SIGNAL_TIERS` — F1~14 stays flagged, and this made the case stronger.**
+Its n had grown 2 → 13 as the sheet grew, within sight of the 15 threshold. But
+the count was contaminated, not informative: the honest post-fix n of genuine
+regional agencies is **~4**. A rising denominator is not rising signal.
+Un-flagging on the raw count would have promoted a mostly mis-classified bucket
+to a decision input. Revisit only after re-running `calibrate_icp_proxy` under
+the fixed regex and seeing the *corrected* n reach 15.
+
+**Consequence not fixed here:** the `RATES` table was measured 2026-07-27 under
+the old regex, so moving rows out of F1~14 leaves every rate slightly stale in
+the way that table's own header warns about — the whole table needs remeasuring
+together, never one line edited. It is a free Sheets read
+(`calibrate-icp-proxy.yml`, no model call). Noted at the table.
+
+**Verification.** +24 tests in `tests_logic.py` (floor 1209 → 1233); `tier_of`
+had never been executed by any suite. Mutation-verified with four mutants,
+each diffed against a pre-mutation **backup** rather than against HEAD.
+Re-adding bare `\bISD\b` kills 10 named tests. That mutant reported a false
+SURVIVED on its first run — the mutated regex was unbalanced, `re.compile`
+raised at import, and the suite died before printing any `FAIL`. The diff is
+what caught it, which is the whole reason the project instructions require one.
 
 ---
 
