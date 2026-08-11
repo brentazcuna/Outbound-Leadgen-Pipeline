@@ -7842,6 +7842,135 @@ check("alert: a failed POST also degrades to a print, and still logs the body",
       "[ALERT FAILED" in _al_out and "two consecutive failures" in _al_out,
       repr(_al_out))
 
+_rl = _al_rl  # same run_log module already imported above for alert() tests
+
+# --- run_log.recent_scraped_counts / check_scrape_volume -------------------
+# The scrape volume floor: B7 (apify_client) is a CEILING with no floor, so a
+# cycle that loses a large fraction of its supply exits green with no alert.
+# Offline throughout -- sheets.get_values is stubbed, never the real network
+# call. `history` is injected directly into _scrape_volume_problems for the
+# pure comparator tests, and via a stubbed sheets.get_values for the I/O
+# wrapper tests (check_scrape_volume), matching this file's existing
+# convention for Sheets-backed checks (see _fake_sheets / _AlRequests above).
+
+_sv_saved_gv = sheets.get_values
+
+
+def _sv_with_column(cells):
+    """Stand in for sheets.get_values, answering only the D2:D range
+    recent_scraped_counts() reads. `cells` is the column as it would read in
+    the sheet, oldest row first -- each entry is a single string/number
+    (blank string for a blank cell)."""
+    sheets.get_values = lambda rng: [[c] if c != "" else [] for c in cells]
+
+
+# recent_scraped_counts: parses ints, skips blanks/junk, returns oldest-first
+# most-recent-last, capped at `limit`.
+_sv_with_column(["12", "", "not-a-number", "18", "20", "9", "15"])
+check("recent_scraped_counts: skips blanks and non-numeric junk, keeps order",
+      _rl.recent_scraped_counts(10) == [12, 18, 20, 9, 15],
+      _rl.recent_scraped_counts(10))
+
+_sv_with_column(["12", "18", "20", "9", "15"])
+check("recent_scraped_counts: caps at `limit`, keeping the MOST RECENT ones",
+      _rl.recent_scraped_counts(3) == [20, 9, 15],
+      _rl.recent_scraped_counts(3))
+
+_sv_with_column([])
+check("recent_scraped_counts: empty tab -> []",
+      _rl.recent_scraped_counts(10) == [], _rl.recent_scraped_counts(10))
+
+sheets.get_values = _sv_saved_gv
+
+# --- _scrape_volume_problems: pure, no I/O ----------------------------------
+
+# Below the floor with sufficient history -> alerts exactly once.
+_sv_hist_normal = [20, 22, 19, 21, 20, 18, 23]  # median 20
+check("_scrape_volume_problems: below 50% of the trailing median -> one alert",
+      _rl._scrape_volume_problems(9, _sv_hist_normal) != []
+      and len(_rl._scrape_volume_problems(9, _sv_hist_normal)) == 1,
+      _rl._scrape_volume_problems(9, _sv_hist_normal))
+check("_scrape_volume_problems: the alert names this cycle, the median and "
+      "the window size",
+      "9" in _rl._scrape_volume_problems(9, _sv_hist_normal)[0]
+      and "20" in _rl._scrape_volume_problems(9, _sv_hist_normal)[0]
+      and "7-cycle" in _rl._scrape_volume_problems(9, _sv_hist_normal)[0],
+      _rl._scrape_volume_problems(9, _sv_hist_normal))
+
+# At or above the floor -> no alert. Floor is 10 (50% of median 20); 10
+# itself must clear it (>=, not >).
+check("_scrape_volume_problems: exactly AT the floor -> no alert",
+      _rl._scrape_volume_problems(10, _sv_hist_normal) == [],
+      _rl._scrape_volume_problems(10, _sv_hist_normal))
+check("_scrape_volume_problems: comfortably above the floor -> no alert",
+      _rl._scrape_volume_problems(20, _sv_hist_normal) == [],
+      _rl._scrape_volume_problems(20, _sv_hist_normal))
+
+# Fewer than SCRAPE_VOLUME_MIN_HISTORY prior cycles -> no alert, fail open,
+# even when this cycle is zero and every prior cycle was healthy.
+_sv_hist_short = [20, 21, 19, 22][: _rl.SCRAPE_VOLUME_MIN_HISTORY - 1]
+check("_scrape_volume_problems: fewer than MIN_HISTORY usable cycles -> "
+      "no alert even at zero",
+      _rl._scrape_volume_problems(0, _sv_hist_short) == [],
+      (_sv_hist_short, _rl._scrape_volume_problems(0, _sv_hist_short)))
+
+# Median vs mean: a window with a couple of extreme outliers. Mean of
+# [1, 1, 20, 20, 20, 20, 20] is ~14.6, so a MEAN-based floor at 50% (~7.3)
+# would NOT fire on a this-cycle count of 10. The MEDIAN is 20 (the middle
+# value once sorted), so the correct floor is 10 and this-cycle=9 must fire
+# while this-cycle=10 must not -- constructed so a mean-based implementation
+# fails the first of these two.
+_sv_hist_outliers = [1, 1, 20, 20, 20, 20, 20]
+check("_scrape_volume_problems: median (not mean) sets the threshold -- "
+      "outliers on the low side do not drag it down",
+      _rl._scrape_volume_problems(9, _sv_hist_outliers) != []
+      and _rl._scrape_volume_problems(10, _sv_hist_outliers) == [],
+      (_rl._scrape_volume_problems(9, _sv_hist_outliers),
+       _rl._scrape_volume_problems(10, _sv_hist_outliers)))
+
+# still_missing, when present, is folded into the alert body so "volume is
+# low AND these queries returned nothing twice" reads differently from
+# "volume is low, every query returned something".
+_sv_missing_result = _rl._scrape_volume_problems(
+    9, _sv_hist_normal, still_missing=["dyslexia screening", "AI policy schools"])
+check("_scrape_volume_problems: still_missing queries appear in the alert body",
+      "dyslexia screening" in _sv_missing_result[0]
+      and "AI policy schools" in _sv_missing_result[0],
+      _sv_missing_result)
+check("_scrape_volume_problems: no still_missing -> alert body omits that clause",
+      "still empty" not in _rl._scrape_volume_problems(9, _sv_hist_normal)[0],
+      _rl._scrape_volume_problems(9, _sv_hist_normal))
+
+# --- check_scrape_volume: the I/O wrapper -----------------------------------
+
+# Run_Log read raises -> no alert, no exception escapes, and it PRINTS why
+# (mirroring alert()'s own must-never-raise contract).
+_sv_saved_gv2 = sheets.get_values
+sheets.get_values = lambda rng: (_ for _ in ()).throw(RuntimeError("sheets down"))
+_sv_buf = _al_io.StringIO()
+with _al_ctx.redirect_stdout(_sv_buf):
+    _sv_read_fail_result = _rl.check_scrape_volume(3)
+sheets.get_values = _sv_saved_gv2
+check("check_scrape_volume: a Run_Log read failure -> [] and no exception, "
+      "cycle continues",
+      _sv_read_fail_result == [], _sv_read_fail_result)
+check("check_scrape_volume: a Run_Log read failure prints why (skipped, not silent)",
+      "scrape volume check skipped" in _sv_buf.getvalue()
+      and "sheets down" in _sv_buf.getvalue(),
+      _sv_buf.getvalue())
+
+# End-to-end through the real sheets.get_values stub: below floor -> alerts.
+_sv_with_column([str(v) for v in _sv_hist_normal])
+check("check_scrape_volume: end-to-end below floor -> non-empty",
+      _rl.check_scrape_volume(9) != [], _rl.check_scrape_volume(9))
+sheets.get_values = _sv_saved_gv
+
+# End-to-end: at/above floor -> [].
+_sv_with_column([str(v) for v in _sv_hist_normal])
+check("check_scrape_volume: end-to-end at/above floor -> []",
+      _rl.check_scrape_volume(20) == [], _rl.check_scrape_volume(20))
+sheets.get_values = _sv_saved_gv
+
 # --- author_profile.build: pure Apify-author-dict -> AuthorProfile ---------
 # PR2. No wiring yet (that's PR3): these tests exercise the module in
 # isolation. The whole arc exists because AUTHOR_CURRENT_COMPANY read

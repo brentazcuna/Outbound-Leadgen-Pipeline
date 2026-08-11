@@ -50,6 +50,7 @@ def daily() -> None:
         # data, so adding lane B or C changes no control flow here.
         records = []
         scrape_time = None
+        still_missing_all: list[str] = []
         for label, queries, overrides in apify_client.LANES:
             # scrape_lane() runs the lane, detects any query that came back
             # with exactly zero rows (the actor's intermittent per-query
@@ -88,6 +89,7 @@ def daily() -> None:
             query_fallback = f"lane:{lane_id} (unattributed, {len(queries)} queries)"
             records.extend(apify_client.map_record(i, query_fallback) for i in items)
             lanes_run.append(label)
+            still_missing_all.extend(diagnostics["still_missing"])
             # Surface the empty-query recovery so a cycle that lost supply is
             # visible after the fact, same channel as every other per-cycle
             # note. Silent when nothing was missing -- the common case.
@@ -141,6 +143,21 @@ def daily() -> None:
             run_log.alert("B7 tripped", detail + ". Scoring and queueing continued "
                           "(state stays truthful); posting is latched until the "
                           "breaker_tripped cell is cleared.")
+
+        # Scrape volume floor -- the under-delivery counterpart to B7's
+        # ceiling. scrape_lane() (apify_client) already retries a query that
+        # comes back empty on one call, but that only recovers a query that
+        # fails ONCE; it does not catch a query empty on both attempts, nor a
+        # lane thin for any other reason. B7 is a ceiling with no floor, so a
+        # cycle that loses a large fraction of its supply exits green with no
+        # alert -- and with postedLimit=24h the missed posts are never
+        # recoverable. ALERT, not a breaker, and report-and-continue like the
+        # two checks above: see run_log.check_scrape_volume's docstring for
+        # why. self-calibrated off Run_Log history rather than a hardcoded
+        # number -- see run_log.SCRAPE_VOLUME_TRIP_FRACTION's comment.
+        volume_problems = run_log.check_scrape_volume(len(records), still_missing_all)
+        if volume_problems:
+            run_log.alert("Scrape volume below floor", "\n".join(volume_problems))
 
         # Stage 2.
         score_summary = scoring.run(records, scrape_time, cfg)

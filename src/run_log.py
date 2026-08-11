@@ -13,6 +13,7 @@ an SMTPAuthenticationError."""
 from __future__ import annotations
 
 import os
+import statistics
 
 import requests
 
@@ -23,6 +24,33 @@ RUN_LOG_WIDTH = 26
 
 ALERT_TITLE_PREFIX = "[HuddleUp pipeline]"
 ALERT_TIMEOUT = 30
+
+# Run_Log column D is `scraped` -- see append()'s row order, index 3 of the
+# 26-column row (A=run_date, B=cycle_status, C=lanes, D=scraped, ...).
+_SCRAPED_COL = "D"
+
+# How many trailing rows recent_scraped_counts() looks back over. Wider than
+# SCRAPE_VOLUME_MIN_HISTORY on purpose: blanks and non-numeric junk are
+# skipped, so a shallow window could starve the check on a tab with gaps even
+# once the pipeline has real history.
+SCRAPE_VOLUME_WINDOW = 14
+
+# Minimum USABLE (parseable) prior cycles required before the volume floor
+# can fire at all. Below this, a low count and an ordinary early-history read
+# are indistinguishable -- fail open, same convention as
+# apify_client.MIN_RECORDS_FOR_POPULATION_CHECK: inert on a fresh or short
+# Run_Log rather than alerting on every early cycle.
+SCRAPE_VOLUME_MIN_HISTORY = 5
+
+# Judgment margin, NOT a measurement -- same status as B7_HEADROOM in
+# apify_client.py. Alert when this cycle's scraped count falls below this
+# fraction of the trailing median. 0.5 is a STARTING GUESS: production runs
+# postedLimit=24h at maxPosts=20, and there is no measured baseline for that
+# regime -- every volume figure elsewhere in this repo was measured at
+# week/month windows and/or maxPosts=50, so none of it transfers. Re-tune
+# once enough 24h/maxPosts=20 cycles have accumulated in Run_Log to judge a
+# real distribution; do not treat 0.5 as calibrated.
+SCRAPE_VOLUME_TRIP_FRACTION = 0.5
 
 
 def append(run_date: str, cycle_status: str, lanes: str, counts: dict,
@@ -45,6 +73,98 @@ def append(run_date: str, cycle_status: str, lanes: str, counts: dict,
         verifier_version, offenders, notes,
     ]
     sheets.append_rows(RUN_LOG_TAB, [row], expected_width=RUN_LOG_WIDTH)
+
+
+def recent_scraped_counts(limit: int = SCRAPE_VOLUME_WINDOW) -> list[int]:
+    """READ-ONLY: up to `limit` trailing PARSEABLE `scraped` values from the
+    Run_Log tab, oldest first / most recent last. Reads sheets.get_values
+    only -- never writes, never touches any other column or tab.
+
+    Tolerates blanks and non-numeric junk by skipping them (a header cell
+    that slipped into the range, a hand-typed note, an empty row) and
+    tolerates a short or empty tab by returning fewer than `limit` values, or
+    []. Never raises on malformed CONTENT; a transport/API failure from
+    sheets.get_values still propagates -- callers that must not lose the
+    cycle to a Sheets outage (check_scrape_volume) catch it themselves."""
+    rows = sheets.get_values(f"{RUN_LOG_TAB}!{_SCRAPED_COL}2:{_SCRAPED_COL}")
+    values: list[int] = []
+    for row in rows:
+        if not row:
+            continue
+        try:
+            values.append(int(str(row[0]).strip()))
+        except (ValueError, TypeError):
+            continue
+    return values[-limit:] if limit > 0 else []
+
+
+def _scrape_volume_problems(this_cycle: int, history: list[int],
+                             still_missing: list[str] | None = None) -> list[str]:
+    """PURE: no I/O. Same shape/contract as apify_client.check_author_population
+    -- [] means clean (including "not enough history to judge", fail open).
+
+    Compares `this_cycle` against the MEDIAN of `history`, not the mean: a
+    couple of already-degraded cycles sitting in the trailing window must not
+    drag a mean-based threshold down to where the check stops firing on a
+    THIRD bad cycle. The median moves only when more than half the window is
+    bad, so a small number of outliers on either side cannot relocate it --
+    a mean-based threshold would keep sliding toward every new low reading.
+
+    KNOWN FALSE POSITIVE, documented rather than solved: a deliberate config
+    change (adding/removing queries, changing maxPosts or postedLimit) shifts
+    the TRUE expected volume, and the trailing median lags behind it -- the
+    first cycle (or few) after such a change can trip this spuriously. The
+    correct response is to confirm the config change and ignore that one
+    alert, not to widen SCRAPE_VOLUME_TRIP_FRACTION. Detecting config changes
+    here would be guessing at which edits matter and is deliberately out of
+    scope."""
+    if len(history) < SCRAPE_VOLUME_MIN_HISTORY:
+        return []
+    median = statistics.median(history)
+    floor = median * SCRAPE_VOLUME_TRIP_FRACTION
+    if this_cycle >= floor:
+        return []
+    detail = (
+        f"scraped {this_cycle} records this cycle, below "
+        f"{SCRAPE_VOLUME_TRIP_FRACTION:.0%} of the trailing "
+        f"{len(history)}-cycle median ({median:g}; floor {floor:g})"
+    )
+    if still_missing:
+        detail += ("; queries still empty after retry: "
+                    f"{sorted(still_missing)}")
+    return [detail]
+
+
+def check_scrape_volume(this_cycle: int,
+                         still_missing: list[str] | None = None) -> list[str]:
+    """Scrape volume floor. [] means clean, not enough history, OR the
+    history read itself failed -- same fail-open contract as every other
+    report-and-continue check in this pipeline (apify_client's B7 and author-
+    population checks, both called from main.py the same way).
+
+    This is an ALERT, not a breaker (main.py calls run_log.alert on a
+    non-empty result, never config_mod.trip_breaker): under-delivery is
+    lossy, not dangerous, so latching the pipeline over a thin cycle would
+    throw away the supply the cycle DID collect for no safety gained. A
+    latching breaker would also need a runbook entry and a triage path for a
+    condition whose only correct response is "look at why volume was low" --
+    exactly what B7's own comment says about NOT halting on a volume anomaly,
+    just pointed the other direction (too few, not too many).
+
+    The Run_Log read can fail like any other Sheets call, and by the time
+    this runs the scrape has already happened -- its records are already in
+    memory (main.py calls this before scoring). Losing the WHOLE cycle to a
+    failed history read would be strictly worse than skipping this one
+    check, so the read is wrapped here and degrades to "check skipped",
+    printed, never raised -- mirroring alert()'s own must-never-raise
+    contract just above."""
+    try:
+        history = recent_scraped_counts(SCRAPE_VOLUME_WINDOW)
+    except Exception as exc:  # noqa: BLE001 - must never cost the cycle
+        print(f"[scrape volume check skipped: Run_Log read failed: "
+              f"{type(exc).__name__}: {exc}]")
+        return []
+    return _scrape_volume_problems(this_cycle, history, still_missing)
 
 
 def _gh_headers(token: str) -> dict:
