@@ -141,12 +141,22 @@ def _request_with_retry(method: str, url: str, *, max_retries: int, **kw):
 # eligible, reproduced twice. The phrasing was never dead; the query did not
 # return that day.
 #
-# The other three zeros above are UNVERIFIED, not confirmed -- they rest on
-# the same single-sample reasoning. They stay cut only until the
-# three-replicate retest (run 31469998351) reports. "career pathways students"
-# re-measured at 50 posts / 4 eligible (8%), not the ~1 / 0.02 recorded above,
-# and "professional development follow through" at 10 posts / 1 eligible, not
-# 0 -- so the NON-zero figures in the table above are single samples too.
+# The other three zeros were retested at three replicates each on 2026-08-11
+# (run 31469998351, both controls passing). RESULT: ONE MORE WAS ALIVE.
+#   "district professional learning"   50 posts (SATURATED), 92.0% US,
+#                                      7 eligible, x3 identical -> RESTORED at P84
+#   "Title I reading intervention"     0 across five calls -> confirmed dead
+#   "literacy coach interventionist"   0 across three -> likely dead, see P84
+#
+# TWO OF THE FOUR ZERO-CUTS WERE WRONG. Together they cost ~9-11 eligible
+# posts/week -- over 10% of total supply -- deleted on artifacts.
+#
+# And the NON-zero figures in the table above are single samples too:
+# "career pathways students" re-measured at 50 posts / 4 eligible (8%), not the
+# ~1 / 0.02 recorded, and "professional development follow through" at 10 posts
+# / 1 eligible, not 0. Those two remain cut -- 8% is still the worst ratio
+# measured and 1 eligible is still thin -- but the numbers justifying the cuts
+# are not the numbers above. Re-measure before citing them.
 #
 # Original text, retained verbatim:
 # > The four zeros are REAL zeros, not failures -- all 22 runs succeeded, so an
@@ -238,16 +248,19 @@ TIER2_QUERIES = [
 # `cell phone policy school district` is the eighth mandate area and is
 # DELIBERATELY ABSENT: it returned 0 posts in code 67 and 1 in code 105.
 #
-# THE ARITHMETIC, RESTATED FOR P83. It used to read: twelve topics minus that
+# THE ARITHMETIC, RESTATED FOR P84. It used to read: twelve topics minus that
 # dead one = 11, and 11 + the 11 literacy queries above = 22. P81 then cut four
 # of these mandate queries and three literacy ones on measured yield, taking the
-# count to 11 - 4 = 7 mandate + (6-1) TIER1 + (5-2) TIER2 = 15. P83 then put
+# count to 11 - 4 = 7 mandate + (6-1) TIER1 + (5-2) TIER2 = 15. P83 put
 # "literacy coaching" back (P81 cut it on an actor artifact, not a measurement)
-# and added "Fundations AND district", so TIER2 goes 3 -> 5 and the count is now
-# **7 mandate + 5 TIER1 + 5 TIER2 = 17**.
-# `cell phone policy school district` is still excluded and is now one of FIVE
+# and added "Fundations AND district", taking TIER2 3 -> 5 and the count to 17.
+# P84 put "district professional learning" back on the same grounds, taking
+# mandate 7 -> 8, so the count is now
+# **8 mandate + 5 TIER1 + 5 TIER2 = 18**.
+# `cell phone policy school district` is still excluded and is now one of FOUR
 # mandate topics that are not queried -- it was excluded on measurement before
-# ever shipping, the other four on measurement after.
+# ever shipping, the other three on measurement after. It was FIVE until P84
+# restored one of them.
 #
 # DUPLICATION IS INTENTIONAL, AND P81 WIDENED THE GAP ON PURPOSE.
 # scrape_probe.BROAD_QUERIES still holds the ORIGINAL 11 strings plus the dead
@@ -256,10 +269,46 @@ TIER2_QUERIES = [
 # query list is exactly what they ran with. The two lists were never derived
 # from each other and now differ by four more strings -- that divergence is
 # correct and is not drift.
+# P84, 2026-08-11: RESTORE "district professional learning". 17 -> 18 queries.
+# The SECOND of P81's four zero-cuts to be measured alive, and the larger one.
+#
+# P81 cut it on 0 posts in one week (run 31296918242) under the same reasoning
+# P83 already falsified. Retested 2026-08-11 with THREE independent replicate
+# calls in one run (31469998351), because a single observation cannot establish
+# a zero once the actor is known to return empty at random:
+#
+#   50 posts, 92.0% US, 7 eligible -- IDENTICAL on all three replicates.
+#
+# Both controls in that same run passed, which is what makes the zeros in it
+# trustworthy too: "Fundations AND district" returned 37/75.7%/9 for the fourth
+# consecutive time and "literacy coaching" 18/72.2% for the third.
+#
+# 50 IS A FLOOR, NOT ITS VOLUME -- it saturated maxPosts=50 on every replicate,
+# so the true weekly figure is censored and unknown. At production's 24h window
+# that is ~7/day against maxPosts=20, so the cap should not bind there; if a
+# cycle ever shows this query at exactly 20, the cap HAS started binding and the
+# number to revisit is maxPosts for this lane, not the query.
+#
+# 92.0% US is the highest share measured anywhere in this project -- above
+# "#scienceofreading" (~80%) and above "Fundations AND district" (75.7%). The
+# residual skips are role/topic misses (a high-school counselor posting about a
+# semiconductor PD trip), not geography.
+#
+# THE OTHER TWO ZERO-CUTS ARE NOW CONFIRMED DEAD, and stay cut:
+#   "Title I reading intervention"     0 across FIVE independent calls
+#   "literacy coach interventionist"   0 across THREE
+# The second rests on three observations. At the ~50% per-query empty rate
+# measured on 2026-08-11 that is ~12% likely for a live query, so it is likely
+# dead rather than proven dead. Do not spend another sweep on it without a
+# reason; do not write it down as settled either.
+#
+# SCORE FOR P81's FOUR ZERO-CUTS: two wrong, two right. Both errors were the
+# same error -- a single sample written down as a fact.
 MANDATE_QUERIES = [
     "chronic absenteeism district", "school improvement plan", "AI policy schools",
     "MTSS implementation", "dyslexia screening",
     "sustaining implementation schools", "teacher coaching cycles",
+    "district professional learning",
 ]
 
 BASE_INPUT = {
