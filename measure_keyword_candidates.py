@@ -56,6 +56,35 @@ Run (scrape-only, RECOMMENDED FIRST -- $0 of Anthropic spend, real Apify spend):
 Run (full, scores every unique returned post plus a control re-score):
     KEYWORD_CANDIDATES_CONFIRM_SCRAPE=yes KEYWORD_CANDIDATES_CONFIRM_SCORE=yes \\
         python measure_keyword_candidates.py --control 12
+
+ARBITRARY BOOLEAN QUERIES, NOT JUST THE TWO BUILT-IN ARMS.
+  KEYWORD_CANDIDATES_QUERIES  Overrides CANDIDATES_ARMS entirely with an
+                              arbitrary set of queries -- this is how a
+                              Boolean query (e.g. "#scienceofreading AND
+                              district", verified live to support AND/OR)
+                              gets measured at all, since it is not a member
+                              of ARM_S or ARM_P. Unset (default) = the
+                              built-in arms, unchanged. Format: one
+                              `query|ARM` entry per line (or comma-separated
+                              when no newline is present -- same
+                              NEWLINE-PRIMARY / COMMA-FALLBACK rule as
+                              keyword_yield.resolve_queries(), so a
+                              comma-bearing query has the multi-line form as
+                              an escape hatch). Only the FIRST '|' splits, so
+                              a query containing '|' still parses. The arm
+                              tag is REQUIRED per entry -- a missing '|'
+                              raises rather than silently defaulting to an
+                              arm, because the per-arm aggregate table
+                              depends on it. Deduped on the (query, arm)
+                              pair, order preserved, same reasoning as
+                              keyword_yield's dedupe: a repeated entry is
+                              billed twice and corrupts sole_source. Example:
+
+                                  Fundations|B
+                                  Fundations AND district|A
+
+                              See _parse_custom_queries() for the full
+                              parsing contract.
 """
 from __future__ import annotations
 
@@ -138,11 +167,24 @@ CONTROL_N_DEFAULT = 12
 CANDIDATES_SEED = 20260811
 
 
-def resolve_candidates() -> tuple[list[tuple[str, str]], list[str]]:
-    """CANDIDATES_ARMS env ('S', 'P', or 'S,P', default both) -> (candidate
-    list, resolved arm names). Raises ValueError on an unknown arm name --
-    the caller turns that into a clean exit rather than a traceback, same
-    posture as keyword_yield.main()'s posted_limit validation."""
+def resolve_candidates() -> tuple[list[tuple[str, str]], list[str], str]:
+    """Query source, in priority order: KEYWORD_CANDIDATES_QUERIES (arbitrary
+    Boolean queries, for testing strings not in either arm) overrides
+    CANDIDATES_ARMS (the built-in S/P arm lists). Returns (candidate list,
+    resolved arm names for the aggregate table, a label naming the source --
+    printed at the gate AND in the report header, same reasoning as
+    keyword_yield.resolve_queries(): a custom run and a default run otherwise
+    produce identical-looking output, and this project's recurring failure is
+    a number read against the wrong configuration).
+
+    Raises ValueError on an unknown arm name or a malformed
+    KEYWORD_CANDIDATES_QUERIES entry -- the caller turns that into a clean
+    exit rather than a traceback, same posture as keyword_yield.main()'s
+    posted_limit validation."""
+    custom = os.environ.get("KEYWORD_CANDIDATES_QUERIES", "").strip()
+    if custom:
+        return _parse_custom_queries(custom)
+
     raw = os.environ.get("CANDIDATES_ARMS", "S,P")
     wanted = [a.strip().upper() for a in raw.split(",") if a.strip()] or ["S", "P"]
     invalid = [a for a in wanted if a not in ARMS]
@@ -151,7 +193,62 @@ def resolve_candidates() -> tuple[list[tuple[str, str]], list[str]]:
     out: list[tuple[str, str]] = []
     for arm in wanted:
         out.extend(ARMS[arm])
-    return out, wanted
+    return out, wanted, "LIVE arms (ARM_S / ARM_P, this file)"
+
+
+def _parse_custom_queries(raw: str) -> tuple[list[tuple[str, str]], list[str], str]:
+    """Parses KEYWORD_CANDIDATES_QUERIES into (candidate list, resolved arm
+    names, label). Format: one `query|ARM` entry per line (or comma-separated
+    when no newline is present, same NEWLINE-PRIMARY / COMMA-FALLBACK rule as
+    keyword_yield.resolve_queries() -- a Boolean query commonly contains
+    commas would be silently mangled by an unconditional comma split, so
+    newlines win whenever present and the multi-line form is the escape
+    hatch for a query that itself contains a comma).
+
+    Splits each entry on the FIRST '|' only -- a Boolean query can contain
+    '|' inside a quoted phrase or (less commonly) as a literal character, so
+    a plain str.split('|') would corrupt it; split('|', 1) never does.
+    The arm tag is REQUIRED per entry (no silent default) because the
+    per-arm aggregation in aggregate_by_arm() depends on it; an entry with no
+    '|' raises ValueError naming the offending entry.
+
+    DEDUPED on the (query, arm) pair, order preserved -- same reasoning as
+    keyword_yield.resolve_queries(): a duplicated (query, arm) is billed
+    twice AND corrupts sole_source, since the second copy re-finds every post
+    the first copy found so nothing can ever be counted unique to it."""
+    parts = raw.split("\n") if "\n" in raw else raw.split(",")
+    seen: set[tuple[str, str]] = set()
+    out: list[tuple[str, str]] = []
+    for part in parts:
+        entry = part.strip()
+        if not entry:
+            continue
+        if "|" not in entry:
+            raise ValueError(
+                f"KEYWORD_CANDIDATES_QUERIES entry {entry!r} has no '|ARM' suffix -- "
+                "every entry must be 'query|ARM' (e.g. 'Fundations AND district|A'). "
+                "Not defaulting to an arm; fix the entry."
+            )
+        query, arm = entry.split("|", 1)
+        query = query.strip()
+        arm = arm.strip().upper()
+        if not query:
+            raise ValueError(f"KEYWORD_CANDIDATES_QUERIES entry {entry!r} has an empty query.")
+        if not arm:
+            raise ValueError(f"KEYWORD_CANDIDATES_QUERIES entry {entry!r} has an empty arm tag.")
+        key = (query, arm)
+        if key not in seen:
+            seen.add(key)
+            out.append(key)
+
+    if not out:
+        raise ValueError("KEYWORD_CANDIDATES_QUERIES was set but parsed to zero usable entries.")
+
+    arms_used = sorted({arm for _, arm in out})
+    dropped = len([p for p in parts if p.strip()]) - len(out)
+    label = f"CUSTOM queries from KEYWORD_CANDIDATES_QUERIES ({len(out)} entries"
+    label += f", {dropped} duplicate(s) dropped)" if dropped else ")"
+    return out, arms_used, label
 
 
 def _resolve_control_n() -> int:
@@ -422,11 +519,12 @@ def build_report(
     candidates: list[tuple[str, str]], arms_used: list[str], keyword_reports: list[dict],
     arm_agg: dict[str, dict], live_us_share: float | None, live_us_n: int,
     control: dict | None, run_metas: list[dict], gate_estimate: float,
-    scored: bool, posted_limit: str,
+    scored: bool, posted_limit: str, queries_label: str,
 ) -> str:
     lines: list[str] = []
     lines.append("# Keyword candidates -- measured")
     lines.append("")
+    lines.append(f"source={queries_label}")
     lines.append(f"arms={arms_used}  n_keywords={len(candidates)}  "
                  f"max_posts={MAX_POSTS}  posted_limit={posted_limit!r}  "
                  f"scored={'yes' if scored else 'NO -- scrape-only mode'}")
@@ -529,7 +627,7 @@ def build_report(
 
 def main() -> int:
     try:
-        candidates, arms_used = resolve_candidates()
+        candidates, arms_used, queries_label = resolve_candidates()
     except ValueError as exc:
         print(str(exc))
         return 2
@@ -542,7 +640,8 @@ def main() -> int:
         return 2
 
     print("=" * 78)
-    print(f"KEYWORD CANDIDATES -- arms {arms_used}, {len(candidates)} keywords, "
+    print(f"KEYWORD CANDIDATES -- source: {queries_label}")
+    print(f"  arms {arms_used}, {len(candidates)} keywords, "
           f"max_posts={MAX_POSTS}, posted_limit={POSTED_LIMIT!r}")
     print("=" * 78)
     for kw, arm in candidates:
@@ -550,7 +649,8 @@ def main() -> int:
 
     scrape_est = len(candidates) * MAX_POSTS * ky.COST_PER_POST_USD
     print("\n" + "=" * 78)
-    print(f"SCRAPE GATE -- {len(candidates)} keywords x {MAX_POSTS} maxPosts x "
+    print(f"SCRAPE GATE -- source: {queries_label}")
+    print(f"  {len(candidates)} keywords x {MAX_POSTS} maxPosts x "
           f"${ky.COST_PER_POST_USD}/post = ${scrape_est:.2f}")
     print("=" * 78)
     if CONFIRM_SCRAPE.strip() != "yes":
@@ -638,7 +738,7 @@ def main() -> int:
 
     report = build_report(
         candidates, arms_used, keyword_reports, arm_agg, live_us_share, live_us_n,
-        control_result, run_metas, scrape_est, scored_mode, POSTED_LIMIT,
+        control_result, run_metas, scrape_est, scored_mode, POSTED_LIMIT, queries_label,
     )
     print()
     print(report)

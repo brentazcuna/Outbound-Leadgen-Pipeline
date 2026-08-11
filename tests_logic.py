@@ -8224,6 +8224,112 @@ check("measure_keyword_candidates.py: references KEYWORD_CANDIDATES_CONFIRM_SCOR
       "scrape-only is a valid mode)",
       "KEYWORD_CANDIDATES_CONFIRM_SCORE" in _mkc_src)
 
+# --- measure_keyword_candidates.resolve_candidates / _parse_custom_queries --
+# KEYWORD_CANDIDATES_QUERIES overrides CANDIDATES_ARMS with an arbitrary set
+# of `query|ARM` entries -- how a Boolean query not in ARM_S/ARM_P (e.g.
+# "#scienceofreading AND district") gets measured at all. Offline: these are
+# pure functions reading os.environ, no Apify/Anthropic/sheets call. Import
+# is safe at module scope for the same reason rescore_sample's is (line
+# ~8386 below) -- importing does not spend, only calling run_pass etc. does.
+import measure_keyword_candidates as _mkc
+
+def _mkc_env(**kwargs):
+    """Sets the given env vars for one resolve_candidates() call, restoring
+    prior values afterward so later tests in this file are unaffected."""
+    keys = ["KEYWORD_CANDIDATES_QUERIES", "CANDIDATES_ARMS"]
+    saved = {k: _os_mkc.environ.get(k) for k in keys}
+    for k in keys:
+        _os_mkc.environ.pop(k, None)
+    for k, v in kwargs.items():
+        _os_mkc.environ[k] = v
+    try:
+        return _mkc.resolve_candidates()
+    finally:
+        for k in keys:
+            _os_mkc.environ.pop(k, None)
+            if saved[k] is not None:
+                _os_mkc.environ[k] = saved[k]
+
+import os as _os_mkc
+
+# Unset -> the built-in arms, unchanged (byte-identical to pre-override
+# behaviour: same two arm lists, same label shape).
+_mkc_cands, _mkc_arms, _mkc_label = _mkc_env()
+check("resolve_candidates: unset KEYWORD_CANDIDATES_QUERIES -> built-in ARM_S+ARM_P",
+      _mkc_cands == _mkc.ARM_S + _mkc.ARM_P, str(len(_mkc_cands)))
+check("resolve_candidates: unset -> arms_used is ['S', 'P'] from CANDIDATES_ARMS default",
+      _mkc_arms == ["S", "P"], str(_mkc_arms))
+check("resolve_candidates: unset -> label names the live arms, not a custom source",
+      _mkc_label.startswith("LIVE arms"), _mkc_label)
+
+# query|ARM parses; a query containing spaces AND a Boolean operator survives
+# intact (the operator and internal spacing must not be touched).
+_mkc_cands2, _mkc_arms2, _mkc_label2 = _mkc_env(
+    KEYWORD_CANDIDATES_QUERIES="Fundations AND district|A")
+check("resolve_candidates: 'query|ARM' parses to (query, arm)",
+      _mkc_cands2 == [("Fundations AND district", "A")], str(_mkc_cands2))
+check("resolve_candidates: Boolean operator + internal spacing preserved verbatim",
+      _mkc_cands2[0][0] == "Fundations AND district", _mkc_cands2[0][0])
+check("resolve_candidates: custom query -> label says CUSTOM, not LIVE arms",
+      _mkc_label2.startswith("CUSTOM"), _mkc_label2)
+
+# Only the FIRST '|' splits -- a query containing '|' still parses, with
+# everything after the first pipe treated as (part of) the arm tag.
+_mkc_cands3, _, _ = _mkc_env(KEYWORD_CANDIDATES_QUERIES="a|b|c")
+check("resolve_candidates: only the first '|' splits query from arm",
+      _mkc_cands3 == [("a", "B|C")], str(_mkc_cands3))
+
+# Missing '|' -> clear error, no silent default arm.
+try:
+    _mkc_env(KEYWORD_CANDIDATES_QUERIES="no separator here")
+    check("resolve_candidates: missing '|' raises ValueError", False)
+except ValueError as _mkc_exc:
+    check("resolve_candidates: missing '|' raises ValueError naming the entry",
+          "no separator here" in str(_mkc_exc), str(_mkc_exc))
+
+# Dedupe on the (query, arm) pair, order preserved.
+_mkc_cands4, _, _mkc_label4 = _mkc_env(
+    KEYWORD_CANDIDATES_QUERIES="Fundations|B\nHeggerty|B\nFundations|B")
+check("resolve_candidates: dedupes on the (query, arm) pair, order preserved",
+      _mkc_cands4 == [("Fundations", "B"), ("Heggerty", "B")], str(_mkc_cands4))
+check("resolve_candidates: dedupe count reported in the label",
+      "1 duplicate" in _mkc_label4, _mkc_label4)
+
+# A (query, arm) pair that differs only by arm is NOT deduped -- same query
+# under two different arms is two distinct entries.
+_mkc_cands5, _mkc_arms5, _ = _mkc_env(
+    KEYWORD_CANDIDATES_QUERIES="Fundations|A\nFundations|B")
+check("resolve_candidates: same query under two different arms is not deduped",
+      _mkc_cands5 == [("Fundations", "A"), ("Fundations", "B")], str(_mkc_cands5))
+
+# Comma-separated (no newline) form, mirroring keyword_yield's fallback rule.
+_mkc_cands6, _, _ = _mkc_env(KEYWORD_CANDIDATES_QUERIES="Fundations|B,Heggerty|B")
+check("resolve_candidates: comma-separated form used when no newline is present",
+      _mkc_cands6 == [("Fundations", "B"), ("Heggerty", "B")], str(_mkc_cands6))
+
+# Arbitrary arm labels (A/B, not S/P) aggregate correctly in the report --
+# aggregate_by_arm() and build_report() must not special-case 'S'/'P'.
+_mkc_rows = [
+    {"keyword": "Fundations", "arm": "B", "returned_n": 5, "per_day": 0.7,
+     "us_n": 4, "us_share": 0.8, "sole_source": 2, "novel_n": 1},
+    {"keyword": "Fundations AND district", "arm": "A", "returned_n": 7,
+     "per_day": 1.0, "us_n": 7, "us_share": 1.0, "sole_source": 3, "novel_n": 2},
+]
+_mkc_agg = _mkc.aggregate_by_arm(_mkc_rows)
+check("aggregate_by_arm: arbitrary arm label 'A' aggregates (not just S/P)",
+      "A" in _mkc_agg and _mkc_agg["A"]["total_returned"] == 7, str(_mkc_agg))
+check("aggregate_by_arm: arbitrary arm label 'B' aggregates (not just S/P)",
+      "B" in _mkc_agg and _mkc_agg["B"]["total_returned"] == 5, str(_mkc_agg))
+_mkc_report = _mkc.build_report(
+    [("Fundations", "B"), ("Fundations AND district", "A")], ["A", "B"], _mkc_rows,
+    _mkc_agg, None, 0, None, [], 0.05, False, "week",
+    "CUSTOM queries from KEYWORD_CANDIDATES_QUERIES (2 entries)",
+)
+check("build_report: arbitrary arm labels A/B both appear in the arm-aggregate table",
+      "| A |" in _mkc_report and "| B |" in _mkc_report)
+check("build_report: source label is printed in the report header",
+      "source=CUSTOM queries from KEYWORD_CANDIDATES_QUERIES" in _mkc_report)
+
 # --- check_author_population (apify_client) + map_record's author_profile wiring.
 # Offline, inline fixtures -- no Apify call, no network.
 
