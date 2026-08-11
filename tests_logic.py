@@ -5214,6 +5214,43 @@ try:
     check("health: pause state is read from Config, not assumed",
           "PAUSED BY US" in _flat)
 
+    # --- the first-cycle banner keys off `prev`, NOT off xrun == 0 ----------
+    # Since postedLimit went month -> 24h (2026-08-05), zero cross-run
+    # duplicates is the NORMAL state, and the old condition put a false
+    # "one-off backlog skim, wait for the next cycle" caution on the tab's
+    # first line every single day.
+    _zero_xrun = _rh.derive({"scraped": 53, "xquery": 7, "xrun": 0, "null": 0,
+                             "scored": 46, "engage": 1, "uengage": 11,
+                             "generated": 10, "date": "2026-08-11",
+                             "lanes": "A: code 67", "breakers": "none",
+                             "rubrics": "v7/v1.24"})
+    _with_prev = " ".join(str(c) for r in _rh.build(_zero_xrun, _cur, _Cfg()) for c in r)
+    # Match the CAUTION's distinctive wording, not the bare phrase "backlog
+    # skim" -- the replacement banner says "not a backlog skim", so the loose
+    # check failed on the very text that fixes the defect.
+    check("health: xrun==0 WITH a previous cycle is not called a first cycle",
+          "FIRST CYCLE" not in _with_prev
+          and "one-off backlog skim" not in _with_prev,
+          _with_prev[:200])
+    check("health: xrun==0 is explained as expected at a 24h window",
+          "EXPECTED at a 24-hour scrape window" in _with_prev
+          and "ARE a daily rate" in _with_prev)
+    # CONTROL: the caution must still appear when it is actually true.
+    _no_prev = " ".join(str(c) for r in _rh.build(_zero_xrun, None, _Cfg()) for c in r)
+    check("health: with NO previous cycle the caution still fires",
+          "CAUTION" in _no_prev and "FIRST CYCLE -- NOT A RATE" in _no_prev,
+          _no_prev[:200])
+
+    # --- stage 7 never asserts a posted count it cannot know ---------------
+    # poster.py does not call run_log.append, so Run_Log's `posted` column is
+    # blank on every daily row. The old cell hardcoded "0 -- paused since
+    # launch" and kept saying it while the pipeline posted to a 25/day cap.
+    check("health: stage 7 does not claim a posted count",
+          "paused since launch" not in _with_prev,
+          [r for r in _rh.build(_zero_xrun, _cur, _Cfg()) if r[0] == "7. POST"])
+    check("health: stage 7 says where the real posted figure lives",
+          "Posted_At" in _with_prev and "Comment_Review_Queue" in _with_prev)
+
     class _Running(_Cfg):
         generation_enabled = True
     _run = " ".join(str(c) for r in _rh.build(_cur, None, _Running()) for c in r)
