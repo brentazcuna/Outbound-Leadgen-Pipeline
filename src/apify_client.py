@@ -145,18 +145,33 @@ def _request_with_retry(method: str, url: str, *, max_retries: int, **kw):
 # (run 31469998351, both controls passing). RESULT: ONE MORE WAS ALIVE.
 #   "district professional learning"   50 posts (SATURATED), 92.0% US,
 #                                      7 eligible, x3 identical -> RESTORED at P84
-#   "Title I reading intervention"     0 across five calls -> confirmed dead
-#   "literacy coach interventionist"   0 across three -> likely dead, see P84
+#   "Title I reading intervention"     0 on 3 run occasions -> plausibly dead
+#   "literacy coach interventionist"   0 on 2 run occasions -> plausibly dead
+# NOT "confirmed dead", and NOT a count of independent calls -- replicates
+# inside one run are correlated. See the replicate warning in the P84 block.
 #
 # TWO OF THE FOUR ZERO-CUTS WERE WRONG. Together they cost ~9-11 eligible
 # posts/week -- over 10% of total supply -- deleted on artifacts.
 #
-# And the NON-zero figures in the table above are single samples too:
-# "career pathways students" re-measured at 50 posts / 4 eligible (8%), not the
-# ~1 / 0.02 recorded, and "professional development follow through" at 10 posts
-# / 1 eligible, not 0. Those two remain cut -- 8% is still the worst ratio
-# measured and 1 eligible is still thin -- but the numbers justifying the cuts
-# are not the numbers above. Re-measure before citing them.
+# ---- THE OTHER THREE CUTS: RE-MEASURED 2026-08-11, ALL STAY CUT ----
+# Run 31472464856, three replicates each, both controls passing. The volumes
+# match P81 EXACTLY, which is the point: P81's yield-based judgments were
+# sound and only its zero-based ones were wrong.
+#   "professional development follow through"  10 posts, 20.0% US, 1 eligible
+#   "instructional coaching implementation"     6 posts, 66.7% US, 1 eligible
+#   "career pathways students"                 50 posts, 52.0% US, 4 eligible
+#                                              (measured run 31468795909; read
+#                                               0 on all 3 replicates of
+#                                               31472464856 -- see the
+#                                               replicate warning)
+# The two "0 eligible" figures in the table above are really 1 -- a one-post
+# difference inside a 16.7% scoring flip rate, so not a finding. "career
+# pathways students" is 8%, not the 0.02 recorded, and it is the closest call
+# here: ~4 eligible/week is ~5% of supply but costs 50 posts of scoring at 52%
+# US. 8% does not overturn the decision; cite 8%, not 0.02.
+#
+# SEVEN CUTS, ALL RE-MEASURED: two wrong, five right. Every error was
+# zero-based; every yield-based cut held.
 #
 # Original text, retained verbatim:
 # > The four zeros are REAL zeros, not failures -- all 22 runs succeeded, so an
@@ -294,13 +309,26 @@ TIER2_QUERIES = [
 # residual skips are role/topic misses (a high-school counselor posting about a
 # semiconductor PD trip), not geography.
 #
-# THE OTHER TWO ZERO-CUTS ARE NOW CONFIRMED DEAD, and stay cut:
-#   "Title I reading intervention"     0 across FIVE independent calls
-#   "literacy coach interventionist"   0 across THREE
-# The second rests on three observations. At the ~50% per-query empty rate
-# measured on 2026-08-11 that is ~12% likely for a live query, so it is likely
-# dead rather than proven dead. Do not spend another sweep on it without a
-# reason; do not write it down as settled either.
+# THE OTHER TWO ZERO-CUTS stay cut, on WEAKER evidence than this comment
+# originally claimed. It read "0 across FIVE independent calls" / "0 across
+# THREE". **THOSE CALLS WERE NOT INDEPENDENT**, and the correction matters more
+# than the verdicts do -- see the replicate warning below.
+#   "Title I reading intervention"     0 on THREE separate run occasions
+#   "literacy coach interventionist"   0 on TWO
+# Both are plausibly dead. Neither is proven. Do not spend another sweep on
+# either without a reason, and do not write either down as settled.
+#
+# *** WITHIN-RUN REPLICATES ARE CORRELATED. DO NOT COUNT THEM AS INDEPENDENT
+# SAMPLES. *** Demonstrated 2026-08-11 and it cost a wrong claim in this very
+# comment: "career pathways students" was measured ALIVE at 50 posts / 4
+# eligible in run 31468795909, then returned 0 on all THREE replicates of run
+# 31472464856 ninety minutes later. Three zeros in one run therefore prove
+# nothing -- a live query produced exactly that.
+#
+# The empty return is per-query-per-OCCASION, not per-call: replicates fired
+# seconds apart sample the same failure state and detect nothing a single call
+# would not. Counting them as independent inflates confidence by exactly the
+# replicate factor. **Repetition only counts across runs SEPARATED IN TIME.**
 #
 # SCORE FOR P81's FOUR ZERO-CUTS: two wrong, two right. Both errors were the
 # same error -- a single sample written down as a fact.
