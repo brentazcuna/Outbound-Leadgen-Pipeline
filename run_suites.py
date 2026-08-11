@@ -146,7 +146,12 @@ SUITES = [
     # "Actions and Metadata, nothing else", and a token built to that spec
     # dispatches perfectly while 403ing every alert.
     # RECOUNTED from `grep -c '^PASS'`, not derived by addition. [2026-08-07]
-    ("tests_logic.py", 1273), # 1251 -> 1273: +22 for apify_client.scrape_lane
+    ("tests_logic.py", 1288), # 1273 -> 1288: +15 for run_log's scrape volume
+                              # floor (recent_scraped_counts,
+                              # _scrape_volume_problems, check_scrape_volume)
+                              # -- the under-delivery counterpart to B7's
+                              # ceiling. RECOUNTED from `grep -c '^PASS'`.
+                              # 1251 -> 1273: +22 for apify_client.scrape_lane
                               # (P82) -- per-query empty-return detection plus
                               # a single retry, wired into main.py's lane loop.
                               # Covers: no-missing single-call (+5), some-
