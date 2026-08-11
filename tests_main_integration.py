@@ -92,21 +92,65 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
     # whatever we put here, so a 1-query lane at maxPosts 20 gives a ceiling of
     # int(20 * 1.35) = 27 -- small enough to cross deliberately in a test.
     main.apify_client.LANES = [(lb, q, ov) for lb, q, ov, _, _ in lanes]
-    items_by_ds, seen_overrides = {}, []
+    items_by_ds, ds_lane_idx, seen_overrides = {}, {}, []
+    # main.py now runs each lane through the REAL apify_client.scrape_lane
+    # (P82), which can call run_scrape up to TWICE per lane: once, and then
+    # once more IF the fake items below don't carry a `query.search` that
+    # matches every one of the lane's queries (production's per-query empty-
+    # return detection). `_lane_ptr` tracks which lane in `lanes` the NEXT
+    # fresh (non-retry) call belongs to; `_retry_expected` is set the moment
+    # a lane's first call comes back with zero items (every query in that
+    # lane genuinely reads as missing) and is what routes the very next call
+    # back to the SAME lane's slot instead of walking off the end of `lanes`.
+    _lane_ptr = [0]
+    _retry_expected = [False]
 
     def fake_run_scrape(queries, overrides=None, timeout_s=1800):
-        # Keyed on CALL ORDER, which is lane order, rather than on matching the
-        # query list: two lanes sharing a query list would silently both resolve
-        # to the first lane's dataset and timestamp, and a scenario built that way
-        # would pass while testing nothing.
-        idx = len(seen_overrides)
         seen_overrides.append(overrides)
+        if _retry_expected[0]:
+            _retry_expected[0] = False
+            idx = _lane_ptr[0]
+            _lane_ptr[0] += 1
+            ds = f"ds-{idx}-retry"
+            # This fake never "recovers" a retry -- scenarios that care about
+            # recovery live in tests_logic.py's offline scrape_lane fixtures,
+            # which drive the real function directly instead of through this
+            # whole-cycle harness.
+            items_by_ds[ds] = 0
+            ds_lane_idx[ds] = idx
+            return {"finishedAt": lanes[idx][3], "defaultDatasetId": ds}
+        # Keyed on the lane pointer, which advances once per LANE (not once
+        # per run_scrape call): two lanes sharing a query list would silently
+        # both resolve to the first lane's dataset and timestamp, and a
+        # scenario built that way would pass while testing nothing.
+        idx = _lane_ptr[0]
         ds = f"ds-{idx}"
-        items_by_ds[ds] = lanes[idx][4]
+        n = lanes[idx][4]
+        items_by_ds[ds] = n
+        ds_lane_idx[ds] = idx
+        if n == 0:
+            # Every item this lane will ever produce is 0, so the fake
+            # fetch_items below cannot attribute anything to any of this
+            # lane's queries -- scrape_lane will see them all as missing and
+            # retry exactly once, matching production's own policy.
+            _retry_expected[0] = True
+        else:
+            _lane_ptr[0] += 1
         return {"finishedAt": lanes[idx][3], "defaultDatasetId": ds}
 
+    def fake_fetch_items(ds):
+        n = items_by_ds.get(ds, 0)
+        idx = ds_lane_idx.get(ds, 0)
+        # Tag every item with the lane's OWN first query as query.search, the
+        # same field production's scrape_lane reads via _dig -- so a lane
+        # that actually returned rows is never mistaken for one whose query
+        # came back empty. Scenarios here only ever configure single-query
+        # lanes, so "first query" is unambiguous.
+        q = lanes[idx][1][0] if lanes[idx][1] else "q"
+        return [{"n": k, "query": {"search": q}} for k in range(n)]
+
     main.apify_client.run_scrape = fake_run_scrape
-    main.apify_client.fetch_items = lambda ds: [{"n": k} for k in range(items_by_ds.get(ds, 0))]
+    main.apify_client.fetch_items = fake_fetch_items
     # main.py now calls map_record(i, query_fallback) with a lane-derived
     # fallback string (P80) -- accept the extra arg without using it, since
     # no scenario here asserts on the fallback value itself.

@@ -15,7 +15,7 @@ Scored Posts in the same cycle)."""
 from __future__ import annotations
 
 import sys
-from datetime import timezone, datetime
+from datetime import datetime
 
 from . import apify_client, claude_api, config as config_mod, generation, poster, queue_sync, run_log, scoring, sheets, verifier
 
@@ -51,11 +51,14 @@ def daily() -> None:
         records = []
         scrape_time = None
         for label, queries, overrides in apify_client.LANES:
-            run = apify_client.run_scrape(queries, overrides=overrides)
-            finished = run.get("finishedAt", "")
-            finished_at = datetime.fromisoformat(finished.replace("Z", "+00:00"))
-            if finished_at.tzinfo is None:
-                finished_at = finished_at.replace(tzinfo=timezone.utc)
+            # scrape_lane() runs the lane, detects any query that came back
+            # with exactly zero rows (the actor's intermittent per-query
+            # empty-return bug -- see its docstring), and retries that subset
+            # once. finished_at is already the max across the lane's own
+            # calls; see scrape_lane()'s docstring for why an earlier clock
+            # is never allowed to win.
+            items, finished_at, diagnostics = apify_client.scrape_lane(
+                queries, overrides=overrides)
             # MAX across lanes, not the last one seen. scrape_time is NOT what
             # anchors Engage_Before -- Patch 50 anchors that on POST_DATE
             # (scoring.compute_times) -- but it does set two things that an
@@ -63,10 +66,8 @@ def daily() -> None:
             # auto-skip, and Scrape_Date, which FM-1's freshness partition uses to
             # decide which rows are "this cycle's". Taking the earlier of two
             # lanes would make every post look younger than it is and misdate the
-            # whole batch. Normalising before the comparison keeps max() well
-            # defined whatever shape the API returns.
+            # whole batch.
             scrape_time = finished_at if scrape_time is None else max(scrape_time, finished_at)
-            items = apify_client.fetch_items(run["defaultDatasetId"])
             # map_record's query_fallback is a single STRING, and this lane
             # runs `queries` (plural, currently 22) as one Apify call -- the
             # actor's response only tells us which lane a post came from, not
@@ -87,6 +88,20 @@ def daily() -> None:
             query_fallback = f"lane:{lane_id} (unattributed, {len(queries)} queries)"
             records.extend(apify_client.map_record(i, query_fallback) for i in items)
             lanes_run.append(label)
+            # Surface the empty-query recovery so a cycle that lost supply is
+            # visible after the fact, same channel as every other per-cycle
+            # note. Silent when nothing was missing -- the common case.
+            if diagnostics["missing"]:
+                n = len(diagnostics["missing"])
+                note = (f"apify lane '{lane_id}': {n} quer{'y' if n == 1 else 'ies'} "
+                        f"returned 0 on the first call {diagnostics['missing']}, "
+                        f"retried once")
+                recovered = sorted(diagnostics["retry_counts"])
+                if recovered:
+                    note += f"; recovered {recovered}"
+                if diagnostics["still_missing"]:
+                    note += f"; still empty after retry: {diagnostics['still_missing']}"
+                notes.append(note)
         if scrape_time is None:
             raise RuntimeError("No scrape completed")
 

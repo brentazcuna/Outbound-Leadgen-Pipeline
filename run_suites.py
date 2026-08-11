@@ -146,7 +146,24 @@ SUITES = [
     # "Actions and Metadata, nothing else", and a token built to that spec
     # dispatches perfectly while 403ing every alert.
     # RECOUNTED from `grep -c '^PASS'`, not derived by addition. [2026-08-07]
-    ("tests_logic.py", 1251), # 1248 -> 1251: +3 for measure_keyword_candidates.py's
+    ("tests_logic.py", 1273), # 1251 -> 1273: +22 for apify_client.scrape_lane
+                              # (P82) -- per-query empty-return detection plus
+                              # a single retry, wired into main.py's lane loop.
+                              # Covers: no-missing single-call (+5), some-
+                              # missing retries only the missing subset and
+                              # carries the SAME overrides (+6), still-empty-
+                              # after-retry reports and does not loop (+3),
+                              # all-empty retries everything and returns
+                              # cleanly (+3), finished_at is the max across
+                              # both calls incl. a retry that finishes EARLIER
+                              # (+3), and the B7 invariant -- the retry can
+                              # never re-ask an already-answered query, so the
+                              # merged count is bounded by
+                              # theoretical_max_records() even at the
+                              # all-empty-then-fully-saturated edge (+2).
+                              # RECOUNTED via `python tests_logic.py | grep -c
+                              # '^PASS'`. [2026-08-11]
+                              # 1248 -> 1251: +3 for measure_keyword_candidates.py's
                               # static safety scan (no sheet-write call, both
                               # spend gates present) -- same discipline as
                               # rescore_sample.py's own scan. [2026-08-11]
