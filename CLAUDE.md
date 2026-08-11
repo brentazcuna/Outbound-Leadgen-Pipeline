@@ -38,7 +38,7 @@ read is what added the `regen_max_cycles` row below:
 | `weekend_post_cap` | **`25`** | was 0, then 3; **raised to 25 on 2026-08-04 (Brent, asked and confirmed)** so weekends match weekdays |
 | `verifier_enabled` | **absent** | falls back to the code default, `TRUE` |
 | `verifier_version` | `verifier_v8` | hand-edited 2026-08-03; agrees with the code default as of P75 |
-| `breaker_tripped` | **empty — NOT tripped** | measured 2026-08-04 by reading the Config tab directly. Was recorded "unknown" because `mode=report` does not print it; that was a tooling limit, not a real unknown. `dump_rows` still cannot read Config. **Still empty 2026-08-08 13:40 UTC — the 08-08 B4 halt did NOT latch it** |
+| `breaker_tripped` | **empty — NOT tripped** | measured 2026-08-04 by reading the Config tab directly. Was recorded "unknown" because `mode=report` does not print it; that was a tooling limit, not a real unknown. `dump_rows` still cannot read Config — **and it does not expose `Posted_At` or `Posted_By_Account` either** (fixed column set; verified 2026-08-11), so no workflow in this repo can read the timestamp the cap counts. **Still empty 2026-08-08 13:40 UTC — the 08-08 B4 halt did NOT latch it** |
 | `regen_max_cycles` | **`2`** | **THE SHEET DEFINES IT, so the sheet wins.** Read 2026-08-08 13:40 UTC; agrees with `src/config.py`'s default, so the Stage 3 attempt ladder is exactly `max_cycles + 1` = **3**: generate → repair → regenerate. **Raising the regeneration budget is a CELL EDIT, not a code edit** — changing the `raw.get()` default alone is completely inert and every test still passes. Sheet note: "After 2 failed cycles, offenders are dropped (stay Not_Queued); >50% dropped trips B4" |
 
 **Verified ABSENT from the Config tab, 2026-08-08 13:40 UTC — these are CODE
@@ -83,11 +83,22 @@ wakes, `Comment_Review_Queue` column U, and the `Engagement Log` row count
 | **2026-08-05** | **15** | 205-299, interleaved |
 | 2026-08-06 | 1 by 14:46 UTC | 344 |
 | **2026-08-07** | **25** | 203-364, interleaved — **first day the cap bound, and it bound exactly** |
+| **2026-08-08** | **28** | **OVER the cap of 25 — see the overshoot bullet below. 3 of the 28 (QIDs 279, 310, 322) no longer read `Posted`** |
+| 2026-08-09 | 25 | 323-384, interleaved — cap bound, all 25 verified `Posted` |
+| 2026-08-10 | 25 | 339-390, interleaved — cap bound, all 25 verified `Posted` |
 
-**The 43 above is a 2026-08-06 figure and the running total was NOT re-derived
-on 08-08.** Only ET 08-07 was counted (25, off `Posted_At` in the queue, at
-2026-08-08 20:45 UTC). Adding 25 to 43 would be wrong — 08-06 was still in
-progress when its row was written. **Count it, do not add it.**
+**The last three rows were measured 2026-08-11 02:10 UTC** by enumerating every
+poster run since ET 08-08 and cross-referencing each queue_id against the sheet.
+**Method matters here: extract the counts programmatically and bucket by ET.**
+The 08-07 row was wrong for a day because it was tallied by eye from run
+summaries.
+
+**The 43 is a 2026-08-06 figure and the RUNNING TOTAL IS STILL NOT RE-DERIVED.**
+The daily rows above are complete and independently verified; the lifetime total
+is not. Adding the daily rows to 43 would be wrong — 08-06 was still in progress
+when its row was written. **Count it, do not add it.** A real total needs a
+`Posted_At` census across the whole queue, which nothing in this repo can run
+(see the `dump_rows` limit above).
 
 **The 08-07 row said 24 until 2026-08-08 20:45 UTC**, tallied from poster run
 summaries. Recounting off `Posted_At` — the column `pacing.posted_today`
@@ -95,14 +106,35 @@ itself reads — gives 25. **Prefer the sheet to the run summaries for any
 posted count:** the sheet is what the cap counts, so a sheet count and the
 cap message corroborate each other, while a run-summary tally is a separate
 artifact that can silently disagree.
+- **QUALIFIED 2026-08-11, and the qualification is important.** That rule is
+  right about what the CAP counts and wrong as a general claim about truth. On
+  ET 08-08 the sheet said 25 and the run summaries said 28; **the run summaries
+  were right about what is public**, because three already-`Posted` rows were
+  overwritten (see the overshoot bullet under `daily_post_cap`). **Neither
+  artifact is authoritative alone — when they disagree, reconcile them rather
+  than picking the sheet by rule.**
 
-**Exactly two posts have ever FAILED**, both `Unipile 422 / Post cannot be
-found` — QID 328 (2026-08-07, issue #86) and QID 312 (2026-08-08, issue #92),
+**THREE posts have failed, not two, and one of the two QIDs was wrong.** All
+three are `Unipile 422 / Post cannot be found`. Read directly off
+`Posted_Status` for QIDs 258-390 on **2026-08-11 02:10 UTC**:
+
+| QID | Date | Issue |
+|---|---|---|
+| **327** | 2026-08-07 | #86 — **this line said QID 328. It is 327; QID 328 reads `Posted`.** |
+| 312 | 2026-08-08 | #92 |
+| **341** | **2026-08-09** | **#98 — NEW, and it sat open and unread for two days** |
+
+**Bound honestly: three failures among QIDs 258-390.** QID 320 and everything
+below 258 were not re-read, so "three ever" is a floor, not a census. The
+failure summary in the run log carries **no `queue_id`** — only `'failures': 1`
+and the error — so a failed row is found by reading `Posted_Status` in the
+queue, not from the alert.
+
 ~2% of attempts. **Not an aging-out problem:** the posts were 2 days and 7
 days old at the attempt, so queue latency is not the mechanism. A 422 on a
 specific post ID is external and permanent — the author deleted, privated, or
 restricted replies — and the row is correctly never retried. Successes
-followed both, so B2's consecutive-failure count is 0.
+followed all three, so B2's consecutive-failure count is 0.
 
 **This claim has now been wrong three times and always in the same direction —
 always too low, always because a count was taken once and then written down as a
@@ -214,17 +246,34 @@ throughput falls to whatever generation delivers.
   queued. Root cause was the P57 closer census, fixed by **P76** (master
   `cc081b9`, rubric v1.24) — the 30-day window had never once pruned a row
   because its cutoff predated the repo's first commit, so the scaffold check
-  ran as an unbounded ratchet over the whole corpus. **P76 is NOT
-  live-verified**; nothing has generated under v1.24. Read the drop count on
-  the next cycle before assuming it worked.
+  ran as an unbounded ratchet over the whole corpus. **P76 IS NOW
+  LIVE-VERIFIED AND IT WORKED.** Measured 2026-08-11 02:10 UTC across the two
+  cycles since: drops fell **15 of 20 (75%) → 4 of 18 (22%) → 1**.
+
+  | Cycle | Run | Drops |
+  |---|---|---|
+  | 08-08 (the halt) | `31253262662` | 15 of 20 |
+  | 08-09 | `31308904552` | 4 of 18 — 2× P57 scaffold, 1× P74 visibility, 1× both |
+  | 08-10 | `31382556676` | **1** — P59 family allowance |
+
+  P76 confirmed present in the code that actually ran (08-10 checked out
+  `dd42883`; `cc081b9` is an ancestor). **Verify the SHA this way, not from the
+  log's `Commit:` line — that line is GitHub's runner-image commit, not this
+  repo's.** The real SHA is the `git log -1 --format=%H` line below it.
+  The 08-09 `[B1-report]` flagged 78% wording reuse, *below* the ~90% baseline —
+  informational, not a regression.
 - **The P59 family-allowance ratchet is a KNOWN, UNFIXED defect.** During the
   same halt the allowance fell `4 → 3 → 2` as drops shrank the projected batch
   size, retroactively putting an already-legal family over its ceiling —
   `src/generation.py`'s per-row `family_allowance(len(entries) + (len(rows) -
   i))`. It contributed 6 of the 15 drops and never alone, so it was
   deliberately left out of P76 to keep that patch's effect attributable
-  (recorded as rejected alternative 3 in the v1.24 entry). **Expect it to
-  surface once P57 stops masking it.**
+  (recorded as rejected alternative 3 in the v1.24 entry). **IT HAS SURFACED,
+  EXACTLY AS PREDICTED, AND IT IS NOW THE ONLY THING DROPPING ROWS.** The sole
+  drop in the 08-10 cycle (`31382556676`) reads `P59 closer family 3 already
+  used 2x this run (allowance 2) -- use a different closing move`. Measured
+  2026-08-11 02:10 UTC. With P57 fixed, this defect is no longer masked and is
+  the next candidate if drop counts climb.
 
 - **`daily_post_cap` BINDS AS OF 2026-08-07. It did not before, and the thing
   that changed was the dispatcher going live, not any cap or pacing cell.**
@@ -234,6 +283,55 @@ throughput falls to whatever generation delivers.
   remaining wake reported `daily cap 25 reached`. Below the cap the shaping
   limiters were spacing (~9 wakes) and `rolling hourly cap 3` (2 wakes);
   `MAX_POSTS_PER_WAKE` bound only once, one wake posting 2.
+  - **THE CAP CAN BE EXCEEDED, AND WAS — 28 POSTED ON ET 08-08 AGAINST A CAP
+    OF 25.** Measured 2026-08-11 02:10 UTC by enumerating all 154 poster runs
+    since ET 08-08 programmatically and bucketing by ET, then cross-referencing
+    every queue_id against the sheet. **Three rows that had posted — QIDs 279,
+    310, 322 — were overwritten to `Skipped: superseded (P78 author weekly cap;
+    week of ... already engaged by QID ...)`.** `pacing.posted_today` counts
+    `Posted_Status.strip() == PS_POSTED`, so those three stopped counting.
+    28 − 3 = 25 exactly, no residual. The cap bound three wakes late: real 25th
+    post at 00:30:54Z, first `daily cap 25 reached` at 02:30:54Z.
+
+    | ET day | Posted | Rows not reading `Posted` | Cap |
+    |---|---|---|---|
+    | **08-08** | **28** | **3** | **overshot by 3** |
+    | 08-09 | 25 | 0 | bound correctly |
+    | 08-10 | 25 | 0 | bound correctly |
+
+    - **THE PACING CODE IS CORRECT. DO NOT PATCH IT.** `_queue_rows()` reads the
+      whole tab, `posts_this_wake` covers within-wake, one account, no duplicate
+      queue_ids, no race. A working gate was fed an overwritten count.
+    - **THE WRITER OF THAT STRING EXISTS NOWHERE IN THIS REPOSITORY.** Repo-wide
+      search for `already engaged by` and `Skipped: superseded` returns **zero**
+      hits across `.py`, `.gs`, `.js` and workflows. There is no
+      `PS_SKIPPED_SUPERSEDED` constant — `src/core.py` defines only
+      `PS_SKIPPED_EXPIRED`. P78's real author weekly cap lives in
+      `src/scoring.py`, runs at scoring time *before writing*, against Scored
+      Posts, and never touches queue `Posted_Status`.
+    - **SECOND SIGHTING. THE FIRST WAS LOST.** `docs/handoff_2026-08-04.md:55`
+      records 26 rows reading `Skipped: superseded (P60 frame reset)` —
+      *"Origin unknown; not in any doc."* Same string shape, different patch
+      name, five days earlier, never chased. **Do not let it drop a third time.**
+    - **Do NOT write a guard against "the supersede writer" — there is nothing
+      in the repo to guard.** That fix was proposed before the search was run
+      and is withdrawn. **Identify the writer first** (Apps Script trigger vs. a
+      hand edit or a prior session's ad-hoc remediation); the fix differs
+      completely between those. **NEEDS A HUMAN:** Sheets **version history** on
+      `Comment_Review_Queue` for QIDs 279, 310, 322 names the editing account
+      and timestamp in one look.
+    - **P78 prevented nothing here.** All three rows had already posted, so the
+      author genuinely *was* over-engaged; superseding afterwards removed the
+      evidence, not the exposure.
+    - **Consequence that outlives the incident: the sheet UNDER-RECORDS what is
+      public.** Three comments are live on LinkedIn with no `Posted` row. This
+      qualifies the "prefer the sheet to the run summaries" rule above — the
+      sheet is authoritative for what the *cap counts*, but on 08-08 the run
+      summaries were the truer record of what actually shipped. **Neither
+      artifact is authoritative alone. Reconcile them.**
+    - Bounded on Brent's testing account. **Not bounded if `unipile_account_id`
+      moves to Derek** — same pairing already flagged as the highest-consequence
+      cell in the sheet.
   - **A FAILED ATTEMPT DOES NOT CONSUME A CAP SLOT.** `pacing.posted_today`
     counts only rows whose `Posted_Status.strip() == "Posted"`; a `Failed:`
     row does not match. Read from the code 2026-08-08, not inferred.
