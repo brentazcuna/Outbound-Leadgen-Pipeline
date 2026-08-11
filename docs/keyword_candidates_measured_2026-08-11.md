@@ -10,6 +10,10 @@ earlier disagreed with this one substantially, and that section is the most
 important finding here. The generated tables below describe ONE run and cannot
 see the other.
 
+**The cause is an ACTOR BUG, not a keyword property, and it affects
+PRODUCTION**: the scraper intermittently returns zero rows for an individual
+query with no error. See "The production consequence" at the bottom.
+
 ## Control: scoring flip rate (READ THIS FIRST)
 
 **0 of 12 already-scored posts (0.0%) changed ACTION when re-scored a second time at identical input** (sample size requested=12, sampled=12).
@@ -99,15 +103,54 @@ parameters.** `Right to Read Act` -- called "a genuine find" on the strength of
 run A -- returned nothing in run B. `Really Great Reading`, a zero in run A,
 returned 12.
 
-**What this means, and it is a methodology finding, not a keyword finding:**
+**CORRECTED 2026-08-11 ~05:20 UTC. The first version of this section blamed
+"LinkedIn's unstable search ranking" and it was WRONG.** A follow-up experiment
+on the LIVE 15 queries -- runs
+[31460673069](https://github.com/brentazcuna/huddleup-pipeline/actions/runs/31460673069)
+(05:08 UTC) and
+[31461038868](https://github.com/brentazcuna/huddleup-pipeline/actions/runs/31461038868)
+(05:15 UTC), 7 minutes apart, zero failures in either -- identifies the real
+mechanism, and it is not reranking:
 
-1. **A single run cannot measure a low-volume keyword.** For anything returning
-   less than the cap, the observed count is dominated by LinkedIn's unstable
-   search ranking, not by real supply. The 08-09 study listed this as confound
-   #2; it is not a footnote, it is the dominant term at this volume.
-2. **Only a SATURATING keyword is stable.** `Fundations` returned exactly 50
-   both times because it hit the cap both times -- a censored count is
-   reproducible precisely because it is censored.
+| Keyword | 08-09 study | Run A | Run B |
+|---|---|---|---|
+| #scienceofreading | 45 | **43** | **43** |
+| literacy implementation | 28 | **26** | **26** |
+| AI policy schools | 46 | **50** | **50** |
+| chronic absenteeism district | 5 | **5** | **5** |
+| MTSS implementation | 5 | **5** | **5** |
+| teacher coaching cycles | 8 | **7** | **7** |
+| phonics instruction | 22 | **0** | 20 |
+| #structuredliteracy | 17 | **0** | 18 |
+| district literacy team | 15 | **0** | 12 |
+| classroom phonics instruction | 8 | **0** | 8 |
+| MTSS literacy | 10 | **0** | 6 |
+| dyslexia screening | 1 | **0** | 1 |
+| school improvement plan | 28 | 31 | **0** |
+| elementary reading teacher | 14 | **0** | **0** |
+
+Totals 167 and 201.
+
+**THE ACTOR INTERMITTENTLY RETURNS ZERO ROWS FOR AN INDIVIDUAL QUERY, with no
+error.** The behaviour is BINARY -- a query returns its full count or exactly
+zero, never a degraded count. Six keywords returned byte-identical counts in
+both runs (43/43, 26/26, 50/50, 5/5, 5/5, 7/7); reranking does not produce
+identical counts. And when a volatile keyword DOES fire, its count closely
+matches the two-day-old 08-09 study (phonics 20 vs 22, #structuredliteracy 18
+vs 17, classroom phonics 8 vs 8). **Underlying supply is stable and
+measurable. What is unstable is whether a query returns at all.**
+
+**What this means:**
+
+1. **A single run cannot measure a keyword, at any volume.** Not because counts
+   drift -- they are remarkably stable -- but because any query can silently
+   return nothing on any given run. `school improvement plan` returned 31 then
+   0.
+2. **The stable/volatile split is NOT saturating vs non-saturating.** The first
+   version of this section claimed that, on the strength of `Fundations`
+   returning 50 twice. It is wrong: `chronic absenteeism district` (5),
+   `MTSS implementation` (5) and `teacher coaching cycles` (7) are nowhere near
+   the cap and reproduced exactly. Which queries go empty appears arbitrary.
 3. **A zero in one run is not a dead keyword.** This directly qualifies the
    pre-declared rule "a candidate returning 0 posts over a full week is dead."
    That rule is safe for a keyword that returns 0 REPEATEDLY; on one run it
@@ -118,6 +161,36 @@ returned 12.
    way in both runs and does not depend on which posts came back: across the
    136 posts scraped over the two runs, essentially everything is non-US or
    non-district. Volume moved; the author mix did not.
+5. **The 08-09 study's rankings are SOUND where its queries fired.** Every
+   keyword that returned in either run above reproduces its 08-09 figure
+   closely. This does not invalidate the P81 cuts. It does put an asterisk on
+   the three cut for returning a HARD ZERO -- a zero is now known to be an
+   unreliable single observation, and those three deserve one confirming
+   re-run before being treated as settled.
+
+## The production consequence -- larger than this study
+
+**This is not only a measurement problem.** Production runs all 15 queries for
+a lane as ONE Apify call (`src/main.py`, the `LANES` loop), so a per-query
+empty return is invisible: no error, no attribution, just fewer posts. And
+nothing catches it -- **B7 is a CEILING on record volume; there is no floor.**
+A cycle that silently loses 20-40% of its supply exits green with no alert.
+
+Between these two runs of the same 15 queries, total returns were 167 and 201.
+A production cycle drawing the unlucky draw loses that difference outright,
+and the posts are not recoverable later: `postedLimit` is `24h`, so anything
+missed in a cycle is never seen again (`src/apify_client.py`, the
+"WINDOW NO LONGER SELF-HEALS" note).
+
+This is a plausible contributor to the supply variance this project keeps
+trying to explain. **It is NOT a diagnosis of any specific past incident** --
+the 2026-08-08 collapse was traced to the P57 closer census at GENERATION
+time, a different stage -- but scrape-side losses would be invisible in
+exactly the way that has made supply hard to pin down.
+
+Cheap to fix: an empty query costs ~$0.001 to re-run, and `query.search` is
+populated on 100% of rows, so the missing queries are recoverable by set
+difference against what was requested.
 
 **On the 0.0% control flip rate: do not read it as "scoring is stable now."**
 64 of the 67 scored posts are unambiguous skips (non-US author, private-school
