@@ -1,18 +1,35 @@
 name: Keyword yield study (measure, do not change production)
-# Scrapes each of the 22 production keywords (TIER1_QUERIES + TIER2_QUERIES +
-# MANDATE_QUERIES, src/apify_client.py) SEPARATELY -- one Apify run per
-# keyword -- so returns can be attributed to a keyword by construction
-# instead of by trusting the actor's own query.search field. Joins the
-# results to already-scored outcomes in Scored Posts to report per-keyword
-# yield. Writes NOTHING to the spreadsheet.
+# Scrapes each keyword SEPARATELY -- one Apify run per keyword -- so returns
+# can be attributed to a keyword by construction instead of by trusting the
+# actor's own query.search field. Joins the results to already-scored outcomes
+# in Scored Posts to report per-keyword yield. Writes NOTHING to the
+# spreadsheet.
+#
+# WHICH keywords: the live production list (TIER1_QUERIES + TIER2_QUERIES +
+# MANDATE_QUERIES, src/apify_client.py -- 15 since P81, was 22) unless the
+# `queries` input overrides it. The override is what makes CANDIDATE keywords
+# testable; without it this study can only re-measure what already shipped.
+#
+# WHAT A CUSTOM SWEEP CANNOT TELL YOU. qualified_rate is a JOIN against rows
+# already in Scored Posts, so a keyword production has never run joins to
+# nothing and reads "n/a (n=0)". That is structural, not a bug, and it is not
+# fixable here: ANTHROPIC_API_KEY is absent from this job by design (below), so
+# this workflow cannot score a post even in principle. Measuring eligibility
+# for an unshipped keyword means scoring its posts somewhere else.
 #
 # APIFY_TOKEN and GOOGLE_SERVICE_ACCOUNT_JSON are the only secrets in env.
 # ANTHROPIC_API_KEY is deliberately ABSENT, so a billed scoring call is
 # impossible by construction.
 #
 # COST. Step 1 (pre-check) is $0 -- a GET against an already-billed dataset.
-# Pass 1 (gated on confirm=yes) costs 22 * max_posts * $0.004/post, e.g.
-# 22 * 50 * 0.004 = $4.40 at the defaults. Pass 2 (gated separately on
+# Pass 1 (gated on confirm=yes) costs N * max_posts * $0.004/post, where N is
+# the number of keywords ACTUALLY swept -- 15 for the live list, or however
+# many the `queries` input names. At the defaults that is 15 * 50 * 0.004 =
+# $3.00. This figure is the GATE ESTIMATE and overstates the bill: Apify bills
+# per post RETURNED, not per maxPosts slot, so a keyword returning 12 of 50
+# costs 12 posts. Reconcile against the run's usageTotalUsd afterwards --
+# the 2026-08-09 study recorded its $4.40 gate estimate as though it were the
+# bill and nobody ever checked. Pass 2 (gated separately on
 # deep=yes, only for keywords that saturated pass 1) adds
 # len(saturating keywords) * deep_max_posts * $0.004 on top. Leave confirm
 # and deep at their defaults ("no") to see the cost estimates before
@@ -40,6 +57,10 @@ on:
         description: "'yes' to run pass 2 against saturating keywords. Anything else prints the pass-2 cost and stops (pass 1's report still prints)."
         required: false
         default: "no"
+      queries:
+        description: "Keywords to sweep, comma-separated. EMPTY = the live production list. Set this to test CANDIDATE keywords. NB: qualified_rate reads 'n/a (n=0)' for any keyword production has never scraped -- a custom sweep measures volume and sole_source, NOT eligibility."
+        required: false
+        default: ""
 jobs:
   keyword-yield:
     runs-on: ubuntu-latest
@@ -67,3 +88,4 @@ jobs:
           KEYWORD_YIELD_POSTED_LIMIT: ${{ inputs.posted_limit }}
           KEYWORD_YIELD_CONFIRM: ${{ inputs.confirm }}
           KEYWORD_YIELD_DEEP: ${{ inputs.deep }}
+          KEYWORD_YIELD_QUERIES: ${{ inputs.queries }}
