@@ -146,7 +146,23 @@ SUITES = [
     # "Actions and Metadata, nothing else", and a token built to that spec
     # dispatches perfectly while 403ing every alert.
     # RECOUNTED from `grep -c '^PASS'`, not derived by addition. [2026-08-07]
-    ("tests_logic.py", 1288), # 1273 -> 1288: +15 for run_log's scrape volume
+    ("tests_logic.py", 1304), # 1288 -> 1304: +16 for
+                              # measure_keyword_candidates.py's
+                              # KEYWORD_CANDIDATES_QUERIES override
+                              # (resolve_candidates / _parse_custom_queries):
+                              # unset stays byte-identical to the built-in
+                              # arms (+3), 'query|ARM' parsing incl. a
+                              # Boolean operator + internal spacing surviving
+                              # intact (+3), only the first '|' splits (+1),
+                              # missing '|' raises rather than silently
+                              # defaulting an arm (+2), dedupe on the
+                              # (query, arm) pair incl. same-query-different-
+                              # arm NOT deduping (+3), comma-fallback parsing
+                              # (+1), and arbitrary (non-S/P) arm labels
+                              # aggregating correctly through
+                              # aggregate_by_arm()/build_report() (+3).
+                              # RECOUNTED from `grep -c '^PASS'`.
+                              # 1273 -> 1288: +15 for run_log's scrape volume
                               # floor (recent_scraped_counts,
                               # _scrape_volume_problems, check_scrape_volume)
                               # -- the under-delivery counterpart to B7's

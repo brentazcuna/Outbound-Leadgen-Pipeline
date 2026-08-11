@@ -40,9 +40,13 @@ on:
   workflow_dispatch:
     inputs:
       arms:
-        description: "Which arms to run: S, P, or S,P (default both -- 26 keywords)."
+        description: "Which arms to run: S, P, or S,P (default both -- 26 keywords). Ignored if 'queries' is set."
         required: false
         default: "S,P"
+      queries:
+        description: "Override with arbitrary queries instead of the built-in arms (e.g. Boolean queries not in ARM_S/ARM_P). One 'query|ARM' entry per line (or comma-separated with no newline), e.g. 'Fundations AND district|A'. Leave empty to use the built-in arms."
+        required: false
+        default: ""
       max_posts:
         description: "Per-keyword maxPosts."
         required: false
@@ -85,6 +89,7 @@ jobs:
         run: python measure_keyword_candidates.py
         env:
           CANDIDATES_ARMS: ${{ inputs.arms }}
+          KEYWORD_CANDIDATES_QUERIES: ${{ inputs.queries }}
           KEYWORD_CANDIDATES_MAX_POSTS: ${{ inputs.max_posts }}
           KEYWORD_CANDIDATES_POSTED_LIMIT: ${{ inputs.posted_limit }}
           KEYWORD_CANDIDATES_CONFIRM_SCRAPE: ${{ inputs.confirm_scrape }}
