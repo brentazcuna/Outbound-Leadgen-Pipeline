@@ -9,6 +9,17 @@ what we need in fifteen minutes.
 
 Ordered by leverage. If the meeting runs short, Q1–Q3 are the ones that matter.
 
+## Status — read before treating anything here as open
+
+This file is titled as a list of OPEN questions, so anything in it reads as
+available to revisit. **Check this table first.** A decided question keeps its
+original text below for the record; that text is history, not an invitation.
+
+| Q | Status |
+|---|---|
+| Q1–Q5, Q7 | open as written |
+| **Q6 — non-US** | **DECIDED 2026-08-11: (a) hard skip, US districts only.** Confirmed by Brent. Implemented (Patch 8 + Patch 52) and audit-verified. Do not reopen as a supply lever. |
+
 ---
 
 ## First — five things we are NOT asking, because he already wrote them down
@@ -142,7 +153,36 @@ We scrape for them, bill for scoring them, and discard them.
 
 ---
 
-## Q6. Non-US: hard skip, soft penalty, or drop the rule?
+## Q6. Non-US: hard skip, soft penalty, or drop the rule? — **DECIDED**
+
+> ## ✅ DECIDED — option (a), HARD SKIP, US districts only.
+>
+> **Confirmed by Brent, 2026-08-11**, asked and answered directly. This is not a
+> pending question and the options below are not live. **Do not reopen it as a
+> supply lever.**
+>
+> **Already implemented and verified.** Patch 8 states the rule; Patch 52 wired
+> `AUTHOR_LOCATION` in so it decides on the country code rather than model
+> inference. `docs/geography_audit_bounded_2026-08-06.md` measured it across 200
+> rows straddling Patch 52: **0 false positives in 53 non-US auto-skips**, near-
+> zero eligible-tier leakage, and the state-code collision hypothesis (`CO` as
+> Colorado vs Colombia) killed by reading `src/author_profile.py:172-177` —
+> `AUTHOR_LOCATION` is Apify's `location.parsed.countryCode` and nothing else, so
+> a US author cannot arrive coded non-US.
+>
+> **Why this marker exists.** On 2026-08-11 a session hunting for lane A supply
+> read this section, saw an unanswered question with three live options in a file
+> whose whole purpose is "things Derek has not answered yet", and concluded the
+> hard skip was an unratified production invention worth revisiting. It is not.
+> The rule discards roughly half of all sourced posts, which makes it a permanent
+> magnet for anyone looking for supply — so it is worth the space to say plainly
+> that the trade is known, intended, and settled.
+>
+> **What remains true and is NOT an argument to reopen:** the rule still appears
+> in no KB document, and the audit is a 200-row sample, not a census. Neither
+> changes the decision.
+
+The original question, kept for the record:
 
 The non-US auto-skip (Patch 8) **appears in no KB document.** It has no source. It
 fired on 2 of 10 reviewed rows, and the best-written post in the batch — Julie
