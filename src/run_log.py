@@ -27,7 +27,35 @@ ALERT_TIMEOUT = 30
 
 # Run_Log column D is `scraped` -- see append()'s row order, index 3 of the
 # 26-column row (A=run_date, B=cycle_status, C=lanes, D=scraped, ...).
-_SCRAPED_COL = "D"
+# A:D is read (not D alone) so the regime cutoff below can be applied; only
+# A (run_date) and D (scraped) are ever looked at.
+_SCRAPED_RANGE = "A2:D"
+_RUN_DATE_IDX, _SCRAPED_IDX = 0, 3
+
+# Cycles before this date are NOT COMPARABLE and are excluded from the volume
+# baseline. On 2026-08-05 `postedLimit` went month -> 24h (see
+# apify_client.BASE_INPUT): the same configuration that returned ~384
+# records/cycle on a month window returns ~53-97 on a 24h one. Both are
+# healthy; they are simply different populations.
+#
+# THIS IS NOT CONFIG-CHANGE DETECTION, which _scrape_volume_problems'
+# docstring correctly calls out of scope -- nothing here infers which edits
+# matter. It is one dated fact about this tab's history, recorded once.
+#
+# MEASURED, and it is why this exists: on 2026-08-11 the floor fired on cycle
+# 31484319955 at 53 records against a median of 383 (floor 191.5). That median
+# was ~half pre-08-05 rows. The alert was RIGHT that the cycle was thin -- 6 of
+# 18 queries returned nothing -- but every recent healthy cycle (65-97) also
+# sits under a 191.5 floor, so the check would have fired EVERY day until the
+# window aged out, and a daily alert is an ignored alert. Widening
+# SCRAPE_VOLUME_TRIP_FRACTION was rejected: that discards sensitivity
+# permanently to fix something transient.
+#
+# WHEN TO REMOVE: once no Run_Log row older than this remains inside
+# SCRAPE_VOLUME_WINDOW, this constant stops doing anything. Harmless to leave;
+# it documents the discontinuity. If `postedLimit` (or another volume-shifting
+# scrape setting) changes again, MOVE THIS DATE in the same commit.
+SCRAPE_REGIME_START = "2026-08-05"
 
 # How many trailing rows recent_scraped_counts() looks back over. Wider than
 # SCRAPE_VOLUME_MIN_HISTORY on purpose: blanks and non-numeric junk are
@@ -80,19 +108,33 @@ def recent_scraped_counts(limit: int = SCRAPE_VOLUME_WINDOW) -> list[int]:
     Run_Log tab, oldest first / most recent last. Reads sheets.get_values
     only -- never writes, never touches any other column or tab.
 
+    Rows dated before SCRAPE_REGIME_START are EXCLUDED -- they were measured
+    on a different `postedLimit` and are not comparable; see that constant.
+    ISO dates (`datetime.date.isoformat()`, what append() writes) compare
+    correctly as strings, so no date parsing is needed. A row whose date is
+    blank or unparseable is KEPT, not dropped: the regime filter must fail
+    OPEN, exactly like the junk-tolerance below and like this check's other
+    two fail-open paths, or a tab with messy dates would silently starve the
+    baseline and disable the floor.
+
     Tolerates blanks and non-numeric junk by skipping them (a header cell
     that slipped into the range, a hand-typed note, an empty row) and
     tolerates a short or empty tab by returning fewer than `limit` values, or
     []. Never raises on malformed CONTENT; a transport/API failure from
     sheets.get_values still propagates -- callers that must not lose the
     cycle to a Sheets outage (check_scrape_volume) catch it themselves."""
-    rows = sheets.get_values(f"{RUN_LOG_TAB}!{_SCRAPED_COL}2:{_SCRAPED_COL}")
+    rows = sheets.get_values(f"{RUN_LOG_TAB}!{_SCRAPED_RANGE}")
     values: list[int] = []
     for row in rows:
-        if not row:
+        if not row or len(row) <= _SCRAPED_IDX:
             continue
+        run_date = str(row[_RUN_DATE_IDX]).strip() if row[_RUN_DATE_IDX:] else ""
+        # Only a well-formed date can exclude a row -- anything else keeps it.
+        if len(run_date) == 10 and run_date[4] == "-" and run_date[7] == "-":
+            if run_date < SCRAPE_REGIME_START:
+                continue
         try:
-            values.append(int(str(row[0]).strip()))
+            values.append(int(str(row[_SCRAPED_IDX]).strip()))
         except (ValueError, TypeError):
             continue
     return values[-limit:] if limit > 0 else []
