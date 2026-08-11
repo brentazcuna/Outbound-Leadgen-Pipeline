@@ -146,7 +146,14 @@ SUITES = [
     # "Actions and Metadata, nothing else", and a token built to that spec
     # dispatches perfectly while 403ing every alert.
     # RECOUNTED from `grep -c '^PASS'`, not derived by addition. [2026-08-07]
-    ("tests_logic.py", 1304), # 1288 -> 1304: +16 for
+    # 1304 -> 1310: +6 for run_log.SCRAPE_REGIME_START, the volume-floor
+    # baseline cutoff (excludes pre-2026-08-05 postedLimit=month cycles, which
+    # are not comparable). Counts the regime filter, its inclusive boundary,
+    # its fail-open on undated rows, ragged-row safety, and the pair that
+    # reproduces the 2026-08-11 false positive: a healthy 75-record cycle
+    # trips on a mixed window and is clean on a filtered one. RECOUNTED from
+    # `grep -c '^PASS'`. [2026-08-11]
+    ("tests_logic.py", 1310), # 1288 -> 1304: +16 for
                               # measure_keyword_candidates.py's
                               # KEYWORD_CANDIDATES_QUERIES override
                               # (resolve_candidates / _parse_custom_queries):

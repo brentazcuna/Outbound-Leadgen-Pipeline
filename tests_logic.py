@@ -7862,11 +7862,21 @@ _sv_saved_gv = sheets.get_values
 
 
 def _sv_with_column(cells):
-    """Stand in for sheets.get_values, answering only the D2:D range
-    recent_scraped_counts() reads. `cells` is the column as it would read in
-    the sheet, oldest row first -- each entry is a single string/number
-    (blank string for a blank cell)."""
-    sheets.get_values = lambda rng: [[c] if c != "" else [] for c in cells]
+    """Stand in for sheets.get_values, answering the A2:D range
+    recent_scraped_counts() reads. `cells` is the SCRAPED column as it would
+    read in the sheet, oldest row first. Every row is dated on/after
+    SCRAPE_REGIME_START so these cases exercise parsing, not the regime
+    filter -- _sv_with_rows below is for that."""
+    sheets.get_values = lambda rng: [
+        ["2026-08-06", "OK", "A", c] if c != "" else [] for c in cells]
+
+
+def _sv_with_rows(rows):
+    """Stand in for sheets.get_values with explicit (run_date, scraped)
+    pairs, for the regime-cutoff cases. A row is passed through verbatim if
+    it is already a list, so short/ragged rows can be exercised too."""
+    sheets.get_values = lambda rng: [
+        r if isinstance(r, list) else [r[0], "OK", "A", r[1]] for r in rows]
 
 
 # recent_scraped_counts: parses ints, skips blanks/junk, returns oldest-first
@@ -7884,6 +7894,61 @@ check("recent_scraped_counts: caps at `limit`, keeping the MOST RECENT ones",
 _sv_with_column([])
 check("recent_scraped_counts: empty tab -> []",
       _rl.recent_scraped_counts(10) == [], _rl.recent_scraped_counts(10))
+
+# --- the SCRAPE_REGIME_START cutoff ----------------------------------------
+# The 2026-08-11 incident this exists for: pre-08-05 cycles ran postedLimit=
+# month at ~384 records, post-08-05 run 24h at ~53-97. Mixing them put the
+# median at 383 and the floor at 191.5, ABOVE every healthy recent cycle.
+# The window is 14 and EIGHT of these are pre-regime, which is the shape that
+# actually reproduces the incident: the median can only sit in the ~384 band
+# when MORE THAN HALF the window predates the change. An earlier version of
+# this fixture used 4 pre / 6 post, and the control below caught it -- at that
+# ratio the median lands at 93.5 and nothing trips, so the test would have
+# "passed" while demonstrating nothing.
+_sv_mixed = [("2026-07-29", "384"), ("2026-07-30", "390"),
+             ("2026-07-31", "380"), ("2026-08-01", "384"),
+             ("2026-08-02", "386"), ("2026-08-03", "392"),
+             ("2026-08-04", "384"), ("2026-08-04", "384"),
+             ("2026-08-05", "97"), ("2026-08-06", "70"),
+             ("2026-08-07", "90"), ("2026-08-08", "65"),
+             ("2026-08-09", "80"), ("2026-08-10", "75")]
+_sv_with_rows(_sv_mixed)
+check("recent_scraped_counts: EXCLUDES cycles before SCRAPE_REGIME_START",
+      _rl.recent_scraped_counts(14) == [97, 70, 90, 65, 80, 75],
+      _rl.recent_scraped_counts(14))
+
+# The bug this prevents, stated as an outcome rather than a mechanism: with
+# the pre-regime rows included the median is ~382 and a healthy 75-record
+# cycle trips the floor. Excluding them, the same cycle is clean.
+check("scrape volume: a healthy 24h cycle does NOT trip once pre-regime "
+      "rows are excluded",
+      _rl._scrape_volume_problems(75, _rl.recent_scraped_counts(14)) == [],
+      _rl._scrape_volume_problems(75, _rl.recent_scraped_counts(14)))
+# CONTROL. Without this, the test above passes for a fixture that never
+# reproduced the incident at all.
+check("scrape volume: the SAME cycle WOULD have tripped on a mixed window",
+      _rl._scrape_volume_problems(75, [int(v) for _, v in _sv_mixed]) != [],
+      "mixed-regime window must trip at 75 -- if this reads clean, the "
+      "fixture no longer reproduces the 2026-08-11 incident")
+
+# The cutoff is inclusive of its own date -- 08-05 IS the first 24h cycle.
+_sv_with_rows([("2026-08-04", "384"), ("2026-08-05", "97")])
+check("recent_scraped_counts: SCRAPE_REGIME_START itself is KEPT",
+      _rl.recent_scraped_counts(14) == [97], _rl.recent_scraped_counts(14))
+
+# FAIL OPEN on unparseable/blank/missing dates: a row that cannot be dated is
+# KEPT. Dropping it would silently starve the baseline below
+# SCRAPE_VOLUME_MIN_HISTORY and disable the floor -- the opposite of the
+# fail-open convention every other path here follows.
+_sv_with_rows([("", "50"), ("not-a-date", "60"), ("2026-08-06", "70")])
+check("recent_scraped_counts: undated rows are KEPT (regime filter fails open)",
+      _rl.recent_scraped_counts(14) == [50, 60, 70],
+      _rl.recent_scraped_counts(14))
+
+# Ragged rows: a row too short to carry column D is skipped, not an IndexError.
+_sv_with_rows([["2026-08-06", "OK"], ["2026-08-07", "OK", "A", "70"]])
+check("recent_scraped_counts: a row shorter than column D is skipped safely",
+      _rl.recent_scraped_counts(14) == [70], _rl.recent_scraped_counts(14))
 
 sheets.get_values = _sv_saved_gv
 
