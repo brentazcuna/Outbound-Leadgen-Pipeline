@@ -3638,8 +3638,8 @@ _lane_label, _lane_q, _lane_ov = _ap.LANES[0]
 
 check("lane: exactly one lane ships", len(_ap.LANES) == 1, str([l[0] for l in _ap.LANES]))
 check("lane: override pins code 67", _lane_ov == {"authorsIndustryId": ["67"]}, str(_lane_ov))
-check("lane: 17 queries (P81 cut 7; P83 restored 1 and added 1)",
-      len(_lane_q) == 17, str(len(_lane_q)))
+check("lane: 18 queries (P81 cut 7; P83 restored 1 + added 1; P84 restored 1)",
+      len(_lane_q) == 18, str(len(_lane_q)))
 # A duplicated query is not cosmetic: it doubles that query's Apify spend and
 # inflates the raw count B7 measures, for zero extra posts after Layer 1 dedup.
 #
@@ -3680,7 +3680,7 @@ check("B7: theoretical max is queries x maxPosts",
 # worse than a failing one.
 #
 # 384 also belonged to a configuration that no longer exists: 22 queries on a
-# MONTH window. The shipped config is 17 queries on a 24h window (P83), whose measured
+# MONTH window. The shipped config is 18 queries on a 24h window (P84), whose measured
 # raw volume is ~65-97 records/cycle (docs/derek_update_2026-08-08_sourcing_and_
 # scoring.md). The guard is now stated against the bound that actually
 # constrains a live run, and it is derived, not a literal.
@@ -3705,7 +3705,7 @@ try:
           _ceil1 > _max1, f"ceiling={_ceil1} max={_max1}")
 finally:
     _ap.LANES[:] = _o_lanes
-check("B7: lane list restored after the liveness probe", len(_ap.LANES[0][1]) == 17,
+check("B7: lane list restored after the liveness probe", len(_ap.LANES[0][1]) == 18,
       str(len(_ap.LANES[0][1])))
 
 # maxPosts is an OVERRIDABLE key and run_scrape applies each lane's overrides to
@@ -3730,7 +3730,7 @@ try:
 finally:
     _ap.LANES[:] = _o_lanes
 check("B7: shipped bound is unchanged by the override cases",
-      _ap.theoretical_max_records() == 340 and _ap.b7_ceiling() == 459,
+      _ap.theoretical_max_records() == 360 and _ap.b7_ceiling() == 486,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
 # The lane's overrides must reach the ACTOR PAYLOAD, and must not touch
