@@ -42,6 +42,23 @@ only). Its inputs map to these env vars:
                                 "week" -- the actor's documented values are
                                 any/1h/24h/week/month/3months/6months/year
                                 (src/apify_client.py:163-165).
+  KEYWORD_YIELD_QUERIES         The keyword list to sweep. Unset (default) =
+                                the LIVE production list, i.e. this script's
+                                original behaviour. Set = an arbitrary list,
+                                newline- OR comma-separated, which is how
+                                CANDIDATE keywords get tested at all -- a
+                                string that is not yet in src/apify_client.py
+                                cannot otherwise be measured. See
+                                resolve_queries() for the separator rule and
+                                why the list is deduped.
+
+                                READ THIS BEFORE BELIEVING THE OUTPUT of a
+                                custom sweep: qualified_rate is a JOIN against
+                                already-scored rows, so a never-shipped keyword
+                                scores "n/a (n=0)" by construction. A custom
+                                sweep measures VOLUME, SOLE_SOURCE and author
+                                mix. It does not measure eligibility, and no
+                                amount of running it will start to.
 
 HARD CONSTRAINT: this file never imports or calls any sheets-tab-mutating
 function -- not even as an unused import. Only sheets.get_values is used.
@@ -95,6 +112,63 @@ def _env_positive_int(name: str, default: str) -> int | None:
         print(f"{name}={raw!r} must be a positive integer.")
         return None
     return val
+
+
+def resolve_queries() -> tuple[list[str], str] | tuple[None, str]:
+    """The keyword list to sweep, plus a label naming where it came from.
+
+    Defaults to the LIVE production list so an unset env var reproduces this
+    script's original behaviour exactly. KEYWORD_YIELD_QUERIES overrides it with
+    an arbitrary list, which is what lets this harness test CANDIDATE keywords --
+    strings that are not in src/apify_client.py and, by definition, never have
+    been. Without the override the script can only ever re-measure what is
+    already shipped, which is the one question it does not need to ask.
+
+    NEWLINE-PRIMARY, COMMA-FALLBACK, and the order matters. Splitting on commas
+    unconditionally would silently cut any query containing one; splitting on
+    newlines only would break the single-line form that is natural to type into
+    a workflow_dispatch input box. So: if the value contains a newline it is
+    treated as newline-separated and commas are left alone as literal
+    characters, otherwise it is treated as comma-separated. A caller with a
+    comma inside a query therefore has an escape hatch -- use the multi-line
+    form -- rather than a silent corruption with none.
+
+    DEDUPED, and not merely for tidiness. A repeated keyword is billed twice,
+    and worse, it corrupts sole_source: the second copy re-finds every post the
+    first copy found, so no post of that keyword can ever be counted unique and
+    the keyword scores 0 sole_source no matter how distinctive it really is.
+    That reads as "pure redundancy, cut it" -- the exact verdict the 08-09 study
+    passed on `classroom phonics instruction` -- from a typo. Order is preserved
+    so the report's row order matches what the caller typed.
+    """
+    raw = os.environ.get("KEYWORD_YIELD_QUERIES", "").strip()
+    if not raw:
+        return (
+            apify_client.TIER1_QUERIES
+            + apify_client.TIER2_QUERIES
+            + apify_client.MANDATE_QUERIES,
+            "LIVE production list (src/apify_client.py)",
+        )
+
+    parts = raw.split("\n") if "\n" in raw else raw.split(",")
+    seen: set[str] = set()
+    queries: list[str] = []
+    for part in parts:
+        kw = part.strip()
+        if kw and kw not in seen:
+            seen.add(kw)
+            queries.append(kw)
+
+    if not queries:
+        print("KEYWORD_YIELD_QUERIES was set but parsed to zero usable queries.")
+        return None, ""
+
+    dropped = len(
+        [p for p in parts if p.strip()]
+    ) - len(queries)
+    label = f"CUSTOM list from KEYWORD_YIELD_QUERIES ({len(queries)} queries"
+    label += f", {dropped} duplicate(s) dropped)" if dropped else ")"
+    return queries, label
 
 
 def free_precheck() -> None:
@@ -406,15 +480,21 @@ def main() -> int:
     # Step 1: free pre-check, always, before any spend check or spend.
     free_precheck()
 
-    all_queries = (
-        apify_client.TIER1_QUERIES + apify_client.TIER2_QUERIES + apify_client.MANDATE_QUERIES
-    )
+    all_queries, queries_label = resolve_queries()
+    if all_queries is None:
+        return 2
+    custom_queries = queries_label.startswith("CUSTOM")
     est_pass1_cost = len(all_queries) * max_posts * COST_PER_POST_USD
 
-    # Step 2: spend gate.
+    # Step 2: spend gate. The query SOURCE is printed on both the gate and the
+    # pass-1 header, not just once: a custom sweep and a live sweep otherwise
+    # produce byte-identical-looking output, and the whole failure mode this
+    # script exists downstream of is a number being read against the wrong
+    # configuration.
     if confirm.strip() != "yes":
         print("\n" + "=" * 78)
         print(f"SPEND GATE -- KEYWORD_YIELD_CONFIRM is not 'yes'.")
+        print(f"  Queries: {queries_label}")
         print(f"  Pass 1 would cost: {len(all_queries)} keywords x {max_posts} maxPosts x "
               f"${COST_PER_POST_USD}/post = ${est_pass1_cost:.2f}")
         print("  Set KEYWORD_YIELD_CONFIRM=yes to actually spend and run pass 1.")
@@ -424,6 +504,15 @@ def main() -> int:
     print("\n" + "=" * 78)
     print(f"PASS 1 -- {len(all_queries)} keywords, maxPosts={max_posts}, "
           f"postedLimit={posted_limit!r}. Estimated cost ${est_pass1_cost:.2f}.")
+    print(f"  Queries: {queries_label}")
+    if custom_queries:
+        print("  NOTE: qualified_rate joins returned posts to ALREADY-SCORED rows in")
+        print("  Scored Posts. A keyword production has never run has nothing to join")
+        print("  to, so expect 'n/a (n=0)' for most rows below. That is the metric")
+        print("  correctly refusing to invent a rate, NOT a failure -- read volume,")
+        print("  sole_source and the author mix instead. A real eligible rate for an")
+        print("  unshipped keyword requires SCORING its posts, which this script does")
+        print("  not do.")
     print("=" * 78)
 
     pass1_records: dict[str, list[dict]] = {}

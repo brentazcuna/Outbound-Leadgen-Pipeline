@@ -7915,6 +7915,31 @@ check("score_roster_sample.py: no import of the sheets module in any form "
       f"(scanned for {_ROS_SHEETS_IMPORT_FORMS})",
       _ros_sheets_import_hits == [], str(_ros_sheets_import_hits))
 
+# --- measure_keyword_candidates.py: static safety scan --------------------
+# measure_keyword_candidates.py makes LIVE BILLED Apify and Anthropic calls
+# and is untracked (never committed the way src/ files are) -- same
+# discipline as rescore_sample.py's own scan above: read the file's actual
+# text and assert about what it contains, rather than trusting the module's
+# own docstring claims. It DOES read the sheet (build_lookup() for novelty,
+# live_set_us_share() for the arm baseline), so it is scanned the same way
+# rescore_sample.py is (sheets.get_values allowed, no write helper allowed),
+# not score_roster_sample.py's stricter no-import-at-all bar.
+_mkc_src = _pl70.Path(__file__).parent.joinpath("measure_keyword_candidates.py").read_text(encoding="utf-8")
+
+_mkc_write_calls = [name for name in _SHEET_WRITE_HELPERS if f"{name}(" in _mkc_src]
+check("measure_keyword_candidates.py: no sheet-write call anywhere in source "
+      f"(scanned for {_SHEET_WRITE_HELPERS})",
+      _mkc_write_calls == [], str(_mkc_write_calls))
+
+check("measure_keyword_candidates.py: references KEYWORD_CANDIDATES_CONFIRM_SCRAPE "
+      "(the Apify spend gate exists and nothing scrapes without it)",
+      "KEYWORD_CANDIDATES_CONFIRM_SCRAPE" in _mkc_src)
+
+check("measure_keyword_candidates.py: references KEYWORD_CANDIDATES_CONFIRM_SCORE "
+      "(the Anthropic spend gate exists, INDEPENDENT of the scrape gate, so "
+      "scrape-only is a valid mode)",
+      "KEYWORD_CANDIDATES_CONFIRM_SCORE" in _mkc_src)
+
 # --- check_author_population (apify_client) + map_record's author_profile wiring.
 # Offline, inline fixtures -- no Apify call, no network.
 

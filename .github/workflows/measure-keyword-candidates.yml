@@ -1,0 +1,102 @@
+name: Keyword candidates study (measure, do not change production)
+# Scores 26 CANDIDATE keywords (arms S and P by default -- see
+# docs/keyword_candidates_research_2026-08-11.md) that have NEVER been
+# scraped in production, one Apify run per keyword so attribution is by
+# construction. keyword_yield.py cannot answer this question: its
+# qualified_rate joins returned posts to already-scored Scored Posts rows,
+# and a brand-new keyword has none, so it reads n/a (n=0). This script scores
+# candidate posts with production's REAL scorer, outside production, so no
+# candidate post can ever reach the live queue and get commented on.
+#
+# WRITES NOTHING TO THE SPREADSHEET in any mode. Every sheet access is a
+# read (sheets.get_values, via keyword_yield.build_lookup() and this
+# script's live_set_us_share()). tests_logic.py statically scans the
+# script's source for this, the same discipline already applied to
+# rescore_sample.py.
+#
+# TWO INDEPENDENT SPEND GATES, because two vendors get billed.
+#   confirm_scrape=yes   before any Apify run. RECOMMENDED FIRST RUN: leave
+#                        confirm_score at its default "no" to see volume, US
+#                        share and overlap for $0 of Anthropic spend.
+#   confirm_score=yes    before any Anthropic call (score_batch, batches of
+#                        12, production's own prompt, unmodified). Cost
+#                        depends on the scoring prompt's size and cache hits
+#                        -- the script prints an estimated BATCH count, not a
+#                        dollar figure, at this gate.
+# Neither gate defaults to spending.
+#
+# SCORING NONDETERMINISM. Known unstable on this pipeline (4 of 12 rows flip
+# ACTION on identical input -- docs/architecture_review_measurements.md).
+# `control` re-scores a random sample of already-scored candidate posts a
+# second time and reports the ACTION flip rate directly above the
+# per-keyword table, so a small gap between two keywords is never read as
+# signal.
+#
+# COST. Gate 1: len(queries) * max_posts * $0.004/post, e.g. 26 * 50 * 0.004
+# = $5.20 for the default arms S+P. The script reconciles that estimate
+# against each Apify run's real usageTotalUsd after the fact and prints
+# both.
+on:
+  workflow_dispatch:
+    inputs:
+      arms:
+        description: "Which arms to run: S, P, or S,P (default both -- 26 keywords)."
+        required: false
+        default: "S,P"
+      max_posts:
+        description: "Per-keyword maxPosts."
+        required: false
+        default: "50"
+      posted_limit:
+        description: "Apify postedLimit: any/1h/24h/week/month/3months/6months/year. 'week' matches the 08-09 study -- keep it for comparability."
+        required: false
+        default: "week"
+      confirm_scrape:
+        description: "'yes' to spend on Apify. Anything else prints the arithmetic and stops (recommended first run)."
+        required: false
+        default: "no"
+      confirm_score:
+        description: "'yes' to spend on Anthropic scoring. Anything else reports scrape-only metrics (volume/US-share/overlap) with zero Anthropic spend."
+        required: false
+        default: "no"
+      control_n:
+        description: "How many already-scored posts to re-score a second time to measure the ACTION flip rate. Default 12."
+        required: false
+        default: "12"
+jobs:
+  keyword-candidates:
+    runs-on: ubuntu-latest
+    # Up to 26 sequential Apify runs plus up to ceil(unique_posts/12) scoring
+    # batches; each Apify run self-limits at run_scrape's own 1800s poll
+    # timeout and a failed keyword is caught and skipped rather than killing
+    # the sweep.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      # Every input goes through env, never ${{ }} interpolation into the
+      # script: a workflow_dispatch input is controllable by anyone who can
+      # trigger the workflow, so interpolating it into `run:` would be shell
+      # injection. measure_keyword_candidates.py validates each one itself.
+      - name: Run keyword candidates study
+        run: python measure_keyword_candidates.py
+        env:
+          CANDIDATES_ARMS: ${{ inputs.arms }}
+          KEYWORD_CANDIDATES_MAX_POSTS: ${{ inputs.max_posts }}
+          KEYWORD_CANDIDATES_POSTED_LIMIT: ${{ inputs.posted_limit }}
+          KEYWORD_CANDIDATES_CONFIRM_SCRAPE: ${{ inputs.confirm_scrape }}
+          KEYWORD_CANDIDATES_CONFIRM_SCORE: ${{ inputs.confirm_score }}
+          KEYWORD_CANDIDATES_CONTROL_N: ${{ inputs.control_n }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: keyword-candidates-report
+          path: docs/keyword_candidates_measured_*.md
+          if-no-files-found: warn
