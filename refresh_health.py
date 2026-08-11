@@ -149,15 +149,35 @@ def build(cur: dict, prev: dict | None, cfg) -> list[list]:
     prev_col = (lambda k, fmt=str: fmt(prev[k])) if prev else (lambda k, fmt=str: "n/a")
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
-    banner = (f"THE BACKLOG IS GONE. Cycle-to-cycle, we re-scrape a similar number of "
-              f"posts and most are ones we already have: {cur['seen_before']} of "
-              f"{cur['scraped']} were already in the sheet, leaving {cur['fresh']} new "
-              f"({cur['fresh_pct']:.0f}%). Read TODAY, not any single earlier cycle -- the "
-              f"first cycle after a sourcing change always looks huge because it skims a "
-              f"backlog nobody had touched.") if cur["xrun"] > 0 else (
-              f"CAUTION: this cycle shows 0 posts seen before, which means it is the FIRST "
-              f"cycle on a new sourcing config. Its {cur['fresh']} 'new' posts are a "
-              f"one-off backlog skim, not a daily rate. Wait for the next cycle.")
+    # A cycle is "the first on a new config" when there is NO PREVIOUS CYCLE to
+    # contrast against -- NOT when cross-run duplicates happen to be zero.
+    #
+    # MEASURED 2026-08-11, and this had been wrong for a week. Since
+    # postedLimit went month -> 24h on 2026-08-05, `xrun == 0` is the NORMAL,
+    # DESIGNED state: we ask LinkedIn only for the last day, so there is very
+    # little left to re-see. Keying the caution to it meant the top line of the
+    # tab told Derek to discount a REAL daily rate as "a one-off backlog skim"
+    # on every cycle -- on 08-10 (2 eligible) and again on 08-11 (12 eligible).
+    # A false caution on the one line he is told to read first is worse than no
+    # banner at all. `prev` is the honest signal and build() already has it.
+    first_cycle = prev is None
+
+    if first_cycle:
+        banner = (f"CAUTION: there is no earlier cycle to compare against, so this "
+                  f"cycle's {cur['fresh']} 'new' posts may be a one-off backlog skim "
+                  f"rather than a daily rate. Wait for the next cycle.")
+    elif cur["xrun"] == 0:
+        banner = (f"Seeing 0 posts we already had is EXPECTED at a 24-hour scrape "
+                  f"window -- we ask only for the last day, so there is little to "
+                  f"re-see. These {cur['fresh']} new posts ARE a daily rate, not a "
+                  f"backlog skim. Nothing here needs action.")
+    else:
+        banner = (f"THE BACKLOG IS GONE. Cycle-to-cycle, we re-scrape a similar number "
+                  f"of posts and most are ones we already have: {cur['seen_before']} of "
+                  f"{cur['scraped']} were already in the sheet, leaving {cur['fresh']} "
+                  f"new ({cur['fresh_pct']:.0f}%). Read TODAY, not any single earlier "
+                  f"cycle -- the first cycle after a sourcing change always looks huge "
+                  f"because it skims a backlog nobody had touched.")
 
     rows = [
         ["PIPELINE HEALTH -- one row per stage", "", "", "", "", "", "", ""],
@@ -179,7 +199,8 @@ def build(cur: dict, prev: dict | None, cfg) -> list[list]:
         ["2. DEDUP", "Drops posts we have already seen",
          f"{cur['seen_before']} already seen, {cur['fresh']} new",
          prev_col("fresh", lambda v: f"{v} new"), "--",
-         "NOW MEANINGFUL" if cur["xrun"] > 0 else "FIRST CYCLE -- NOT A RATE",
+         "FIRST CYCLE -- NOT A RATE" if first_cycle else
+         ("NOW MEANINGFUL" if cur["xrun"] > 0 else "AS EXPECTED AT A 24h WINDOW"),
          f"About {cur['fresh_pct']:.0f}% of each daily scrape is new.",
          "Two more cycles to confirm the trend."],
         ["3. SCORE", "Rates every post 0-80 on fit", f"{cur['scored']} scored",
@@ -202,12 +223,25 @@ def build(cur: dict, prev: dict | None, cfg) -> list[list]:
          "0 (nothing to verify)" if cur["generated"] == 0 else "see Run_Log",
          "--", "95%+ approved", "READY",
          f"Versions in the last cycle: {cur['rubrics'] or 'n/a'}.", "Nothing. Working."],
-        ["7. POST", "Publishes to LinkedIn", "0 -- paused since launch", "0",
-         "50-80/day", ps["post_status"],
+        # NOT A COUNT, DELIBERATELY. This cell read "0 -- paused since launch"
+        # as a hardcoded literal. That was true once and became false the
+        # moment posting went live; on 2026-08-11 it claimed 0 while the
+        # pipeline was posting to its 25/day cap.
+        #
+        # THE NUMBER IS NOT KNOWABLE FROM HERE, which is why nothing is
+        # computed: posting happens in poster wakes, and poster.py never calls
+        # run_log.append -- verified 2026-08-11, no run_log reference in that
+        # module. Run_Log's `posted` column is therefore blank on every daily
+        # row. Reading it would print 0 just as falsely, only with arithmetic
+        # behind it. Say where the truth lives instead of inventing a figure.
+        ["7. POST", "Publishes to LinkedIn", "not recorded in Run_Log -- see right",
+         "--", "50-80/day", ps["post_status"],
          f"Capacity on ONE account is {lo}-{hi}/day, derived from the "
          f"{cfg.posting_window[0]}-{cfg.posting_window[1]} window and "
          f"{cfg.spacing_minutes[0]}-{cfg.spacing_minutes[1]} min spacing. "
-         f"50-80/day needs 5-8 accounts.", "Gated on stage 5."],
+         f"50-80/day needs 5-8 accounts.",
+         "Posting runs in separate poster wakes, which do not write Run_Log. "
+         "Count Posted_At in Comment_Review_Queue for the real figure."],
         ["", "", "", "", "", "", "", ""],
         ["BREAKERS: " + ("NONE -- pipeline healthy." if not ps["latched"]
                          else f"LATCHED -- {ps['latched']}"), "", "", "", "", "", "", ""],

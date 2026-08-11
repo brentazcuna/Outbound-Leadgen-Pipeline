@@ -153,7 +153,14 @@ SUITES = [
     # reproduces the 2026-08-11 false positive: a healthy 75-record cycle
     # trips on a mixed window and is clean on a filtered one. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1310), # 1288 -> 1304: +16 for
+    # 1310 -> 1315: +5 for the two refresh_health defects found on the live
+    # tab 2026-08-11 -- the first-cycle banner keying off `xrun == 0` (normal
+    # since the 24h window, so it cried wolf daily) and stage 7 hardcoding
+    # "0 -- paused since launch" while posting ran at its cap. Counts both
+    # fixes, the control that the caution still fires with no previous cycle,
+    # and the pointer to where the posted figure really lives. RECOUNTED from
+    # `grep -c '^PASS'`. [2026-08-11]
+    ("tests_logic.py", 1315), # 1288 -> 1304: +16 for
                               # measure_keyword_candidates.py's
                               # KEYWORD_CANDIDATES_QUERIES override
                               # (resolve_candidates / _parse_custom_queries):
