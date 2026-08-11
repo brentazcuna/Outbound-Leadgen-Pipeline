@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import os
 import time
+from datetime import datetime, timezone
 
 import requests
 
@@ -409,6 +410,112 @@ def _dig(d: dict, *path, default=None):
             return default
         cur = cur[key]
     return cur
+
+
+def _parse_finished_at(finished: str) -> datetime:
+    """Normalise a run's `finishedAt` string to an aware UTC datetime. Shared
+    by scrape_lane's two calls (initial + retry) so the max() below is well
+    defined regardless of which one the API happens to answer first."""
+    finished_at = datetime.fromisoformat(finished.replace("Z", "+00:00"))
+    if finished_at.tzinfo is None:
+        finished_at = finished_at.replace(tzinfo=timezone.utc)
+    return finished_at
+
+
+def scrape_lane(queries: list[str], overrides: dict | None = None,
+                 timeout_s: int = 1800) -> tuple[list[dict], datetime, dict]:
+    """Run one lane end-to-end -- start, fetch, detect and recover per-query
+    empty returns -- and hand back everything main.py's lane loop needs.
+
+    THE BUG THIS EXISTS FOR: harvestapi/linkedin-post-search intermittently
+    returns ZERO rows for an individual query with no error -- the run
+    SUCCEEDS, the dataset just has nothing for that query. Measured
+    2026-08-11 across two runs of the live 15-query lane, 7 minutes apart:
+    the SAME 6 queries returned byte-identical counts both times (ruling out
+    ordinary ranking noise) while the other 7-9 queries read 0 in one run
+    and their normal count in the other. Production runs a whole lane as ONE
+    actor call, so a per-query empty return used to be invisible -- the lane
+    just looked like a slightly thin day.
+
+    Detection reads `query.search` off the RAW item via `_dig`, BEFORE
+    map_record() is called on it. map_record()'s QUERY field falls back to
+    a lane-level placeholder when `query.search` is absent, which would make
+    every item look "attributed" and erase exactly the signal this function
+    needs -- so this function must look at the raw items itself.
+
+    RETRY EXACTLY ONCE. NEVER LOOP. A query can be legitimately empty --
+    "sustaining implementation schools" returned 0 in both measurement runs
+    above and 1 post in a whole week in the 2026-08-09 keyword-effectiveness
+    study -- and a genuinely-dead query would retry every cycle forever
+    under a looping policy. That is accepted deliberately: retrying an empty
+    query costs about $0.001 (one more actor run returning ~0 posts against
+    ~$0.004/post), so paying it once per cycle for a structurally-quiet
+    query is cheap. Do not add a max-retry constant or a while-loop here --
+    "retry once" is the entire policy, by design, forever.
+
+    finished_at is the MAX across the initial call and the retry call (if
+    one ran), for the same reason main.py already maxes across lanes: an
+    earlier clock understates Age_Hours and misdates Scrape_Date (see the
+    module docstring and main.py's own comment on the lane loop). A retry
+    that happens to finish EARLIER than the first call must not pull the
+    clock backward.
+
+    B7 NOTE (read theoretical_max_records()'s derivation comment first): the
+    retry re-runs ONLY the queries that came back with exactly zero, so a
+    query can contribute records from at most one of the two calls, never
+    both. The merged item count therefore cannot exceed
+    theoretical_max_records()'s per-lane bound (len(queries) * that lane's
+    maxPosts) -- a legitimate retry can never arm B7. If any change to this
+    function could ever make that false, fix the function; do not loosen the
+    ceiling to compensate.
+
+    Returns (raw_items, finished_at, diagnostics):
+      raw_items      -- every item from the first call plus (if it ran) the
+                         retry call, unprocessed (map_record has not run).
+      finished_at    -- aware UTC datetime, the max of both calls.
+      diagnostics    -- {
+        "requested": queries requested (echoed back, for logging),
+        "first_call_counts": {query: count} observed in the first call,
+        "missing": queries that returned exactly 0 in the first call,
+        "retry_counts": {query: count} recovered by the retry
+                         ({} if no retry ran),
+        "still_missing": queries that read 0 again after the retry
+                          ([] if no retry ran or nothing stayed empty),
+      }
+    """
+    run = run_scrape(queries, timeout_s=timeout_s, overrides=overrides)
+    finished_at = _parse_finished_at(run.get("finishedAt", ""))
+    items = fetch_items(run["defaultDatasetId"])
+
+    first_call_counts: dict[str, int] = {}
+    for item in items:
+        q = _dig(item, "query", "search")
+        if q is not None:
+            first_call_counts[q] = first_call_counts.get(q, 0) + 1
+    missing = [q for q in queries if q not in first_call_counts]
+
+    retry_counts: dict[str, int] = {}
+    still_missing: list[str] = []
+    if missing:
+        retry_run = run_scrape(missing, timeout_s=timeout_s, overrides=overrides)
+        retry_finished_at = _parse_finished_at(retry_run.get("finishedAt", ""))
+        finished_at = max(finished_at, retry_finished_at)
+        retry_items = fetch_items(retry_run["defaultDatasetId"])
+        for item in retry_items:
+            q = _dig(item, "query", "search")
+            if q is not None:
+                retry_counts[q] = retry_counts.get(q, 0) + 1
+        items.extend(retry_items)
+        still_missing = [q for q in missing if q not in retry_counts]
+
+    diagnostics = {
+        "requested": list(queries),
+        "first_call_counts": first_call_counts,
+        "missing": missing,
+        "retry_counts": retry_counts,
+        "still_missing": still_missing,
+    }
+    return items, finished_at, diagnostics
 
 
 def map_record(item: dict, query_fallback: str = "") -> dict:

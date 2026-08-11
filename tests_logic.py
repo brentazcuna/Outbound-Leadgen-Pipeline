@@ -2067,6 +2067,161 @@ finally:
     _ap.requests, _ap.time = _o_ap
     _ap.reset_retry_stats()
 
+# --- P82: scrape_lane -- per-query empty-return detection + single retry.
+# Measured 2026-08-11: the actor intermittently returns ZERO rows for one
+# query in a multi-query lane, with no error -- the run SUCCEEDS, the
+# dataset just has nothing for that query. Two runs of the live 15-query
+# lane 7 minutes apart: 6 queries returned byte-identical counts both times
+# (ruling out ranking noise) while 7 others read 0 in one run and their
+# normal count in the other. scrape_lane() detects this via the actor's own
+# `query.search` field on the RAW item (before map_record's fallback would
+# mask it) and retries EXACTLY the queries that came back empty, exactly
+# once. These fixtures fake run_scrape/fetch_items directly at module level
+# -- same technique as the retry-policy block just above -- so no network
+# and no Apify token is ever touched.
+_o_ap_lane = (_ap.run_scrape, _ap.fetch_items)
+try:
+    def _mk_scrape_stub(calls):
+        """calls: list of (finished_at_str, items), one entry consumed per
+        run_scrape() invocation, in order. Returns (run_scrape_stub,
+        fetch_items_stub, log): log records (queries, overrides) for every
+        run_scrape call, in order -- what proves "exactly one retry,
+        carrying ONLY the missing queries"."""
+        state = {"i": 0}
+        ds_items = {}
+        log = []
+
+        def _run_scrape(queries, overrides=None, timeout_s=1800):
+            log.append((list(queries), overrides))
+            idx = state["i"]
+            state["i"] += 1
+            finished_at, items = calls[idx]
+            ds = f"ds-{idx}"
+            ds_items[ds] = items
+            return {"finishedAt": finished_at, "defaultDatasetId": ds}
+
+        def _fetch_items(ds):
+            return ds_items[ds]
+
+        return _run_scrape, _fetch_items, log
+
+    def _item(q):
+        return {"query": {"search": q}}
+
+    # 1. No missing queries -> exactly one actor call, no retry.
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-11T10:00:00Z", [_item("a"), _item("b")]),
+    ])
+    _ap.run_scrape, _ap.fetch_items = _rs, _fi
+    _items, _fin, _diag = _ap.scrape_lane(["a", "b"], overrides={"x": 1})
+    check("scrape_lane: no missing queries -> exactly one actor call, no retry",
+          len(_log) == 1, str(_log))
+    check("scrape_lane: no missing queries -> diagnostics report nothing missing",
+          _diag["missing"] == [] and _diag["still_missing"] == [], str(_diag))
+    check("scrape_lane: no missing queries -> both items pass through",
+          len(_items) == 2, str(_items))
+    check("scrape_lane: first_call_counts records every query seen",
+          _diag["first_call_counts"] == {"a": 1, "b": 1}, str(_diag["first_call_counts"]))
+    check("scrape_lane: overrides reach the single call",
+          _log[0][1] == {"x": 1}, str(_log))
+
+    # 2. Some queries empty -> exactly one retry, carrying ONLY the missing ones.
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-11T10:00:00Z", [_item("a")]),   # "b" came back empty
+        ("2026-08-11T10:05:00Z", [_item("b")]),   # retry recovers it
+    ])
+    _ap.run_scrape, _ap.fetch_items = _rs, _fi
+    _items, _fin, _diag = _ap.scrape_lane(["a", "b"], overrides={"x": 1})
+    check("scrape_lane: one missing query -> exactly one retry",
+          len(_log) == 2, str(_log))
+    check("scrape_lane: the retry carries ONLY the missing query",
+          _log[1][0] == ["b"], str(_log))
+    check("scrape_lane: the retry carries the SAME overrides as the first call",
+          _log[1][1] == {"x": 1}, str(_log))
+    check("scrape_lane: missing/recovered reported correctly",
+          _diag["missing"] == ["b"] and _diag["retry_counts"] == {"b": 1}
+          and _diag["still_missing"] == [], str(_diag))
+    check("scrape_lane: recovered items are merged into the returned list",
+          len(_items) == 2, str(_items))
+
+    # 3. A query still empty after retry -> reported, no second retry, no crash.
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-11T10:00:00Z", [_item("a")]),   # "b" empty
+        ("2026-08-11T10:05:00Z", []),              # retry ALSO empty
+    ])
+    _ap.run_scrape, _ap.fetch_items = _rs, _fi
+    _items, _fin, _diag = _ap.scrape_lane(["a", "b"])
+    check("scrape_lane: still-empty after retry -> exactly one retry attempted, never loops",
+          len(_log) == 2, str(_log))
+    check("scrape_lane: still-empty query is reported in diagnostics",
+          _diag["still_missing"] == ["b"], str(_diag))
+    check("scrape_lane: still-empty query does not crash and returns cleanly",
+          len(_items) == 1, str(_items))
+
+    # 4. All queries empty -> one retry, carrying every query, still returns
+    #    cleanly with no items and no crash.
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-11T10:00:00Z", []),
+        ("2026-08-11T10:05:00Z", []),
+    ])
+    _ap.run_scrape, _ap.fetch_items = _rs, _fi
+    _items, _fin, _diag = _ap.scrape_lane(["a", "b"])
+    check("scrape_lane: all queries empty -> exactly one retry, carrying both",
+          len(_log) == 2 and _log[1][0] == ["a", "b"], str(_log))
+    check("scrape_lane: all queries empty -> returns cleanly with no items",
+          _items == [], str(_items))
+    check("scrape_lane: all queries empty -> both queries reported still missing",
+          _diag["still_missing"] == ["a", "b"], str(_diag))
+
+    # 5. finished_at is the MAX across both calls, including when the retry
+    #    finishes EARLIER than the first call -- an understated clock
+    #    misdates Age_Hours/Scrape_Date (see main.py's comment on the lane
+    #    loop), so an earlier retry timestamp must never win.
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-11T18:00:00Z", [_item("a")]),   # "b" empty; first call is LATER
+        ("2026-08-11T06:00:00Z", [_item("b")]),   # retry finishes EARLIER
+    ])
+    _ap.run_scrape, _ap.fetch_items = _rs, _fi
+    _items, _fin, _diag = _ap.scrape_lane(["a", "b"])
+    check("scrape_lane: finished_at is the max across calls, not the last call seen",
+          _fin.isoformat() == "2026-08-11T18:00:00+00:00", str(_fin))
+    check("scrape_lane: finished_at is timezone-aware",
+          _fin.tzinfo is not None, str(_fin))
+
+    # No missing queries at all -> finished_at is simply the single call's time.
+    _rs, _fi, _log = _mk_scrape_stub([("2026-08-11T09:30:00Z", [_item("a")])])
+    _ap.run_scrape, _ap.fetch_items = _rs, _fi
+    _items, _fin, _diag = _ap.scrape_lane(["a"])
+    check("scrape_lane: no retry -> finished_at is the single call's time",
+          _fin.isoformat() == "2026-08-11T09:30:00+00:00", str(_fin))
+
+    # 6. B7 invariant: the merged record count can never exceed
+    # theoretical_max_records()'s per-lane bound, proven against the REAL,
+    # shipped lane config -- and driven to the pathological edge (every query
+    # empty on the first call, every one fully saturated on the retry) so the
+    # inequality is tested for real, not left vacuously true.
+    _lbl6, _q6, _ov6 = _ap.LANES[0]
+    _cap6 = (_ov6 or {}).get("maxPosts", _ap.BASE_INPUT["maxPosts"])
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-11T10:00:00Z", []),  # every query in the lane comes back empty
+        ("2026-08-11T10:05:00Z",       # retry saturates every query at the cap
+         [_item(q) for q in _q6 for _ in range(_cap6)]),
+    ])
+    _ap.run_scrape, _ap.fetch_items = _rs, _fi
+    _items6, _fin6, _diag6 = _ap.scrape_lane(_q6, overrides=_ov6)
+    check("scrape_lane: the retry re-asks ONLY the missing queries even at the "
+          "all-empty edge (never re-asks a query it already has an answer for)",
+          len(_log) == 2 and _log[1][0] == list(_q6), str(_log))
+    check("B7: merged item count from scrape_lane cannot exceed theoretical_max_records()",
+          len(_items6) <= _ap.theoretical_max_records(),
+          f"{len(_items6)} > {_ap.theoretical_max_records()}")
+    check("B7: this edge case actually reaches the theoretical bound exactly "
+          "(a real test of the inequality, not one that passes vacuously under it)",
+          len(_items6) == _ap.theoretical_max_records(),
+          f"{len(_items6)} != {_ap.theoretical_max_records()}")
+finally:
+    _ap.run_scrape, _ap.fetch_items = _o_ap_lane
+
 # --- P56: repair pass + B4 survivor queueing + failure histogram. The regen
 # mechanism's answer to a deterministic, named mechanical failure is now a
 # minimal EDIT of the failing draft (small static prompt) before any full
