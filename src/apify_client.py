@@ -127,11 +127,33 @@ def _request_with_retry(method: str, url: str, *, max_retries: int, **kw):
 #                                             auto-skip: hiring/recruiting)
 #   "instructional coaching implementation"    6 posts, 0 eligible
 #
-# The four zeros are REAL zeros, not failures -- all 22 runs succeeded, so an
-# empty return is a measurement. Note "literacy coaching" returned 0 while
-# "teacher coaching cycles" returned 8 and is KEPT: the topic is not too
-# narrow, that exact phrasing is dead on LinkedIn. A query returning nothing
-# still costs an actor run every cycle.
+# *** THE PARAGRAPH BELOW IS WRONG. SUPERSEDED BY P83, 2026-08-11. ***
+# It is kept because its ERROR is the most expensive one in this file's
+# history: it is the reasoning that deleted a working query, and the same
+# reasoning is still sitting under three other cuts.
+#
+# "all 22 runs succeeded, so an empty return is a measurement" IS FALSE. The
+# actor intermittently returns zero rows for an individual query while the run
+# SUCCEEDS -- the bug P82's scrape_lane() now retries. Run success says nothing
+# about whether a query's zero is real. Only REPETITION does.
+#
+# "literacy coaching" is RESTORED at P83: 18 posts/week, 72.2% US, 2-4
+# eligible, reproduced twice. The phrasing was never dead; the query did not
+# return that day.
+#
+# The other three zeros above are UNVERIFIED, not confirmed -- they rest on
+# the same single-sample reasoning. They stay cut only until the
+# three-replicate retest (run 31469998351) reports. "career pathways students"
+# re-measured at 50 posts / 4 eligible (8%), not the ~1 / 0.02 recorded above,
+# and "professional development follow through" at 10 posts / 1 eligible, not
+# 0 -- so the NON-zero figures in the table above are single samples too.
+#
+# Original text, retained verbatim:
+# > The four zeros are REAL zeros, not failures -- all 22 runs succeeded, so an
+# > empty return is a measurement. Note "literacy coaching" returned 0 while
+# > "teacher coaching cycles" returned 8 and is KEPT: the topic is not too
+# > narrow, that exact phrasing is dead on LinkedIn. A query returning nothing
+# > still costs an actor run every cycle.
 #
 # "AI policy schools" is DELIBERATELY KEPT despite a 0.07 rate: 46 posts/week
 # is real volume on a real topic, so the phrasing is attracting the wrong
@@ -141,9 +163,65 @@ TIER1_QUERIES = [
     "#scienceofreading", "MTSS literacy", "literacy implementation",
     "phonics instruction", "#structuredliteracy",
 ]
+# P83, 2026-08-11: RESTORE "literacy coaching" AND ADD "Fundations AND district".
+# 15 -> 17 queries. Both measured; neither is speculative.
+#
+# ---- "literacy coaching": P81 CUT IT ON AN ARTIFACT ----
+# P81 cut it citing 0 posts in a full week (run 31296918242) and reasoned:
+# "The four zeros are REAL zeros, not failures -- all 22 runs succeeded, so an
+# empty return is a measurement." THAT INFERENCE IS FALSIFIED. A run can
+# SUCCEED and still return zero rows for an individual query -- the actor bug
+# that P82's scrape_lane() now retries. A successful run is NOT evidence that a
+# query's zero is real.
+#
+# Re-measured 2026-08-11, TWICE, runs 31468079996 and 31468795909:
+#   18 posts/week, 72.2% US, 4 and 2 eligible. Both runs identical on volume
+#   and US share; the eligible difference is inside the 16.7% scoring flip rate
+#   the same runs measured.
+# P81 also reasoned that "literacy coaching" returning 0 while
+# "teacher coaching cycles" returned 8 proved "the phrase is not too niche, it
+# is dead as written". The phrase is not dead. Nothing about it was ever
+# measured -- the query simply did not return that day.
+#
+# ---- "Fundations AND district": Boolean AND, and it is NOT a general pattern ----
+# The actor supports Boolean operators (its README says so; verified end to
+# end 2026-08-11 -- `#scienceofreading OR #structuredliteracy` returned 50
+# against 43 and 18 for the terms alone, a real union).
+#
+# Bare "Fundations" was measured as an arm-P candidate and is NOT shipped:
+# 50 posts/week at 12-36% US with 0 OF 50 ELIGIBLE (runs 31456646188,
+# 31459474416, 31467316451). The string collides with non-education content --
+# modal skips were Pakistani digital-marketing and generic motivational posts.
+# The AND form returned 37 posts, 75.7% US, 9 eligible -- IDENTICAL across
+# three runs (31466349204, 31467316451, 31468795909).
+#
+# It is not filtering the bare query's results: 32 of 37 were sole-source and
+# 27 were novel to the whole corpus. It retrieves a DIFFERENT population.
+#
+# **"AND district" IS A PROXY for US-district vocabulary, and it is a PROXY
+# THAT MOSTLY FAILS. Do NOT bolt it onto other queries.** Measured 1 for 6 on
+# 2026-08-11: `career pathways students AND district` (10 posts, 90% US, 10
+# sole-source, 0 eligible -- county-board campaign announcements),
+# `Really Great Reading AND district`, `professional development follow
+# through AND district`, `Heggerty AND district` all returned 0, and
+# `literacy coaching AND district` returned 2 at 0 sole-source (a pure subset
+# of its own bare query, so it adds nothing). High US share and high
+# sole-source were BOTH present on the career-pathways variant that yielded
+# zero eligible posts -- neither is sufficient. Eligibility is the only test.
+#
+# Rejected alternatives:
+#   1. Ship bare "Fundations" too. Rejected: 0 of 50 eligible over three runs,
+#      and it costs ~50 posts of scoring per cycle to produce nothing.
+#   2. Apply "AND district" across the low-yield queries. Rejected on the
+#      1-for-6 measurement above -- it would have cut supply, not raised it.
+#   3. Restore all four P81 zero-cuts at once. Rejected: only this one is
+#      confirmed. "Title I reading intervention", "literacy coach
+#      interventionist" and "district professional learning" are under a
+#      three-replicate retest (run 31469998351) and stay cut until it reports.
 TIER2_QUERIES = [
     "classroom phonics instruction", "district literacy team",
-    "elementary reading teacher",
+    "elementary reading teacher", "literacy coaching",
+    "Fundations AND district",
 ]
 
 # The KB mandate/consultant topics, measured as probe arm H against code 67:
@@ -160,10 +238,13 @@ TIER2_QUERIES = [
 # `cell phone policy school district` is the eighth mandate area and is
 # DELIBERATELY ABSENT: it returned 0 posts in code 67 and 1 in code 105.
 #
-# THE ARITHMETIC, RESTATED FOR P81. It used to read: twelve topics minus that
+# THE ARITHMETIC, RESTATED FOR P83. It used to read: twelve topics minus that
 # dead one = 11, and 11 + the 11 literacy queries above = 22. P81 then cut four
-# of these mandate queries and three literacy ones on measured yield, so the
-# count is now 11 - 4 = 7 mandate + (6-1) TIER1 + (5-2) TIER2 = **15**.
+# of these mandate queries and three literacy ones on measured yield, taking the
+# count to 11 - 4 = 7 mandate + (6-1) TIER1 + (5-2) TIER2 = 15. P83 then put
+# "literacy coaching" back (P81 cut it on an actor artifact, not a measurement)
+# and added "Fundations AND district", so TIER2 goes 3 -> 5 and the count is now
+# **7 mandate + 5 TIER1 + 5 TIER2 = 17**.
 # `cell phone policy school district` is still excluded and is now one of FIVE
 # mandate topics that are not queried -- it was excluded on measurement before
 # ever shipping, the other four on measurement after.
