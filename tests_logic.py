@@ -5713,7 +5713,9 @@ try:
         _normalize_closer_family_name,
         check_banned_vocab_parity, check_closer_family_names,
         check_rubric_substitution, check_scoring_input_contract,
-        check_scoring_calibration_heading, check_surfaces,
+        check_geography_scope_parity, check_private_school_rule_absent,
+        check_scoring_calibration_heading, check_scoring_version_pins,
+        check_surfaces,
         check_threshold_parity, check_verifier_identity, check_version_pins,
         SCORING_PROMPT_PATH,
     )
@@ -5733,6 +5735,159 @@ try:
     _r2 = check_version_pins("v1.20", "**Version:** v1.8", "comment_rubric_v1_20.md")
     check("surface_preflight version_pins: header mismatch detected",
           bool(_r2) and any("disagrees with rubric header" in p for p in _r2), str(_r2))
+
+    # --- check_scoring_version_pins ---
+    # The scoring rubric's three declaration sites had NO parity check until
+    # 2026-08-12; a mutation reverting the pin one version went undetected
+    # with the whole suite green. Formats differ from the comment rubric's:
+    # header is prose ("v7 Patched (Patches 1-56)"), filename matches the pin
+    # verbatim with no `_` -> `.` normalization.
+    # Fixtures use a SYNTHETIC version (v9_patched42) that deliberately does
+    # not track the live rubric. These test the parsing contract, not today's
+    # version number -- pinning them to the real one meant every future patch
+    # had to hand-edit three string literals here, and a blunt find/replace
+    # already half-updated them once (the header spells its version "1-56",
+    # not "patched56", so it silently escaped the rename). The live repo's own
+    # consistency is asserted separately by the argument-free call at the end.
+    _SVP_HEADER = "**Rubric version:** v9 Patched (Patches 1–42)"
+    _SVP_NAME = "HuddleUp_Claude_Scoring_Prompt_v9_patched42.md"
+    _SVP_PIN = "v9_patched42"
+    check("surface_preflight scoring_version_pins: clean",
+          check_scoring_version_pins(_SVP_PIN, _SVP_HEADER, _SVP_NAME) == [],
+          str(check_scoring_version_pins(_SVP_PIN, _SVP_HEADER, _SVP_NAME)))
+
+    # The exact mutation that survived before this check existed: pin one
+    # patch behind a correctly-named, correctly-headed rubric.
+    _r2s = check_scoring_version_pins("v9_patched41", _SVP_HEADER, _SVP_NAME)
+    check("surface_preflight scoring_version_pins: stale pin vs header detected",
+          bool(_r2s) and any("disagrees with scoring rubric header" in p for p in _r2s),
+          str(_r2s))
+    check("surface_preflight scoring_version_pins: stale pin vs filename detected",
+          bool(_r2s) and any("disagrees with scoring rubric filename" in p for p in _r2s),
+          str(_r2s))
+
+    # Filename bumped but header forgotten -- the drift shape a rename invites.
+    _r3s = check_scoring_version_pins(
+        _SVP_PIN, "**Rubric version:** v9 Patched (Patches 1–41)", _SVP_NAME)
+    check("surface_preflight scoring_version_pins: header/filename disagreement detected",
+          bool(_r3s) and any("disagrees with scoring rubric filename" in p
+                             and "header" in p for p in _r3s), str(_r3s))
+
+    # The live header uses an EN DASH, not a hyphen. A separator class that
+    # missed it would yield header_version=None and report "could not locate"
+    # instead of a mismatch -- a check that looks alive and tests nothing.
+    check("surface_preflight scoring_version_pins: hyphen and em dash also parse",
+          check_scoring_version_pins(
+              _SVP_PIN, "**Rubric version:** v9 Patched (Patches 1-42)", _SVP_NAME) == []
+          and check_scoring_version_pins(
+              _SVP_PIN, "**Rubric version:** v9 Patched (Patches 1—42)", _SVP_NAME) == [],
+          "en/em/hyphen dash variants must all parse to " + _SVP_PIN)
+    _r4s = check_scoring_version_pins(_SVP_PIN, "no header line at all", _SVP_NAME)
+    check("surface_preflight scoring_version_pins: missing header line reported",
+          bool(_r4s) and any("could not locate" in p for p in _r4s), str(_r4s))
+
+    # The live files must agree with each other right now, argument-free.
+    check("surface_preflight scoring_version_pins: live repo is consistent",
+          check_scoring_version_pins() == [], str(check_scoring_version_pins()))
+
+    # --- check_private_school_rule_absent (Patch 57, INVERTED) ---
+    # Guards a DELETED rule. Derek's 7/5/26 note took six days and a direct
+    # decision to action; the list regrowing would undo that silently.
+    _PS_CLEAN = (
+        "### Auto-Skip Rules\n\n"
+        "| Rule | Condition |\n|------|-----------|\n"
+        "| Post older than 3 weeks | age > 504 hours |\n"
+        "| Out-of-scope geography, no US district scope | ISO alpha-2 codes "
+        "`US`, `CA`, `GB`, `AU` — the UK is `GB`, not `UK`. A `CA`, `GB` or "
+        "`AU` author is never skipped here. |\n\n"
+        "\n---\n\n"
+        "### Patch 47 -- historical entry naming Madina Academy and the "
+        "Catholic/Montessori/Waldorf keyword list verbatim for the record\n"
+    )
+    # The fixture repeats CA/GB/AU AFTER the em dash on purpose: that is the
+    # real row's shape, and a row-wide presence test passes on it even when a
+    # code has been dropped from the enumeration. Keeping the repetition here
+    # is what stops this suite from re-accepting the mutant that survived on
+    # 2026-08-12.
+    check("surface_preflight private_school_absent: clean section passes",
+          check_private_school_rule_absent(_PS_CLEAN) == [],
+          str(check_private_school_rule_absent(_PS_CLEAN)))
+
+    # THE discrimination that matters: the patch log quotes the deleted list
+    # verbatim (Patch 47's blast radius, Patch 57's own resolution). A
+    # whole-file grep would fire forever and could only be silenced by
+    # censoring the history. Anchoring to the section is what makes the check
+    # usable at all -- if this test ever fails, the anchor broke, not the rule.
+    check("surface_preflight private_school_absent: patch-log mentions do NOT fire",
+          check_private_school_rule_absent(_PS_CLEAN) == [],
+          "keywords after the section's closing --- must be ignored")
+
+    _PS_ROW_BACK = _PS_CLEAN.replace(
+        "| Post older than 3 weeks | age > 504 hours |\n",
+        "| Post older than 3 weeks | age > 504 hours |\n"
+        "| Private school — keyword match | contains Academy, Montessori |\n")
+    _r_ps1 = check_private_school_rule_absent(_PS_ROW_BACK)
+    check("surface_preflight private_school_absent: resurrected row detected",
+          any("row titled 'Private school' is back" in p for p in _r_ps1), str(_r_ps1))
+    check("surface_preflight private_school_absent: resurrected keywords named",
+          any("'academy'" in p for p in _r_ps1) and any("'montessori'" in p for p in _r_ps1),
+          str(_r_ps1))
+
+    # A keyword smuggled into a NOTE rather than a table row still fires --
+    # the check is scoped to the section, not to table rows.
+    _PS_NOTE = _PS_CLEAN.replace(
+        "\n---\n", "\n**Note:** skip anything named Waldorf.\n\n---\n", 1)
+    check("surface_preflight private_school_absent: keyword in a section note detected",
+          any("'waldorf'" in p for p in check_private_school_rule_absent(_PS_NOTE)),
+          str(check_private_school_rule_absent(_PS_NOTE)))
+
+    # Word-boundary, not substring: 'st.' must not match inside ordinary
+    # prose, or the check false-positives on its first run and gets deleted.
+    _PS_PROSE = _PS_CLEAN.replace(
+        "| Post older than 3 weeks | age > 504 hours |",
+        "| Post older than 3 weeks | the newest post. the oldest post. |")
+    check("surface_preflight private_school_absent: 'st.' does not match inside prose",
+          check_private_school_rule_absent(_PS_PROSE) == [],
+          str(check_private_school_rule_absent(_PS_PROSE)))
+
+    check("surface_preflight private_school_absent: live rubric has no private-school rule",
+          check_private_school_rule_absent() == [],
+          str(check_private_school_rule_absent()))
+
+    # --- check_geography_scope_parity (Patch 56) ---
+    check("surface_preflight geography_scope: clean section passes",
+          check_geography_scope_parity(_PS_CLEAN, frozenset({"US", "CA", "GB", "AU"})) == [],
+          str(check_geography_scope_parity(_PS_CLEAN, frozenset({"US", "CA", "GB", "AU"}))))
+
+    _r_g1 = check_geography_scope_parity(_PS_CLEAN, frozenset({"US", "CA", "GB", "AU", "NZ"}))
+    check("surface_preflight geography_scope: code in constant but not rubric detected",
+          any("does not name them" in p and "NZ" in p for p in _r_g1), str(_r_g1))
+
+    _r_g2 = check_geography_scope_parity(_PS_CLEAN, frozenset({"US", "CA"}))
+    check("surface_preflight geography_scope: code in rubric but not constant detected",
+          any("IN_SCOPE_COUNTRY_CODES does not" in p for p in _r_g2), str(_r_g2))
+
+    # `UK` is excluded from the comparison because it appears only in the
+    # negative warning -- but the warning itself is asserted, since losing it
+    # is how the rule silently stops matching British authors.
+    _PS_NO_UK_WARN = _PS_CLEAN.replace("the UK is `GB`, not `UK`", "")
+    check("surface_preflight geography_scope: missing GB-not-UK warning detected",
+          any("lost its" in p for p in
+              check_geography_scope_parity(_PS_NO_UK_WARN, frozenset({"US", "CA", "GB", "AU"}))),
+          str(check_geography_scope_parity(_PS_NO_UK_WARN, frozenset({"US", "CA", "GB", "AU"}))))
+
+    # Filtered by line rather than by an exact string: a literal replace
+    # target silently stops removing anything the moment the row is reworded,
+    # and the fixture then tests nothing while still looking deliberate.
+    # That happened here on 2026-08-12 and the assertion caught it.
+    _PS_NO_GEO_ROW = "\n".join(
+        ln for ln in _PS_CLEAN.splitlines() if "geography" not in ln.lower())
+    check("surface_preflight geography_scope: deleted geography row detected",
+          any("no Auto-Skip Rules row mentioning 'geography'" in p
+              for p in check_geography_scope_parity(_PS_NO_GEO_ROW)), "row removal must fire")
+
+    check("surface_preflight geography_scope: live rubric matches IN_SCOPE_COUNTRY_CODES",
+          check_geography_scope_parity() == [], str(check_geography_scope_parity()))
 
     # --- check_verifier_identity ---
     check("surface_preflight verifier_identity: clean",
