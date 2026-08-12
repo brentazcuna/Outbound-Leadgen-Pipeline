@@ -580,6 +580,67 @@ def _parse_finished_at(finished: str) -> datetime:
     return finished_at
 
 
+# P85, 2026-08-12: SPLIT EACH LANE CALL INTO BATCHES OF <= SCRAPE_BATCH_SIZE.
+#
+# THE MEASUREMENT. Cycle 31607801791 (2026-08-12), reconstructed from the Apify
+# bill because nothing in the repo records per-query outcomes for a production
+# cycle. The vendor's pay-per-event schedule makes this exact: post $0.002 +
+# main profile $0.002 = $0.004/post, 0-result query $0.001, actor start
+# $0.00005. Solving cost = 0.004*posts + 0.001*zeros + 0.00005 against
+# Run_Log's 45 posts and the 11 distinct strings in Scored Posts column AA has
+# ONE solution:
+#
+#   main call   18 queries -> 10 returned (25 posts),  8 returned ZERO  (44%)
+#   retry call   8 queries ->  1 returned (20 posts),  7 returned ZERO
+#   net         18 queries -> 11 produced posts,       7 still empty    (39%)
+#
+# Three independent checks agree: posts sum to Run_Log's 45, zero-charges sum
+# to the $0.015 residual, producing queries sum to column AA's 11 distinct.
+#
+# WHY BATCH. The serial arm -- one query per actor call, which is what
+# keyword_yield.py and measure_keyword_candidates.py both do
+# (`run_scrape([keyword])`) -- reads a 30.0% zero rate on demonstrably-alive
+# keywords, 12 of 40 draws across two designs
+# (docs/step1_serial_baseline_2026-08-12.md). Production at 18-in-one-call read
+# 44% first-pass on the cycle above. If that gap is concurrency, a smaller
+# batch recovers supply for almost nothing: one extra actor start is $0.00005,
+# so 18 queries in two batches costs a twentieth of a cent more than one.
+#
+# 10 IS NOT DERIVED FROM ANYTHING. It is below production's 18 and above the
+# serial 1, and it splits the current lane into two even-ish batches. What
+# WOULD derive it is a batch-size sweep, which nobody has run. Do not write
+# this number down as measured.
+#
+# THIS IS A PARTITION, NOT A LOOP. scrape_lane's docstring says "RETRY EXACTLY
+# ONCE. NEVER LOOP", and that policy is untouched: every query appears in
+# exactly one first-pass batch and at most one retry batch, so it is still
+# attempted at most twice, exactly as before.
+#
+# B7 IS UNAFFECTED, and this is the check to redo if the function changes
+# again. theoretical_max_records() bounds a lane at len(queries) * maxPosts.
+# Batching repartitions which call a query rides in; it does not let any query
+# ride in two first-pass calls. A query still contributes records from at most
+# one first call plus at most one retry, so the merged count still cannot
+# exceed the bound and a legitimate cycle still cannot arm B7.
+#
+# WHAT TO MEASURE NEXT: the first-pass zero rate against the 44% baseline
+# above, on the next 1-2 cycles. If it does not move, batching is not the
+# mechanism and this should be reverted rather than tuned -- a smaller batch
+# size would be fitting noise.
+SCRAPE_BATCH_SIZE = 10
+
+
+def _batched(queries: list[str]) -> list[list[str]]:
+    """Consecutive chunks of at most SCRAPE_BATCH_SIZE, order preserved.
+
+    An EMPTY query list yields one empty batch, not zero batches, so
+    scrape_lane makes exactly the same single call it made before P85 for that
+    input. Returning [] instead would silently make an empty lane do nothing
+    and leave finished_at unset."""
+    return [queries[i:i + SCRAPE_BATCH_SIZE]
+            for i in range(0, len(queries), SCRAPE_BATCH_SIZE)] or [list(queries)]
+
+
 def scrape_lane(queries: list[str], overrides: dict | None = None,
                  timeout_s: int = 1800) -> tuple[list[dict], datetime, dict]:
     """Run one lane end-to-end -- start, fetch, detect and recover per-query
@@ -641,29 +702,38 @@ def scrape_lane(queries: list[str], overrides: dict | None = None,
                           ([] if no retry ran or nothing stayed empty),
       }
     """
-    run = run_scrape(queries, timeout_s=timeout_s, overrides=overrides)
-    finished_at = _parse_finished_at(run.get("finishedAt", ""))
-    items = fetch_items(run["defaultDatasetId"])
-
+    items: list[dict] = []
+    finished_at = None
     first_call_counts: dict[str, int] = {}
-    for item in items:
-        q = _dig(item, "query", "search")
-        if q is not None:
-            first_call_counts[q] = first_call_counts.get(q, 0) + 1
+    for batch in _batched(queries):
+        run = run_scrape(batch, timeout_s=timeout_s, overrides=overrides)
+        batch_finished = _parse_finished_at(run.get("finishedAt", ""))
+        finished_at = (batch_finished if finished_at is None
+                       else max(finished_at, batch_finished))
+        batch_items = fetch_items(run["defaultDatasetId"])
+        for item in batch_items:
+            q = _dig(item, "query", "search")
+            if q is not None:
+                first_call_counts[q] = first_call_counts.get(q, 0) + 1
+        items.extend(batch_items)
     missing = [q for q in queries if q not in first_call_counts]
 
     retry_counts: dict[str, int] = {}
     still_missing: list[str] = []
     if missing:
-        retry_run = run_scrape(missing, timeout_s=timeout_s, overrides=overrides)
-        retry_finished_at = _parse_finished_at(retry_run.get("finishedAt", ""))
-        finished_at = max(finished_at, retry_finished_at)
-        retry_items = fetch_items(retry_run["defaultDatasetId"])
-        for item in retry_items:
-            q = _dig(item, "query", "search")
-            if q is not None:
-                retry_counts[q] = retry_counts.get(q, 0) + 1
-        items.extend(retry_items)
+        # The retry is batched too, on the same ceiling. Each missing query
+        # appears in exactly ONE retry batch, so this is still "retry once"
+        # per query -- a partition, not a loop.
+        for batch in _batched(missing):
+            retry_run = run_scrape(batch, timeout_s=timeout_s, overrides=overrides)
+            retry_finished_at = _parse_finished_at(retry_run.get("finishedAt", ""))
+            finished_at = max(finished_at, retry_finished_at)
+            retry_items = fetch_items(retry_run["defaultDatasetId"])
+            for item in retry_items:
+                q = _dig(item, "query", "search")
+                if q is not None:
+                    retry_counts[q] = retry_counts.get(q, 0) + 1
+            items.extend(retry_items)
         still_missing = [q for q in missing if q not in retry_counts]
 
     diagnostics = {
