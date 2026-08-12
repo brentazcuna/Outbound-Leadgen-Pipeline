@@ -19,13 +19,20 @@ Each check is a pure function, argument-free in production (it reads the
 real repo files via `Path(__file__).parent.parent / ...`), and returns
 `list[str]` of stable, human-readable problem strings -- no timestamps, no
 absolute paths, no dict/set-ordering dependence. Empty list = clean.
-`check_surfaces()` runs all nine and concatenates the results.
+`check_surfaces()` runs all ten and concatenates the results.
+
+The tenth [P88] aims the same principle at CONTEXT.md, the domain glossary:
+every term there names a code fact, and the check resolves each one by
+importing or calling the thing it names. Until P88 nothing read that file at
+all, and it had already accumulated a claim that was never true.
 
 Nothing under src/ may import this module on the runtime path. Verify with
 `grep -rn "surface_preflight" src/` -- it must return only this file.
 """
 from __future__ import annotations
 
+import dataclasses
+import importlib
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -57,6 +64,44 @@ FIELD_MAP_PATH = Path(__file__).parent.parent / "rubrics" / "field_map.md"
 # check_scoring_input_contract's field_map leg would permanently report two
 # keys "missing from field_map" that were never supposed to be there.
 SYNTHESIZED_SCORING_FIELDS = frozenset({"POST_NUMBER", "SCRAPE_TIME"})
+
+CONTEXT_PATH = Path(__file__).parent.parent / "CONTEXT.md"
+
+# A glossary ENTRY, as CONTEXT.md writes them: a bold term at the start of a
+# line, followed by an em dash. `**Author Profile** — everything known ...`.
+#
+# THIS IS A PROXY and is written down as one. What it approximates is "this
+# paragraph defines a domain term". What it knowingly misses: a term written
+# with a colon, a hyphen, or no dash at all. What it knowingly over-catches: an
+# ordinary emphasised sentence that happens to open a line and continue with an
+# em dash. Both failure modes are self-announcing rather than silent -- a missed
+# term is a term with no binding requirement (the check simply never sees it),
+# and an over-caught sentence fails loudly asking for a binding it should not
+# need, at which point the fix is to rephrase the sentence or make it a real
+# entry. Neither can quietly pass a false claim, which is the property that
+# matters here.
+_GLOSSARY_TERM_RE = re.compile(r"^\*\*(.+?)\*\*\s+—\s", re.M)
+
+# The machine-readable half of a glossary entry. Invisible in rendered
+# markdown, so the prose stays prose.  `<!-- binds: dataclass:src.x.Y -->`
+_BINDING_RE = re.compile(r"<!--\s*binds:\s*(.+?)\s*-->")
+
+# Only this repo's own modules may be named in a binding. CONTEXT.md is
+# repo-controlled, so this is not a trust boundary -- it is a scope statement:
+# a glossary term describes THIS pipeline, and a binding that reaches outside
+# src/ is a sign the term is describing something else.
+_BINDING_MODULE_PREFIX = "src."
+
+
+def _emitted_scoring_keys() -> list[str]:
+    """The field names src/scoring.py:_post_block actually emits, obtained by
+    CALLING it against an empty record -- never by parsing its source.
+
+    Factored out because two checks need the same fact and a second derivation
+    is a second thing to drift: check_scoring_input_contract compares it to two
+    docs, and check_domain_glossary resolves `emits:` bindings against it."""
+    block = _post_block(1, defaultdict(str), "2026-01-01 00:00 UTC")
+    return [line.split(":", 1)[0] for line in block.splitlines() if line]
 
 
 def check_rubric_substitution(gen_system_text: str | None = None,
@@ -782,8 +827,7 @@ def check_scoring_input_contract(emitted_keys: list[str] | None = None,
     problems: list[str] = []
 
     if emitted_keys is None:
-        block = _post_block(1, defaultdict(str), "2026-01-01 00:00 UTC")
-        emitted_keys = [line.split(":", 1)[0] for line in block.splitlines() if line]
+        emitted_keys = _emitted_scoring_keys()
     emitted_set = set(emitted_keys)
 
     if rubric_text is None:
@@ -870,13 +914,160 @@ def check_scoring_input_contract(emitted_keys: list[str] | None = None,
     return problems
 
 
+def _resolve_binding(verb: str, target: str) -> tuple[bool | None, str]:
+    """Resolve one binding to (holds, detail). `holds is None` means the
+    binding could not be evaluated at all -- an unknown verb, a malformed
+    target, a module that will not import -- and is ALWAYS a problem, whether
+    or not the binding was negated. Only the attribute-level fact is negatable;
+    a `!` binding whose MODULE is missing still fails, so a typo'd module name
+    cannot quietly satisfy an inverted claim."""
+    if verb == "emits":
+        if not target:
+            return None, "empty key"
+        return target in set(_emitted_scoring_keys()), f"key {target!r}"
+
+    ref, _, member_value = target.partition("#")
+    module_name, _, attr = ref.rpartition(".")
+    if not module_name or not attr:
+        return None, f"malformed target {target!r} (expected module.NAME)"
+    if not module_name.startswith(_BINDING_MODULE_PREFIX):
+        return None, (f"target {target!r} is outside {_BINDING_MODULE_PREFIX}* "
+                      "-- a glossary term must describe this pipeline")
+    try:
+        module = importlib.import_module(module_name)
+    except Exception as exc:  # noqa: BLE001 -- any import failure is the same problem
+        return None, f"module {module_name!r} does not import ({type(exc).__name__})"
+
+    if verb == "constants":
+        return (any(n.startswith(attr) for n in vars(module)),
+                f"a module-level name starting with {attr!r} in {module_name}")
+
+    obj = getattr(module, attr, None)
+    if verb == "dataclass":
+        params = getattr(obj, "__dataclass_params__", None)
+        return (dataclasses.is_dataclass(obj) and bool(getattr(params, "frozen", False)),
+                f"{ref} is a frozen dataclass")
+    if verb == "callable":
+        return callable(obj), f"{ref} is callable"
+    if verb == "member":
+        if not member_value:
+            return None, f"malformed target {target!r} (expected module.CONST#value)"
+        try:
+            return member_value in obj, f"{member_value!r} in {ref}"
+        except TypeError:
+            return None, f"{ref} is not a container"
+    return None, f"unknown binding verb {verb!r}"
+
+
+def check_domain_glossary(context_text: str | None = None) -> list[str]:
+    """CONTEXT.md names the concepts this pipeline's code and docs are supposed
+    to mean the same thing by. Until now nothing read it. It is, by CLAUDE.md's
+    own definition, a surface stating facts about code with no parity check --
+    and the failure that follows is not hypothetical.
+
+    THE TRIGGERING CASE. PR #123 (2026-08-12) added a `Scrape Result` entry
+    describing it as "returned as a frozen dataclass in the same register as
+    Author Profile and Posting Account". Present tense. No such dataclass
+    exists: scrape_lane still returns a 3-tuple, and the dataclass is decision 3
+    of a refactor that is designed and deliberately not built
+    (docs/handoff_scrape_seam_refactor_2026-08-12.md). That claim was not stale,
+    which is the shape #123 was written to catch -- it was never true. The same
+    PR's commit message argues that a claim about code needs an owner that
+    DERIVES it, and then wrote an underived one into the only file nothing
+    mechanically reads.
+
+    HOW IT WORKS. Every glossary entry carries a machine-readable binding, an
+    HTML comment invisible in rendered markdown:
+
+        **Data Gap** — a named absence in an Author Profile ...
+        <!-- binds: constants:src.author_profile.GAP_ -->
+
+    Every detected entry MUST carry at least one; a term with none is itself a
+    problem, so a new term cannot be added unchecked. All of an entry's
+    bindings must hold. Five verbs:
+
+        dataclass:mod.Name        importable, a dataclass, and frozen=True
+        callable:mod.name         importable and callable
+        constants:mod.PREFIX      >=1 module-level name starting with PREFIX
+        member:mod.CONST#value    value is in that module-level collection
+        emits:KEY                 KEY is in what _post_block actually emits
+
+    A `!` before the target INVERTS the assertion -- `dataclass:!src.
+    apify_client.ScrapeResult` asserts the name does NOT resolve. This is the
+    same inversion check_closer_family_names already applies to the verifier
+    surface, and it is what lets a designed-not-built concept be named honestly:
+    the entry says the dataclass does not exist yet, and the day someone builds
+    it this check fails and makes them update the prose. The ratchet runs in
+    both directions.
+
+    EXCEPTIONS DEFAULT CLOSED. An unknown verb, a malformed target, a module
+    outside src/, or a module that will not import is a problem rather than a
+    skipped binding -- otherwise a typo would read as a passing check, which is
+    the exact failure mode this file exists to prevent. Only attribute-level
+    facts are negatable; see _resolve_binding.
+
+    WHAT THIS DOES NOT CHECK, stated because a check's blind spots are how the
+    next drift gets in: it verifies that a term's binding still holds, NOT that
+    the binding is the right one for the prose, and NOT that the prose
+    describing the concept is accurate. A binding is a tripwire on the fact
+    most likely to move underneath the words, not a proof of the words."""
+    problems: list[str] = []
+    if context_text is None:
+        context_text = CONTEXT_PATH.read_text(encoding="utf-8")
+
+    matches = list(_GLOSSARY_TERM_RE.finditer(context_text))
+    if not matches:
+        problems.append(
+            "domain glossary: found no glossary entries in CONTEXT.md -- either "
+            "the file is empty or the entry format changed"
+        )
+        return problems
+
+    for i, match in enumerate(matches):
+        term = match.group(1)
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(context_text)
+        section = context_text[match.start():end]
+        specs = _BINDING_RE.findall(section)
+        if not specs:
+            problems.append(
+                f"domain glossary: term '{term}' has no `<!-- binds: ... -->` "
+                "line -- every term must name a code fact that can be checked "
+                "by calling or importing something"
+            )
+            continue
+        for spec in specs:
+            verb, sep, target = spec.partition(":")
+            if not sep:
+                problems.append(
+                    f"domain glossary: term '{term}' has a malformed binding "
+                    f"{spec!r} -- expected `verb:target`"
+                )
+                continue
+            negated = target.startswith("!")
+            holds, detail = _resolve_binding(verb.strip(), target[1:] if negated else target)
+            if holds is None:
+                problems.append(
+                    f"domain glossary: term '{term}' has an unresolvable "
+                    f"binding {spec!r} -- {detail}"
+                )
+            elif holds is not (not negated):
+                problems.append(
+                    f"domain glossary: term '{term}' asserts "
+                    f"{'NOT ' if negated else ''}{detail}, but that is "
+                    f"{'true' if holds else 'false'} of the code today"
+                )
+    return problems
+
+
 def check_surfaces() -> list[str]:
-    """Run all nine surface-integrity checks against the real repo files
+    """Run all ten surface-integrity checks against the real repo files
     and concatenate their findings. CI-only: never called from the runtime
-    pipeline path. Two of the nine inspect what is actually SENT rather than
-    what is on disk: check_rubric_embed_integrity on the rubric text [P72],
-    and check_scoring_input_contract on the scoring prompt's field set (it
-    calls _post_block rather than reading its source)."""
+    pipeline path. Three of the ten inspect what the code actually DOES rather
+    than what is on disk: check_rubric_embed_integrity on the rubric text
+    [P72], check_scoring_input_contract on the scoring prompt's field set (it
+    calls _post_block rather than reading its source), and
+    check_domain_glossary, which resolves every CONTEXT.md term by importing or
+    calling the thing it names [P88]."""
     problems: list[str] = []
     problems += check_rubric_substitution()
     problems += check_version_pins()
@@ -887,4 +1078,5 @@ def check_surfaces() -> list[str]:
     problems += check_closer_family_names()
     problems += check_rubric_embed_integrity()
     problems += check_scoring_input_contract()
+    problems += check_domain_glossary()
     return problems
