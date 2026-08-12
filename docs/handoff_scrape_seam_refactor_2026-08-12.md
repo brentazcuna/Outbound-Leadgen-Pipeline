@@ -1,0 +1,154 @@
+# Handoff — the scrape-seam refactor. DESIGNED, NOT BUILT.
+
+**Written 2026-08-12 ~17:50 ET. Brent's instruction: build this in a NEW
+session, when he says so. Do not start it because you found this file.**
+
+Eight decisions were settled with Brent in a grilling pass. They are **not open
+for re-litigation** — if you disagree, say so and get his call, do not quietly
+choose differently. Everything below the decisions is the reasoning that
+produced them, recorded so you don't have to re-derive it.
+
+**Prerequisite: PR #123 should merge first.** Its spend-gate assertions are the
+safety net for decision 5, and `CONTEXT.md`'s new vocabulary is what the code
+comments will refer to.
+
+---
+
+## Why this refactor exists
+
+Production enters the scrape stage at `scrape_lane()` (`src/main.py:61`), which
+owns two behaviours that exist because the actor is unreliable: **retry-once per
+Empty Return** (P82) and **batching to ≤10** (P85).
+
+But every substitution point in the repo sits one level *lower*. Tests rebind
+`_ap.run_scrape` / `_ap.fetch_items`; all three measurement harnesses call
+`run_scrape` directly — `keyword_yield.py:223`, `measure_keyword_candidates.py:287`,
+`scrape_probe.py:618`. So `scrape_lane` is a **layer**, and the seam is beneath it.
+
+**The consequence is measured, not theoretical.** Every "measured dead" keyword
+verdict this project holds was taken on a path with **no retry**. The serial
+harness reads a 30.0% zero rate; production the same day retried down to 7-of-18
+still empty. `SCRAPE_BATCH_SIZE`'s own comment compares those two numbers as if
+only *grouping* differed — retry differs too, so the instrument and production
+vary on two axes at once, and the hypothesis built on it failed.
+
+The trigger case: `elementary reading teacher` read zero in two paid studies and
+scored **71 (Engage)** in production hours later.
+
+---
+
+## The eight decisions
+
+| # | Decision | The reasoning that survives |
+|---|---|---|
+| **1** | **Retried by default, raw available.** | Retried answers "what is this string worth in production"; raw answers "how unreliable is the actor". Both are wanted. Raw-only is what corrupted the dead-keyword corpus. |
+| **2** | **One seam.** `run_scrape` → `_run_scrape` (private); raw is an explicit argument on `scrape_lane`. | The defect was never that a raw path existed — it was that raw was the **default and easiest** thing to reach. Three harnesses took it without deciding to. A visible argument converts an invisible omission into a recorded, greppable decision. Accept that this is a convention, not enforcement: `scrape_probe.py` already imports `_token`. |
+| **3** | **Frozen `Scrape Result` dataclass** replaces the 3-tuple, carrying per-run metadata including `usageTotalUsd`. | Matches the repo's own idiom — `AuthorProfile`, `PostingAccount`, both frozen, both "facts and named absences only". Rejected extending the `diagnostics` dict: it is already an untyped 5-key bag read by string key, and per-run *billing* facts next to per-query *outcome* facts is one bag holding two concerns. |
+| **4** | **Raw = un-retried only.** Batch size stays a module constant. | No live caller needs retry-off-but-batched or the reverse. The two keyword harnesses pass a list of ONE, so batching is already a no-op for them. **Accepted cost: the concurrency ablation (18 vs 24) stays blocked until someone adds a parameter.** Fine — P85's own result weakened that experiment's premise. |
+| **5** | **Collapse** `keyword_yield.run_pass` and `measure_keyword_candidates.run_pass`. `scrape_probe` keeps its loop. | They differ by exactly one thing: the `meta` dict of run id / dataset id / `usageTotalUsd`. Decision 3 moves that into the result, after which they are *identical*, not merely similar. `scrape_probe` is a genuine second adapter — per-arm overrides with `None`-deletion, budget gate, arm-E raw-item industry discovery, tier proxy instead of scoring. |
+| **6** | **Names: `Scrape Result`, `Empty Return`.** | Already in `CONTEXT.md` (PR #123). `Empty Return` is the repo's own phrase from `scrape_lane`'s docstring, not a coinage. Rejected "Lane Result" — harnesses aren't lanes, and naming the shared concept after one of its two callers is how this mismatch started. |
+| **7** | **Internal seam** (`_run_scrape`) for the module's unit tests; **transport-level fake** for the whole-cycle test. | The design vocabulary explicitly sanctions internal seams private to a module's implementation. `tests_logic`'s substitution is fine and stays. `tests_main_integration`'s fake is not: it **simulates `scrape_lane`'s control flow** (`_lane_ptr`, `_retry_expected`) and **had to be updated when P85 landed** — the tell that it drifts with the function instead of pinning it. |
+| **8** | **Merge then verify immediately** with a dispatched cycle. | Never let the 06:00 ET scheduled run be the first execution. `postedLimit: "24h"` does not self-heal: a broken cycle is supply permanently gone. This is what we did for P85 and it confirmed the change live in four minutes. |
+
+---
+
+## File-by-file
+
+| File | Change |
+|---|---|
+| `src/apify_client.py` | `_run_scrape` private; `scrape_lane` gains the raw argument, returns `ScrapeResult`; per-run metadata captured across **all** batches and retries (there are N runs per call, not one). |
+| `src/main.py` | Unpack `ScrapeResult` instead of the 3-tuple (`main.py:61`). |
+| `keyword_yield.py` / `measure_keyword_candidates.py` | One shared `run_pass` at the seam. The `meta` dict disappears — the result carries it. |
+| `scrape_probe.py` | Calls the seam; keeps arms, budget gate, arm-E raw-item discovery. |
+| `tests_logic.py` | Unpacking updated; internal-seam substitution kept; new coverage for raw and for the result shape. |
+| `tests_main_integration.py` | Fake moves to the transport. `_lane_ptr` / `_retry_expected` go away. |
+| `run_suites.py` | Floor raised. |
+
+---
+
+## Three risks to carry in
+
+**1. The Run_Log Notes string is the live instrument. Do not lose it.**
+`main.py` builds `"N queries returned 0 on the first call [...] recovered [...]
+still empty after retry: [...]"` from the diagnostics this refactor moves.
+**That string is currently the primary read for both P85's and P86's results** —
+it is how the batching hypothesis was falsified and how the P86 three-cycle
+candidate read will be taken. Pin its shape with a test; do not trust it to
+survive.
+
+**2. Behaviour must be provably unchanged for production.**
+Same queries, same retry-once, same batch size — otherwise the P86 three-cycle
+read is confounded. **Mutation-verify this, don't assert it.**
+
+**3. Spend gates stay at the call site.**
+Pinned by PR #123 with five checks, mutation-verified by moving a gate inside
+`run_pass`. Keep them passing; do not "simplify" a gate into the shared body.
+
+---
+
+## Facts established — do not re-derive
+
+- **`scrape_lane`'s B7 invariant has an unverified precondition.** `missing` is
+  computed by exact string match against the actor's echoed `query.search`. If
+  that field is ever absent or normalised, **every query reads as missing** →
+  full retry every cycle, doubled spend, silent — and unattributed items arrive
+  from both calls, breaking the very bound the docstring says cannot break.
+  **Every test fixture pre-tags `query.search`, so the suite structurally cannot
+  see this.** Worth a test while you are in here.
+- `b7_ceiling()` is a pass-through — `int(theoretical_max_records() * B7_HEADROOM)`
+  — and `main.py:136-137` already writes that expression out longhand in its
+  alert string. `theoretical_max_records()` does earn its keep (per-lane override
+  precedence).
+- `_dig` is shallow: six call sites, all in-file, all depth-2, and the code has
+  already learned to route the seven author fields *around* it through
+  `author_profile.build()`.
+- `_batched([])` fires a **real, billed** actor call with `searchQueries: []`.
+  Documented as pre-P85 parity, never as a cost decision.
+- `apify_client.py` is **65% comment/docstring**; lines 114–533 are 420 lines of
+  which 356 are comment, wrapping 24 lines of literal query strings.
+- Vendor pay-per-event schedule, confirmed: post $0.002 + main profile $0.002 =
+  **$0.004/post**; **0-result query $0.001, billed per query even inside a
+  batched call**; actor start $0.00005. A zero-result single-keyword run is
+  exactly **$0.00105**.
+- **Run_Log's Notes column already records the Empty Return diagnostics in plain
+  text.** Billing reconstruction agreed with it exactly (8/1/7) — that is how the
+  method got validated — but it was never needed. Check what is already recorded
+  before deriving.
+
+---
+
+## Verification protocol (decision 8)
+
+1. Merge.
+2. **Immediately** `gh workflow run daily-cycle --ref master`.
+3. Confirm the run is `OK` **and** that Run_Log's Notes column still carries the
+   Empty Return diagnostics in the same shape.
+4. Confirm the Apify run list shows the expected call pattern — for a 31-query
+   lane at `SCRAPE_BATCH_SIZE = 10`, four first-pass runs plus retry runs.
+5. Only then walk away.
+
+---
+
+## Where the architecture review lives
+
+This was candidate #1 of six, from `/improve-codebase-architecture` scoped to
+scrape → scoring. The report was written to the OS temp directory and is **not
+in the repo** — it will not survive. The other five candidates, briefly, so they
+are not lost:
+
+2. **Eligibility is stated five times in four modules and the statements
+   disagree** (`Total_Score >= 45` is read by nothing downstream;
+   `is_eligible(ACTION)` is the real gate). *Strong — flagged as the cheapest
+   high-value alternative to this one.*
+3. **`_verify_scores`: five correction rules behind a `-> None`.** Docstring says
+   three, `core.py` says four. Order load-bearing but invisible in the outcome.
+   Audit trail appended into a model-authored field that gets truncated at 2000
+   chars — the correction is at the end, so it is what gets cut. *Strong.*
+4. **The scored-row write path is never composed in any test.** `run()` is tested
+   over seven stubs and **`score_batch` is executed by no test at all** —
+   `scoring.complete_json` is never rebound anywhere in the suite. *Strong.*
+5. Scrape config: 356 comment lines around 24 lines of query strings. *Worth
+   exploring.*
+6. `dedup` returns three ints and six facts you must already know — mutates
+   caller dicts in place, positional survivorship. *Speculative: one production
+   caller, so the seam is hypothetical.*
