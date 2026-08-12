@@ -160,7 +160,47 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1372), # 1364 -> 1372: +8 net for P89 (detail below).
+    ("tests_logic.py", 1392), # 1372 -> 1392: +20 for Patches 56/57 (geography
+                              # widened to US/CA/GB/AU, private-school
+                              # auto-skip removed) and their three preflight
+                              # guards. RECOUNTED from `grep -c '^PASS'`
+                              # after rebasing onto post-P89 master; the
+                              # branch was cut pre-P77/P88/P89 and its own
+                              # entry read 1315 -> 1322.
+                              # 1364 -> 1372: +8 net for P89 (detail below).
+    # 1315 -> 1322: +7 for check_scoring_version_pins, a leg that never
+    # existed -- check_version_pins covers only the COMMENT rubric, so the
+    # scoring rubric's pin/header/filename could disagree silently. Proven by
+    # mutation 2026-08-12: SCORING_RUBRIC_VERSION reverted to v7_patched55
+    # against a v7_patched56 file produced no problem and left the suite
+    # green. Counts the clean case, both legs of the surviving mutant, the
+    # header/filename disagreement a rename invites, the en/em/hyphen dash
+    # variants (the live header uses an EN DASH -- a separator class that
+    # missed it would report "could not locate" instead of a mismatch and
+    # test nothing), the missing-header case, and an argument-free assertion
+    # that the live repo agrees with itself. RECOUNTED from
+    # `grep -c '^PASS'`. [2026-08-12]
+    # 1322 -> 1335: +13 putting the two NEW RULES under mechanical guard, so
+    # neither can drift back in prose. Code cannot ENFORCE either -- the
+    # scoring model decides both by reading the rubric -- so these fail the
+    # BUILD when the rubric text stops matching src/core.py's declaration.
+    # check_private_school_rule_absent is INVERTED (Patch 57 deleted the rule;
+    # a deletion needs guarding too, and the only place it can grow back is
+    # the surface it was deleted from). check_geography_scope_parity compares
+    # the rubric's in-scope codes to IN_SCOPE_COUNTRY_CODES. Counts both
+    # clean cases, the resurrected row, keywords returning via a table row AND
+    # via a section note, the 'st.'-inside-prose false positive that would
+    # have got the check deleted on day one, the patch-log discrimination
+    # (deleted keywords are quoted verbatim in the history and must NOT fire
+    # -- a whole-file grep could only pass by censoring the record), codes
+    # missing/extra vs the constant, the lost GB-not-UK warning, and the
+    # deleted geography row. Mutation-verified against the LIVE rubric, 4 of
+    # 4 killed; M2 (a code dropped from the enumeration while surviving in the
+    # same row's prose) SURVIVED the first version of the check and is why it
+    # anchors to the enumeration rather than the row. RECOUNTED from
+    # `grep -c '^PASS'`. [2026-08-12]
+                              # [superseded floor line, kept as changelog]
+                              # 1288 -> 1304: +16 for
                               # RECOUNTED from `grep -c '^PASS'` after
                               # rebasing onto post-P88 master.
                               # 1344 -> 1364: +20 for P88 (detail below). The

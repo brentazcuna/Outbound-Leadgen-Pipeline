@@ -159,7 +159,8 @@ import requests
 sys.path.insert(0, ".")
 from src import author_profile, sheets
 from src.apify_client import APIFY_BASE, fetch_items, map_record
-from src.core import SCORED, normalize_url, rows_to_dicts
+from src.core import (REMOVED_PRIVATE_SCHOOL_KEYWORDS, SCORED,
+                      normalize_url, rows_to_dicts)
 from src.scoring import _post_block, build_system_prompt, score_batch
 
 # --- config from env ---------------------------------------------------------
@@ -208,17 +209,26 @@ CACHE_READ_PER_M = 0.50
 CHARS_PER_TOKEN_ESTIMATE = 4.0
 
 # Output tokens per scored post, UNMEASURED, derived from the output schema's
-# shape (rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched55.md's Output
+# shape (rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched57.md's Output
 # Schema block): 20 fields, several free-text *_Reason strings. Deliberately
 # generous so the dry-run estimate errs high rather than low.
 OUTPUT_TOKENS_PER_POST_ESTIMATE = 220
 
-# SAMPLING AID ONLY -- copied verbatim from the rubric's OWN published private-
-# school keyword list (rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched55.md,
-# line 65 as of Patches 52/53/54 -- shifted from line 64 when the Input format
-# block and the new AUTHOR_LOCATION note grew the file above it; the keyword
-# list's CONTENT is unchanged by this patch, only its line number moved --
-# "Private school — keyword match" auto-skip rule) so this script can
+# SAMPLING AID ONLY -- and, as of Patch 57 (2026-08-12), a HISTORICAL list
+# rather than a mirror of any live rule. The rubric's "Private school --
+# keyword match" auto-skip was REMOVED ENTIRELY at Patch 57, settling Derek's
+# 7/5/26 note ("We should not skip private schools"). Nothing in the rubric
+# matches on these words any more.
+#
+# The list is deliberately KEPT, unchanged, because it is the instrument for
+# measuring what Patch 57 released: the `private_school_keyword` stratum below
+# now selects "rows the deleted rule WOULD have skipped", which is exactly the
+# population a Patch 57 blast-radius rescore has to look at. Do not update it
+# to track the rubric -- there is no longer a rubric list to track, and
+# freezing it is what keeps the stratum comparable across the change.
+#
+# It was originally copied verbatim from the rubric's own published list so
+# this script could
 # choose WHICH rows to look at (the private_school_keyword stratum below). It
 # is NEVER used to score anything -- scoring happens entirely inside the real
 # score_batch() / build_system_prompt() call, which reads the rubric itself.
@@ -226,12 +236,12 @@ OUTPUT_TOKENS_PER_POST_ESTIMATE = 220
 # that module's own docstring: a district/private-school keyword list living
 # there would be a design regression, since author_profile reports facts and
 # named absences only and leaves every ICP judgment to the scoring model).
-PRIVATE_SCHOOL_KEYWORDS_SAMPLING_AID = [
-    "academy", "christian", "montessori", "grace", "trinity", "covenant",
-    "catholic", "lutheran", "baptist", "episcopal", "faith", "heritage",
-    "providence", "calvary", "emmanuel", "sacred", "st.", "saint", "blessed",
-    "immaculate", "notre dame", "waldorf", "reggio",
-]
+# Single source of truth is src/core.REMOVED_PRIVATE_SCHOOL_KEYWORDS. It used
+# to be duplicated here verbatim; two frozen copies of a list that must agree
+# is its own drift risk, and src/surface_preflight.py now asserts the rubric
+# contains NONE of these words, so the list needs one home. Aliased rather
+# than renamed so the stratum code below reads unchanged.
+PRIVATE_SCHOOL_KEYWORDS_SAMPLING_AID = list(REMOVED_PRIVATE_SCHOOL_KEYWORDS)
 
 DISTRICT_SIGNAL_KEYWORDS = [
     "school district", "public schools", "isd", "usd", "unified",

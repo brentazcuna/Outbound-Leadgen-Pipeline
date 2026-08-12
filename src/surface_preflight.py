@@ -19,7 +19,10 @@ Each check is a pure function, argument-free in production (it reads the
 real repo files via `Path(__file__).parent.parent / ...`), and returns
 `list[str]` of stable, human-readable problem strings -- no timestamps, no
 absolute paths, no dict/set-ordering dependence. Empty list = clean.
-`check_surfaces()` runs all ten and concatenates the results.
+`check_surfaces()` runs every check below and concatenates the results.
+The COUNT is deliberately not written here: it was '7 checks' in
+CLAUDE.md while nine ran, and a count in prose is a fact about code
+restated instead of derived. Read check_surfaces() if you need it.
 
 The tenth [P88] aims the same principle at CONTEXT.md, the domain glossary:
 every term there names a code fact, and the check resolves each one by
@@ -38,7 +41,8 @@ from collections import defaultdict
 from pathlib import Path
 
 from .config import Config
-from .core import RUBRIC_VERSION, SCORING_RUBRIC_VERSION
+from .core import (IN_SCOPE_COUNTRY_CODES, REMOVED_PRIVATE_SCHOOL_KEYWORDS,
+                    RUBRIC_VERSION, SCORING_RUBRIC_VERSION)
 from .generation import GEN_SYSTEM_PATH, RUBRIC_PATH, _rubric_for_model
 from .mechanical_checks import (
     BANNED_VOCAB, CLOSER_FAMILY_MAX_SHARE, MAX_QUESTIONS,
@@ -52,7 +56,7 @@ from .scoring import _post_block
 VERIFIER_PROMPT_PATH = Path(__file__).parent.parent / "prompts" / "verifier_system.md"
 SCORING_PROMPT_PATH = (
     Path(__file__).parent.parent / "rubrics"
-    / "HuddleUp_Claude_Scoring_Prompt_v7_patched55.md"
+    / "HuddleUp_Claude_Scoring_Prompt_v7_patched57.md"
 )
 FIELD_MAP_PATH = Path(__file__).parent.parent / "rubrics" / "field_map.md"
 
@@ -190,6 +194,229 @@ def check_version_pins(pin: str | None = None,
         problems.append(
             f"version pins: rubric header ({header_version}) disagrees with "
             f"rubric filename ({filename_version})"
+        )
+    return problems
+
+
+def check_scoring_version_pins(pin: str | None = None,
+                                header_text: str | None = None,
+                                filename: str | None = None) -> list[str]:
+    """The SCORING rubric declares its version in the same three independent
+    places the comment rubric does: SCORING_RUBRIC_VERSION in src/core.py
+    (stamped onto scored rows), the `**Rubric version:**` line in the rubric's
+    own header, and the version baked into the filename. check_version_pins
+    covers ONLY the comment rubric, so this leg did not exist at all.
+
+    A mutation on 2026-08-12 proved the gap was real rather than theoretical:
+    reverting SCORING_RUBRIC_VERSION to "v7_patched55" while the file was
+    named ..._v7_patched57.md with a matching header produced no preflight
+    problem and left all three suites green. That is the same drift the
+    comment-rubric check was written for (the mechanical_checks.py docstring
+    pin sitting at v1.7 for a full patch cycle).
+
+    The two rubrics' formats do NOT agree, so this deliberately shares no
+    normalization with check_version_pins:
+      * comment rubric -- header `**Version:** v1.24`, filename `v1_24`,
+        pin `v1.24`. The filename needs `_` -> `.` normalization.
+      * scoring rubric -- header `**Rubric version:** v7 Patched (Patches
+        1-56)`, filename `v7_patched57`, pin `v7_patched57`. The filename
+        matches the pin verbatim with NO normalization, and the header states
+        the same fact in prose that has to be reassembled from two capture
+        groups (the major version and the highest patch number).
+
+    The header's patch range is written with an EN DASH in the live file, not
+    a hyphen, so the separator class accepts both plus the em dash. Getting
+    that wrong would silently yield header_version=None and report a missing
+    header line rather than a mismatch.
+    """
+    problems: list[str] = []
+    if pin is None:
+        pin = SCORING_RUBRIC_VERSION
+    if header_text is None:
+        header_text = SCORING_PROMPT_PATH.read_text(encoding="utf-8")
+    if filename is None:
+        filename = SCORING_PROMPT_PATH.name
+
+    header_match = re.search(
+        r"\*\*Rubric version:\*\*\s*v(\d+)\s+Patched\s*"
+        r"\(\s*Patches\s*\d+\s*[-–—]\s*(\d+)\s*\)",
+        header_text,
+    )
+    header_version = (
+        f"v{header_match.group(1)}_patched{header_match.group(2)}"
+        if header_match else None
+    )
+
+    name_match = re.search(r"v(\d+)_patched(\d+)", filename)
+    filename_version = (
+        f"v{name_match.group(1)}_patched{name_match.group(2)}"
+        if name_match else None
+    )
+
+    if header_version is None:
+        problems.append(
+            "scoring version pins: could not locate a **Rubric version:** "
+            "line in the scoring rubric header"
+        )
+    if filename_version is None:
+        problems.append(
+            "scoring version pins: could not parse a version out of the "
+            "scoring rubric filename"
+        )
+
+    if header_version is not None and header_version != pin:
+        problems.append(
+            f"scoring version pins: SCORING_RUBRIC_VERSION ({pin}) disagrees "
+            f"with scoring rubric header ({header_version})"
+        )
+    if filename_version is not None and filename_version != pin:
+        problems.append(
+            f"scoring version pins: SCORING_RUBRIC_VERSION ({pin}) disagrees "
+            f"with scoring rubric filename ({filename_version})"
+        )
+    if (header_version is not None and filename_version is not None
+            and header_version != filename_version):
+        problems.append(
+            f"scoring version pins: scoring rubric header ({header_version}) "
+            f"disagrees with scoring rubric filename ({filename_version})"
+        )
+    return problems
+
+
+def _extract_auto_skip_section(scoring_text: str) -> str | None:
+    """The LIVE Auto-Skip Rules section only -- the table plus the notes that
+    immediately follow it, stopping at the next `---` rule.
+
+    Scoping is the whole point and it is not fussiness. The patch log below
+    quotes deleted rules verbatim for the record: Patch 47's blast-radius
+    entry still names 'Madina Academy', and Patch 57's own entry reprints the
+    entire 23-word private-school keyword list it removed. A whole-file grep
+    for those words would therefore fire forever, and the only way to make it
+    pass would be to censor the history -- which is precisely the record this
+    project relies on. Anchor to the section, never to the file.
+    """
+    start = scoring_text.find("### Auto-Skip Rules")
+    if start == -1:
+        return None
+    rest = scoring_text[start:]
+    end = rest.find("\n---")
+    return rest if end == -1 else rest[:end]
+
+
+def check_private_school_rule_absent(scoring_text: str | None = None,
+                                      keywords: tuple[str, ...] | None = None) -> list[str]:
+    """[Patch 57] INVERTED check: assert the private-school auto-skip is GONE.
+
+    This is the same shape as check_closer_family_names' verifier leg, which
+    asserts a list is ABSENT rather than present. An ordinary parity check
+    guards a rule that exists; this one guards a rule that was deliberately
+    deleted, and those need guarding too -- a deletion has no natural home to
+    drift back into except the surface it was deleted from. Derek's 7/5/26
+    note ('We should not skip private schools') took six days and a direct
+    decision to action; silently regrowing the list would undo that with no
+    signal at all.
+
+    Word-boundary matched, not substring: 'st.' as a bare substring appears
+    inside ordinary prose and would false-positive immediately. The check
+    reports the offending word so the failure names what came back.
+    """
+    problems: list[str] = []
+    if scoring_text is None:
+        scoring_text = SCORING_PROMPT_PATH.read_text(encoding="utf-8")
+    if keywords is None:
+        keywords = REMOVED_PRIVATE_SCHOOL_KEYWORDS
+
+    section = _extract_auto_skip_section(scoring_text)
+    if section is None:
+        return ["private-school rule: could not locate the '### Auto-Skip Rules' section"]
+
+    if re.search(r"^\|\s*Private school", section, re.MULTILINE | re.IGNORECASE):
+        problems.append(
+            "private-school rule: an Auto-Skip Rules row titled 'Private "
+            "school' is back -- Patch 57 deleted it (Derek's 7/5/26 note)"
+        )
+
+    for kw in sorted(keywords):
+        if re.search(rf"(?<!\w){re.escape(kw)}(?!\w)", section, re.IGNORECASE):
+            problems.append(
+                f"private-school rule: deleted keyword {kw!r} has reappeared "
+                f"in the live Auto-Skip Rules section (Patch 57 removed the "
+                f"whole list)"
+            )
+    return problems
+
+
+def check_geography_scope_parity(scoring_text: str | None = None,
+                                  in_scope: frozenset[str] | None = None) -> list[str]:
+    """[Patch 56] The geography auto-skip's in-scope country set is declared
+    in src/core.IN_SCOPE_COUNTRY_CODES and applied by the scoring model
+    reading the rubric. Nothing can make the model obey it; this asserts the
+    two at least still say the same thing.
+
+    Codes are read from the geography ROW only, as backticked two-letter
+    uppercase tokens. `UK` is allowed there and excluded from the comparison
+    because the row carries a deliberate negative warning -- the UK's ISO code
+    is `GB`, and a rule written against `UK` matches zero rows. That warning
+    is itself asserted below: losing it is how the rule silently stops
+    matching British authors while still looking correct.
+    """
+    problems: list[str] = []
+    if scoring_text is None:
+        scoring_text = SCORING_PROMPT_PATH.read_text(encoding="utf-8")
+    if in_scope is None:
+        in_scope = IN_SCOPE_COUNTRY_CODES
+
+    section = _extract_auto_skip_section(scoring_text)
+    if section is None:
+        return ["geography scope: could not locate the '### Auto-Skip Rules' section"]
+
+    row = None
+    for line in section.splitlines():
+        if line.startswith("|") and "geography" in line.lower() and "|" in line[1:]:
+            row = line
+            break
+    if row is None:
+        return ["geography scope: no Auto-Skip Rules row mentioning 'geography' was found"]
+
+    # Anchor to the CANONICAL ENUMERATION, not the row. The row names the
+    # codes twice -- once in the enumeration, once again in the Patch 56
+    # sentence about CA/GB/AU authors not being skipped. A row-wide presence
+    # test therefore passes when a code is dropped from the enumeration but
+    # survives in the prose, which is exactly the half-edit that drifts. That
+    # mutant survived the first version of this check on 2026-08-12; this
+    # anchoring is what kills it.
+    ENUM_ANCHOR = "alpha-2 codes"
+    idx = row.find(ENUM_ANCHOR)
+    if idx == -1:
+        return [
+            "geography scope: the geography row no longer contains the "
+            f"canonical enumeration phrase {ENUM_ANCHOR!r} -- the in-scope "
+            "code list cannot be located, so it cannot be compared to "
+            "IN_SCOPE_COUNTRY_CODES. If the row was reworded, re-point this "
+            "check at the new enumeration deliberately."
+        ]
+    tail = row[idx + len(ENUM_ANCHOR):]
+    # The enumeration ends at the em dash that introduces the GB/UK warning.
+    enum_segment = tail.split("—", 1)[0]
+    found = set(re.findall(r"`([A-Z]{2})`", enum_segment))
+
+    missing = sorted(in_scope - found)
+    extra = sorted(found - in_scope)
+    if missing:
+        problems.append(
+            f"geography scope: IN_SCOPE_COUNTRY_CODES lists {missing} but the "
+            f"rubric's geography row does not name them"
+        )
+    if extra:
+        problems.append(
+            f"geography scope: the rubric's geography row names {extra} as "
+            f"in-scope but IN_SCOPE_COUNTRY_CODES does not"
+        )
+    if not re.search(r"not\s+`UK`", row):
+        problems.append(
+            "geography scope: the geography row has lost its \"`GB`, not "
+            "`UK`\" warning -- without it the rule reads as matching a code "
+            "that does not exist in ISO 3166-1"
         )
     return problems
 
@@ -1060,9 +1287,9 @@ def check_domain_glossary(context_text: str | None = None) -> list[str]:
 
 
 def check_surfaces() -> list[str]:
-    """Run all ten surface-integrity checks against the real repo files
+    """Run every surface-integrity check against the real repo files
     and concatenate their findings. CI-only: never called from the runtime
-    pipeline path. Three of the ten inspect what the code actually DOES rather
+    pipeline path. Several inspect what the code actually DOES rather
     than what is on disk: check_rubric_embed_integrity on the rubric text
     [P72], check_scoring_input_contract on the scoring prompt's field set (it
     calls _post_block rather than reading its source), and
@@ -1071,6 +1298,9 @@ def check_surfaces() -> list[str]:
     problems: list[str] = []
     problems += check_rubric_substitution()
     problems += check_version_pins()
+    problems += check_scoring_version_pins()
+    problems += check_private_school_rule_absent()
+    problems += check_geography_scope_parity()
     problems += check_verifier_identity()
     problems += check_banned_vocab_parity()
     problems += check_scoring_calibration_heading()

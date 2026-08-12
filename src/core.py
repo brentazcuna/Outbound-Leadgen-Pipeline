@@ -358,7 +358,44 @@ PS_SKIPPED_EXPIRED = "Skipped: expired before posting"  # Phase B guard
                                       # toward B2's consecutive-failure streak.
 
 RUBRIC_VERSION = "v1.25"
-SCORING_RUBRIC_VERSION = "v7_patched55"
+SCORING_RUBRIC_VERSION = "v7_patched57"
+
+# ---- scoring-rubric rule invariants -------------------------------------
+# NEITHER of these constants is read on the runtime path, and that is not an
+# oversight: both rules below are decided by the SCORING MODEL reading the
+# rubric, so code cannot enforce them. What code CAN do is refuse to build
+# when the rubric text stops saying what the rule is declared to say here.
+# src/surface_preflight.py compares both against the rubric's live Auto-Skip
+# Rules section; tests_logic.py fails the suite on any disagreement. Treat
+# these as the canonical statement of each rule and the rubric as the copy
+# that must track them -- if you change one, the build tells you about the
+# other.
+
+# [Patch 56, 2026-08-12] Geography auto-skip: the countries whose authors are
+# NEVER skipped on the geography clause. Brent's decision, asked and
+# confirmed: a full pass, US/CA/GB/AU on identical footing.
+# The UK is `GB` -- ISO 3166-1 alpha-2 has no `UK`, and a rule written
+# against `UK` matches zero rows. `CA` is Canada and can never be California:
+# AUTHOR_LOCATION is Apify's author.location.parsed.countryCode with no
+# fallback (src/author_profile.py:172-177, read 2026-08-06).
+IN_SCOPE_COUNTRY_CODES = frozenset({"US", "CA", "GB", "AU"})
+
+# [Patch 57, 2026-08-12] The private-school auto-skip was REMOVED ENTIRELY,
+# settling Derek's 7/5/26 note ("We should not skip private schools"). This
+# is the deleted keyword list, frozen as an ABSENCE baseline: no word here
+# may reappear in the rubric's live Auto-Skip Rules section. It is retained
+# rather than deleted for two reasons -- it is what rescore_sample.py's
+# `private_school_keyword` stratum selects on (the rows the deleted rule
+# WOULD have skipped, the exact population a Patch 57 rescore must examine),
+# and an absence check needs to know what it is asserting the absence of.
+# DO NOT "update" it to track the rubric. There is no rubric list to track;
+# freezing it is the whole point.
+REMOVED_PRIVATE_SCHOOL_KEYWORDS = (
+    "academy", "christian", "montessori", "grace", "trinity", "covenant",
+    "catholic", "lutheran", "baptist", "episcopal", "faith", "heritage",
+    "providence", "calvary", "emmanuel", "sacred", "st.", "saint", "blessed",
+    "immaculate", "notre dame", "waldorf", "reggio",
+)
 
 
 def normalize_url(url: str) -> str:

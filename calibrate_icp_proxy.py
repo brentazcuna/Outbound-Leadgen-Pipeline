@@ -60,7 +60,7 @@ from src import sheets
 from src.action_tier import ELIGIBLE_ACTIONS as ELIGIBLE
 from src.core import SCORED, SCORED_POSTS_TAB
 
-# Tiers from rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched55.md, most
+# Tiers from rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched57.md, most
 # valuable first. A headline matching several tiers takes the highest.
 #
 # Acronym care: IU / ESC / ESD are short enough to false-positive inside
