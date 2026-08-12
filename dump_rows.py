@@ -38,9 +38,29 @@ VIEWS = {
         "F1_Reason", "F2_Reason",
         "Comment_Suggestion", "Post_URL", "Post_Text",
     ]),
+    # Posted_At, Posted_Comment_ID and Posted_By_Account ADDED 2026-08-12.
+    #
+    # WHY: this view could show WHETHER a row says Posted, and nothing about
+    # when, as whom, or with what evidence. No workflow in this repo could
+    # read those three cells -- sheet-maintenance reads Config only, and the
+    # poster writes them without ever reading them back. So the column
+    # `pacing.posted_today` actually counts (Posted_At) was unreadable, and
+    # every posted-count claim had to be reconstructed from run summaries.
+    #
+    # That gap is not theoretical. On ET 2026-08-08 the daily cap was
+    # overshot (28 against 25) because three already-Posted rows were
+    # overwritten to "Skipped: superseded (...)" by a writer that exists
+    # nowhere in this repository. Deciding whether the overwrite also
+    # destroyed the EVIDENCE of those posts -- Posted_Comment_ID is only ever
+    # written when Unipile returned an id -- is what sizes the fix, and it
+    # could not be asked with the tools here. Posted_By_Account joins the
+    # same set because a per-account count is meaningless without it.
+    #
+    # Read-only, like everything in this script.
     QUEUE_TAB: (QUEUE_COLUMNS, [
         "Queue_ID", "Author_Name", "Total", "ACTION", "Reviewer_Decision",
-        "Reviewed_By", "Closer_Move", "Posted_Status", "Generated_Comment",
+        "Reviewed_By", "Closer_Move", "Posted_Status", "Posted_At",
+        "Posted_Comment_ID", "Posted_By_Account", "Generated_Comment",
     ]),
 }
 SCHEMAS = {SCORED_POSTS_TAB: SCORED, QUEUE_TAB: QUEUE}
