@@ -25,25 +25,45 @@ Nothing here is built. No code has been written against it.
 
 ## Build order
 
-**Still unbuilt and waiting on a go-ahead, in the order they should land:**
+**Revised 2026-08-12** after an architecture review of the posting subsystem.
+Still unbuilt and waiting on a go-ahead, in the order they should land:
 
-1. **Overshoot fix, stages 1–2** (`docs/overshoot_prevention_plan_2026-08-12.md`)
-   — count evidence instead of status, take the max, alert on disagreement.
-   Free at runtime, and the **prerequisite for anything that concentrates
-   posting on one identity**.
-2. **Priority waterfall, stages 7a–7f** (this document) — sheet widening first,
+1. **The Posting Ledger** (`docs/overshoot_prevention_plan_2026-08-12.md`) —
+   one module answering "what has this account done", with the
+   evidence-not-status fix inside it. Free at runtime, and the **prerequisite
+   for anything that concentrates posting on one identity**.
+2. **Cap resolution as a seam** — `(PostingAccount, Config, now) →
+   EffectiveLimits`. **Before 7b, not after** (see below).
+3. **Priority waterfall, stages 7a–7f** (this document) — sheet widening first,
    then the code, with **7e shipping alone** since it is the only stage that
    changes behaviour at one account.
 
-The dependency is not stylistic. Every waterfall step gates on
-`posted_today`; until that count cannot be lowered by an external writer, a
+**Why 1 first.** The dependency is not stylistic: every waterfall step gates on
+`posted_today`, and until that count cannot be lowered by an external writer, a
 waterfall on a real identity converts an undercount from a 3-comment overshoot
-on a test account into silent concentration on Derek. **Order 1 before 2.**
+on a test account into silent concentration on Derek.
 
-Neither plan is blocked on the remaining human task — naming the supersede
+**Why 1 is a module and not a patch.** The fix was originally written here as
+"change the predicate at every counting site." That phrasing was the finding —
+five places independently answer what a completed post is, and editing all five
+by hand leaves four precedents and no rule. It lands as one module instead.
+
+**Why 2 goes before 7b.** Answering "how many posts may this account make
+today" already requires four files: `config` parses the default,
+`posting_account._parse_cap` decides blank-means-fallback,
+`poster._todays_cap` applies the weekend swap, and `pacing` holds the hourly and
+per-wake ceilings as module constants the Accounts tab cannot reach at all.
+**7b adds three more inputs to that same scattered resolution** —
+`Hourly_Cap`, `Max_Per_Wake`, and a ramp derived from `Ramp_Start_Date` ×
+`default_ramp_days`. Landing the seam first means those three arrive into a
+structure rather than onto a pile, and it makes provenance answerable: *which
+of these seven inputs produced 25?* is currently unanswerable without reading
+four files, and getting it wrong is the documented PR #54 failure.
+
+Nothing here is blocked on the remaining human task — naming the supersede
 writer via Sheets version history on QID 279, 310, 322 or 313. That identifies
-the writer; item 1 above bounds the damage regardless of who it turns out to
-be, which is why it does not wait.
+the writer; item 1 bounds the damage regardless of who it turns out to be,
+which is why it does not wait.
 
 ---
 
@@ -252,6 +272,7 @@ Each stage is independently mergeable and inert until the sheet says otherwise.
 | Stage | Change | Live effect on merge |
 |---|---|---|
 | 7a | Sheet: widen `Accounts` to 11, add 3 Config rows | none — code ignores unknown columns |
+| **7a′** | **`resolve_limits()` seam — build order item 2, before 7b** | **none — at parity it returns today's numbers** |
 | 7b | `posting_account.py`: parse `Priority`, `Hourly_Cap`, `Max_Per_Wake`, `Ramp_Start_Date`; `core.py` column list | none — nothing reads them yet |
 | 7c | `pacing.py`: hourly cap and per-wake ceiling read per-account instead of module constants | none at N=1 with blank cells (resolves to today's 3/3) |
 | 7d | `assignment.py`: priority waterfall replaces least-recently-posted | none at N=1 — one account is trivially highest priority |
