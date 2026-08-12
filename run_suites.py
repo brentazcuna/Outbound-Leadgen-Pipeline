@@ -160,7 +160,14 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1372), # 1364 -> 1372: +8 net for P89 (detail below).
+    ("tests_logic.py", 1392), # 1372 -> 1392: +20 for Patches 56/57 (geography
+                              # widened to US/CA/GB/AU, private-school
+                              # auto-skip removed) and their three preflight
+                              # guards. RECOUNTED from `grep -c '^PASS'`
+                              # after rebasing onto post-P89 master; the
+                              # branch was cut pre-P77/P88/P89 and its own
+                              # entry read 1315 -> 1322.
+                              # 1364 -> 1372: +8 net for P89 (detail below).
     # 1315 -> 1322: +7 for check_scoring_version_pins, a leg that never
     # existed -- check_version_pins covers only the COMMENT rubric, so the
     # scoring rubric's pin/header/filename could disagree silently. Proven by
@@ -192,7 +199,8 @@ SUITES = [
     # same row's prose) SURVIVED the first version of the check and is why it
     # anchors to the enumeration rather than the row. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-12]
-    ("tests_logic.py", 1335), # 1288 -> 1304: +16 for
+                              # [superseded floor line, kept as changelog]
+                              # 1288 -> 1304: +16 for
                               # RECOUNTED from `grep -c '^PASS'` after
                               # rebasing onto post-P88 master.
                               # 1344 -> 1364: +20 for P88 (detail below). The
