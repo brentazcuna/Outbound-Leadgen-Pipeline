@@ -137,6 +137,34 @@ def report_config(cfg_raw: dict[str, str]) -> dict[str, str]:
         print(f"  {key:22} = {have!r}   {state}")
         if have != want and not _is_downgrade(key, have, want):
             diff[key] = want
+
+    # [2026-08-12] The FULL tab, every remaining key, read-only.
+    #
+    # WHY THIS EXISTS: until now this report printed the five blocked keys and
+    # the one managed key and nothing else, so pacing (posting_window_*,
+    # min/max_spacing_minutes), breaker_tripped, unipile_account_id and
+    # regen_max_cycles were invisible to every workflow in this repo --
+    # dump-rows cannot read Config either. The documented consequence was that
+    # "read the Config tab directly" meant opening the spreadsheet by hand, and
+    # on 2026-08-04 that gap is what let a PR ship new pacing DEFAULTS while the
+    # sheet defined all four of those keys at the old values: inert change,
+    # green suite, a title claiming ~25/day. The sheet is authoritative at
+    # runtime; a maintenance report that cannot show it is not a report.
+    #
+    # Printed, never written. These keys are outside both the blocked set and
+    # the managed set, which means this script has no opinion about them at
+    # all -- it cannot write them in either mode, and listing them here does
+    # not change that. The values are operator state (windows, spacings, an
+    # account id already printed in full by account-health.yml), not secrets;
+    # GOOGLE_SERVICE_ACCOUNT_JSON and ANTHROPIC_API_KEY live in env, never in
+    # this tab. If a future key ever does hold a credential, it must not be
+    # stored here in the first place.
+    accounted = FORBIDDEN_CONFIG_KEYS | set(_managed_config_targets())
+    rest = sorted(set(cfg_raw) - accounted)
+    print("  --")
+    print(f"  [{len(cfg_raw)} keys live on the tab; {len(rest)} not covered above]")
+    for k in rest:
+        print(f"  {k:22} = {cfg_raw[k]!r}   [read-only here]")
     return diff
 
 
