@@ -72,14 +72,20 @@ import sys
 sys.path.insert(0, ".")
 from src import action_tier, apify_client, sheets
 from src.core import SCORED, extract_activity_id, normalize_url, rows_to_dicts
-from scrape_probe import RATES, tier_of
+from scrape_probe import COST_PER_POST_USD, RATES, tier_of
 
 # Already-paid-for production dataset, same id rescore_sample.py defaults to
 # (RESCORE_DATASET_ID). Reading it costs nothing beyond a dataset GET -- it
 # was billed when the run that produced it happened, not by this script.
 FREE_PRECHECK_DATASET_ID = "ZCnLAn19TGz0qr1Gc"
 
-COST_PER_POST_USD = 0.004
+# COST_PER_POST_USD MOVED to scrape_probe.py [P89] and is imported above, not
+# redeclared here. It was defined at this line and scrape_probe -- which now
+# also needs it, for its own spend gate -- could not import it, because the
+# dependency already runs the other way (this module imports scrape_probe).
+# The constant belongs in the lower module. measure_keyword_candidates reads it
+# as `ky.COST_PER_POST_USD` and keeps working unchanged, because importing a
+# name re-exports it. One home, three readers.
 
 # The actor's documented postedLimit values mapped to the number of DAYS each
 # spans. missed_qualified_per_day divides by this, NOT by a hardcoded 7 -- the

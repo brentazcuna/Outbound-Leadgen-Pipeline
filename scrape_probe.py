@@ -39,9 +39,18 @@ Arm C (role-anchored queries) was dropped: Step 0 calibration found only n=2
 rows in the F1~14 regional-agency tier it targets, so its result would have
 been uninterpretable without extra scoring spend.
 
+SPEND GATE (P89): live mode refuses to run unless SCRAPE_PROBE_CONFIRM=yes.
+It prints the worst-case cost and exits 2 having made no network call at all.
+Before P89 this script had NO confirmation gate -- the only guard was
+budget_ok(), which refuses solely when the account is ALREADY at its billing
+cap and which fails OPEN by design, so a bare `python scrape_probe.py` started
+an actor run per arm and spent. PROBE_MODE=recompute is unaffected: it is the
+$0 path, returns before the gate, and never calls run_scrape().
+
 TWO MODES (PROBE_MODE, default "live"):
 
   live       start an actor run per selected arm. Spends Apify credit.
+             Gated on SCRAPE_PROBE_CONFIRM=yes.
   recompute  re-report arms whose datasets are already cached, by GETting the
              dataset instead of starting a run. Costs $0 -- the dataset was
              paid for when the arm ran -- and NEVER calls run_scrape().
@@ -87,6 +96,29 @@ NEW_TOPIC_QUERIES = [
 ]
 
 PROD_QUERIES = apify_client.TIER1_QUERIES + apify_client.TIER2_QUERIES
+
+# Vendor pay-per-event schedule, confirmed 2026-08-12: post $0.002 + main
+# profile $0.002. THE ONLY DECLARATION -- keyword_yield.py imports it from here
+# (it already imports RATES and tier_of from this module), and
+# measure_keyword_candidates reads it through keyword_yield. It lived in
+# keyword_yield until P89, which could not work once this module needed it too:
+# the dependency runs keyword_yield -> scrape_probe, so the constant has to
+# sit in the lower one.
+COST_PER_POST_USD = 0.004
+
+# Spend gate [P89]. Every OTHER billed harness in this repo refuses to spend
+# without an explicit per-script confirmation; this one had none. budget_ok()
+# is not a substitute and was never meant to be: it refuses only when the
+# account is ALREADY at its billing cap, and it FAILS OPEN by design (see its
+# docstring), so an unreachable limits endpoint proceeds. PROBE_MODE defaults
+# to "live". The net effect until now was that a bare `python scrape_probe.py`
+# started an actor run per arm and spent, with nothing to leave unset.
+#
+# Deliberately NOT named *_CONFIRM_SCRAPE or *_CONFIRM: the gate names across
+# the billed harnesses must stay mutually exclusive, so that no script's
+# confirmation can ever authorise another's spend. tests_logic asserts the
+# disjointness.
+SCRAPE_PROBE_CONFIRM = "SCRAPE_PROBE_CONFIRM"
 
 # Arm G's queries. NOT invented -- both halves are lifted from HuddleUp's own
 # documents, so a weak result indicts the documents rather than my guesswork.
@@ -594,6 +626,38 @@ def main() -> int:
         return 2
     print(f"Arms selected: {[a[0] for a in arms]}"
           + (f"  (PROBE_ARMS={os.environ.get('PROBE_ARMS')!r})" if wanted else " (all)"))
+
+    # --- SPEND GATE [P89] ------------------------------------------------
+    # At the CALL SITE, and before budget_ok(), so an unconfirmed run makes no
+    # network call at all. Reached only in live mode: recompute returned above,
+    # and it is the $0 path by construction (it never calls run_scrape).
+    #
+    # Worst case, not expected case: each arm can return len(queries) *
+    # maxPosts posts, so that product is what an operator has to be willing to
+    # spend. Arms that return less cost less; none can cost more.
+    # Same override precedence run_scrape applies, and the same expression
+    # apify_client.theoretical_max_records uses -- `.get(key, default)`, never
+    # `or`, which would silently treat an explicit maxPosts=0 as "unset".
+    # That function itself is not reusable here: it is scoped to LANES and
+    # takes no arguments, while this sums over the SELECTED ARMS.
+    est_posts = sum(
+        len(queries) * (overrides or {}).get("maxPosts",
+                                             apify_client.BASE_INPUT["maxPosts"])
+        for _arm, _label, queries, overrides in arms
+    )
+    est_cost = est_posts * COST_PER_POST_USD
+    if os.environ.get(SCRAPE_PROBE_CONFIRM, "no").strip() != "yes":
+        print()
+        print(f"SPEND GATE -- {SCRAPE_PROBE_CONFIRM} is not 'yes'. Nothing scraped, "
+              "nothing spent.")
+        print(f"  {len(arms)} arm(s), up to {est_posts} posts "
+              f"x ${COST_PER_POST_USD}/post = ${est_cost:.2f} worst case.")
+        print(f"  Set {SCRAPE_PROBE_CONFIRM}=yes to actually spend and run.")
+        print(f"  Or set PROBE_MODE=recompute to re-report cached arms for $0.")
+        return 2
+
+    print(f"  [spend] {SCRAPE_PROBE_CONFIRM}=yes -- up to {est_posts} posts, "
+          f"${est_cost:.2f} worst case.")
 
     if not budget_ok():
         return 3

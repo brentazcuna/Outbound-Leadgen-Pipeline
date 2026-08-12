@@ -160,7 +160,41 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1364), # 1344 -> 1364: +20 for P88 (detail below). The
+    ("tests_logic.py", 1372), # 1364 -> 1372: +8 net for P89 (detail below).
+                              # RECOUNTED from `grep -c '^PASS'` after
+                              # rebasing onto post-P88 master.
+                              # 1344 -> 1364: +20 for P88 (detail below). The
+                              # 1364 -> 1372: +8 net for P89 (detail below).
+                              # STACKED on P88, so the base is 1364 not 1337.
+                              # 1344 -> 1364: +20 for P88 (detail below). STACKED
+                              # 1337 -> 1345: +8 NET for P89's scrape_probe spend
+                              # gate. THAT SCRIPT SPENT APIFY CREDIT WITH NO
+                              # CONFIRMATION GATE AT ALL: budget_ok() refuses
+                              # only when the account is ALREADY at its billing
+                              # cap and FAILS OPEN by design, and PROBE_MODE
+                              # defaults to "live", so a bare `python
+                              # scrape_probe.py` started an actor run per arm --
+                              # $7.12 worst case across the seven arms.
+                              # +1 the gate name exists, +4 the gate EXECUTED
+                              # (main() returns 2, run_scrape called zero times,
+                              # the refusal happens before budget_ok AND
+                              # read_baseline so no network call is made at all,
+                              # and PROBE_MODE=recompute stays ungated because
+                              # it is the $0 path), +2 COST_PER_POST_USD now has
+                              # ONE declaration (it moved to scrape_probe, the
+                              # lower module: keyword_yield imports it and
+                              # measure_keyword_candidates reads it through
+                              # keyword_yield).
+                              # +2 net on the disjointness pair: the old single
+                              # hardcoded-literal check is REPLACED (-1) by two
+                              # DERIVED ones (+3) that extract each script's
+                              # gate names from its own source across all seven
+                              # billed harnesses. The literal version could not
+                              # see a rename and could not see a third script
+                              # joining -- it restated the names it claimed to
+                              # verify, which is the defect PR #123 exists to
+                              # fix, reproduced inside #123's own fix.
+                              # on P77, so the base is 1344 not 1337.
                               # base is 1344, NOT the 1337 the entry below
                               # quotes: P77 landed first and took it to 1344.
                               # RECOUNTED from `grep -c '^PASS'` after rebasing
