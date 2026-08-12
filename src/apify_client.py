@@ -271,7 +271,9 @@ TIER2_QUERIES = [
 # and added "Fundations AND district", taking TIER2 3 -> 5 and the count to 17.
 # P84 put "district professional learning" back on the same grounds, taking
 # mandate 7 -> 8, so the count is now
-# **8 mandate + 5 TIER1 + 5 TIER2 = 18**.
+# **8 mandate + 5 TIER1 + 5 TIER2 = 18**, and P86 adds 13 CANDIDATE
+# strings on trial, so the shipped lane is now **31**. The candidates are a
+# SEPARATE list precisely so this arithmetic stays readable when they are cut.
 # `cell phone policy school district` is still excluded and is now one of FOUR
 # mandate topics that are not queried -- it was excluded on measurement before
 # ever shipping, the other three on measurement after. It was FIVE until P84
@@ -390,6 +392,89 @@ BASE_INPUT = {
     # authorsCompanyPublicIdentifiers does not exist on this actor.
 }
 
+# P86, 2026-08-12: ADD 13 CANDIDATE STRINGS AND MEASURE THEM IN PRODUCTION.
+# 18 -> 31 queries.
+#
+# WHY THIS LIST IS SEPARATE FROM THE TIERS. These strings are ON TRIAL. Keeping
+# them in their own list means cutting the duds after measurement is a
+# single-list edit, and it keeps the measured tiers above uncontaminated by
+# strings that have never returned anything. Do NOT fold survivors into
+# TIER1/TIER2/MANDATE without re-reading what those tiers mean.
+#
+# WHY IN PRODUCTION RATHER THAN A PAID SWEEP. Two facts, both established
+# 2026-08-12:
+#   1. `Query` is Scored Posts column AA as of P80 (2026-08-09). Production
+#      records which string produced each row, semicolon-joined when several
+#      matched. Verified on cycle 31607801791: 37 of 40 rows sole-source, and
+#      eligible-per-query reconciles EXACTLY with Run_Log (4 Engage + 5 Usually
+#      Engage = 9). The sweep's one structural advantage -- clean attribution
+#      from one-keyword-per-call -- no longer exists.
+#   2. The candidate sweep does NOT write to Scored Posts (cross-run dedup keys
+#      off written rows), so it pays to find good posts and then discards them.
+#      Lane A measures AND captures.
+#
+# COST. A zero-returning query is billed $0.001 per query per cycle even inside
+# a batched call (vendor pay-per-event schedule, confirmed 2026-08-12), so 13
+# dead strings cost ~$0.013/cycle. The expensive failure is not a dead string,
+# it is a LIVE-BUT-JUNK one: "career pathways students" returns 50 posts/cycle
+# at $0.20 and converts 0 eligible. That is what the 3-cycle read is for.
+#
+# HOW TO READ THE RESULT -- and this is the part to get right.
+#   ELIGIBLE IS `Total_Score >= 45`, COLUMN I. Not the ACTION label.
+#   src/scoring.py:324 -- "the only threshold that decides anything." ACTION is
+#   derived from the score and the two have a documented history of disagreeing
+#   (the Patch 30 band-mismatch guard exists for exactly that). Auto-skips write
+#   Total_Score = 0 rather than overriding the label, so >= 45 excludes them for
+#   free -- no separate filter needed, which matters for the LETRS TAIL strings
+#   whose whole risk is the Personal-announcement auto-skip.
+#   Group column I >= 45 by column AA. Exclude multi-query cells or count them
+#   as shared credit; do not silently assign them to one string.
+#
+# THE ERROR BAR IS ~1 ELIGIBLE POST. Per-string counts run 0-3 per cycle and
+# scoring flips ACTION on ~16.7% of rows at identical input, with the 45 floor
+# sitting exactly where the variance is. COMPARE ON TOTALS ACROSS 3+ CYCLES.
+# A difference smaller than ~1 eligible post is not a finding.
+#
+# VOLUME IS NOT ELIGIBILITY. On cycle 31607801791 "AI policy schools" returned
+# 5 rows and 0 eligible. Do not promote a string on post count.
+#
+# THE THREE ARMS.
+#   L -- LETRS internals. The only category no prior sweep touched. "Bridge to
+#        Practice" is LETRS's own name for the between-sessions classroom
+#        application task: un-typeable by a non-US-educator and it names
+#        implementation by definition. "LETRS training" and "#LETRS" are
+#        RETESTS, not new: each read zero exactly once, and at a 30.0% serial
+#        zero rate (docs/step1_serial_baseline_2026-08-12.md) one zero leaves a
+#        30% chance the string is simply a lost draw. "LETRS Volume 2" and
+#        "LETRS facilitator" are the TAIL -- highest auto-skip exposure
+#        (milestone posts, job postings). READ THEIR POST TEXT, not their counts.
+#   T -- statutory REGISTER, not statute names. Arm S measured statute names and
+#        was recorded dead on 1 post; that figure was the low draw of two (the
+#        other occasion returned 15). These are the vocabulary those statutes
+#        created: Texas's exact TEA term, Wisconsin Act 20's exact statutory
+#        phrase, and Act 20's exact artefact.
+#   I -- implementation-stage language. "sustaining professional learning" is
+#        Learning Forward's own wording and is the rephrasing test for the live
+#        dead string "sustaining implementation schools".
+#
+# NOT INCLUDED, deliberately: bare product names that are ordinary words
+# (Fundations bare: 0 of 50 eligible over three runs), "Orton-Gillingham" bare
+# (hits Non-US author and the private-school skip at once), bare bill numbers
+# (repeat across 50 states), and anything with more than ONE Boolean operator
+# (LinkedIn truncates silently on logged-out search, which is indistinguishable
+# from the zero-return bug).
+CANDIDATE_QUERIES = [
+    # L -- LETRS internals
+    "Bridge to Practice", "LETRS cohort", "LETRS training", "#LETRS",
+    "LETRS Volume 2", "LETRS facilitator",
+    # T -- statutory register
+    "science of teaching reading", "science-based early literacy instruction",
+    "personal reading plan",
+    # I -- implementation stage
+    "implementation fidelity", "year two of implementation",
+    "curriculum rollout", "sustaining professional learning",
+]
+
 # Scrape lanes as DATA, so main.py's control flow does not change when a lane is
 # added. Each entry is (label, queries, overrides): the label goes to Run_Log's
 # lanes column, and the overrides go to run_scrape() per lane.
@@ -402,7 +487,7 @@ BASE_INPUT = {
 # settled -- so neither is here yet.
 LANES = [
     ("A: code 67, literacy + mandate",
-     TIER1_QUERIES + TIER2_QUERIES + MANDATE_QUERIES,
+     TIER1_QUERIES + TIER2_QUERIES + MANDATE_QUERIES + CANDIDATE_QUERIES,
      {"authorsIndustryId": ["67"]}),
 ]
 
@@ -623,10 +708,38 @@ def _parse_finished_at(finished: str) -> datetime:
 # one first call plus at most one retry, so the merged count still cannot
 # exceed the bound and a legitimate cycle still cannot arm B7.
 #
-# WHAT TO MEASURE NEXT: the first-pass zero rate against the 44% baseline
-# above, on the next 1-2 cycles. If it does not move, batching is not the
-# mechanism and this should be reverted rather than tuned -- a smaller batch
-# size would be fitting noise.
+# MEASURED 2026-08-12, SAME DAY, AND THE HYPOTHESIS DID NOT HOLD. Cycle
+# 31615609253 ran the first batched lane 90 minutes after 31607801791 ran the
+# last unbatched one. Read off Run_Log's Notes column, which records this in
+# plain text -- no billing reconstruction needed (the reconstruction was done
+# anyway and agreed exactly, 8/1/7, which is how the method got validated):
+#
+#   |                     | unbatched (18) | batched (10+8) |
+#   | first-pass zeros    | 8 of 18 (44%)  | 11 of 18 (61%) |
+#   | recovered by retry  | 1              | 4              |
+#   | STILL EMPTY AFTER   | 7              | 7              |
+#
+# **Net identical -- and the SAME seven queries both times**, byte for byte:
+# #scienceofreading, MTSS literacy, classroom phonics instruction, district
+# literacy team, chronic absenteeism district, dyslexia screening, sustaining
+# implementation schools. An identical still-missing set across two different
+# batch structures is evidence those seven are GENUINELY EMPTY in the 24h
+# window, not draw-lost -- so the zero-return bug matters less in production
+# than the serial studies implied, and the retry was already absorbing it.
+# Confounded: cycle 2 ran on the same 24h window, 37 of 43 posts cross-run
+# duplicates. One dirty datapoint, not a verdict.
+#
+# **THE ORIGINAL "REVERT IF IT DOES NOT MOVE" INSTRUCTION IS WITHDRAWN, AND
+# THE REASON THIS CODE STAYS HAS CHANGED. Do not revert it on the zero rate.**
+# It is kept because P86 takes the lane to 31 queries, and batching bounds
+# concurrency at <= 10 instead of 31 -- a variable nobody has measured at 31,
+# on a lane whose supply is the pipeline's binding constraint. That reason is
+# independent of the zero-rate hypothesis, which is why it survives the
+# hypothesis failing. Cost of keeping it is ~$0.003/cycle (two extra actor
+# starts plus the 3 extra first-pass zero charges), about $1/year.
+#
+# If P86's candidates are ever cut back to a lane of <= 10, this constant stops
+# doing anything and CAN be reverted -- on that ground, not on the zero rate.
 SCRAPE_BATCH_SIZE = 10
 
 

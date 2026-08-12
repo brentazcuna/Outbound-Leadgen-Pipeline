@@ -160,7 +160,20 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1327), # 1315 -> 1327: +12 for P85 scrape_lane batching
+    ("tests_logic.py", 1332), # 1327 -> 1332: +5 for P86's candidate query list
+                              # (CANDIDATE_QUERIES, 18 -> 31 queries): the list
+                              # is non-empty and sized (+1), no candidate
+                              # duplicates a shipped tier query -- which would
+                              # double that query's spend and make its column-AA
+                              # attribution ambiguous, the exact signal P86 reads
+                              # (+1), no candidate carries more than ONE Boolean
+                              # operator (+1), and the P85 interaction: 31
+                              # queries split into 4 batches none over the
+                              # ceiling, preserving every query exactly once
+                              # (+2). The lane-count, lane-composition and B7
+                              # shipped-bound checks were UPDATED not added
+                              # (18 -> 31, 360/486 -> 620/837).
+                              # 1315 -> 1327: +12 for P85 scrape_lane batching
                               # (SCRAPE_BATCH_SIZE / _batched): batches
                               # partition each pass exactly once with order
                               # preserved and none over the ceiling (+3),
