@@ -1,5 +1,26 @@
 # For Derek — the private-school auto-skip, one decision
 
+> ## ✅ RESOLVED 2026-08-12 — Option 2, the auto-skip was dropped entirely.
+>
+> **Settled by Brent, asked and confirmed**, matching Derek's 7/5/26 note
+> verbatim. Shipped as **Patch 57** in
+> `rubrics/HuddleUp_Claude_Scoring_Prompt_v7_patched57.md`: both private-school
+> rows are deleted from the Auto-Skip Rules table, the 23-word keyword list is
+> gone, and all three exceptions (Patch 23/37, Patch 47's skip half, Patch 56's
+> GB/CA carve-out) go with it. Private-school authors are now scored like any
+> other author.
+>
+> Two pieces were deliberately retained as *tiering* rules under Factor 1:
+> educator-facing PD providers still score F1 = 4, and an ambiguous company on a
+> district-level title still sets `ICP_Unverified = Yes`.
+>
+> **Still open:** the Scoring Rubric Cheat Sheet tab has not been updated and
+> now advertises a rule that no longer exists. No blast-radius rescore has been
+> run. Everything below is the original 2026-08-06 question, kept as the record
+> of how the decision was framed.
+
+---
+
 **Drafted 2026-08-06. Nothing has been changed. This is a taste call about who
 HuddleUp talks to, not a defect, so it is yours to settle.**
 
