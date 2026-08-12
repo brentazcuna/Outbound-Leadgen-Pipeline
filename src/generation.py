@@ -38,7 +38,7 @@ from .mechanical_checks import (check_closer_families, check_closer_novelty,
                                 closer_signature, family_allowance,
                                 family_share_report, uses_thesis_vocabulary)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_24.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_25.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 
@@ -388,12 +388,16 @@ def generate_comments(rows: list[dict], cfg: Config,
     recent_thesis: list[bool] = []
     template_flags: list[str] = []
     corpus = list(prior_texts or [])
+    # [P77] Retroactive family-block diagnostic, accumulated across the whole
+    # batch. REPORT-ONLY: see _generate_one's retroactive_block_count comment.
+    retroactive_family_blocks = 0
     for i, row in enumerate(rows):
         allowance = family_allowance(len(entries) + (len(rows) - i))
-        comment, fail_note, mirrored, closer_move, value_prop = _generate_one(
+        comment, fail_note, mirrored, closer_move, value_prop, retro_blocks = _generate_one(
             system, row, cfg.regen_max_cycles, closer_counts,
             family_counts, allowance, recent_families, recent_value_props,
             recent_thesis)
+        retroactive_family_blocks += retro_blocks
         if comment is None:
             note = f"{row['Author_Name']}: {fail_note}"
             dropped.append(note)
@@ -451,6 +455,16 @@ def generate_comments(rows: list[dict], cfg: Config,
     if template_flags:
         family_note += (f" | P60 TEMPLATE FLAGS (report-only) {len(template_flags)}: "
                         + "; ".join(template_flags[:6]))
+    # [P77] Retroactive family-block diagnostic, REPORT-ONLY -- never gates.
+    # Same optional-segment convention as UNPREVENTED/TEMPLATE FLAGS above:
+    # appended only when it has something to say. Counts attempts where
+    # check_family_budget blocked a family whose committed count had already
+    # gone STRICTLY PAST its allowance at that moment (the P59 ratchet's
+    # retroactive case, as distinct from a comment legitimately landing right
+    # on the ceiling) -- visibility only, per the v1.25 patch-log entry's
+    # rejected alternative 3.
+    if retroactive_family_blocks:
+        family_note += f" | P77 retroactive family block: {retroactive_family_blocks}"
 
     # P67: value-proposition spread, REPORTED ONLY -- never a gate. Rubric 2f
     # states the reasoning: a share is a batch property, not a per-comment
@@ -524,8 +538,9 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                   recent_families: list[int] | None = None,
                   recent_value_props: list[int] | None = None,
                   recent_thesis: list[bool] | None = None
-                  ) -> tuple[str | None, str, list[str], int | None, int | None]:
-    """Returns (comment, fail_note, mirrored_terms, closer_move, value_prop).
+                  ) -> tuple[str | None, str, list[str], int | None, int | None, int]:
+    """Returns (comment, fail_note, mirrored_terms, closer_move, value_prop,
+    retroactive_block_count) [P77: the 6th element].
     The generator declares any P35-listed/technical term it used under the
     mirror exception; only it sees the post, so only it can make that call.
     Declarations are logged to the run summary (a rubric-required output) and
@@ -557,14 +572,45 @@ def _generate_one(system: str, row: dict, max_cycles: int,
     Repair runs at most once, and only when a draft exists (an empty output
     has nothing to edit): if a minimal edit could not clear deterministic
     checks, the draft itself is the problem, so the fallback is a fresh
-    generation with the failure feedback (the pre-P56 behavior)."""
+    generation with the failure feedback (the pre-P56 behavior).
+
+    [P77] Repair is ALSO skipped -- even with a draft in hand -- when the
+    failure that needs fixing is a closer-type one (check_closer_novelty or
+    check_family_budget). See the comment directly above the `repairing =`
+    assignment below for why."""
     feedback = ""
     draft = ""                       # last failing draft (repair input)
     draft_mirrored: list[str] = []
     draft_move: int | None = None
     draft_vp: int | None = None
+    # [P77] True when the PREVIOUS attempt's draft failed because it needs a
+    # different closer/family, not a merely-different wording of the one it
+    # already has. Set from the previous attempt's novelty/budget results
+    # (see the end of the loop body), not from string-matching feedback text.
+    draft_needs_new_closer: bool = False
+    retroactive_block_count = 0
     for attempt in range(max_cycles + 1):
-        repairing = attempt == 1 and bool(draft)
+        # [P77] D1: repair is contradiction-bound on a closer-type failure.
+        # prompts/repair_system.md tells the repair pass to preserve the
+        # draft's closer/wording wherever a failure does not force a change,
+        # and explicitly: "NEVER change the closing move... carry over the
+        # original closer_move number unchanged." check_closer_novelty (P57
+        # scaffold reuse) and check_family_budget (P59 closer family) are the
+        # two checks that fail PRECISELY BECAUSE the closer/move must change --
+        # repair is structurally incapable of satisfying them, so sending a
+        # closer-type failure through repair just burns attempt 1 of 3 on a
+        # task the repair prompt forbids, leaving one real retry (attempt 2,
+        # full regen) instead of two. Triggering case: Actions run
+        # `31253262662` on 2026-08-08 -- a B4 halt where all 15 of 15 drops
+        # carried a P57 closer-novelty failure and 6 of those 15 also carried
+        # a P59 family-budget failure.
+        #
+        # Repair remains the right FIRST move for every failure it was
+        # actually built for -- word count, dashes, banned vocabulary, opener
+        # structure -- which are genuinely minimal edits that never touch the
+        # closer, so this gate only removes the one case repair could not
+        # have honestly satisfied anyway.
+        repairing = attempt == 1 and bool(draft) and not draft_needs_new_closer
         if repairing:
             call_system = REPAIR_SYSTEM_PATH.read_text(encoding="utf-8")
             user = (
@@ -602,15 +648,26 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             # it is waste -- and let the batch continue. If the API is down
             # for most of the batch, >50% dropped trips B4 after survivors
             # are queued: the systemic case stays loud with no new machinery.
-            return None, f"API failure: {type(exc).__name__}: {str(exc)[:120]}", [], None, None
+            return (None, f"API failure: {type(exc).__name__}: {str(exc)[:120]}",
+                    [], None, None, retroactive_block_count)
         comment = (result or {}).get("comment", "").strip() if isinstance(result, dict) else ""
         mirrored = result.get("mirrored_terms", []) if isinstance(result, dict) else []
         mirrored = [m for m in mirrored if isinstance(m, str)]
         closer_move = _parse_closer_move(result if isinstance(result, dict) else {})
         value_prop = _parse_value_prop(result if isinstance(result, dict) else {})
-        if repairing and not closer_move:
+        # [P77] D2: 0 is a real declaration, not "undeclared". Family 0 means
+        # a deliberate no-closer comment and value_prop 0 means a deliberate
+        # perspective comment -- both documented in _parse_closer_move's and
+        # _parse_value_prop's own docstrings ("UNDECLARED IS NOT FAMILY 0...
+        # a live outage"). `not closer_move`/`not value_prop` is True for a
+        # legitimately-redeclared 0 as well as for a genuinely missing field,
+        # because 0 is falsy in Python -- so a repair call that correctly
+        # re-declared 0 had that declaration silently overwritten by the
+        # draft's (possibly non-zero) move/prop. Only an ACTUAL absence
+        # (None) should fall back to the draft's value.
+        if repairing and closer_move is None:
             closer_move = draft_move   # repair must not change the move
-        if repairing and not value_prop:
+        if repairing and value_prop is None:
             value_prop = draft_vp      # repair must not change the argument
         if repairing and not mirrored:
             # A minimal edit rarely re-declares; inherit the draft's mirror
@@ -629,6 +686,20 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         novelty = check_closer_novelty(comment, closer_counts or {})
         budget = check_family_budget(closer_move, family_counts or {}, allowance,
                                      recent_families or [])
+        # [P77] Retroactive-block diagnostic, REPORT-ONLY: never gates,
+        # never affects budget.ok/the accept condition/drops. Counts the case
+        # where check_family_budget just failed a comment whose family was
+        # ALREADY past its allowance before this attempt even started -- i.e.
+        # the ceiling was exceeded retroactively by previously-accepted
+        # comments in this batch, as distinct from the legitimate at-ceiling
+        # case (counts == allowance, which check_family_budget also fails,
+        # correctly, on THIS comment reaching the ceiling itself). Mirrors
+        # check_family_budget's own `counts.get(move, 0) >= allowance` test,
+        # against the exact same family_counts/allowance this attempt used,
+        # but strictly-greater to isolate the retroactive-only case.
+        if not budget.ok and closer_move is not None and \
+                (family_counts or {}).get(closer_move, 0) > allowance:
+            retroactive_block_count += 1
         # [P73] The ARGUMENT's recency gate, beside the closing move's. Both are
         # inside the ladder for check_family_budget's stated reason: a run-level
         # audit could only reject finished comments, and rejecting enough of
@@ -639,11 +710,16 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         # verifier's wording-reuse flag rate did not move with it (94%).
         thesis = check_thesis_budget(comment, recent_thesis or [])
         if check.ok and novelty.ok and budget.ok and vp_budget.ok and thesis.ok:
-            return comment, "", mirrored, closer_move, value_prop
+            return comment, "", mirrored, closer_move, value_prop, retroactive_block_count
         feedback = "; ".join(check.failures + novelty.failures + budget.failures
                              + vp_budget.failures + thesis.failures)
         draft, draft_mirrored, draft_move, draft_vp = comment, mirrored, closer_move, value_prop
-    return None, feedback, [], None, None
+        # [P77] D1 continued: this attempt's closer-type failures decide
+        # whether attempt+1 is allowed to repair. novelty/budget are the two
+        # checks whose failure means the closer/move itself must change, so
+        # a failure from either one disqualifies repair for the next attempt.
+        draft_needs_new_closer = bool(novelty.failures) or bool(budget.failures)
+    return None, feedback, [], None, None, retroactive_block_count
 
 
 def _failure_histogram(dropped: list[str]) -> str:

@@ -160,7 +160,26 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1337), # 1332 -> 1337: +5 pinning that SPEND GATES ARE
+    ("tests_logic.py", 1344), # 1337 -> 1344: +7 from P77 (repair-ladder closer
+                              # failures). Two ladder-routing tests proving a
+                              # closer-novelty (P57) or family-budget (P59)
+                              # failure sends attempt 1 straight to full regen
+                              # instead of repair; one discriminating test
+                              # proving a non-closer mechanical failure still
+                              # gets a repair (the fix gates on failure TYPE,
+                              # not a blanket repair disable); two
+                              # closer_move=0 / value_prop=0-from-repair
+                              # preservation tests (D2: 0 is a declaration, not
+                              # undeclared); and two retroactive-family-block
+                              # boundary tests (strictly-greater fires, the
+                              # legitimate at-ceiling equal case does not).
+                              # REBASED 2026-08-13. This entry read 1166 -> 1173
+                              # when the branch was cut on 08-08; it was 75
+                              # commits behind by the time it landed. RECOUNTED
+                              # from `grep -c '^PASS'` against the REBASED tree:
+                              # 1337 + 7 = 1344 is what the count RETURNED, not
+                              # how it was obtained.
+                              # 1332 -> 1337: +5 pinning that SPEND GATES ARE
                               # PER-SCRIPT and run_pass() carries none.
                               # keyword_yield.py had NO gate assertion at all
                               # before this (+2: KEYWORD_YIELD_CONFIRM,
