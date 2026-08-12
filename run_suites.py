@@ -160,7 +160,42 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1344), # 1337 -> 1344: +7 from P77 (repair-ladder closer
+    ("tests_logic.py", 1364), # 1344 -> 1364: +20 for P88 (detail below). The
+                              # base is 1344, NOT the 1337 the entry below
+                              # quotes: P77 landed first and took it to 1344.
+                              # RECOUNTED from `grep -c '^PASS'` after rebasing
+                              # onto post-P77 master, never derived by addition.
+                              # 1337 -> 1344: +7 from P77 (repair-ladder closer
+                              # 1337 -> 1357: +20 for P88's check_domain_glossary,
+                              # the TENTH surface check. CONTEXT.md states facts
+                              # about code and NOTHING READ IT until now; PR #123
+                              # had already put a `Scrape Result` entry in it
+                              # describing a frozen dataclass THAT DOES NOT
+                              # EXIST -- a claim that was not stale but never
+                              # true. Every glossary term now carries a
+                              # `<!-- binds: verb:target -->` comment resolved by
+                              # IMPORTING or CALLING the thing it names, and a
+                              # term with no binding is itself a problem, so a
+                              # new term cannot be added unchecked.
+                              # +1 clean binding, +1 missing binding, +1 failing
+                              # binding, +1 frozen=True is required (not merely
+                              # "is a dataclass"), +2 the `!` inversion in BOTH
+                              # directions -- it is what lets a designed-not-
+                              # built concept be named honestly, and it fails
+                              # the day the thing gets built, +5 exceptions
+                              # default closed (unknown verb / outside src/ /
+                              # module will not import / malformed target /
+                              # member with no #value are all REPORTED, never
+                              # skipped), +1 negation does not excuse a module
+                              # that will not import, +1 emits: really calls
+                              # _post_block, +1 the emitted-key derivation is
+                              # SHARED with check_scoring_input_contract rather
+                              # than written twice, +2 member:/constants:,
+                              # +1 the live CONTEXT.md is clean, +1 it still
+                              # carries >= 12 terms and >= 12 bindings, +1 an
+                              # empty glossary FAILS rather than passing
+                              # vacuously, +1 the check is actually wired into
+                              # check_surfaces() -- an unwired check is inert.
                               # failures). Two ladder-routing tests proving a
                               # closer-novelty (P57) or family-budget (P59)
                               # failure sends attempt 1 straight to full regen

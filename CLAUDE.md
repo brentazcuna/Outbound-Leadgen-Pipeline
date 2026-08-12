@@ -615,11 +615,28 @@ Four surfaces are model-facing and must agree:
 | `prompts/verifier_system.md` | the verifier's system prompt |
 
 `src/surface_preflight.check_surfaces()` mechanically checks parity across
-them (7 checks). Anything stating a rule **outside** those four has no parity
+them. Anything stating a rule **outside** those four has no parity
 check and will drift silently — that is the QID 116 mechanism (a rule
 outliving its removal in one surface while another still enforced it) and the
 reason for the v1.2 and v1.4 project-instruction fixes. This file is not a
 place to restate a rule; link to where it lives.
+
+**The check count used to be written here and it said `(7 checks)`. It ran
+nine, and had for a long time.** The number is now deliberately absent rather
+than corrected: a count is a fact about code restated in prose, which is the
+exact thing this section warns about, and it went stale here the same way.
+Read `check_surfaces()` if you need it.
+
+**`CONTEXT.md` is checked too as of P88, and it is NOT a fifth surface.** It
+states no rules — it names concepts and points at where each is enforced,
+which is what keeps it outside the four. But it does state *facts about code*,
+and until P88 nothing read it: PR #123 put a `Scrape Result` entry in it
+describing a frozen dataclass that does not exist — a claim that was not stale
+but **never true**. Every term there now carries a `<!-- binds: verb:target -->`
+comment that `check_domain_glossary` resolves by importing or calling the thing
+it names, and a term with no binding is itself a problem. **Adding a term to
+`CONTEXT.md` now costs one binding line**; that is the whole price of keeping
+the glossary honest.
 
 **Not every rule lives on all four.** `prompts/verifier_system.md` deliberately
 no longer states the eight closer families — P71 removed that test from it — so

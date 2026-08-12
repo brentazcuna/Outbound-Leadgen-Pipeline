@@ -20,17 +20,20 @@ frozen `AuthorProfile` dataclass. It reports *facts and named absences only*
 and contains no ICP judgment: no tiering, no ICP_Unverified verdict, no
 knowledge of what a school district is. If it ever grows a keyword list of
 organization types, that is a design regression.
+<!-- binds: dataclass:src.author_profile.AuthorProfile -->
 
 **Primary Company** — the author's current main employer, taken as
 `experience[0].companyName`. **A proxy, and documented as one** in the module
 docstring: LinkedIn orders `experience` with the current/most-prominent role
 first, which is what the field approximates. Recoverable on 99.0% of rows
 (measured 2026-08-04, 383 rows).
+<!-- binds: emits:AUTHOR_CURRENT_COMPANY -->
 
 **Concurrent Position** — a further `experience` entry whose `endDate.text` is
 `Present`. 46% of authors have at least one. Note the word: a *position*, not
 an organization. Code cannot tell whether two company strings name the same
 employer, and deliberately does not try — that reading is the scoring model's.
+<!-- binds: emits:AUTHOR_CONCURRENT_COMPANIES -->
 
 **Data Gap** — a named absence in an Author Profile, drawn from a fixed
 vocabulary (the `GAP_*` constants). Descriptive, never a verdict: a gap says
@@ -38,6 +41,7 @@ what is missing, and the scoring model decides what that means. Gaps exist
 because a blank field is otherwise indistinguishable between "genuinely
 absent" and "our parser broke" — which is exactly how a 100%-blank
 `AUTHOR_CURRENT_COMPANY` went unnoticed for weeks.
+<!-- binds: constants:src.author_profile.GAP_ -->
 
 **ICP_Unverified** — the scoring model's verdict that an author's fit could
 not be confirmed. Decided in the rubric, enforced as a downgrade in
@@ -46,6 +50,7 @@ generation gate accepts both `Engage` and `Usually Engage`. **Not** the same
 thing as a Data Gap — a gap is an input to this decision, not the decision.
 
 ## Posting identity
+<!-- binds: callable:src.scoring._verify_scores -->
 
 **Posting Account** — an account this pipeline posts *from*. Lives in
 `src/posting_account.py` as the frozen `PostingAccount` dataclass, one per row of
@@ -59,6 +64,7 @@ a blank per-account cap is `None` ("fall back to Config"), never `0` ("post
 nothing"), and `Enabled` **defaults closed** — the opposite direction from
 `config.generation_enabled`, because a half-filled account row must never
 silently start posting as a real person.
+<!-- binds: dataclass:src.posting_account.PostingAccount -->
 
 **Assignment vs. Attribution** — two different facts about one comment, and they
 are deliberately two columns on `Comment_Review_Queue`, not one.
@@ -70,21 +76,34 @@ nothing to attribute. A row where the two disagree is a comment that posted from
 an account it was not meant to; collapsing them into one column makes that
 unobservable. Both hold the Unipile account id; the Engagement Log's `Posted_By`
 holds the display name instead, because that tab is the human-facing one.
+<!-- binds: member:src.core.QUEUE_COLUMNS#Assigned_Account -->
+<!-- binds: member:src.core.QUEUE_COLUMNS#Posted_By_Account -->
 
 ## Scraping
 
-**Scrape Result** — what one scrape call produced, returned as a frozen
-dataclass in the same register as `Author Profile` and `Posting Account`:
-*facts and named absences only*. The facts are the raw records, the finish time
-(the **max** across every actor call the request made, never the last one), and
-the per-run metadata — run id, dataset id, `usageTotalUsd`. The named absences
-are the Empty Returns. It reports; it decides nothing.
+**Scrape Result** — what one scrape call produced: the raw records, the finish
+time (the **max** across every actor call the request made, never the last
+one), the per-run metadata — run id, dataset id, `usageTotalUsd` — and the
+Empty Returns as its named absences. It reports; it decides nothing.
 
-Per-run metadata is part of the result rather than something a caller digs out
+**DESIGNED, NOT BUILT — and this entry stated otherwise for a day.** As
+written on 2026-08-12 this paragraph said the concept is "returned as a frozen
+dataclass in the same register as `Author Profile` and `Posting Account`."
+Present tense, and false at the moment of writing: `scrape_lane` returns a
+3-tuple today. The dataclass is decision 3 of
+`docs/handoff_scrape_seam_refactor_2026-08-12.md`, which is deliberately not
+built and is not to be started without Brent's word. **The concept is real and
+worth naming now** — the code already produces every one of these facts, just
+not behind one type — so the entry stays, saying which half is code and which
+half is plan. The binding below asserts the ABSENCE, so the day the dataclass
+lands this check fails and makes whoever built it correct these words.
+
+Per-run metadata belongs in the result rather than somewhere a caller digs out
 of the Apify run-list API afterwards, because it carries a measurement that is
 otherwise expensive to recover: a zero-result run costs exactly `$0.00105`
 (vendor pay-per-event schedule), which makes per-query zero rates readable for
 free and retention-proof.
+<!-- binds: dataclass:!src.apify_client.ScrapeResult -->
 
 **Empty Return** — a query that came back with **zero rows while the actor run
 SUCCEEDED**. Not an error, and that is the whole point of naming it: the run is
@@ -98,6 +117,7 @@ retry is **still empty**. Only the second is evidence about the query, and even
 then weakly: measured 2026-08-12, the serial zero rate on demonstrably-alive
 keywords is 30.0%, so a single Empty Return leaves a ~30% chance the string is
 simply a lost draw.
+<!-- binds: callable:src.apify_client.scrape_lane -->
 
 **Retried vs raw** — a scrape request either retries its Empty Returns once
 (production's behaviour, and the default) or does not (**raw**). The two answer
@@ -108,6 +128,7 @@ every measurement harness took the raw path without ever deciding to, and every
 keyword verdict this project holds was recorded from it.
 
 ## Scoring input
+<!-- binds: callable:src.apify_client.scrape_lane -->
 
 **Scoring Input Contract** — the exact field set sent to the scoring model.
 It has three statements that must agree: what `src/scoring.py:_post_block`
@@ -115,6 +136,7 @@ emits, what the rubric's `**Input format:**` block declares, and what
 `rubrics/field_map.md` maps. `surface_preflight.check_scoring_input_contract`
 enforces the agreement; the emitted set is obtained by *calling* `_post_block`,
 never by reading its source.
+<!-- binds: callable:src.surface_preflight.check_scoring_input_contract -->
 
 **Rubric Input vs. Sheet-only Field** — a scraped field either reaches the
 scoring prompt (rubric input) or only the Scored Posts sheet (`[sheet-only]`
@@ -136,3 +158,4 @@ version as fact — this file, `surface_preflight.check_scoring_input_contract`'
 docstring, and `rescore_sample.py` — and the preflight docstring had already
 self-corrected `QUERY`'s half of the same sentence while leaving
 `AUTHOR_LOCATION`'s standing. **Half-corrected is the shape to watch for.**
+<!-- binds: emits:!QUERY -->

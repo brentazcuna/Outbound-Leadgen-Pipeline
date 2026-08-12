@@ -5981,6 +5981,148 @@ try:
               f"{_gap_attr} = {_gap_value!r} not found verbatim in "
               f"{SCORING_PROMPT_PATH.name}")
 
+    # --- check_domain_glossary [P88] ------------------------------------
+    # CONTEXT.md states facts about code and, until P88, nothing read it. The
+    # triggering case: PR #123 added a `Scrape Result` entry describing a
+    # frozen dataclass that does not exist -- a claim that was not stale but
+    # NEVER TRUE, written into the only surface with no parity check.
+    #
+    # Each check below drives the function with synthetic glossary text, so a
+    # failure names the rule that broke rather than "CONTEXT.md changed".
+    from src.surface_preflight import (
+        _emitted_scoring_keys, _resolve_binding, check_domain_glossary,
+        CONTEXT_PATH,
+    )
+
+    _GLOSS_OK = ("**Author Profile** — a thing.\n"
+                 "<!-- binds: dataclass:src.author_profile.AuthorProfile -->\n")
+    check("surface_preflight domain_glossary: a resolving binding is clean",
+          check_domain_glossary(_GLOSS_OK) == [],
+          str(check_domain_glossary(_GLOSS_OK)))
+
+    # A term with NO binding is a problem: this is what stops a new term being
+    # added unchecked, which is how the Scrape Result claim got in.
+    _g_nobind = check_domain_glossary("**Orphan Term** — has no binding at all.\n")
+    check("surface_preflight domain_glossary: term with no binding is reported",
+          len(_g_nobind) == 1 and "has no `<!-- binds:" in _g_nobind[0],
+          str(_g_nobind))
+
+    # A binding that does not hold is a problem, and the message says which way.
+    _g_false = check_domain_glossary(
+        "**Bogus** — x.\n<!-- binds: dataclass:src.apify_client.ScrapeResult -->\n")
+    check("surface_preflight domain_glossary: non-resolving dataclass binding is reported",
+          len(_g_false) == 1 and "false of the code today" in _g_false[0],
+          str(_g_false))
+
+    # A dataclass binding must require frozen=True, not merely "is a dataclass".
+    # This needs a MUTABLE dataclass to discriminate: a plain function is
+    # neither a dataclass nor frozen, so it cannot tell `and` from `or` and the
+    # boundary would sit in the docstring untested. Mutation-verified -- the
+    # first version of this check used src.apify_client.map_record here and
+    # SURVIVED `and` -> `or`. Attached to a real src/ module because bindings
+    # are scoped to src/, then removed.
+    import dataclasses as _gl_dc  # noqa: E402
+    import src.core as _gl_core   # noqa: E402
+
+    @_gl_dc.dataclass(frozen=False)
+    class _GlMutableProbe:
+        x: int = 0
+
+    _gl_core._GL_MUTABLE_PROBE = _GlMutableProbe
+    try:
+        check("surface_preflight domain_glossary: dataclass binding requires frozen=True "
+              "(a MUTABLE dataclass must fail, not just a non-dataclass)",
+              _resolve_binding("dataclass", "src.author_profile.AuthorProfile")[0] is True
+              and _resolve_binding("dataclass", "src.core._GL_MUTABLE_PROBE")[0] is False
+              and _resolve_binding("dataclass", "src.apify_client.map_record")[0] is False)
+    finally:
+        del _gl_core._GL_MUTABLE_PROBE
+
+    # --- the `!` inversion: what lets a designed-not-built concept be named ---
+    _g_neg_ok = check_domain_glossary(
+        "**Scrape Result** — designed, not built.\n"
+        "<!-- binds: dataclass:!src.apify_client.ScrapeResult -->\n")
+    check("surface_preflight domain_glossary: negated binding passes while the name is absent",
+          _g_neg_ok == [], str(_g_neg_ok))
+
+    # ...and FAILS the day someone builds it, which is the whole point: the
+    # ratchet runs both ways, so the prose cannot silently outlive the plan.
+    _g_neg_bad = check_domain_glossary(
+        "**Author Profile** — claims to not exist.\n"
+        "<!-- binds: dataclass:!src.author_profile.AuthorProfile -->\n")
+    check("surface_preflight domain_glossary: negated binding fails once the name resolves "
+          "(a designed-not-built entry must be corrected when it gets built)",
+          len(_g_neg_bad) == 1 and "asserts NOT" in _g_neg_bad[0], str(_g_neg_bad))
+
+    # --- exceptions default closed -------------------------------------
+    # An unknown verb, a target outside src/, or a module that will not import
+    # must all be PROBLEMS. If any were skipped instead, a typo would read as a
+    # passing check -- the exact failure mode this file exists to prevent.
+    for _spec, _why in (
+        ("nosuchverb:src.core.QUEUE_COLUMNS", "unknown verb"),
+        ("callable:os.path.join", "target outside src/"),
+        ("dataclass:src.no_such_module.Thing", "module does not import"),
+        ("dataclass:src", "malformed target"),
+        ("member:src.core.QUEUE_COLUMNS", "member binding with no #value"),
+    ):
+        _g_bad = check_domain_glossary(f"**T** — x.\n<!-- binds: {_spec} -->\n")
+        check(f"surface_preflight domain_glossary: {_why} is reported, not skipped",
+              len(_g_bad) == 1 and "unresolvable binding" in _g_bad[0], str(_g_bad))
+
+    # A `!` on a module that does not import must STILL fail. Otherwise a typo'd
+    # module name quietly satisfies any inverted claim -- negation is scoped to
+    # the attribute, never to the module.
+    _g_neg_typo = check_domain_glossary(
+        "**T** — x.\n<!-- binds: dataclass:!src.no_such_module.Thing -->\n")
+    check("surface_preflight domain_glossary: negation does NOT excuse a module that "
+          "will not import (a typo cannot satisfy an inverted claim)",
+          len(_g_neg_typo) == 1 and "does not import" in _g_neg_typo[0], str(_g_neg_typo))
+
+    # --- emits: binds to what _post_block ACTUALLY emits, by calling it ---
+    check("surface_preflight domain_glossary: emits: binding calls _post_block "
+          "(AUTHOR_LOCATION reaches it since Patch 52, QUERY still does not)",
+          _resolve_binding("emits", "AUTHOR_LOCATION")[0] is True
+          and _resolve_binding("emits", "QUERY")[0] is False)
+
+    # The shared derivation: one fact, one place. check_scoring_input_contract
+    # and check_domain_glossary must agree, or the glossary could certify a
+    # field set the contract check rejects.
+    check("surface_preflight: _emitted_scoring_keys() is the SAME set "
+          "check_scoring_input_contract derives (one derivation, not two)",
+          check_scoring_input_contract(emitted_keys=_emitted_scoring_keys()) == [],
+          str(check_scoring_input_contract(emitted_keys=_emitted_scoring_keys())))
+
+    # --- member: / constants: ---
+    check("surface_preflight domain_glossary: member: resolves against a real collection",
+          _resolve_binding("member", "src.core.QUEUE_COLUMNS#Assigned_Account")[0] is True
+          and _resolve_binding("member", "src.core.QUEUE_COLUMNS#Nope")[0] is False)
+    check("surface_preflight domain_glossary: constants: matches by prefix",
+          _resolve_binding("constants", "src.author_profile.GAP_")[0] is True
+          and _resolve_binding("constants", "src.author_profile.ZZZ_")[0] is False)
+
+    # --- the live file --------------------------------------------------
+    check("surface_preflight domain_glossary: the real CONTEXT.md is clean",
+          check_domain_glossary() == [], str(check_domain_glossary()))
+    _ctx_live = CONTEXT_PATH.read_text(encoding="utf-8")
+    import re as _gl_re  # noqa: E402
+    _ctx_terms = _gl_re.findall(r"^\*\*(.+?)\*\*\s+—\s", _ctx_live, _gl_re.M)
+    check("surface_preflight domain_glossary: CONTEXT.md carries a binding for every "
+          "term it defines (>= 12 terms, >= 12 bindings)",
+          _ctx_live.count("<!-- binds:") >= 12 and len(_ctx_terms) >= 12,
+          f"{_ctx_live.count('<!-- binds:')} bindings, {len(_ctx_terms)} terms")
+
+    # An empty or reformatted glossary must FAIL, not pass vacuously. Without
+    # this, emptying CONTEXT.md would make the check read "clean".
+    check("surface_preflight domain_glossary: a glossary with no entries is a problem, "
+          "not a vacuous pass",
+          len(check_domain_glossary("# Domain language\n\nnothing here.\n")) == 1)
+
+    # --- wiring: an unwired check is inert ------------------------------
+    # A check never called from check_surfaces() passes its own unit tests
+    # forever and gates nothing.
+    check("surface_preflight: check_domain_glossary is wired into check_surfaces()",
+          "check_domain_glossary()" in _i74.getsource(check_surfaces))
+
     # --- frozen baseline: problems known to exist in the tree as of this
     # commit. This set is DEBT, not a pass mark: shrink it as each is fixed.
     # The assertion is equality, not subset, so it fails BOTH ways -- a NEW
