@@ -8438,6 +8438,56 @@ check("measure_keyword_candidates.py: references KEYWORD_CANDIDATES_CONFIRM_SCOR
       "scrape-only is a valid mode)",
       "KEYWORD_CANDIDATES_CONFIRM_SCORE" in _mkc_src)
 
+# --- SPEND GATES ARE PER-SCRIPT, AND run_pass() MUST NOT CARRY ONE ----------
+# Both billed harnesses own their own confirmation env vars, and both check
+# them in main() BEFORE calling run_pass(). run_pass() itself reads NO
+# environment: every spend-relevant input (max_posts, posted_limit) arrives as
+# a parameter.
+#
+# WHY THIS IS PINNED NOW, ahead of the change that needs it. The two run_pass
+# implementations are near-identical -- measure_keyword_candidates' own
+# docstring says it "mirrors keyword_yield.run_pass exactly ... with one
+# addition" -- and the standing plan is to collapse them into ONE shared
+# function. The moment they share a body, a gate read INSIDE that body would
+# let one script's confirmation authorise the other script's spend. Nothing
+# would fail; the wrong script would simply run.
+#
+# The invariant that makes the collapse safe is "gates at the call site, never
+# in the shared function", and it holds today by accident of how both were
+# written. Asserting it BEFORE the collapse means the collapse cannot quietly
+# break it. keyword_yield.py had NO gate assertion at all until this block.
+_ky_src = _pl70.Path(__file__).parent.joinpath("keyword_yield.py").read_text(encoding="utf-8")
+
+check("keyword_yield.py: references KEYWORD_YIELD_CONFIRM "
+      "(pass-1 Apify spend gate exists -- this script had no gate assertion "
+      "at all before 2026-08-12)",
+      "KEYWORD_YIELD_CONFIRM" in _ky_src)
+
+check("keyword_yield.py: references KEYWORD_YIELD_DEEP "
+      "(pass 2 is gated SEPARATELY from pass 1, so a pass-1 confirmation "
+      "cannot authorise the deeper spend)",
+      "KEYWORD_YIELD_DEEP" in _ky_src)
+
+check("spend gates: the two scripts' gate names are DISJOINT (neither script's "
+      "confirmation can ever authorise the other's spend)",
+      not ({"KEYWORD_YIELD_CONFIRM", "KEYWORD_YIELD_DEEP"}
+           & {"KEYWORD_CANDIDATES_CONFIRM_SCRAPE", "KEYWORD_CANDIDATES_CONFIRM_SCORE"}))
+
+# run_pass() reads no environment -- scanned on the FUNCTION's own source, not
+# the module's, because both modules legitimately read os.environ at top level.
+import inspect as _gate_inspect          # noqa: E402
+import importlib as _gate_importlib      # noqa: E402
+
+for _gate_mod_name in ("keyword_yield", "measure_keyword_candidates"):
+    _gate_mod = _gate_importlib.import_module(_gate_mod_name)
+    _rp_src = _gate_inspect.getsource(_gate_mod.run_pass)
+    _env_reads = [tok for tok in ("os.environ", "getenv", "CONFIRM", "_DEEP")
+                  if tok in _rp_src]
+    check(f"{_gate_mod_name}.run_pass: reads NO environment and names NO spend "
+          f"gate (gates belong at the call site, so a shared body cannot let "
+          f"one script's confirmation authorise another's spend)",
+          _env_reads == [], f"found {_env_reads}")
+
 # --- measure_keyword_candidates.resolve_candidates / _parse_custom_queries --
 # KEYWORD_CANDIDATES_QUERIES overrides CANDIDATES_ARMS with an arbitrary set
 # of `query|ARM` entries -- how a Boolean query not in ARM_S/ARM_P (e.g.

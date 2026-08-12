@@ -160,7 +160,21 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1332), # 1327 -> 1332: +5 for P86's candidate query list
+    ("tests_logic.py", 1337), # 1332 -> 1337: +5 pinning that SPEND GATES ARE
+                              # PER-SCRIPT and run_pass() carries none.
+                              # keyword_yield.py had NO gate assertion at all
+                              # before this (+2: KEYWORD_YIELD_CONFIRM,
+                              # KEYWORD_YIELD_DEEP), the two scripts' gate
+                              # names are asserted DISJOINT (+1), and each
+                              # run_pass's OWN source is scanned for any env
+                              # read or gate name (+2). Pinned ahead of the
+                              # planned collapse of the two near-identical
+                              # run_pass bodies: once shared, a gate read
+                              # inside that body would let one script's
+                              # confirmation authorise the other's spend, and
+                              # nothing would fail -- the wrong script would
+                              # just run.
+                              # 1327 -> 1332: +5 for P86's candidate query list
                               # (CANDIDATE_QUERIES, 18 -> 31 queries): the list
                               # is non-empty and sized (+1), no candidate
                               # duplicates a shipped tier query -- which would
