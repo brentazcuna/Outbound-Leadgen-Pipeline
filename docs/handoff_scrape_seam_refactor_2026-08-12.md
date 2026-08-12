@@ -152,3 +152,99 @@ are not lost:
 6. `dedup` returns three ints and six facts you must already know — mutates
    caller dicts in place, positional survivorship. *Speculative: one production
    caller, so the seam is hypothetical.*
+
+---
+
+## What changed underneath this plan after it was written (2026-08-13)
+
+**The eight decisions are unaffected and still not open for re-litigation.**
+Nothing below reopens one. This section exists because three things moved in the
+files this refactor touches, and a plan that does not know about them will
+re-derive them or trip over them.
+
+### P88 — `check_domain_glossary` (PR #124)
+
+`CONTEXT.md`'s vocabulary — which decision 6 relies on and which this plan's
+prerequisite note points at — is now **mechanically checked**. Every term
+carries a `<!-- binds: verb:target -->` comment resolved by importing or calling
+what it names, and **a term with no binding is itself a problem**.
+
+**This changes one concrete step of the build.** `Scrape Result` currently binds
+`dataclass:!src.apify_client.ScrapeResult` — an inverted assertion that the name
+does **not** resolve, which is what let the concept be named honestly while
+undecided. **The day decision 3 lands, that check FAILS**, deliberately: the
+build must flip the binding to `dataclass:src.apify_client.ScrapeResult` and
+rewrite the entry's "DESIGNED, NOT BUILT" paragraph in the same commit. That is
+the ratchet working, not a regression. Do not "fix" it by deleting the binding.
+
+### P89 — `scrape_probe` spend gate (PR #126)
+
+Three things relevant to **decision 5** and **risk 3**:
+
+1. **`scrape_probe.py` now HAS a spend gate** (`SCRAPE_PROBE_CONFIRM`). It had
+   none: `budget_ok()` refuses only at the billing cap and fails open, and
+   `PROBE_MODE` defaults to `"live"`, so a bare run spent. This makes it a
+   **third adapter** at the gate seam, not a second.
+2. **The gate-name disjointness assertion is now DERIVED**, extracted from each
+   script's own source across all seven billed harnesses, plus an assertion that
+   every one of them declares at least one gate. It used to compare two
+   hardcoded literal sets — which could not see a rename and could not see a
+   third script joining. **Risk 3's safety net is materially stronger than when
+   this plan was written**, and the shared-body hazard it guards is unchanged.
+3. **`COST_PER_POST_USD` moved to `scrape_probe.py`** (`keyword_yield` imports
+   it; `measure_keyword_candidates` reads it through `keyword_yield`). Relevant
+   to **decision 3**, which puts `usageTotalUsd` in the result: the per-post rate
+   and the per-run billing fact now have one home each, and neither should get a
+   second one while wiring the result up.
+
+### Candidate 2 of the SECOND architecture review: make the spend gate a seam
+
+Recorded in `docs/architecture_review_2026-08-13_claims_surface.md`. It belongs
+**with this refactor**, not before it, and it does **not** contradict risk 3 —
+read it carefully before assuming it does.
+
+Risk 3 says *"spend gates stay at the call site; do not simplify a gate into the
+shared body."* Candidate 2 moves the gate **further out**, not in: a `SpendGate`
+module whose `require()` returns an opaque authorization that the shared
+`run_pass` takes **as a parameter**. The shared body then cannot reach a billed
+call without a caller-supplied token, which is risk 3's invariant enforced
+structurally rather than by scanning `inspect.getsource(run_pass)` for four
+literal tokens.
+
+**Two adapters were a hypothetical seam; P89 made it three, so the seam is
+real.** Seven if the Anthropic-side harnesses are included, which is a separate
+question this plan should not settle.
+
+**SETTLED 2026-08-13 — Brent, asked and confirmed: the registry lives in
+`src/`.** Treat it like the eight decisions above — not open for
+re-litigation. Build it as `src/spend_gate.py`.
+
+*Rejected alternative:* a repo-root module, on the grounds that every consumer
+is a root harness and it would match the existing `keyword_yield →
+scrape_probe` import chain. Recorded so it is not re-proposed.
+
+**Two consequences to carry into the build. Neither reopens the decision.**
+
+- **Nothing under `src/` will import it, and that is expected.** Production
+  does not spend through these harnesses, so `src/spend_gate.py` is a module in
+  `src/` with no `src/` caller — the same shape as `src/surface_preflight.py`,
+  which is CI-only and whose docstring makes its no-runtime-import rule
+  explicit. **Do not add a `src/` caller to justify the location, and do not
+  "fix" the absence of one.** If an assertion is wanted here it is the inverse
+  of surface_preflight's: assert the runtime path does NOT import it.
+- **Do not move `COST_PER_POST_USD` into the registry as a drive-by.**
+  `scrape_probe` owns it as of P89 and sits at the bottom of the root-script
+  chain. It is a vendor price, not a gate; it just got one home, and the
+  pricing question belongs to candidate 6 of the second architecture review
+  (`docs/architecture_review_2026-08-13_claims_surface.md`).
+
+### Prerequisites, restated
+
+The original note — *"PR #123 should merge first"* — is satisfied; #123 merged
+2026-08-12. **Three further PRs now touch files this refactor edits** and were
+open as of 2026-08-13: **#124** (P88, `tests_logic` + `run_suites`), **#126**
+(P89, `scrape_probe` + `keyword_yield` + `tests_logic` + `run_suites`), and
+**#90** (P77, `run_suites` + `tests_logic`). All three move the `tests_logic`
+floor on the same line. **Rebase onto master after they land and RECOUNT the
+floor from `grep -c '^PASS'` — do not add the deltas.** That rule already cost
+this repo one wrong number, and P77's rebase on 2026-08-13 is the worked example.
