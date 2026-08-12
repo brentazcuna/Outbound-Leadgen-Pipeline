@@ -8723,10 +8723,49 @@ check("keyword_yield.py: references KEYWORD_YIELD_DEEP "
       "cannot authorise the deeper spend)",
       "KEYWORD_YIELD_DEEP" in _ky_src)
 
-check("spend gates: the two scripts' gate names are DISJOINT (neither script's "
-      "confirmation can ever authorise the other's spend)",
-      not ({"KEYWORD_YIELD_CONFIRM", "KEYWORD_YIELD_DEEP"}
-           & {"KEYWORD_CANDIDATES_CONFIRM_SCRAPE", "KEYWORD_CANDIDATES_CONFIRM_SCORE"}))
+check("scrape_probe.py: references SCRAPE_PROBE_CONFIRM (P89 -- this script "
+      "spent Apify credit with NO confirmation gate at all until 2026-08-13; "
+      "budget_ok() is not one, it refuses only at the billing cap and fails OPEN)",
+      "SCRAPE_PROBE_CONFIRM" in _pl70.Path(__file__).parent
+      .joinpath("scrape_probe.py").read_text(encoding="utf-8"))
+
+# --- gate names must be DISJOINT ACROSS EVERY BILLED HARNESS ---------------
+# DERIVED, not restated [P89]. This assertion used to compare two hardcoded
+# literal sets, which meant renaming a gate in either script left the sets
+# trivially disjoint and the check passing while describing names that no
+# longer existed -- a claim about code restated instead of derived, the exact
+# defect PR #123 was written to fix, reproduced inside #123's own fix.
+#
+# Now each script's gate names are extracted from ITS OWN source, so a rename
+# is picked up automatically and a THIRD script joining (as scrape_probe just
+# did) cannot be forgotten. The \b after the suffix is load-bearing: without
+# it KEYWORD_YIELD_DEEP_MAX_POSTS -- a tuning knob, not a gate -- would be
+# collected as one.
+_GATE_NAME_RE = _re70.compile(r"\b([A-Z][A-Z0-9_]*(?:_CONFIRM(?:_[A-Z]+)?|_DEEP))\b")
+_BILLED_SCRIPTS = (
+    "keyword_yield.py", "measure_keyword_candidates.py", "scrape_probe.py",
+    "rescore_sample.py", "score_roster_sample.py", "probe_generation.py",
+    "test_stem_ablation.py",
+)
+_gate_names_by_script = {
+    _s: set(_GATE_NAME_RE.findall(
+        _pl70.Path(__file__).parent.joinpath(_s).read_text(encoding="utf-8")))
+    for _s in _BILLED_SCRIPTS
+}
+check("spend gates: every billed harness declares at least one gate name "
+      "(a script that spends with no confirmation is the P89 defect)",
+      all(_gate_names_by_script[_s] for _s in _BILLED_SCRIPTS),
+      f"gate-less: {[s for s in _BILLED_SCRIPTS if not _gate_names_by_script[s]]}")
+
+_gate_overlaps = [
+    (_a, _b, sorted(_gate_names_by_script[_a] & _gate_names_by_script[_b]))
+    for _i, _a in enumerate(_BILLED_SCRIPTS) for _b in _BILLED_SCRIPTS[_i + 1:]
+    if _gate_names_by_script[_a] & _gate_names_by_script[_b]
+]
+check("spend gates: gate names are DISJOINT across all 7 billed harnesses, "
+      "derived from each script's own source (no script's confirmation can "
+      "ever authorise another's spend)",
+      _gate_overlaps == [], f"overlaps: {_gate_overlaps}")
 
 # run_pass() reads no environment -- scanned on the FUNCTION's own source, not
 # the module's, because both modules legitimately read os.environ at top level.
@@ -8742,6 +8781,70 @@ for _gate_mod_name in ("keyword_yield", "measure_keyword_candidates"):
           f"gate (gates belong at the call site, so a shared body cannot let "
           f"one script's confirmation authorise another's spend)",
           _env_reads == [], f"found {_env_reads}")
+
+# --- scrape_probe's gate, EXECUTED [P89] -----------------------------------
+# A gate asserted as a string in the source is not a gate. These drive the real
+# main() with the confirmation unset and prove nothing billable is reached --
+# and that the refusal happens before ANY network call, including budget_ok's
+# unbilled one, so an unconfirmed run cannot even leak the token.
+import os as _os_p89                      # noqa: E402
+import scrape_probe as _sp89              # noqa: E402
+
+_sp89_calls: list[str] = []
+_sp89_orig = (_sp89.apify_client.run_scrape, _sp89.budget_ok, _sp89.read_baseline)
+_sp89_env = {k: _os_p89.environ.get(k) for k in
+             ("SCRAPE_PROBE_CONFIRM", "PROBE_MODE", "PROBE_ARMS")}
+try:
+    _sp89.apify_client.run_scrape = lambda *a, **k: _sp89_calls.append("run_scrape")
+    _sp89.budget_ok = lambda *a, **k: _sp89_calls.append("budget_ok") or True
+    _sp89.read_baseline = lambda *a, **k: _sp89_calls.append("read_baseline") or (set(), set(), True)
+
+    for _k in ("SCRAPE_PROBE_CONFIRM", "PROBE_MODE", "PROBE_ARMS"):
+        _os_p89.environ.pop(_k, None)
+    _sp89_calls.clear()
+    _sp89_rc = _sp89.main()
+    check("scrape_probe.main(): with SCRAPE_PROBE_CONFIRM unset it refuses and "
+          "returns 2 (live is the DEFAULT mode -- before P89 a bare run spent)",
+          _sp89_rc == 2, f"returned {_sp89_rc}")
+    check("scrape_probe.main(): an unconfirmed run calls run_scrape ZERO times "
+          "-- the gate is executed, not merely present in the source",
+          "run_scrape" not in _sp89_calls, f"calls: {_sp89_calls}")
+    check("scrape_probe.main(): the gate fires BEFORE budget_ok() and "
+          "read_baseline(), so an unconfirmed run makes no network call at all",
+          _sp89_calls == [], f"calls: {_sp89_calls}")
+
+    # The $0 path must stay ungated: recompute returns before the gate and
+    # never calls run_scrape, so requiring a spend confirmation for it would
+    # be a false cost signal.
+    _os_p89.environ["PROBE_MODE"] = "recompute"
+    _os_p89.environ["PROBE_ARMS"] = "__none__"
+    _sp89_calls.clear()
+    _sp89_rc2 = _sp89.main()
+    check("scrape_probe.main(): PROBE_MODE=recompute is NOT gated (it is the $0 "
+          "path -- it returns before the gate and never calls run_scrape)",
+          _sp89_rc2 == 2 and "run_scrape" not in _sp89_calls,
+          f"returned {_sp89_rc2}, calls: {_sp89_calls}")
+finally:
+    (_sp89.apify_client.run_scrape, _sp89.budget_ok, _sp89.read_baseline) = _sp89_orig
+    for _k, _v in _sp89_env.items():
+        if _v is None:
+            _os_p89.environ.pop(_k, None)
+        else:
+            _os_p89.environ[_k] = _v
+
+# COST_PER_POST_USD has ONE declaration [P89]. It moved to scrape_probe because
+# that module now needs it too and the dependency runs keyword_yield ->
+# scrape_probe, so the constant has to live in the lower one.
+check("COST_PER_POST_USD: declared in scrape_probe.py ONLY, and keyword_yield "
+      "imports it rather than redeclaring (one home, three readers)",
+      "COST_PER_POST_USD = " in _pl70.Path(__file__).parent
+      .joinpath("scrape_probe.py").read_text(encoding="utf-8")
+      and "COST_PER_POST_USD = " not in _ky_src
+      and "from scrape_probe import" in _ky_src and "COST_PER_POST_USD" in _ky_src)
+check("COST_PER_POST_USD: all three readers resolve to the SAME object",
+      _gate_importlib.import_module("keyword_yield").COST_PER_POST_USD
+      == _gate_importlib.import_module("measure_keyword_candidates").ky.COST_PER_POST_USD
+      == _sp89.COST_PER_POST_USD == 0.004)
 
 # --- measure_keyword_candidates.resolve_candidates / _parse_custom_queries --
 # KEYWORD_CANDIDATES_QUERIES overrides CANDIDATES_ARMS with an arbitrary set
