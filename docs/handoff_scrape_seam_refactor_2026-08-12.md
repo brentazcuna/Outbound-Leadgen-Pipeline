@@ -215,13 +215,28 @@ literal tokens.
 real.** Seven if the Anthropic-side harnesses are included, which is a separate
 question this plan should not settle.
 
-**Open, and deliberately left open — this is a decision for the build, not a
-ninth entry in the table above:** where the registry lives. `src/` is where
-importable modules live, but every consumer is a repo-root harness and nothing
-under `src/` would import it — which is the same argument that keeps
-`surface_preflight` CI-only. A root module is closer to its callers and matches
-the existing `keyword_yield → scrape_probe` import chain. **Decide it with
-Brent; do not pick silently.**
+**SETTLED 2026-08-13 — Brent, asked and confirmed: the registry lives in
+`src/`.** Treat it like the eight decisions above — not open for
+re-litigation. Build it as `src/spend_gate.py`.
+
+*Rejected alternative:* a repo-root module, on the grounds that every consumer
+is a root harness and it would match the existing `keyword_yield →
+scrape_probe` import chain. Recorded so it is not re-proposed.
+
+**Two consequences to carry into the build. Neither reopens the decision.**
+
+- **Nothing under `src/` will import it, and that is expected.** Production
+  does not spend through these harnesses, so `src/spend_gate.py` is a module in
+  `src/` with no `src/` caller — the same shape as `src/surface_preflight.py`,
+  which is CI-only and whose docstring makes its no-runtime-import rule
+  explicit. **Do not add a `src/` caller to justify the location, and do not
+  "fix" the absence of one.** If an assertion is wanted here it is the inverse
+  of surface_preflight's: assert the runtime path does NOT import it.
+- **Do not move `COST_PER_POST_USD` into the registry as a drive-by.**
+  `scrape_probe` owns it as of P89 and sits at the bottom of the root-script
+  chain. It is a vendor price, not a gate; it just got one home, and the
+  pricing question belongs to candidate 6 of the second architecture review
+  (`docs/architecture_review_2026-08-13_claims_surface.md`).
 
 ### Prerequisites, restated
 
