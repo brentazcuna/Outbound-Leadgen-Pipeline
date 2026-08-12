@@ -4,11 +4,32 @@
 **names and locations only — no secret values appear in this file, and none
 should ever be added to it.**
 
-**The one question that changes everything:** is the new account on the **same
-Windows machine and user** (`C:\Users\agent`)?
+## RESOLVED 2026-08-12: same machine, same user. Almost nothing to do.
 
-- **Same machine + same user** → Tier 1 and Tier 2 below carry over **for free**.
-  Only Tier 3 (connectors) needs redoing.
+**Brent confirmed the new account is on this machine.** Verified the same day:
+**nothing under `C:\Users\agent\.claude\` is namespaced by Claude account.**
+Everything is keyed by **project path** (`projects/C--Users-agent-Claude-Code-Folder`)
+or by session/task/process id.
+
+**Therefore Tier 1 and Tier 2 below carry over automatically. No copying is
+required.** The only work is **Tier 3 — reconnecting the connectors.**
+
+**`gh` CLI auth is also unaffected** — it belongs to the GitHub account and the
+machine, not to Claude.
+
+**Tier 4 is unaffected** — the pipeline's secrets live in GitHub Actions.
+
+The copy instructions later in this file are retained for a **future** move to a
+different machine or a different Windows user, where they would apply. **They do
+not apply to this migration.**
+
+---
+
+**The question that decides which path applies:** is the new account on the
+**same Windows machine and user** (`C:\Users\agent`)?
+
+- **Same machine + same user** → Tier 1 and Tier 2 carry over **for free**.
+  Only Tier 3 (connectors) needs redoing. ← **this migration**
 - **Different machine or user** → Tier 2 must be copied by hand, and the memory
   directory needs renaming (§2a).
 
