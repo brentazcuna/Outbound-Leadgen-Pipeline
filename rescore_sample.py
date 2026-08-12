@@ -307,11 +307,22 @@ def extended_post_block(i: int, r: dict, scrape_time_iso: str) -> str:
     """Production `_post_block(i, r, scrape_time_iso)` output, VERBATIM, with
     one further line per key from `extended_only_keys()` appended in EXACTLY
     the format `_post_block` uses for its own lines (`f"{k}: {json.dumps(v)
-    if isinstance(v, str) else v}"`). Reusing production's block for the first
-    12 keys is the point -- those 12 must be incapable of drifting, because
-    they ARE production's own output, not a reimplementation of it. `r` must
-    already carry the extended keys (build_fixed_record(..., extended=True)
-    puts them there)."""
+    if isinstance(v, str) else v}"`). Reusing production's block for the base
+    keys is the point -- they must be incapable of drifting, because they ARE
+    production's own output, not a reimplementation of it. `r` must already
+    carry the extended keys (build_fixed_record(..., extended=True) puts them
+    there).
+
+    "the first 12 keys" is what this said until 2026-08-12 and it is stale:
+    Patch 52 took _post_block's emitted set to 15 (2026-08-05). Deliberately
+    not restated as "15" -- the count is what went stale, and
+    extended_only_keys() already DERIVES the difference
+    (as_rubric_fields() - production_emitted_keys()), so nothing here needs to
+    know a number. Note the consequence of that derivation: as production
+    absorbed the author fields, extended_only_keys() shrank on its own and the
+    extended contract is now at or near empty. That is the derivation working,
+    not a bug -- but a caller should check what it returns before assuming
+    `extended=True` still measures anything."""
     base = _post_block(i, r, scrape_time_iso)
     extra_lines = [
         f"{k}: {json.dumps(r[k]) if isinstance(r[k], str) else r[k]}"
@@ -352,10 +363,23 @@ def build_fixed_record(item: dict, extended: bool = False) -> tuple[dict, dict, 
 
     fixed_record starts as EXACTLY map_record(item) (production's own field
     mapping) and then overwrites ONLY the author-profile keys that
-    map_record() already emits -- AUTHOR_CONCURRENT_COMPANIES and
-    AUTHOR_DATA_GAPS are in as_rubric_fields() but NOT in map_record()'s
-    output, so the `if k in fixed_record` guard drops them automatically; they
-    are never sent, per the single-variable design in the module docstring.
+    map_record() already emits, via the `if k in fixed_record` guard.
+
+    *** STALE CLAIM CORRECTED 2026-08-12. *** This used to read
+    "AUTHOR_CONCURRENT_COMPANIES and AUTHOR_DATA_GAPS are in
+    as_rubric_fields() but NOT in map_record()'s output, so the guard drops
+    them automatically; they are never sent." Patch 52 ended that on
+    2026-08-05: map_record now SEEDS both keys in its initial record dict
+    (src/apify_client.py:884-885) precisely so the guard would stop dropping
+    them. So the guard no longer excludes them -- they pass through, and
+    _post_block emits them.
+
+    The single-variable design is NOT broken by this, because it never rested
+    on the guard: extended_only_keys() is derived, so anything production
+    absorbed simply left the extended set. But the guard is now doing far less
+    than this docstring claimed, and a reader planning a single-variable run
+    should confirm what extended_only_keys() actually returns rather than
+    trusting the prose.
 
     extended=True (default False) additionally KEEPS every key in
     extended_only_keys() -- AUTHOR_LOCATION (already in map_record()'s output,

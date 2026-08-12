@@ -728,9 +728,21 @@ def check_scoring_input_contract(emitted_keys: list[str] | None = None,
     or a doc says is sent.
 
     The drift this catches is not hypothetical for this pipeline. field_map.md
-    lists AUTHOR_LOCATION, POST_URL, and QUERY as Apify-to-rubric mappings
-    when in fact none of the three ever reaches _post_block -- they are
-    written to the Scored Posts sheet and stop there. A field_map reader
+    listed AUTHOR_LOCATION, POST_URL, and QUERY as Apify-to-rubric mappings
+    when in fact none of the three then reached _post_block -- they were
+    written to the Scored Posts sheet and stopped there.
+
+    *** THE AUTHOR_LOCATION HALF OF THAT IS NOW FALSE, AND THE FIX IS WHY THIS
+    CHECK EXISTS. *** Patch 52 (2026-08-05, field_map.md v1.7) removed the
+    [sheet-only] marker and wired the field through: _post_block emits
+    AUTHOR_LOCATION today (src/scoring.py:255) and the emitted set went 12 ->
+    15. POST_URL and QUERY remain genuinely [sheet-only]. This paragraph was
+    left standing for four days AFTER the paragraph below had already
+    corrected QUERY's half of the very same sentence -- a half-corrected
+    claim, which reads as maintained and is not. The check itself never
+    drifted, because it CALLS _post_block; only the prose about it did.
+
+    A field_map reader
     (human or model) has no way to tell a rubric input from a sheet-only
     column apart from reading _post_block's source, and the two have drifted
     before: an added or renamed field on either side (a new rubric input

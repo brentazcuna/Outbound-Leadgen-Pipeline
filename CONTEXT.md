@@ -71,6 +71,42 @@ an account it was not meant to; collapsing them into one column makes that
 unobservable. Both hold the Unipile account id; the Engagement Log's `Posted_By`
 holds the display name instead, because that tab is the human-facing one.
 
+## Scraping
+
+**Scrape Result** — what one scrape call produced, returned as a frozen
+dataclass in the same register as `Author Profile` and `Posting Account`:
+*facts and named absences only*. The facts are the raw records, the finish time
+(the **max** across every actor call the request made, never the last one), and
+the per-run metadata — run id, dataset id, `usageTotalUsd`. The named absences
+are the Empty Returns. It reports; it decides nothing.
+
+Per-run metadata is part of the result rather than something a caller digs out
+of the Apify run-list API afterwards, because it carries a measurement that is
+otherwise expensive to recover: a zero-result run costs exactly `$0.00105`
+(vendor pay-per-event schedule), which makes per-query zero rates readable for
+free and retention-proof.
+
+**Empty Return** — a query that came back with **zero rows while the actor run
+SUCCEEDED**. Not an error, and that is the whole point of naming it: the run is
+green, the dataset is simply short, and nothing raises. That is why it went
+unseen long enough to produce a corpus of keywords recorded as "measured dead"
+that were never shown to be dead — the same reason `Data Gap` exists, one stage
+earlier.
+
+An Empty Return that the retry fixed is **recovered**; one that survives the
+retry is **still empty**. Only the second is evidence about the query, and even
+then weakly: measured 2026-08-12, the serial zero rate on demonstrably-alive
+keywords is 30.0%, so a single Empty Return leaves a ~30% chance the string is
+simply a lost draw.
+
+**Retried vs raw** — a scrape request either retries its Empty Returns once
+(production's behaviour, and the default) or does not (**raw**). The two answer
+different questions: retried tells you what a string is worth *in production*,
+raw tells you how unreliable the actor is. Both are wanted, which is why the
+choice is an argument at one seam rather than two functions — for three weeks
+every measurement harness took the raw path without ever deciding to, and every
+keyword verdict this project holds was recorded from it.
+
 ## Scoring input
 
 **Scoring Input Contract** — the exact field set sent to the scoring model.
@@ -82,7 +118,21 @@ never by reading its source.
 
 **Rubric Input vs. Sheet-only Field** — a scraped field either reaches the
 scoring prompt (rubric input) or only the Scored Posts sheet (`[sheet-only]`
-in `field_map.md`). The distinction was invisible until 2026-08-04 and the
-confusion was load-bearing: `AUTHOR_LOCATION` is scraped and stored, and the
-model still performs Patch 8's non-US auto-skip by inference because the field
-never reaches it.
+in `field_map.md`). The distinction was invisible until 2026-08-04.
+
+**The example this entry used to give is now WRONG, and the correction is the
+better illustration.** It read: *"`AUTHOR_LOCATION` is scraped and stored, and
+the model still performs Patch 8's non-US auto-skip by inference because the
+field never reaches it."* That was true when written and **Patch 52 ended it**
+(2026-08-05, `field_map.md` v1.7): the `[sheet-only]` marker was removed,
+`_post_block` emits `AUTHOR_LOCATION` (`src/scoring.py:255`), and the emitted
+set went 12 keys to 15. A test pins it.
+
+Keep the entry, because the *distinction* is still real and still enforced —
+`POST_URL` and `QUERY` are genuine `[sheet-only]` fields today. But note what
+the stale example demonstrates: a field's side of this line **moves**, and a
+claim about which side it is on has a shelf life. Three places stated the old
+version as fact — this file, `surface_preflight.check_scoring_input_contract`'s
+docstring, and `rescore_sample.py` — and the preflight docstring had already
+self-corrected `QUERY`'s half of the same sentence while leaving
+`AUTHOR_LOCATION`'s standing. **Half-corrected is the shape to watch for.**
