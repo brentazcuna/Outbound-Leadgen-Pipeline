@@ -160,7 +160,24 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1315), # 1288 -> 1304: +16 for
+    ("tests_logic.py", 1327), # 1315 -> 1327: +12 for P85 scrape_lane batching
+                              # (SCRAPE_BATCH_SIZE / _batched): batches
+                              # partition each pass exactly once with order
+                              # preserved and none over the ceiling (+3),
+                              # overrides reach EVERY batch not just the first
+                              # (+1), the <= boundary at exactly
+                              # SCRAPE_BATCH_SIZE stays one call (+1), no retry
+                              # when nothing is missing and all batches merge
+                              # (+2), the RETRY is batched on the same ceiling
+                              # and still asks each missing query at most once
+                              # and never a found one (+3), finished_at is the
+                              # max across ALL batches (+1), and an empty lane
+                              # still makes exactly one call as it did pre-P85
+                              # (+1). The two B7 assertions in scrape_lane test
+                              # 6 were UPDATED, not added -- the bound is
+                              # unchanged by batching, which is the point of
+                              # re-asserting it against the real lane.
+                              # 1288 -> 1304: +16 for
                               # measure_keyword_candidates.py's
                               # KEYWORD_CANDIDATES_QUERIES override
                               # (resolve_candidates / _parse_custom_queries):

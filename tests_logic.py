@@ -2200,18 +2200,30 @@ try:
     # shipped lane config -- and driven to the pathological edge (every query
     # empty on the first call, every one fully saturated on the retry) so the
     # inequality is tested for real, not left vacuously true.
+    # P85 UPDATE: the lane is now split into batches of <= SCRAPE_BATCH_SIZE,
+    # so this edge runs len(_batched(lane)) first-pass calls plus the same
+    # number of retry calls -- not 1 + 1. The B7 arithmetic is UNCHANGED, which
+    # is the point of asserting it here against the real lane: batching
+    # repartitions which call a query rides in, it does not let any query ride
+    # in two first-pass calls.
     _lbl6, _q6, _ov6 = _ap.LANES[0]
     _cap6 = (_ov6 or {}).get("maxPosts", _ap.BASE_INPUT["maxPosts"])
-    _rs, _fi, _log = _mk_scrape_stub([
-        ("2026-08-11T10:00:00Z", []),  # every query in the lane comes back empty
-        ("2026-08-11T10:05:00Z",       # retry saturates every query at the cap
-         [_item(q) for q in _q6 for _ in range(_cap6)]),
-    ])
+    _b6 = _ap._batched(list(_q6))
+    _rs, _fi, _log = _mk_scrape_stub(
+        [("2026-08-11T10:00:00Z", []) for _ in _b6]      # every batch empty
+        + [("2026-08-11T10:05:00Z",                      # retry saturates each
+            [_item(q) for q in _bat for _ in range(_cap6)]) for _bat in _b6]
+    )
     _ap.run_scrape, _ap.fetch_items = _rs, _fi
     _items6, _fin6, _diag6 = _ap.scrape_lane(_q6, overrides=_ov6)
+    _first6 = [q for c in _log[:len(_b6)] for q in c[0]]
+    _retry6 = [q for c in _log[len(_b6):] for q in c[0]]
+    check("scrape_lane/P85: the first pass asks every lane query exactly once, "
+          "split across batches",
+          _first6 == list(_q6), str(_first6))
     check("scrape_lane: the retry re-asks ONLY the missing queries even at the "
           "all-empty edge (never re-asks a query it already has an answer for)",
-          len(_log) == 2 and _log[1][0] == list(_q6), str(_log))
+          _retry6 == list(_q6), str(_retry6))
     check("B7: merged item count from scrape_lane cannot exceed theoretical_max_records()",
           len(_items6) <= _ap.theoretical_max_records(),
           f"{len(_items6)} > {_ap.theoretical_max_records()}")
@@ -2219,6 +2231,74 @@ try:
           "(a real test of the inequality, not one that passes vacuously under it)",
           len(_items6) == _ap.theoretical_max_records(),
           f"{len(_items6)} != {_ap.theoretical_max_records()}")
+
+    # 7. P85: batching partitions each pass. No batch exceeds the ceiling,
+    # every query is asked exactly once per pass, and overrides reach EVERY
+    # batch (a leak here would send lane A's industry code on batch 1 and the
+    # bare BASE_INPUT on batch 2, with nothing in the diff to show for it).
+    _many = [f"q{i}" for i in range(18)]
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-12T10:00:00Z", [_item(q) for q in _many[:10]]),
+        ("2026-08-12T10:01:00Z", [_item(q) for q in _many[10:]]),
+    ])
+    _ap.run_scrape, _ap.fetch_items = _rs, _fi
+    _items7, _fin7, _diag7 = _ap.scrape_lane(_many, overrides={"x": 1})
+    check("P85: 18 queries -> batched calls, none exceeding SCRAPE_BATCH_SIZE",
+          len(_log) == 2 and all(len(c[0]) <= _ap.SCRAPE_BATCH_SIZE for c in _log),
+          str(_log))
+    check("P85: batches partition the query list exactly once, order preserved",
+          [q for c in _log for q in c[0]] == _many, str(_log))
+    check("P85: overrides reach EVERY batch, not just the first",
+          all(c[1] == {"x": 1} for c in _log), str(_log))
+    check("P85: nothing missing across batches -> no retry",
+          _diag7["missing"] == [] and len(_log) == 2, str(_diag7))
+    check("P85: items from every batch are merged into one list",
+          len(_items7) == 18, str(len(_items7)))
+
+    # A lane exactly AT the ceiling stays one call -- the boundary is <=, not <.
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-12T10:00:00Z", [_item(f"q{i}") for i in range(10)])])
+    _ap.run_scrape, _ap.fetch_items = _rs, _fi
+    _ap.scrape_lane([f"q{i}" for i in range(10)])
+    check("P85: exactly SCRAPE_BATCH_SIZE queries -> still ONE call",
+          len(_log) == 1, str(_log))
+
+    # 8. P85: the retry is batched on the same ceiling and still asks each
+    # missing query AT MOST ONCE -- "retry once, never loop" is a policy about
+    # attempts per query, and batching must not turn it into attempts per call.
+    _many8 = [f"q{i}" for i in range(18)]
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-12T10:00:00Z", [_item("q0")]),   # batch 1: only q0 returned
+        ("2026-08-12T10:01:00Z", []),              # batch 2: all empty
+        ("2026-08-12T10:02:00Z", []),              # retry batch 1
+        ("2026-08-12T10:03:00Z", []),              # retry batch 2
+    ])
+    _ap.run_scrape, _ap.fetch_items = _rs, _fi
+    _items8, _fin8, _diag8 = _ap.scrape_lane(_many8)
+    _retry8 = [q for c in _log[2:] for q in c[0]]
+    check("P85: the retry is batched on the same ceiling",
+          all(len(c[0]) <= _ap.SCRAPE_BATCH_SIZE for c in _log[2:]), str(_log[2:]))
+    check("P85: the retry asks each missing query exactly once and never a found one",
+          _retry8 == [q for q in _many8 if q != "q0"], str(_retry8))
+    check("P85: a query answered in the first pass is never retried",
+          "q0" not in _retry8, str(_retry8))
+
+    # 9. finished_at is the max across ALL batches, not the last one seen.
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-12T18:00:00Z", [_item(f"q{i}") for i in range(10)]),
+        ("2026-08-12T06:00:00Z", [_item(f"q{i}") for i in range(10, 18)]),
+    ])
+    _ap.run_scrape, _ap.fetch_items = _rs, _fi
+    _i9, _fin9, _d9 = _ap.scrape_lane([f"q{i}" for i in range(18)])
+    check("P85: finished_at is the max across ALL batches, not the last batch",
+          _fin9.isoformat() == "2026-08-12T18:00:00+00:00", str(_fin9))
+
+    # 10. An EMPTY lane still makes exactly one call, as it did before P85.
+    _rs, _fi, _log = _mk_scrape_stub([("2026-08-12T10:00:00Z", [])])
+    _ap.run_scrape, _ap.fetch_items = _rs, _fi
+    _ap.scrape_lane([])
+    check("P85: empty query list still makes exactly one call (pre-P85 behaviour)",
+          len(_log) == 1 and _log[0][0] == [], str(_log))
 finally:
     _ap.run_scrape, _ap.fetch_items = _o_ap_lane
 
