@@ -3718,8 +3718,8 @@ _lane_label, _lane_q, _lane_ov = _ap.LANES[0]
 
 check("lane: exactly one lane ships", len(_ap.LANES) == 1, str([l[0] for l in _ap.LANES]))
 check("lane: override pins code 67", _lane_ov == {"authorsIndustryId": ["67"]}, str(_lane_ov))
-check("lane: 18 queries (P81 cut 7; P83 restored 1 + added 1; P84 restored 1)",
-      len(_lane_q) == 18, str(len(_lane_q)))
+check("lane: 31 queries (18 shipped + P86's 13 candidates on trial)",
+      len(_lane_q) == 31, str(len(_lane_q)))
 # A duplicated query is not cosmetic: it doubles that query's Apify spend and
 # inflates the raw count B7 measures, for zero extra posts after Layer 1 dedup.
 #
@@ -3731,8 +3731,35 @@ check("lane: no duplicate queries", len(set(_lane_q)) == len(_lane_q),
       str([q for q in set(_lane_q) if _lane_q.count(q) > 1]))
 check("lane: the dead query stays dead (0 posts in code 67, 1 in code 105)",
       "cell phone policy school district" not in _lane_q)
-check("lane: is literacy + mandate, not one or the other",
-      set(_ap.TIER1_QUERIES + _ap.TIER2_QUERIES + _ap.MANDATE_QUERIES) == set(_lane_q))
+check("lane: is literacy + mandate + candidates, not a subset of them",
+      set(_ap.TIER1_QUERIES + _ap.TIER2_QUERIES + _ap.MANDATE_QUERIES
+          + _ap.CANDIDATE_QUERIES) == set(_lane_q))
+# P86: the candidates are a SEPARATE list so cutting the duds after the 3-cycle
+# read is a one-list edit. A candidate that duplicates a shipped tier query
+# would double that query's spend and make its column-AA attribution ambiguous
+# -- the exact signal P86 exists to read.
+check("P86: candidate list is non-empty and on trial",
+      len(_ap.CANDIDATE_QUERIES) == 13, str(len(_ap.CANDIDATE_QUERIES)))
+check("P86: no candidate duplicates a shipped tier query",
+      not (set(_ap.CANDIDATE_QUERIES)
+           & set(_ap.TIER1_QUERIES + _ap.TIER2_QUERIES + _ap.MANDATE_QUERIES)),
+      str(sorted(set(_ap.CANDIDATE_QUERIES)
+                 & set(_ap.TIER1_QUERIES + _ap.TIER2_QUERIES + _ap.MANDATE_QUERIES))))
+check("P86: candidates carry at most ONE Boolean operator (LinkedIn truncates "
+      "silently past that, indistinguishable from the zero-return bug)",
+      all(q.count(" AND ") + q.count(" OR ") <= 1 for q in _ap.CANDIDATE_QUERIES),
+      str([q for q in _ap.CANDIDATE_QUERIES
+           if q.count(" AND ") + q.count(" OR ") > 1]))
+# P85 x P86 interaction: 31 queries must still batch, and every batch must
+# respect the ceiling. This is the property that makes P86 SAFER than adding
+# the same strings pre-P85 -- 4 batches of <= 10 is a smaller concurrency than
+# the 18-in-one-call the lane ran before.
+check("P86 x P85: the 31-query lane splits into batches, none over the ceiling",
+      all(len(b) <= _ap.SCRAPE_BATCH_SIZE for b in _ap._batched(list(_lane_q)))
+      and len(_ap._batched(list(_lane_q))) == 4,
+      str([len(b) for b in _ap._batched(list(_lane_q))]))
+check("P86 x P85: batching the lane preserves every query exactly once",
+      [q for b in _ap._batched(list(_lane_q)) for q in b] == list(_lane_q))
 # Pins the "do NOT raise maxPosts" decision: arm D's median post age was 4.9 days
 # but post 21+ per query is progressively older, and Engage_Before kills anything
 # past day 21. A future bump should have to edit this line on purpose.
@@ -3785,7 +3812,7 @@ try:
           _ceil1 > _max1, f"ceiling={_ceil1} max={_max1}")
 finally:
     _ap.LANES[:] = _o_lanes
-check("B7: lane list restored after the liveness probe", len(_ap.LANES[0][1]) == 18,
+check("B7: lane list restored after the liveness probe", len(_ap.LANES[0][1]) == 31,
       str(len(_ap.LANES[0][1])))
 
 # maxPosts is an OVERRIDABLE key and run_scrape applies each lane's overrides to
@@ -3810,7 +3837,7 @@ try:
 finally:
     _ap.LANES[:] = _o_lanes
 check("B7: shipped bound is unchanged by the override cases",
-      _ap.theoretical_max_records() == 360 and _ap.b7_ceiling() == 486,
+      _ap.theoretical_max_records() == 620 and _ap.b7_ceiling() == 837,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
 # The lane's overrides must reach the ACTOR PAYLOAD, and must not touch
