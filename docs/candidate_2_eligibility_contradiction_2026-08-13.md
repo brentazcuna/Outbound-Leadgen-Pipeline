@@ -1,4 +1,25 @@
-# Candidate 2 — "eligible" is defined two incompatible ways. MEASURED, NOT DECIDED.
+# Candidate 2 — "eligible" is defined two incompatible ways. **DECIDED, P96.**
+
+> **RESOLVED 2026-08-13, same day.** The deferral below was lifted once the
+> disagreement rate was actually measured: **1 row in 346**, inside the stated
+> error bar, so neither choice re-based the in-flight P86 read. Decision and
+> evidence: `docs/adr/0001-eligibility-stays-in-action-tier.md`.
+>
+> - **`is_eligible(ACTION)` is canonical.** Zero call-site changes.
+> - **`Total_Score >= 45` is MEASURED EQUIVALENT, not rejected.**
+> - **NO eligibility module was built.** The architecture review recommended
+>   one; it fails the deletion test, because `action_tier` already owns the
+>   question. The defect was one prose surface, not scattered code.
+> - `CONTEXT.md` gains an **Eligibility** term (P88-bound);
+>   `apify_client`'s block becomes a sentinel-delimited citation guarded by
+>   `check_eligibility_guidance`; `scoring.py`'s seed sentence is corrected.
+> - **Candidate C of the same review loses its motivation** — both harnesses
+>   already compute the canonical definition, so nothing changes in either.
+>
+> The original write-up follows unchanged, because its measurements were right
+> and its framing is what the ADR argues against.
+
+---
 
 **Written 2026-08-13. Brent's call: report only, decide later — deliberately
 not mid-flight, because the P86 three-cycle keyword read is running right now

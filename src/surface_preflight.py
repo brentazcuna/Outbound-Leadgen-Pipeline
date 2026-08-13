@@ -1407,6 +1407,95 @@ def check_query_count_claims(sources: dict[str, str] | None = None) -> list[str]
     return problems
 
 
+# The delimited region of src/apify_client.py that tells a reader how to count
+# eligible posts. Sentinels rather than a heading match: the heading is prose
+# and would drift, and this check must police a REGION, not a file -- see
+# check_eligibility_guidance for why the narrow scope is the design.
+_ELIG_BEGIN = "--- eligibility-guidance:begin ---"
+_ELIG_END = "--- eligibility-guidance:end ---"
+# A numeric eligibility threshold asserted in prose: "Total_Score >= 45",
+# "Total >= 45", "column I >= 45". Any of these inside the region is the rival
+# definition coming back.
+_ELIG_THRESHOLD_RE = re.compile(
+    r"(Total(_Score)?|column\s+I)\s*>=?\s*\d+", re.IGNORECASE)
+
+
+def check_eligibility_guidance(client_text: str | None = None) -> list[str]:
+    """The block telling readers how to count eligible posts must CITE the
+    eligibility gate, and must not restate it as a threshold. [P96, candidate 2
+    of the 2026-08-13 architecture review.]
+
+    THE TRIGGERING CASE. `src/apify_client.py` carried, in the imperative,
+    *"ELIGIBLE IS `Total_Score >= 45`, COLUMN I. Not the ACTION label."* Every
+    gate in the repo -- `generation.py`, `scoring.py` twice, and BOTH keyword
+    harnesses -- computes `action_tier.is_eligible(ACTION)` instead. So the
+    documented method for a live keyword study was one that nothing
+    implemented, and nothing compared the two statements.
+
+    WHY THE DEFINITION IS NOT ALSO CHECKED HERE. It is not this check's job:
+    `CONTEXT.md`'s **Eligibility** term binds to `action_tier.ELIGIBLE_ACTIONS`
+    and `is_eligible` through P88's existing machinery, so the DEFINITION
+    already has an owner that resolves by importing the code. This check guards
+    the one surface that previously asserted a rival one. Two devices, two
+    jobs, no third copy.
+
+    THE POSITIVE HALF IS THE ROBUST ONE. Proving a citation is PRESENT is
+    stable under rewording; proving a claim is ABSENT is not. A region that
+    cites the gate and asserts no threshold carries no independent claim, and
+    prose with no claim cannot drift.
+
+    SCOPE IS DELIBERATELY NARROW -- one sentinel-delimited region, not the file
+    and not the repo. `src/scoring.py` legitimately records "ELEVEN rows with
+    Total >= 45" as the measurement that motivated the band-mismatch guard, and
+    `docs/` discusses the threshold throughout. A repo-wide version would fire
+    on true statements, and the only ways to go green would be editing correct
+    prose or adding a `KNOWN_SURFACE_PROBLEMS` entry -- which CLAUDE.md forbids
+    as a way to make a build green. A check whose failures are usually false is
+    a check people learn to silence.
+
+    EXCEPTIONS DEFAULT CLOSED: a missing or malformed sentinel pair is a
+    problem, not a skipped check, so deleting the sentinels cannot silence this
+    -- the same hole `check_query_count_claims` closes for its markers."""
+    if client_text is None:
+        client_text = APIFY_CLIENT_PATH.read_text(encoding="utf-8")
+
+    problems: list[str] = []
+    start = client_text.find(_ELIG_BEGIN)
+    end = client_text.find(_ELIG_END)
+    if start < 0 or end < 0:
+        problems.append(
+            "eligibility guidance: the `eligibility-guidance:begin/end` "
+            "sentinels are missing from src/apify_client.py -- the region this "
+            "check polices cannot be located"
+        )
+        return problems
+    if end < start:
+        problems.append(
+            "eligibility guidance: the sentinels are inverted (end before "
+            "begin) in src/apify_client.py"
+        )
+        return problems
+
+    region = client_text[start + len(_ELIG_BEGIN):end]
+
+    if "action_tier.is_eligible" not in region:
+        problems.append(
+            "eligibility guidance: the region does not cite "
+            "`action_tier.is_eligible` -- it must point at the gate rather "
+            "than describe eligibility in its own words"
+        )
+    threshold = _ELIG_THRESHOLD_RE.search(region)
+    if threshold is not None:
+        problems.append(
+            f"eligibility guidance: the region asserts a numeric eligibility "
+            f"threshold ({threshold.group(0)!r}) -- eligibility is "
+            f"action_tier.is_eligible(ACTION); 45 decides a TIER and is read by "
+            f"no gate. See CONTEXT.md > Eligibility and "
+            f"docs/adr/0001-eligibility-stays-in-action-tier.md"
+        )
+    return problems
+
+
 def check_surfaces() -> list[str]:
     """Run every surface-integrity check against the real repo files
     and concatenate their findings. CI-only: never called from the runtime
@@ -1417,7 +1506,8 @@ def check_surfaces() -> list[str]:
     check_domain_glossary, which resolves every CONTEXT.md term by importing or
     calling the thing it names [P88], and check_query_count_claims, which
     recomputes every marked query-configuration count by calling the code that
-    derives it [P94]."""
+    derives it [P94], and check_eligibility_guidance, which holds one prose
+    region to citing the eligibility gate rather than restating it [P96]."""
     problems: list[str] = []
     problems += check_rubric_substitution()
     problems += check_version_pins()
@@ -1433,4 +1523,5 @@ def check_surfaces() -> list[str]:
     problems += check_scoring_input_contract()
     problems += check_domain_glossary()
     problems += check_query_count_claims()
+    problems += check_eligibility_guidance()
     return problems

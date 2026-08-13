@@ -225,9 +225,22 @@ are not lost:
      comment"; `Total >= 45` = "should it have". They disagree in both
      directions, and the band-mismatch guard cannot close the gap because it
      skips `TIEBREAKER_ZONES` by design.
-   - **The number that would settle it does not exist:** the residual
-     disagreement rate SINCE the band-mismatch guard shipped has never been
-     counted. The 11 rows in `scored_posts_review_2026-08-05.md` predate it.
+   - **RESOLVED SAME DAY as P96 — the number DOES exist now, and taking it is
+     what unblocked the decision.** Measured 2026-08-13 off Scored Posts I/J,
+     346 post-guard rows (08-06 → 08-12): **1 disagreement**, a 43 labelled
+     `Usually Engage`. **Zero** in the other direction — the band-mismatch
+     guard fully closed the 11-row defect that motivated it. Decision and
+     evidence: `docs/adr/0001-eligibility-stays-in-action-tier.md`.
+   - **`is_eligible(ACTION)` is canonical; NO module was built.** The
+     architecture review recommended one and that was wrong: `action_tier`
+     already owns the question, so a wrapper fails the deletion test. What
+     shipped is a claims fix — `CONTEXT.md` gains a P88-bound **Eligibility**
+     term, `apify_client`'s block becomes a sentinel-delimited citation guarded
+     by `check_eligibility_guidance`, and `scoring.py`'s seed sentence is
+     corrected.
+   - **Consequence for candidate 5's neighbour, candidate C ("one seam for
+     per-keyword yield"): NOT WARRANTED.** Its case was that the winning
+     definition would have to change in two harnesses. Both already compute it.
 3. **`_verify_scores`: five correction rules behind a `-> None`.** Docstring says
    three, `core.py` says four. Order load-bearing but invisible in the outcome.
    Audit trail appended into a model-authored field that gets truncated at 2000

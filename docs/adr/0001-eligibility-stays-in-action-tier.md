@@ -1,0 +1,117 @@
+# ADR 0001 — Eligibility stays in `action_tier`; no eligibility module
+
+- **Status:** accepted
+- **Date:** 2026-08-13
+- **Deciders:** Brent, walked through the `/grilling` decision tree
+- **Supersedes:** nothing. First ADR in this repo.
+
+## Context
+
+Candidate 2 of the 2026-08-13 architecture review read:
+
+> **Eligibility is stated five times in four modules and the statements
+> disagree** (`Total_Score >= 45` is read by nothing downstream;
+> `is_eligible(ACTION)` is the real gate). *Strong.*
+
+An architecture review scoped to it recommended **giving eligibility its own
+module**. That recommendation was wrong, and this ADR exists so the next
+review does not make it again — because the surface evidence points that way
+very convincingly.
+
+**What the surface looks like.** Six statements of one word: five call sites
+computing `action_tier.is_eligible(ACTION)` (`generation.py:110`,
+`scoring.py:228`, `scoring.py:581`, `keyword_yield.py:404`,
+`measure_keyword_candidates.py:393`) and one prose block asserting the
+opposite in the imperative — `apify_client.py`, *"ELIGIBLE IS
+`Total_Score >= 45`, COLUMN I. Not the ACTION label."* That block was the
+documented method for a keyword study that was running at the time, and
+nothing implemented it.
+
+That reads like scattered ownership. It is not.
+
+## Decision
+
+**1. `action_tier.is_eligible(ACTION)` is the canonical definition of
+eligibility.** It is what every gate already computes and what actually
+decides supply. No call site changes.
+
+**2. No eligibility module is created.** `action_tier` already owns the
+question. A module wrapping `is_eligible` would be a pass-through: deleting it
+moves complexity nowhere, so it fails the deletion test. The defect was never
+scattered code — it was one prose surface asserting a rival definition with
+nothing comparing the two.
+
+**3. `Total_Score >= 45` is recorded as MEASURED EQUIVALENT, not rejected.**
+It is `USUALLY_ENGAGE_MIN`, the threshold deciding which *tier* a Total plainly
+earns; it is consumed inside `plain_tier` and read by no gate.
+
+## Evidence
+
+Measured 2026-08-13, Scored Posts columns I/J, **346 post-guard rows**
+(2026-08-06 → 08-12 — the band-mismatch guard shipped 08-06):
+
+| | |
+|---|---|
+| Eligible by `Total_Score >= 45` | 72 |
+| Eligible by `is_eligible(ACTION)` | 73 |
+| Agree | 72 |
+| Disagree — `Total>=45`, ACTION-ineligible | **0** |
+| Disagree — ACTION-eligible, `Total<45` | **1** — `(43, "Usually Engage")` |
+
+**One row in 346** — 0.29% of rows, 1.4% of the eligible pool, against
+`apify_client`'s own stated error bar of "~1 eligible post."
+
+Two things follow. The band-mismatch guard **fully closed** the eleven-row
+defect that motivated it (`scored_posts_review_2026-08-05.md`): zero rows now
+disagree in that direction. And the single survivor is the *designed* case — a
+43 rounded up under Patch 34, inside `TIEBREAKER_ZONES`, which that guard
+deliberately does not touch.
+
+**Both definitions were nearly right. That is why neither being canonical went
+unnoticed for so long** — no measurement ever diverged enough to force the
+question.
+
+## Consequences
+
+- `CONTEXT.md` gains an **Eligibility** term, bound via P88's `member:` and
+  `callable:` verbs to `action_tier.ELIGIBLE_ACTIONS` and `is_eligible`. The
+  domain glossary is the canonical home; P88 already forces every term to carry
+  a binding that resolves by importing the code.
+- `apify_client.py`'s guidance becomes a **sentinel-delimited citation** and
+  stops carrying an independent claim.
+- `surface_preflight.check_eligibility_guidance` (P96) holds that region to
+  citing the gate and asserting no numeric threshold. Scoped to the region, not
+  the file or repo — `scoring.py` legitimately records "ELEVEN rows with
+  Total >= 45" as history, and a repo-wide check would fire on true statements.
+- `scoring.py`'s "the only threshold that decides anything" is corrected. Read
+  as a claim about eligibility it was false, and it is the sentence
+  `apify_client` cited to justify the rival definition.
+- **Candidate C of the same review ("one seam for per-keyword yield") loses its
+  motivation.** Its case was that the winning definition would have to change in
+  two harnesses; both already compute the canonical one, so nothing changes.
+
+## Rejected alternatives
+
+1. **Create an eligibility module.** The review's own top recommendation.
+   Rejected on the deletion test: it wraps one frozenset membership test and
+   concentrates nothing.
+2. **Two named concepts — "supply-eligible" vs "scored-eligible".** Genuinely
+   tempting, because the two *do* answer different questions ("did this become
+   a comment" vs "should it have"). Rejected on the measurement: a second name
+   needs distinct signal, and 1 row in 346 is not distinct signal.
+3. **Make `Total_Score >= 45` canonical** and change the five call sites.
+   Rejected: it would change what production gates on, in favour of a
+   definition currently read by nothing, to gain nothing measurable.
+4. **A repo-wide check** forbidding numeric eligibility thresholds in prose.
+   Rejected: it fires on `scoring.py`'s legitimate historical record, and the
+   only ways to go green would be editing true statements or adding a
+   `KNOWN_SURFACE_PROBLEMS` entry, which CLAUDE.md forbids.
+
+## If you are reopening this
+
+Reopen only on **new measurement**, not on re-reading the code — the code will
+look scattered again, because six surfaces still mention eligibility. The number
+that matters is the disagreement rate between `is_eligible(ACTION)` and
+`Total_Score >= 45`. Recompute it (Scored Posts columns I/J, free, read-only)
+before arguing from structure. If it is still ~1 in 346, nothing here has
+changed.

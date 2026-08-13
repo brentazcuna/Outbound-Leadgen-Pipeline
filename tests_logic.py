@@ -6904,6 +6904,90 @@ try:
           "append probe (a leaked mutation would corrupt every later check)",
           check_query_count_claims() == [], str(check_query_count_claims()))
 
+    # --- check_eligibility_guidance [P96] --------------------------------
+    # CANDIDATE 2. src/apify_client.py asserted, in the imperative, "ELIGIBLE IS
+    # Total_Score >= 45, COLUMN I. Not the ACTION label." Every gate in the repo
+    # -- generation.py, scoring.py twice, and BOTH keyword harnesses -- computes
+    # action_tier.is_eligible(ACTION). So the documented method for a live
+    # keyword study was one nothing implemented, and nothing compared the two.
+    #
+    # MEASURED BEFORE DECIDING (Scored Posts I/J, 346 post-guard rows,
+    # 2026-08-06 -> 08-12): the two definitions disagree on ONE row. Neither was
+    # wrong enough to notice, which is exactly why it survived. See
+    # docs/adr/0001-eligibility-stays-in-action-tier.md -- and note the decision
+    # was NOT to build an eligibility module: action_tier already owns it, and a
+    # wrapper would fail the deletion test.
+    from src.surface_preflight import check_eligibility_guidance, _ELIG_BEGIN, _ELIG_END
+
+    def _elig_src(body):
+        return f"# {_ELIG_BEGIN}\n{body}\n# {_ELIG_END}\n"
+
+    check("surface_preflight eligibility_guidance: a region citing the gate and "
+          "asserting no threshold is clean",
+          check_eligibility_guidance(
+              _elig_src("#   ELIGIBLE IS action_tier.is_eligible(ACTION).")) == [])
+
+    # THE DEFECT ITSELF, in miniature: the rival definition coming back.
+    _eg_thresh = check_eligibility_guidance(_elig_src(
+        "#   ELIGIBLE IS action_tier.is_eligible(ACTION).\n"
+        "#   Group column I >= 45 by column AA."))
+    check("surface_preflight eligibility_guidance: a numeric threshold inside the "
+          "region is reported even when the citation is also present",
+          len(_eg_thresh) == 1 and "asserts a numeric eligibility threshold" in _eg_thresh[0],
+          str(_eg_thresh))
+
+    # The threshold pattern must catch the shapes the real block used, not just
+    # the one literal it happened to contain.
+    for _eg_form in ("Total_Score >= 45", "Total >= 45", "column I >= 45",
+                     "Total_Score>=45", "COLUMN I >= 45"):
+        _eg_r = check_eligibility_guidance(_elig_src(
+            f"#   action_tier.is_eligible\n#   {_eg_form}"))
+        check(f"surface_preflight eligibility_guidance: catches {_eg_form!r}",
+              len(_eg_r) == 1, str(_eg_r))
+
+    # THE POSITIVE HALF, which is the robust one: prose that stops citing the
+    # gate has started describing eligibility in its own words again.
+    _eg_nocite = check_eligibility_guidance(_elig_src("#   Count the good ones."))
+    check("surface_preflight eligibility_guidance: a region that does not cite "
+          "action_tier.is_eligible is reported",
+          len(_eg_nocite) == 1 and "does not cite" in _eg_nocite[0], str(_eg_nocite))
+
+    # EXCEPTIONS DEFAULT CLOSED: deleting the sentinels must not silence the
+    # check -- the same vacuous-pass hole check_query_count_claims closes.
+    _eg_nosent = check_eligibility_guidance("# nothing delimited here\n")
+    check("surface_preflight eligibility_guidance: missing sentinels are a problem, "
+          "so the check cannot be silenced by deleting them",
+          len(_eg_nosent) == 1 and "sentinels are missing" in _eg_nosent[0],
+          str(_eg_nosent))
+    _eg_inv = check_eligibility_guidance(f"# {_ELIG_END}\n# {_ELIG_BEGIN}\n")
+    check("surface_preflight eligibility_guidance: inverted sentinels are a problem",
+          len(_eg_inv) == 1 and "inverted" in _eg_inv[0], str(_eg_inv))
+
+    # SCOPE IS THE DESIGN. A threshold OUTSIDE the region is legitimate history
+    # -- scoring.py records "ELEVEN rows with Total >= 45" as the measurement
+    # that motivated the band-mismatch guard. If this check policed the file,
+    # going green would mean editing true prose or adding a
+    # KNOWN_SURFACE_PROBLEMS entry, which CLAUDE.md forbids.
+    check("surface_preflight eligibility_guidance: a threshold OUTSIDE the region "
+          "is left alone -- narrow scope is what keeps this check honest",
+          check_eligibility_guidance(
+              "# Total_Score >= 45 was measured here, legitimately.\n"
+              + _elig_src("#   action_tier.is_eligible(ACTION)")
+              + "# and Total >= 45 again down here.\n") == [])
+
+    check("surface_preflight eligibility_guidance: the real apify_client region is clean",
+          check_eligibility_guidance() == [], str(check_eligibility_guidance()))
+
+    # The DEFINITION is owned by CONTEXT.md's Eligibility term, not by this
+    # check -- two devices, two jobs. If that term ever stops resolving,
+    # check_domain_glossary fails, not this one.
+    _eg_ctx = CONTEXT_PATH.read_text(encoding="utf-8")
+    check("surface_preflight eligibility_guidance: CONTEXT.md carries the Eligibility "
+          "term, bound to the real gate (P88 owns the definition, P96 owns the prose)",
+          "**Eligibility**" in _eg_ctx
+          and "member:src.action_tier.ELIGIBLE_ACTIONS#Engage" in _eg_ctx
+          and "callable:src.action_tier.is_eligible" in _eg_ctx)
+
     # --- wiring: an unwired check is inert ------------------------------
     # A check never called from check_surfaces() passes its own unit tests
     # forever and gates nothing.
@@ -6911,6 +6995,8 @@ try:
           "check_domain_glossary()" in _i74.getsource(check_surfaces))
     check("surface_preflight: check_query_count_claims is wired into check_surfaces()",
           "check_query_count_claims()" in _i74.getsource(check_surfaces))
+    check("surface_preflight: check_eligibility_guidance is wired into check_surfaces()",
+          "check_eligibility_guidance()" in _i74.getsource(check_surfaces))
 
     # --- frozen baseline: problems known to exist in the tree as of this
     # commit. This set is DEBT, not a pass mark: shrink it as each is fixed.

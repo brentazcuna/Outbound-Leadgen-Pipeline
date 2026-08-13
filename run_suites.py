@@ -160,7 +160,17 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1465), # 1462 -> 1465 (RECOUNTED from grep -c '^PASS'):
+    ("tests_logic.py", 1479), # 1465 -> 1479 (RECOUNTED from grep -c '^PASS'):
+                              # P96, candidate 2. check_eligibility_guidance --
+                              # apify_client asserted "ELIGIBLE IS Total_Score
+                              # >= 45 ... Not the ACTION label" while all five
+                              # gates computed is_eligible(ACTION), so a live
+                              # keyword study's documented method was one
+                              # nothing implemented. MEASURED before deciding:
+                              # the two disagree on ONE row in 346 post-guard
+                              # rows. NO module was built -- action_tier
+                              # already owns it; see docs/adr/0001.
+                              # 1462 -> 1465 (RECOUNTED from grep -c '^PASS'):
                               # P95, candidate 6 -- CLOSED WITHOUT A PATCH
                               # (its premise was wrong: dedup returns a list
                               # and two ints, not three ints, and both
