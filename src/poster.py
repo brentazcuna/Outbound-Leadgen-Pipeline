@@ -48,6 +48,7 @@ from datetime import date, datetime, timedelta
 from . import assignment
 from . import config as config_mod
 from . import ledger
+from . import run_log
 from . import pacing
 from . import posting_account
 from . import sheets
@@ -109,6 +110,67 @@ def _todays_cap(cfg: Config, now: datetime, account: PostingAccount) -> int:
     if now.weekday() >= 5:
         return account.weekend_cap if account.weekend_cap is not None else cfg.weekend_post_cap
     return account.daily_cap if account.daily_cap is not None else cfg.daily_post_cap
+
+
+def _alert_discrepancies(led: ledger.Ledger, now: datetime, summary: dict) -> None:
+    """Stage 4 of the Posting Ledger: report rows whose sources disagree.
+    [2026-08-13]
+
+    Taking the max PREVENTS the overshoot. THIS is what makes the writer
+    findable. The 2026-08-08 incident needed a human on Sheets version history
+    and sat unread for three days; the 2026-08-04 sighting was never chased at
+    all and its note reads "origin unknown; not in any doc." Two sightings,
+    both lost. An alert naming the rows the same day turns version history
+    from archaeology into a one-look answer.
+
+    CALLED BEFORE EVERY EARLY-EXIT GATE, and that placement is load-bearing.
+    On ET 2026-08-08 the cap had been reached, so wake after wake was
+    returning at the `daily cap reached` gate -- an alert sited after that
+    gate would not have fired on the one day it was needed. It costs nothing:
+    the rows are already in memory and it makes no API call unless something
+    is actually wrong.
+
+    SCOPED TO TODAY via discrepancies_on. A legacy row posted before the
+    Posted_Comment_ID column existed reads as status-without-evidence forever;
+    alerting on those every wake is how an alarm becomes noise, gets filtered,
+    and loses the next real sighting -- the exact failure this exists to
+    prevent. See discrepancies_on's docstring for the blind spot that buys.
+
+    RECURRENCE IS BY DESIGN, NOT A LEAK. run_log.alert() comments on the
+    existing open issue rather than opening a new one, and the subject here is
+    a fixed string so every wake of a bad day collapses onto ONE issue. The
+    poster is stateless across wakes, so it genuinely cannot dedupe further;
+    a persistent same-day discrepancy will comment once per wake, which is the
+    intended cost of same-day visibility.
+
+    NEVER RAISES. Everything here runs OUTSIDE run()'s per-post try, so an
+    exception would abort the wake -- and an alarm that can stop the pipeline
+    posting is worse than no alarm. run_log.alert() already has this contract
+    for the same reason; the belt-and-braces except is for the code around it.
+    """
+    try:
+        anomalies = led.discrepancies_on(now)
+        summary["discrepancies"] = len(anomalies)
+        if not anomalies:
+            return
+        lines = [
+            f"Queue_ID {a.queue_id} ({a.account_id}): {a.kind}. "
+            f"Posted_Status={a.posted_status!r} Posted_At={a.posted_at} "
+            f"Posted_Comment_ID={a.posted_comment_id}"
+            for a in anomalies
+        ]
+        run_log.alert(
+            "Posting Ledger: posted-status and posting-evidence disagree",
+            "Rows where Posted_Status and the posting evidence "
+            "(Posted_Comment_ID) do not agree, stamped today. A row reading "
+            "'evidence without status' posted and then had its status cell "
+            "overwritten -- the comment is public and the sheet no longer says "
+            "so.\n\nCheck Sheets VERSION HISTORY on these rows now, while the "
+            "edit is recent: it names the editing account in one look.\n\n"
+            + "\n".join(lines),
+        )
+    except Exception as exc:  # noqa: BLE001 - an alarm must never stop the wake
+        print(f"[ledger discrepancy check FAILED: {type(exc).__name__}: {exc}]")
 
 
 def _resolve_accounts(fallback_account_id: str) -> list[PostingAccount]:
@@ -431,6 +493,7 @@ def run(cfg: Config) -> dict:
     # a cap of 25). The Ledger counts EVIDENCE too and takes the max, so no
     # single source can lower a count.
     led = ledger.Ledger.from_rows(rows, fallback_account_id)
+    _alert_discrepancies(led, now, summary)
 
     # Wake-start early-exit gates keep gating on the FALLBACK account only
     # [2026-08-06] -- cheap short-circuits before the per-account loop below

@@ -11888,6 +11888,123 @@ check("ledger stage 2: last_post_at comes from the Ledger, so the account that "
       _lg_posted_by_accounts(_lg_m7_writes) == ["acct-b"],
       str((_lg_m7_sum, _lg_posted_by_accounts(_lg_m7_writes))))
 
+# --- STAGE 4: the alarm -------------------------------------------------
+# Taking the max PREVENTS the overshoot; this is what makes the writer
+# FINDABLE. Two sightings have been lost already -- 2026-08-08 sat unread for
+# three days, and the 2026-08-04 one was never chased at all ("origin unknown;
+# not in any doc"). The alert has to name the rows, the same day.
+
+
+def _lg_run_capturing_alerts(cfg, rows, **kw):
+    """_pw_run with run_log.alert captured. The harness does not stub run_log,
+    so patching it here is enough -- and it must be patched, because an
+    unstubbed alert() with no GITHUB_TOKEN prints instead of raising, which
+    would make a silent-vs-fired assertion pass either way."""
+    calls = []
+    orig = _poster.run_log.alert
+    try:
+        _poster.run_log.alert = lambda subject, body: calls.append((subject, body))
+        summary, *rest = _pw_run(cfg, rows, **kw)
+        return summary, calls, rest
+    finally:
+        _poster.run_log.alert = orig
+
+
+# The 2026-08-08 shape, dated to this harness's wake day: status overwritten,
+# evidence intact.
+def _lg_s4_corrupt(qid=279, sheet_row=40):
+    r = _lg_pw_row(qid, sheet_row,
+                   posted_status="Skipped: superseded (P78 author weekly cap; "
+                                 "week of 2026-07-27 already engaged by QID 289)",
+                   posted_at="2026-08-03T09:00:00-04:00")
+    r["Posted_Comment_ID"] = "7491997666189635584"
+    return r
+
+
+_lg_s4_sum, _lg_s4_alerts, _ = _lg_run_capturing_alerts(
+    _PWCfg(), [_lg_s4_corrupt(), _lg_pw_row(1, 2)])
+check("ledger stage 4: a row whose status was overwritten while its evidence "
+      "survived raises exactly one alert",
+      len(_lg_s4_alerts) == 1, str(_lg_s4_alerts))
+check("ledger stage 4: the alert NAMES the Queue_ID -- without it the operator "
+      "has nowhere to point Sheets version history",
+      "279" in _lg_s4_alerts[0][1], str(_lg_s4_alerts[0][1])[:200])
+check("ledger stage 4: ...and carries the Posted_Status TEXT that was written "
+      "over it, which is what identifies the writer",
+      "P78 author weekly cap" in _lg_s4_alerts[0][1])
+check("ledger stage 4: ...and tells the reader to check version history NOW, "
+      "while the edit is recent",
+      "version history" in _lg_s4_alerts[0][1].lower())
+check("ledger stage 4: the summary carries the count, so a disagreement is in "
+      "the run record even if nobody reads the issue",
+      _lg_s4_sum.get("discrepancies") == 1, str(_lg_s4_sum))
+
+# SILENT ON CLEAN DATA. An alarm that fires when nothing is wrong gets
+# filtered, and the next real sighting is lost like the previous two.
+_lg_s4_clean_sum, _lg_s4_clean_alerts, _ = _lg_run_capturing_alerts(
+    _PWCfg(), [_lg_pw_row(1, 2), _lg_pw_row(2, 3, posted_status=_PS_POSTED,
+                                            posted_at="2026-08-03T09:00:00-04:00")])
+check("ledger stage 4: SILENT when the sources agree",
+      _lg_s4_clean_alerts == [], str(_lg_s4_clean_alerts))
+check("ledger stage 4: ...and reports zero rather than omitting the key, so "
+      "'no disagreement' and 'never checked' are distinguishable",
+      _lg_s4_clean_sum.get("discrepancies") == 0, str(_lg_s4_clean_sum))
+
+# A LEGACY ROW MUST NOT ALERT. Rows posted before Posted_Comment_ID existed
+# read as status-without-evidence forever; alerting every wake is exactly how
+# the alarm becomes noise.
+_lg_s4_legacy = _lg_pw_row(53, 60, posted_status=_PS_POSTED,
+                           posted_at="2026-07-23T10:00:00-04:00")
+_lg_s4_legacy["Posted_Comment_ID"] = ""
+_lg_s4_leg_sum, _lg_s4_leg_alerts, _ = _lg_run_capturing_alerts(
+    _PWCfg(), [_lg_s4_legacy, _lg_pw_row(1, 2)])
+check("ledger stage 4: a pre-evidence legacy row does NOT alert -- it is a "
+      "discrepancy, but not one from today",
+      _lg_s4_leg_alerts == [], str(_lg_s4_leg_alerts))
+
+# THE PLACEMENT IS LOAD-BEARING. On ET 2026-08-08 the cap was reached, so wake
+# after wake returned at the daily-cap gate. An alert sited after that gate
+# would not have fired on the one day it was needed.
+_lg_s4_cap_cfg = _PWCfg()
+_lg_s4_cap_cfg.daily_post_cap = 1
+_lg_s4_cap_cfg.weekend_post_cap = 1
+_lg_s4_cap_sum, _lg_s4_cap_alerts, _ = _lg_run_capturing_alerts(
+    _lg_s4_cap_cfg, [_lg_s4_corrupt(), _lg_pw_row(1, 2)])
+check("ledger stage 4: the alert fires even on a wake that exits early at the "
+      "daily-cap gate -- the exact situation of ET 2026-08-08",
+      len(_lg_s4_cap_alerts) == 1, str(_lg_s4_cap_alerts))
+check("ledger stage 4: ...and that wake really did exit at the cap, so the "
+      "check above discriminates on placement rather than passing by luck",
+      _lg_s4_cap_sum["skipped_reason"] == "daily cap 1 reached",
+      str(_lg_s4_cap_sum))
+
+# THE ALARM MUST NEVER STOP THE WAKE. This runs outside run()'s per-post try,
+# so a raise here would abort posting -- and an alarm that can halt the
+# pipeline is worse than no alarm.
+_lg_s4_boom_orig = _lg.Ledger.discrepancies_on
+try:
+    def _lg_s4_boom(self, day):
+        raise RuntimeError("discrepancy check exploded")
+    _lg.Ledger.discrepancies_on = _lg_s4_boom
+    try:
+        _lg_s4_boom_sum, _lg_s4_boom_alerts, _ = _lg_run_capturing_alerts(
+            _PWCfg(), [_lg_pw_row(1, 2)])
+    except Exception as _lg_s4_exc:
+        # The guard is what stops this escaping. Catch it so the check below
+        # FAILS BY NAME rather than taking the whole suite down mid-run --
+        # a crash fails the build but names no test, which proves nothing
+        # about which check discriminates.
+        _lg_s4_boom_sum = {"posted": f"raised {type(_lg_s4_exc).__name__}"}
+        _lg_s4_boom_alerts = []
+finally:
+    _lg.Ledger.discrepancies_on = _lg_s4_boom_orig
+check("ledger stage 4: a raise inside the discrepancy check does NOT stop the "
+      "wake -- the comment still posts",
+      _lg_s4_boom_sum["posted"] == 1, str(_lg_s4_boom_sum))
+check("ledger stage 4: ...and the broken check reports nothing rather than a "
+      "fabricated zero",
+      _lg_s4_boom_sum.get("discrepancies") is None, str(_lg_s4_boom_sum))
+
 # --- one counter per question -------------------------------------------
 # STAGE 2 replaced the stage-1 identity check (pacing.attributed_to IS
 # ledger.attributed_to, which held while pacing re-exported it) with the

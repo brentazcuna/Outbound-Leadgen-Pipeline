@@ -160,7 +160,33 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1580), # 1574 -> 1580 (RECOUNTED from grep -c '^PASS'):
+    ("tests_logic.py", 1592), # 1580 -> 1592 (RECOUNTED from grep -c '^PASS'):
+                              # +12 for Posting Ledger stage 4, the alarm.
+                              # Taking the max PREVENTS the overshoot; this is
+                              # the half that makes the WRITER findable, which
+                              # is the part still unsolved. Two sightings have
+                              # been lost already -- 2026-08-08 sat unread for
+                              # three days and 2026-08-04 was never chased at
+                              # all ("origin unknown; not in any doc").
+                              # Checked BOTH ways, because an alarm has two
+                              # failure modes and only one of them is loud: it
+                              # fires naming the Queue_ID and the overwriting
+                              # Posted_Status text, AND it stays silent on
+                              # clean data and on legacy pre-evidence rows. An
+                              # alarm that cries wolf every wake gets filtered,
+                              # and then the third sighting is lost like the
+                              # first two.
+                              # The PLACEMENT is pinned by its own check: the
+                              # call sits before every early-exit gate, because
+                              # on ET 2026-08-08 the cap was reached and wake
+                              # after wake returned at the daily-cap gate -- an
+                              # alert sited after it would not have fired on
+                              # the one day it was needed. Mutation-verified by
+                              # moving the call, not by reading it.
+                              # And it must NEVER stop the wake: it runs
+                              # outside run()'s per-post try, so an alarm that
+                              # can halt posting is worse than no alarm.
+                              # 1574 -> 1580 (RECOUNTED from grep -c '^PASS'):
                               # +6 for Posting Ledger stage 3, which gives
                               # eligible() the evidence clause -- the first
                               # stage that changes what the poster DOES, which
