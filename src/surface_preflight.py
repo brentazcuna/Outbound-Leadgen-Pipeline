@@ -1413,11 +1413,44 @@ def check_query_count_claims(sources: dict[str, str] | None = None) -> list[str]
 # check_eligibility_guidance for why the narrow scope is the design.
 _ELIG_BEGIN = "--- eligibility-guidance:begin ---"
 _ELIG_END = "--- eligibility-guidance:end ---"
-# A numeric eligibility threshold asserted in prose: "Total_Score >= 45",
-# "Total >= 45", "column I >= 45". Any of these inside the region is the rival
-# definition coming back.
+# Comment furniture stripped before matching, so a threshold that WRAPS across
+# lines is still seen as one phrase. This is not defensive nicety: the region is
+# `#   `-prefixed prose wrapped at ~78 columns, so "Total_Score
+#   >= 45" is
+# the NORMAL shape there, and the first version of this check missed it. The
+# P96 mutation that "proved" the check worked only passed because the rival
+# definition was reintroduced on a single line. Found in review, 2026-08-13.
+_ELIG_COMMENT_PREFIX_RE = re.compile(r"^[ 	]*#*[ 	]*", re.M)
+
+# A numeric eligibility threshold asserted in prose. Three families, because
+# the first version matched three LEXICAL shapes and let five plausible
+# rewordings through ("the 45 floor", "at least 45", "45+", "Score >= 45",
+# ">= USUALLY_ENGAGE_MIN"):
+#   1. any comparison operator followed by a number   -- ">= 45", "> 45", "= 45"
+#   2. a quantity phrase                              -- "at least 45", "45+",
+#                                                        "45 or more"
+#   3. the constant itself                            -- USUALLY_ENGAGE_MIN
+# Aggressive on purpose. This region is a short CITATION with no business
+# stating a number at all, so a false positive here costs one reworded
+# sentence, while a false negative costs the whole check.
 _ELIG_THRESHOLD_RE = re.compile(
-    r"(Total(_Score)?|column\s+I)\s*>=?\s*\d+", re.IGNORECASE)
+    # 1. a comparison operator BOUND TO a number or to the constant. The
+    #    number is required: a bare ">" false-positives on the breadcrumb
+    #    "CONTEXT.md > Eligibility" that this very region contains, which is
+    #    how the over-broad first attempt was caught.
+    r"(?:>=|=>|>|\u2265)\s*(?:\d+|USUALLY_ENGAGE_MIN)"
+    # 2. quantity phrasings that state a floor without an operator
+    r"|at\s+least\s+\d+|no\s+(?:less|lower)\s+than\s+\d+"
+    r"|\d+\s*\+|\d+\s+or\s+(?:more|higher|above|greater)"
+    # 3. a number sitting next to threshold vocabulary -- "the 45 floor",
+    #    "cutoff of 45". Deliberately NOT a bare number: "P96" and
+    #    "2026-08-13" are legitimate here and a bare-number rule would fire
+    #    on dates.
+    r"|\d+\s*(?:floor|threshold|cut-?off|minimum|min\b)"
+    r"|(?:floor|threshold|cut-?off|minimum|min)\s+(?:of\s+)?\d+"
+    # 4. the constant named on its own
+    r"|USUALLY_ENGAGE_MIN",
+    re.IGNORECASE)
 
 
 def check_eligibility_guidance(client_text: str | None = None) -> list[str]:
@@ -1476,15 +1509,28 @@ def check_eligibility_guidance(client_text: str | None = None) -> list[str]:
         )
         return problems
 
+    # Strip comment furniture and collapse whitespace so a threshold split
+    # across the comment wrap reads as one phrase -- "Total_Score >=
+#   45"
+    # matches only after this, and tests_logic pins exactly that shape.
+    #
+    # IT DOES NOT RESCUE A WRAPPED CITATION, and an earlier version of this
+    # comment wrongly said it did: the join inserts a space, so
+    # "action_tier.
+#   is_eligible" flattens to "action_tier. is_eligible"
+    # and still fails the citation check. That is acceptable -- the remedy is
+    # to keep the symbol on one line, and a failure here says so plainly --
+    # but it is a limit, not a feature.
     region = client_text[start + len(_ELIG_BEGIN):end]
+    flat = " ".join(_ELIG_COMMENT_PREFIX_RE.sub(" ", region).split())
 
-    if "action_tier.is_eligible" not in region:
+    if "action_tier.is_eligible" not in flat:
         problems.append(
             "eligibility guidance: the region does not cite "
             "`action_tier.is_eligible` -- it must point at the gate rather "
             "than describe eligibility in its own words"
         )
-    threshold = _ELIG_THRESHOLD_RE.search(region)
+    threshold = _ELIG_THRESHOLD_RE.search(flat)
     if threshold is not None:
         problems.append(
             f"eligibility guidance: the region asserts a numeric eligibility "

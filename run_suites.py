@@ -160,7 +160,15 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1479), # 1465 -> 1479 (RECOUNTED from grep -c '^PASS'):
+    ("tests_logic.py", 1490), # 1479 -> 1490 (RECOUNTED from grep -c '^PASS'):
+                              # P96 REVIEW FIXES. A fresh-eyes pass found the
+                              # negative half of check_eligibility_guidance did
+                              # not catch a threshold WRAPPED across comment
+                              # lines -- the normal shape in the file it
+                              # polices. The P96 mutation that "proved" the
+                              # check worked only passed because the rival
+                              # definition was reintroduced on one line.
+                              # 1465 -> 1479 (RECOUNTED from grep -c '^PASS'):
                               # P96, candidate 2. check_eligibility_guidance --
                               # apify_client asserted "ELIGIBLE IS Total_Score
                               # >= 45 ... Not the ACTION label" while all five

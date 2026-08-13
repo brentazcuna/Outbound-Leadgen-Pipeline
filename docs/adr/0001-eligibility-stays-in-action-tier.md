@@ -18,11 +18,10 @@ module**. That recommendation was wrong, and this ADR exists so the next
 review does not make it again — because the surface evidence points that way
 very convincingly.
 
-**What the surface looks like.** Six statements of one word: five call sites
-computing `action_tier.is_eligible(ACTION)` (`generation.py:110`,
-`scoring.py:228`, `scoring.py:581`, `keyword_yield.py:404`,
-`measure_keyword_candidates.py:393`) and one prose block asserting the
-opposite in the imperative — `apify_client.py`, *"ELIGIBLE IS
+**What the surface looks like.** Several statements of one word: **six**
+readers of `action_tier.is_eligible` / `ELIGIBLE_ACTIONS` — `generation.py`,
+`scoring.py` (twice), both keyword harnesses, and `calibrate_icp_proxy.py` —
+and one prose block asserting the opposite in the imperative — `apify_client.py`, *"ELIGIBLE IS
 `Total_Score >= 45`, COLUMN I. Not the ACTION label."* That block was the
 documented method for a keyword study that was running at the time, and
 nothing implemented it.
@@ -121,8 +120,20 @@ question.
 
 ## If you are reopening this
 
+**No line numbers are cited anywhere in this ADR, deliberately.** The first
+draft cited `scoring.py:581`; this patch's own diff pushed that call site to
+600, so within one commit the ADR reproduced the exact defect it indicts
+`apify_client` for (*"it cited `src/scoring.py:324` for a sentence that lives
+at 388"*). Caught in review. A line number in prose is a claim with no owner —
+name the file and the symbol.
+
+**The reader count was also wrong at first**, and in the direction this ADR
+warns about: it said five, and `calibrate_icp_proxy.py` is a sixth. Nothing
+derives that number, so treat it as approximate — the load-bearing fact is that
+every reader computes the SAME thing, not how many there are.
+
 Reopen only on **new measurement**, not on re-reading the code — the code will
-look scattered again, because six surfaces still mention eligibility. The number
+look scattered again, because several surfaces still mention eligibility. The number
 that matters is the disagreement rate between `is_eligible(ACTION)` and
 `Total_Score >= 45`. Recompute it (Scored Posts columns I/J, free, read-only)
 before arguing from structure. If it is still ~1 in 346, nothing here has

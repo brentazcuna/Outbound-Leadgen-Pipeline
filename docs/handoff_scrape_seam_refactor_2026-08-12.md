@@ -211,7 +211,8 @@ are not lost:
      `scoring.py:228`, `scoring.py:581`, `keyword_yield.py:404`,
      `measure_keyword_candidates.py:393`) compute `is_eligible(ACTION)`.
      `action_tier.py` already consolidated that ladder. **There is no
-     scattered-copies defect left to fix.**
+     scattered-copies defect left to fix.** (Line numbers dropped: review found
+     `scoring.py:581` had already moved to 600 inside this same patch.)
    - **What IS wrong: one prose surface contradicts every call site, in the
      imperative.** `apify_client.py:431` — *"ELIGIBLE IS `Total_Score >= 45`,
      COLUMN I. Not the ACTION label."* Nothing implements it, and **it is the

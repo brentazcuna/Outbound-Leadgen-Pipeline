@@ -6936,14 +6936,62 @@ try:
           len(_eg_thresh) == 1 and "asserts a numeric eligibility threshold" in _eg_thresh[0],
           str(_eg_thresh))
 
-    # The threshold pattern must catch the shapes the real block used, not just
-    # the one literal it happened to contain.
+    # THE FORM THAT MATTERED, AND IT WAS MISSED ON THE FIRST PASS. The region is
+    # `#   `-prefixed prose wrapped at ~78 columns, so a threshold SPLIT ACROSS
+    # LINES is its normal shape -- and the original regex ran against the raw
+    # region, where `\s*` spans the newline but not the `#`. The P96 mutation
+    # that "proved" this check worked only passed because the rival definition
+    # was reintroduced on ONE line. Found in review 2026-08-13, not by the
+    # suite. The fix normalises comment furniture away before matching.
+    _eg_wrapped = check_eligibility_guidance(_elig_src(
+        "#   action_tier.is_eligible\n"
+        "#   Group by column I where Total_Score\n"
+        "#   >= 45, by column AA."))
+    check("surface_preflight eligibility_guidance: catches a threshold WRAPPED "
+          "across comment lines -- the normal shape in the file it polices, and "
+          "the one the first version missed",
+          len(_eg_wrapped) == 1, str(_eg_wrapped))
+
+    # THE SHAPE THAT DISCRIMINATES THE NORMALISATION, and it took a surviving
+    # mutant to find it. The case above is caught with or without stripping
+    # comment furniture, because the broadened pattern matches ">= 45" on one
+    # line wherever it sits -- so removing the normalisation left the suite
+    # green. Splitting the OPERATOR from its NUMBER is what only the flattened
+    # text can catch.
+    _eg_opsplit = check_eligibility_guidance(_elig_src(
+        "#   action_tier.is_eligible\n"
+        "#   Group by column I where Total_Score >=\n"
+        "#   45, by column AA."))
+    check("surface_preflight eligibility_guidance: catches a threshold whose "
+          "OPERATOR and NUMBER are split by the wrap -- this is the case the "
+          "comment-furniture normalisation exists for",
+          len(_eg_opsplit) == 1, str(_eg_opsplit))
+
+    # The threshold pattern must catch REWORDINGS, not the three lexical shapes
+    # the original block happened to use. Everything past the first five passed
+    # clean until the review: a check that only matches the exact sentence it
+    # was written against is a check against one sentence.
     for _eg_form in ("Total_Score >= 45", "Total >= 45", "column I >= 45",
-                     "Total_Score>=45", "COLUMN I >= 45"):
+                     "Total_Score>=45", "COLUMN I >= 45",
+                     "the 45 floor", "at least 45", "score of 45+",
+                     "Score >= 45", ">= USUALLY_ENGAGE_MIN", "45 or more",
+                     "cutoff of 45", "minimum 45"):
         _eg_r = check_eligibility_guidance(_elig_src(
             f"#   action_tier.is_eligible\n#   {_eg_form}"))
         check(f"surface_preflight eligibility_guidance: catches {_eg_form!r}",
               len(_eg_r) == 1, str(_eg_r))
+
+    # AND IT MUST NOT FIRE ON THE REGION'S OWN FURNITURE. A bare ">" matches the
+    # breadcrumb "CONTEXT.md > Eligibility" that this very region contains, and
+    # a bare-number rule would match "P96" and "2026-08-13". Both were live
+    # false positives while widening the pattern; this pins the boundary so a
+    # future widening cannot quietly reintroduce them.
+    check("surface_preflight eligibility_guidance: does NOT fire on the region's "
+          "own breadcrumbs, patch numbers or dates",
+          check_eligibility_guidance(_elig_src(
+              "#   ELIGIBLE IS action_tier.is_eligible(ACTION).\n"
+              "#   See CONTEXT.md > Scoring output > Eligibility, added by P96\n"
+              "#   on 2026-08-13.")) == [])
 
     # THE POSITIVE HALF, which is the robust one: prose that stops citing the
     # gate has started describing eligibility in its own words again.
