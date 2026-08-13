@@ -2883,6 +2883,208 @@ finally:
      _sc.assemble_row, _sc.apply_weekly_cap, _sc.write_rows,
      _sc._load_prior_author_weeks) = _o_iso
 
+# --- THE SCORED-ROW WRITE PATH, COMPOSED [P92] -----------------------------
+# THE GAP THIS CLOSES. The isolation block above stubs FIVE of the seven
+# things run() calls -- score_batch, assemble_row, apply_weekly_cap,
+# write_rows, _load_prior_author_weeks -- which is correct for what it tests
+# (run()'s control flow: batch isolation, FM-2, the unmapped-key wiring) and
+# leaves the actual write path never composed. Measured 2026-08-13:
+# `scoring.complete_json` was rebound NOWHERE in this suite, so score_batch
+# had never executed in a test at all. Every stage was covered; the CHAIN was
+# not.
+#
+# That is the same defect shape this repo keeps paying for. assemble_row is a
+# hand-written dict and its own docstring names the cost -- "a model key can
+# be dropped silently" -- and the unit tests feed it a hand-written `scored`
+# dict, which is a SECOND statement of what the model produces. Nothing
+# checked the two agreed. A test that hands assemble_row a dict the author of
+# the test invented cannot discover what _verify_scores actually leaves on the
+# object.
+#
+# BOUNDARIES: complete_json (the model) and sheets (the I/O). Everything
+# between them is the real code -- _post_block, the shape guard,
+# _verify_scores, unmapped_model_keys, assemble_row, apply_weekly_cap,
+# gist_guard, write_rows. Same principle as the transport-level fake in
+# tests_main_integration.py: fake at the edge, compose the middle.
+import src.core as _core92                # noqa: E402
+_o_comp = (_sc.complete_json, _sc.sheets, _sc.build_system_prompt,
+           _sc._load_prior_author_weeks)
+
+def _comp_record(i, *, text="Full post text " * 40, url=None):
+    """A record shaped exactly as map_record() emits one -- every key
+    assemble_row and _post_block index directly, so a missing one raises here
+    rather than being papered over by a .get()."""
+    return {
+        "AUTHOR_NAME": f"Author {i}", "AUTHOR_HEADLINE": "Superintendent",
+        "AUTHOR_FOLLOWERS": 100, "AUTHOR_LINKEDIN_URL": f"https://li/{i}",
+        "AUTHOR_CURRENT_COMPANY": "District", "AUTHOR_CONCURRENT_COMPANIES": "",
+        "AUTHOR_DATA_GAPS": "none", "AUTHOR_LOCATION": "US",
+        "ORG_ACCOUNT": False, "POST_TEXT_FULL": text,
+        "POST_TEXT_SCORING": text[:400], "POST_DATE": "2026-08-10",
+        "POST_LIKES_COUNT": 3, "POST_COMMENTS_COUNT": 1,
+        "POST_URL": url or f"https://www.linkedin.com/posts/x_a-activity-{7000 + i}-AAAA",
+        "QUERY": "q", "TYPE": "post",
+    }
+
+_comp_appended = []
+
+def _comp_setup(model_objs):
+    """model_objs: what complete_json returns, i.e. what the MODEL said.
+    Nothing between that and the sheet is stubbed."""
+    _comp_appended.clear()
+    _sc.build_system_prompt = lambda: "SYS"
+    _sc._load_prior_author_weeks = lambda: {}
+    _sc.complete_json = lambda system, user, max_tokens=12000: [
+        dict(o) for o in model_objs]
+    _sc.sheets = _NS2(
+        get_values=lambda rng: [["https://existing/1"]],
+        verify_header=lambda tab, cols: None,
+        row_count=lambda tab: 1 + len(_comp_appended),
+        append_rows=lambda tab, data, expected_width=None: (
+            _comp_appended.extend(data), len(data))[1],
+    )
+
+try:
+    # The model returns a Skip whose factors sum to 50 and carries NO
+    # Auto_Skip_Reason -- the invalid-Skip case _verify_scores exists for, and
+    # the one measured on run 30953764373 (seven of them in 60 rows).
+    _comp_setup([{
+        "ACTION": "Skip", "Total_Score": 50,
+        "F1_Score": 10, "F2_Score": 10, "F3_Score": 10, "F4_Score": 10,
+        "F5_Score": 10, "F1_Reason": "model's own reason",
+        "F4_Reason": "f4", "ICP_Unverified": "No",
+    }])
+    # run() through a helper so a RAISE becomes a named failure instead of
+    # killing the suite. Mutation-verified: making write_rows skip its append
+    # trips the real row-count verify inside run(), which used to crash this
+    # file with no FAIL line -- the false-SURVIVED shape run_suites.py warns
+    # about, and the second time this session it appeared.
+    def _comp_run(records, cfg=None):
+        try:
+            return _sc.run(records, _iso_t, cfg or _NS2(scoring_batch_size=12)), None
+        except Exception as exc:  # noqa: BLE001 -- the raise IS the observation
+            return None, f"{type(exc).__name__}: {exc}"
+
+    _comp_sum, _comp_err = _comp_run([_comp_record(1)])
+    check("composed write path: a clean single-record cycle completes without "
+          "raising (every later check in this block reads its result, so a "
+          "raise here must be named, not a bare traceback)",
+          _comp_err is None, str(_comp_err)[:160])
+    _comp_sum = _comp_sum or {"scored": 0, "written": 0, "rows": [{}]}
+    _comp_row = _comp_sum["rows"][0] if _comp_sum["rows"] else {}
+    check("composed write path: score_batch actually EXECUTES -- complete_json "
+          "was rebound nowhere in this suite before 2026-08-13, so this "
+          "function had never run in a test",
+          _comp_sum["scored"] == 1 and _comp_sum["written"] == 1, str(_comp_sum))
+    check("composed write path: _verify_scores' invalid-Skip correction "
+          "REACHES THE SHEET ROW -- the unit tests assert the correction on the "
+          "model dict and stop there, which cannot see whether assemble_row "
+          "carries it through",
+          _comp_row.get("ACTION") == "Usually Engage", str(_comp_row.get("ACTION")))
+    check("composed write path: the override audit trail reaches the row's "
+          "F1_Reason, appended after the model's own text",
+          _comp_row.get("F1_Reason", "").startswith("model's own reason")
+          and "Invalid Skip corrected by orchestrator" in _comp_row.get("F1_Reason", ""),
+          _comp_row.get("F1_Reason", "")[:160])
+    check("composed write path: the row is written through the REAL write_rows "
+          "and lands with the full declared column width",
+          len(_comp_appended) == 1
+          and len(_comp_appended[0]) == len(_core92.SCORED_POSTS_COLUMNS),
+          f"{len(_comp_appended)} rows, "
+          f"width {len(_comp_appended[0]) if _comp_appended else 0}")
+
+    # --- THE DEFECT THIS COMPOSITION FOUND ---------------------------------
+    # assemble_row truncates F1_Reason at F4_REASON_CAP (2000), and
+    # _verify_scores APPENDS its audit trail to the END of that same field. So
+    # a model that writes a long F1_Reason loses the CORRECTION, not the prose
+    # -- the row silently records a corrected ACTION with no trace of why.
+    # Neither half is wrong on its own; only composing them shows it, which is
+    # precisely why no existing test could.
+    #
+    # PINNED AS CURRENT BEHAVIOUR, NOT BLESSED. This is candidate 3 of
+    # docs/architecture_review_2026-08-13_claims_surface.md, which predicted it
+    # from reading; this is the demonstration. Fixing it is a separate,
+    # deliberate change -- prepend the trail, or cap the model's prose instead
+    # of the whole field. If this test fails because someone did that, rewrite
+    # it to assert the fix.
+    _comp_setup([{
+        "ACTION": "Skip", "Total_Score": 50,
+        "F1_Score": 10, "F2_Score": 10, "F3_Score": 10, "F4_Score": 10,
+        "F5_Score": 10, "F1_Reason": "x" * _sc.F4_REASON_CAP,
+        "F4_Reason": "f4", "ICP_Unverified": "No",
+    }])
+    _comp_sum2 = _sc.run([_comp_record(2)], _iso_t, _NS2(scoring_batch_size=12))
+    _comp_row2 = _comp_sum2["rows"][0]
+    check("composed write path [KNOWN DEFECT, pinned]: a model F1_Reason at the "
+          "cap silently DROPS the override audit trail -- ACTION is still "
+          "corrected on the row, but nothing records that it was, because "
+          "_verify_scores appends and assemble_row truncates the tail",
+          _comp_row2["ACTION"] == "Usually Engage"
+          and "Invalid Skip corrected" not in _comp_row2["F1_Reason"]
+          and len(_comp_row2["F1_Reason"]) == _sc.F4_REASON_CAP,
+          f"ACTION={_comp_row2['ACTION']}, len={len(_comp_row2['F1_Reason'])}")
+
+    # --- the shape guard, which only score_batch can reach ------------------
+    # A model returning the wrong number of objects must fail the BATCH, not
+    # corrupt the join: assemble_row zips records to scored objects, so a short
+    # array would silently attach post 2's scores to post 3.
+    # It is the only batch, so failing it is also a MAJORITY failure and FM-2
+    # escalates to a raise -- correctly. Two composed facts from one fixture:
+    # the guard fires at all, and a total scoring failure is loud rather than a
+    # quiet OK with nothing scored.
+    _comp_setup([{"ACTION": "Skip", "Total_Score": 0}])   # 1 object, 2 records
+    _comp_err3 = None
+    try:
+        _sc.run([_comp_record(3), _comp_record(4)], _iso_t,
+                _NS2(scoring_batch_size=12))
+    except RuntimeError as _e3:
+        _comp_err3 = str(_e3)
+    check("composed write path: a model array whose length does not match the "
+          "batch fails that batch instead of zipping post N's scores onto post "
+          "N+1 -- the guard lives in score_batch, so no stubbed test could "
+          "reach it",
+          _comp_err3 is not None and "RuntimeError" in _comp_err3,
+          str(_comp_err3)[:140])
+    check("composed write path: with every batch failed, FM-2 escalates to a "
+          "raise rather than returning a quiet OK with nothing scored",
+          _comp_err3 is not None and "FM-2" in _comp_err3
+          and "1 of 1 batches" in _comp_err3, str(_comp_err3)[:140])
+    check("composed write path: nothing is written when the only batch failed",
+          _comp_appended == [], str(len(_comp_appended)))
+
+    # --- record-vs-model provenance, end to end ----------------------------
+    # assemble_row's docstring makes a claim its unit tests cannot fully check,
+    # because they supply both sides: URL / headline / LI URL / location /
+    # Post_Text come from the APIFY RECORD, never from the model's JSON. Here
+    # the model actively contradicts the record on every one of them.
+    _comp_setup([{
+        "ACTION": "Monitor", "Total_Score": 30,
+        "F1_Score": 6, "F2_Score": 6, "F3_Score": 6, "F4_Score": 6,
+        "F5_Score": 6,
+        "Post_URL": "https://model/lied", "Author_Headline": "MODEL HEADLINE",
+        "Author_LI_URL": "https://model/lied", "Author_Location": "XX",
+        "Post_Text": "MODEL TEXT", "Query": "model-query",
+    }])
+    _comp_sum4 = _sc.run([_comp_record(5)], _iso_t, _NS2(scoring_batch_size=12))
+    _comp_row4 = _comp_sum4["rows"][0]
+    check("composed write path: record-vs-model provenance holds when the "
+          "model actively CONTRADICTS the record -- URL, headline, LI URL, "
+          "location, Post_Text and Query all come from the Apify record, which "
+          "is the claim assemble_row's docstring makes and its unit tests "
+          "cannot check because they author both sides",
+          all(_comp_row4[_k] != _v for _k, _v in (
+              ("Post_URL", "https://model/lied"),
+              ("Author_Headline", "MODEL HEADLINE"),
+              ("Author_LI_URL", "https://model/lied"),
+              ("Author_Location", "XX"),
+              ("Query", "model-query")))
+          and _comp_row4["Post_Text"].startswith("Full post text"),
+          str({_k: _comp_row4[_k] for _k in
+               ("Post_URL", "Author_Headline", "Author_Location", "Query")}))
+finally:
+    (_sc.complete_json, _sc.sheets, _sc.build_system_prompt,
+     _sc._load_prior_author_weeks) = _o_comp
+
 # 5. Generation: a hard API failure drops THIS post in ONE call (no budget burn)
 #    and feeds the existing drop lane (B4 sees it via the normal ratio).
 _o_gcj = _gen.complete_json

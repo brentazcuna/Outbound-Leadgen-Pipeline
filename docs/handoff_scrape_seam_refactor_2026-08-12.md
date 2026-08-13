@@ -207,6 +207,22 @@ are not lost:
 4. **The scored-row write path is never composed in any test.** `run()` is tested
    over seven stubs and **`score_batch` is executed by no test at all** —
    `scoring.complete_json` is never rebound anywhere in the suite. *Strong.*
+   - **BUILT 2026-08-13 as P92.** Claim verified before building: the run()
+     isolation block stubs **five of the seven** things `run()` calls, and
+     `scoring.complete_json` was rebound nowhere. The composed test fakes only
+     the two real edges — `complete_json` and `sheets` — and runs `_post_block`,
+     the shape guard, `_verify_scores`, `unmapped_model_keys`, `assemble_row`,
+     `apply_weekly_cap`, `gist_guard` and `write_rows` for real.
+   - **IT CONFIRMED CANDIDATE 3'S TRUNCATION DEFECT ON THE FIRST RUN, and that
+     is the argument for composition in one line.** Candidate 3 predicted it
+     from reading; nothing could demonstrate it, because each half is correct
+     alone. `_verify_scores` appends its audit trail to the END of `F1_Reason`
+     and `assemble_row` truncates that field at `F4_REASON_CAP`, so a model
+     that writes a long `F1_Reason` produces a row whose ACTION was silently
+     corrected with **no record that it was**. Pinned as current behaviour, not
+     blessed — fixing it (prepend the trail, or cap the model's prose rather
+     than the whole field) is a separate deliberate change, and it belongs with
+     candidate 3.
 5. Scrape config: 356 comment lines around 24 lines of query strings. *Worth
    exploring.*
 6. `dedup` returns three ints and six facts you must already know — mutates

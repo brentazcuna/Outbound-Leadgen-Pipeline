@@ -160,7 +160,29 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1436), # 1412 -> 1436: +24 for the SPEND GATE REGISTRY
+    ("tests_logic.py", 1446), # 1436 -> 1446: +10 for COMPOSING THE SCORED-ROW
+                              # WRITE PATH. `scoring.complete_json` was rebound
+                              # NOWHERE in this suite, so score_batch had never
+                              # executed in a test at all, and the run()
+                              # isolation block stubs five of the seven things
+                              # run() calls. Every stage was covered; the CHAIN
+                              # was not. Now faked only at the two real edges
+                              # (complete_json and sheets) with _post_block,
+                              # the shape guard, _verify_scores,
+                              # unmapped_model_keys, assemble_row,
+                              # apply_weekly_cap, gist_guard and write_rows all
+                              # real. IT FOUND A LIVE DEFECT on the first run:
+                              # _verify_scores APPENDS its override audit trail
+                              # to F1_Reason and assemble_row TRUNCATES that
+                              # field at F4_REASON_CAP, so a long model reason
+                              # silently drops the record of why an ACTION was
+                              # corrected. Pinned as current behaviour, NOT
+                              # blessed. Six mutations, all killed by a named
+                              # check -- one only after a fix (a skipped append
+                              # tripped write_rows' own row-count verify and
+                              # CRASHED the file with no FAIL line).
+                              # RECOUNTED from `grep -c '^PASS'`. [2026-08-13]
+                              # 1412 -> 1436: +24 for the SPEND GATE REGISTRY
                               # (src/spend_gate.py). The invariant "gates at
                               # the call site, never in shared code" was
                               # enforced by scanning run_pass's source for four
