@@ -421,8 +421,15 @@ P60 frame reset, and P61. They are marked `Approve` and, as far as the poster is
 concerned, are as postable as this morning's.
 
 They survived the reset sweeps by falling outside the QID windows those sweeps
-covered — the P60 sweep hit QIDs 149–208 and marked 26 rows superseded; these
-sit at 181–215 and partly escaped.
+covered — the P60 sweep hit **QIDs 141–174 and marked 34 rows superseded**
+(measured 2026-08-14 off the queue; see CLAUDE.md); these sit at 181–215, which
+is entirely ABOVE that window.
+
+**This paragraph said "the P60 sweep hit QIDs 149–208 and marked 26 rows … these
+sit at 181–215 and partly escaped."** Both numbers were wrong and so was the
+mechanism: at the real window nothing "partly escaped" — 181–215 was never in
+range at all. The conclusion is unchanged (these rows are postable and 26 of
+them shipped on 08-04/05), which is exactly why the error would have survived.
 
 **Two things the review has to decide, and neither is ours to settle alone:**
 
