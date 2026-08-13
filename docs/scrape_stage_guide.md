@@ -14,11 +14,16 @@ records the error of pairing UTC-day wake counts with ET-day posting counts.
 
 ---
 
-## 0. State as of 2026-08-12 07:06 ET (11:06 UTC)
+## 0. State as of 2026-08-13 02:54 ET (06:54 UTC)
+
+**`daily-cycle` is ACTIVE again** — verified by `gh workflow list` on
+2026-08-13. The table below is otherwise the 2026-08-12 07:06 ET snapshot and
+its remaining rows have NOT been re-measured; treat them as dated, not current.
+Re-read before relying on any of them.
 
 | | |
 |---|---|
-| `daily-cycle` workflow | **DISABLED** (`gh workflow disable daily-cycle`, 2026-08-12 ~06:02 ET) |
+| `daily-cycle` workflow | **ACTIVE** (re-enabled after the 2026-08-12 ~06:02 ET disable; confirmed 2026-08-13) |
 | `pipeline_enabled` (Config) | **`TRUE`** — the pause is GitHub-side only |
 | Poster | **running** — `poster-wake` active, Worker dispatching ~32/day |
 | Last successful scrape | **Tue 08-11 06:55 ET** (10:55 UTC), run `31484319955` |
@@ -153,8 +158,18 @@ Reconcile against `usageTotalUsd` across the whole run list, always.
 
 ## 3. Keywords
 
-**Live set: 18 queries** — `TIER1_QUERIES` (5) + `TIER2_QUERIES` (5) +
-`MANDATE_QUERIES` (8), `src/apify_client.py:187-340`.
+**Live set: 31 queries** — `TIER1_QUERIES` (5) + `TIER2_QUERIES` (5) +
+`MANDATE_QUERIES` (8) + `CANDIDATE_QUERIES` (13, on trial since P86),
+`src/apify_client.py`.
+<!-- count: live_queries=31 --><!-- count: tier1_queries=5 -->
+<!-- count: tier2_queries=5 --><!-- count: mandate_queries=8 -->
+<!-- count: candidate_queries=13 -->
+
+**This line said 18 until 2026-08-13** — it predated P86's 13 candidate
+strings and understated the live set by 42%, in the file CLAUDE.md and the
+memory index both name as read-first before any scrape work. The markers above
+are checked by `surface_preflight.check_query_count_claims` [P94]; update the
+number and the marker together.
 
 ### 3a. THE RULE: no query-list edit on single observations
 
@@ -170,7 +185,9 @@ two mistakes.
 ### 3b. The empty-return bug makes every zero suspect
 
 The actor intermittently returns zero rows for an individual query, no error.
-~35% pooled; **9 of 18 on first call** in the 08-11 cycle. `scrape_lane()`
+~35% pooled; **9 of 18 on first call** in the 08-11 cycle — 18 was the whole
+lane *then*; it is 31 now, so this is a rate, not a current fraction.
+`scrape_lane()`
 retries the empty subset once and **recovered 3 of 9 (33%)** on its first
 production run.
 
@@ -196,7 +213,7 @@ n=1, far too small. `Fundations` pulled 50 posts for **zero** eligible at 30% US
 **The doc's own headline caveat: an identical run an hour earlier disagreed
 substantially.** Treat these numbers as one occasion (§3b).
 
-### 3d. The cheaper target: 6 of 18 live queries returned zero
+### 3d. The cheaper target: 6 of the then-18 live queries returned zero
 
 On the 08-11 cycle, still empty *after retry*: `MTSS literacy`,
 `classroom phonics instruction`, `dyslexia screening`, `phonics instruction`,

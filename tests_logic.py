@@ -6713,11 +6713,115 @@ try:
           "not a vacuous pass",
           len(check_domain_glossary("# Domain language\n\nnothing here.\n")) == 1)
 
+    # --- check_query_count_claims [P94] ---------------------------------
+    # Candidate 5 of the 2026-08-13 architecture review. Its stated premise --
+    # "356 comment lines around 24 lines of query strings" -- measured true
+    # (339:49) and was the WRONG diagnosis: those comments carry per-keyword
+    # yields that cost real money and superseded reasoning kept on purpose.
+    # The defect underneath is that the region states DERIVED counts in prose
+    # and nothing checked them. Four had drifted.
+    #
+    # THE TRIGGERING CASE, and it is the sharpest this repo has produced:
+    # theoretical_max_records' own block argues B7's ceiling must be derived
+    # because "a literal just moves the trap", then wrote the literal
+    # "22 queries x 20 = 440 today" -- and by 2026-08-13 the lane was 31 and
+    # the function returned 620. The lesson and its violation were four lines
+    # apart.
+    from src.surface_preflight import check_query_count_claims, _derived_counts
+
+    _qc = _derived_counts()
+    check("surface_preflight query_count_claims: the derived counts are COMPUTED "
+          "from the real lists, not mirrored arithmetic -- live_queries is what "
+          "LANES actually holds",
+          _qc["live_queries"] == _qc["tier1_queries"] + _qc["tier2_queries"]
+          + _qc["mandate_queries"] + _qc["candidate_queries"],
+          str(_qc))
+
+    _qc_ok = f"# count: live_queries = {_qc['live_queries']}\n"
+    check("surface_preflight query_count_claims: a marker agreeing with the code is clean",
+          check_query_count_claims({"probe": _qc_ok}) == [],
+          str(check_query_count_claims({"probe": _qc_ok})))
+
+    # THE DEFECT ITSELF: a stated count that no longer matches. This is the
+    # 440-vs-620 case in miniature.
+    _qc_bad = check_query_count_claims(
+        {"probe": f"# count: live_queries = {_qc['live_queries'] + 1}\n"})
+    check("surface_preflight query_count_claims: a stale count is reported, with both "
+          "the stated and the derived number in the message",
+          len(_qc_bad) == 1 and "but the code derives" in _qc_bad[0], str(_qc_bad))
+
+    # BOTH SYNTAXES, one regex. A markdown claim and a Python claim are the same
+    # fact; a second pattern would be a second thing to drift.
+    check("surface_preflight query_count_claims: the markdown `<!-- count: -->` form "
+          "is read the same as the Python `# count:` form",
+          check_query_count_claims(
+              {"md": f"<!-- count: live_queries={_qc['live_queries']} -->"}) == []
+          and len(check_query_count_claims(
+              {"md": f"<!-- count: live_queries={_qc['live_queries'] + 7} -->"})) == 1)
+
+    # EXCEPTIONS DEFAULT CLOSED, both ways.
+    _qc_unknown = check_query_count_claims({"probe": "# count: no_such_quantity = 3\n"})
+    check("surface_preflight query_count_claims: an unknown quantity name is reported, "
+          "not skipped -- a typo must not read as a pass",
+          len(_qc_unknown) == 1 and "unknown quantity" in _qc_unknown[0],
+          str(_qc_unknown))
+
+    # A surface with NO markers must fail. Without this, deleting the markers is
+    # the cheapest way to silence the check -- the same vacuous-pass hole the
+    # glossary check closes just above.
+    _qc_none = check_query_count_claims({"probe": "no claims here at all\n"})
+    check("surface_preflight query_count_claims: a surface carrying no marker is a "
+          "problem, so deleting the markers cannot silence the check",
+          len(_qc_none) == 1 and "carries no `count:` marker" in _qc_none[0],
+          str(_qc_none))
+
+    # --- the live files -------------------------------------------------
+    check("surface_preflight query_count_claims: the real surfaces are clean",
+          check_query_count_claims() == [], str(check_query_count_claims()))
+
+    # And they must actually CARRY markers -- a clean result over two empty
+    # files would be the vacuous pass this check is built to refuse.
+    from src.surface_preflight import _COUNT_CLAIM_SURFACES, _COUNT_CLAIM_RE
+    for _label, _path in _COUNT_CLAIM_SURFACES:
+        _found = _COUNT_CLAIM_RE.findall(_path.read_text(encoding="utf-8"))
+        check(f"surface_preflight query_count_claims: {_label} carries real markers",
+              len(_found) >= 1, f"{len(_found)} markers")
+
+    # THE ONE THAT WOULD HAVE CAUGHT IT. Appending a query must break every
+    # surface that states the old total -- that is the whole point, and it is
+    # the same technique theoretical_max_records' own comment uses to prove its
+    # derivation is live ("tests_logic.py proves the tracking by appending a
+    # query and re-checking").
+    import src.apify_client as _qc_ac  # noqa: E402
+    _qc_orig = _qc_ac.CANDIDATE_QUERIES
+    try:
+        _qc_ac.CANDIDATE_QUERIES = list(_qc_orig) + ["a newly added query"]
+        _qc_ac.LANES = [(_n, _qc_ac.TIER1_QUERIES + _qc_ac.TIER2_QUERIES
+                         + _qc_ac.MANDATE_QUERIES + _qc_ac.CANDIDATE_QUERIES, _o)
+                        for _n, _q, _o in _qc_ac.LANES]
+        _qc_after = check_query_count_claims()
+        check("surface_preflight query_count_claims: ADDING A QUERY breaks every "
+              "surface that states the old total -- both files, not just one",
+              len(_qc_after) >= 2
+              and any("apify_client" in p for p in _qc_after)
+              and any("scrape_stage_guide" in p for p in _qc_after),
+              str(_qc_after)[:300])
+    finally:
+        _qc_ac.CANDIDATE_QUERIES = _qc_orig
+        _qc_ac.LANES = [(_n, _qc_ac.TIER1_QUERIES + _qc_ac.TIER2_QUERIES
+                         + _qc_ac.MANDATE_QUERIES + _qc_ac.CANDIDATE_QUERIES, _o)
+                        for _n, _q, _o in _qc_ac.LANES]
+    check("surface_preflight query_count_claims: the module is restored after the "
+          "append probe (a leaked mutation would corrupt every later check)",
+          check_query_count_claims() == [], str(check_query_count_claims()))
+
     # --- wiring: an unwired check is inert ------------------------------
     # A check never called from check_surfaces() passes its own unit tests
     # forever and gates nothing.
     check("surface_preflight: check_domain_glossary is wired into check_surfaces()",
           "check_domain_glossary()" in _i74.getsource(check_surfaces))
+    check("surface_preflight: check_query_count_claims is wired into check_surfaces()",
+          "check_query_count_claims()" in _i74.getsource(check_surfaces))
 
     # --- frozen baseline: problems known to exist in the tree as of this
     # commit. This set is DEBT, not a pass mark: shrink it as each is fixed.
