@@ -123,12 +123,33 @@ def _alert_discrepancies(led: ledger.Ledger, now: datetime, summary: dict) -> No
     both lost. An alert naming the rows the same day turns version history
     from archaeology into a one-look answer.
 
-    CALLED BEFORE EVERY EARLY-EXIT GATE, and that placement is load-bearing.
-    On ET 2026-08-08 the cap had been reached, so wake after wake was
-    returning at the `daily cap reached` gate -- an alert sited after that
-    gate would not have fired on the one day it was needed. It costs nothing:
-    the rows are already in memory and it makes no API call unless something
-    is actually wrong.
+    PLACEMENT, STATED PRECISELY. This docstring used to claim "called before
+    EVERY early-exit gate"; that was false -- five gates returned ahead of it
+    -- and a cold review caught it [2026-08-13]. What is true: it runs the
+    moment the queue rows exist, ahead of every gate that can be reached with
+    them in hand.
+
+    AHEAD OF: the stale-`posting` sentinel latch, the daily-cap gate, the
+    spacing gate and B2. The cap gate is the one that matters most -- on ET
+    2026-08-08 the cap had been reached, so wake after wake returned there,
+    and an alert sited after it would not have fired on the one day it was
+    needed. The sentinel latch matters for the same reason: a crashed wake is
+    exactly when sheet state is worth inspecting.
+
+    BEHIND (deliberately, and this is the honest boundary): pipeline_enabled,
+    the breaker latch, the posting-window check and verify_schemas. The first
+    three run before `_queue_rows()` has been called, so moving this above
+    them would mean a full-tab read on every disabled, latched or
+    out-of-window wake -- tens per day, to report on rows nobody is changing.
+    A disabled or out-of-window pipeline is not a corruption signal.
+    verify_schemas must stay ahead of any positional read of the tab, which is
+    the whole reason that check exists.
+
+    THE ONE REAL GAP THIS LEAVES: a latched breaker silences this alarm until
+    a human clears the latch. That is worth knowing while investigating a
+    latch, and it is a deliberate trade against the read cost, not an
+    oversight. Where it costs nothing it fires: the rows are already in memory
+    and there is no API call unless something is actually wrong.
 
     SCOPED TO TODAY via discrepancies_on. A legacy row posted before the
     Posted_Comment_ID column existed reads as status-without-evidence forever;
@@ -159,13 +180,33 @@ def _alert_discrepancies(led: ledger.Ledger, now: datetime, summary: dict) -> No
             f"Posted_Comment_ID={a.posted_comment_id}"
             for a in anomalies
         ]
+        # Explain only the kinds actually present. A fixed paragraph
+        # describing an overwrite was wrong whenever the anomaly ran the other
+        # way -- and that direction is reachable on a SUCCESSFUL post:
+        # unipile.post_comment returns body.get("comment_id", ""), so a 201
+        # carrying no comment_id writes Posted + Posted_At with blank
+        # evidence, which is status-without-evidence on a comment that really
+        # did land.
+        kinds = {a.kind for a in anomalies}
+        why = []
+        if ledger.EVIDENCE_WITHOUT_STATUS in kinds:
+            why.append(
+                "EVIDENCE WITHOUT STATUS -- the 2026-08-08 shape. The row "
+                "carries a Posted_Comment_ID, which only a successful post "
+                "ever writes, but its status cell no longer says Posted. The "
+                "comment is public and the sheet does not record it."
+            )
+        if ledger.STATUS_WITHOUT_EVIDENCE in kinds:
+            why.append(
+                "STATUS WITHOUT EVIDENCE. The row reads Posted but carries no "
+                "Posted_Comment_ID. Either it was recorded without one (a 201 "
+                "whose body had no comment_id), or the status was set by "
+                "hand. NOT necessarily corruption -- check before acting."
+            )
         run_log.alert(
             "Posting Ledger: posted-status and posting-evidence disagree",
-            "Rows where Posted_Status and the posting evidence "
-            "(Posted_Comment_ID) do not agree, stamped today. A row reading "
-            "'evidence without status' posted and then had its status cell "
-            "overwritten -- the comment is public and the sheet no longer says "
-            "so.\n\nCheck Sheets VERSION HISTORY on these rows now, while the "
+            "\n\n".join(why)
+            + "\n\nCheck Sheets VERSION HISTORY on these rows now, while any "
             "edit is recent: it names the editing account in one look.\n\n"
             + "\n".join(lines),
         )
@@ -455,6 +496,21 @@ def run(cfg: Config) -> dict:
 
     rows = _queue_rows()
 
+    # fallback_account_id [2026-08-06] -- the account attributed pre-roster
+    # history (see ledger.attributed_to). Kept as its own name distinct from
+    # "the account currently posting," because Stage 5 has more than one of
+    # the latter: this id is specifically the one whose blank-Posted_By_Account
+    # history the attribution proxy folds in, and the one _resolve_accounts
+    # puts first when it is present in the roster.
+    # HOISTED here [2026-08-13] because the ledger below needs it, and the
+    # ledger is built before the sentinel latch can return.
+    fallback_account_id = cfg.unipile_account_id
+
+    # led: built and checked HERE, before the sentinel latch below can return
+    # -- see _alert_discrepancies for the full placement rationale.
+    led = ledger.Ledger.from_rows(rows, fallback_account_id)
+    _alert_discrepancies(led, now, summary)
+
     stale_sentinels = [r for r in rows if r["Posted_Status"].strip() == PS_POSTING]
     if stale_sentinels:
         config_mod.trip_breaker(
@@ -466,14 +522,6 @@ def run(cfg: Config) -> dict:
         )
         summary["skipped_reason"] = "stale posting sentinel, latched"
         return summary
-
-    # fallback_account_id [2026-08-06] -- the account attributed pre-roster
-    # history (see ledger.attributed_to). Kept as its own name distinct from
-    # "the account currently posting," because Stage 5 has more than one of
-    # the latter: this id is specifically the one whose blank-Posted_By_Account
-    # history the attribution proxy folds in, and the one _resolve_accounts
-    # puts first when it is present in the roster.
-    fallback_account_id = cfg.unipile_account_id
 
     # accounts [2026-08-06]: the roster this wake may post from, resolved
     # ONCE at wake start (not re-read mid-wake, same discipline as `rows`).
@@ -492,9 +540,6 @@ def run(cfg: Config) -> dict:
     # and raised the cap's effective ceiling (ET 2026-08-08: 28 posted against
     # a cap of 25). The Ledger counts EVIDENCE too and takes the max, so no
     # single source can lower a count.
-    led = ledger.Ledger.from_rows(rows, fallback_account_id)
-    _alert_discrepancies(led, now, summary)
-
     # Wake-start early-exit gates keep gating on the FALLBACK account only
     # [2026-08-06] -- cheap short-circuits before the per-account loop below
     # does the real (and more expensive) per-account gating. `accounts[0]`

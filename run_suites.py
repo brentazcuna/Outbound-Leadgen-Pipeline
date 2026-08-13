@@ -160,7 +160,46 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1595), # 1592 -> 1595 (RECOUNTED from grep -c '^PASS'):
+    ("tests_logic.py", 1610), # 1595 -> 1610 (RECOUNTED from grep -c '^PASS'):
+                              # +15 from a COLD REVIEW of the branch, and one
+                              # of them was a live overshoot the module was
+                              # built to prevent.
+                              # THE COUNT WAS max(|A|, |B|), NOT |A union B|.
+                              # Those are equal only when one set contains the
+                              # other. A day holding BOTH an evidence-only row
+                              # (the P78 sweep shape) AND a status-only row (a
+                              # legacy row, a 201 with no comment_id, or a hand
+                              # edit during remediation) came up short.
+                              # Measured: 25 real posts, |A|=22, |B|=24,
+                              # max=24 -> a cap of 25 does not bind and a 26th
+                              # comment posts. The old test ENSHRINED it --
+                              # same fixture, wrong expected value -- because
+                              # "NOT the sum" and "the max" were conflated.
+                              # The sum double-counts the intersection; the
+                              # union is the number of posts that happened.
+                              # Fixture kept, expected value corrected, plus
+                              # the 25-post regression case at the scale where
+                              # it costs a post.
+                              # Also: discrepancies are scoped BY KIND, not by
+                              # date -- a row posted the 5th and swept the 9th
+                              # carries Posted_At = the 5th, so a date scope
+                              # dropped it on the 9th while nothing was wrong
+                              # yet on the 5th. It alerted on NO day. The alert
+                              # now also precedes the stale-sentinel latch, and
+                              # its body describes the kind actually present
+                              # (a 201 with no comment_id yields the opposite
+                              # kind on a genuinely successful post).
+                              # poster_canary was a SIXTH counting site with
+                              # the identical defect; it counts through the
+                              # Ledger now.
+                              # THE CANARY CHECKS ARE DRIVEN, NOT GREPPED: the
+                              # first pair asked whether "counts_as_posted"
+                              # appeared in the function source and BOTH
+                              # mutants survived, because getsource() includes
+                              # the docstring, which names it. A source-text
+                              # check its own docstring satisfies tests
+                              # nothing.
+                              # 1592 -> 1595 (RECOUNTED from grep -c '^PASS'):
                               # +3 pinning that the queue COLUMN NAMES the
                               # Ledger reads by string key actually exist in
                               # QUEUE_COLUMNS, and that the poster writes

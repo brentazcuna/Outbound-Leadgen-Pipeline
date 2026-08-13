@@ -28,11 +28,13 @@ evidence, not status" to five sites by hand leaves four precedents and no
 rule, and the next counter added makes six. Delete this module and that
 scattering returns -- which is the whole case for it.
 
-WHAT IT COUNTS: EVIDENCE, NOT STATUS. A post that happened cannot un-happen.
-The count is therefore the MAXIMUM across independent sources, never one and
-never the minimum -- undercounting is what causes overshoot, so a corrupted
-source can be outvoted but never obeyed. Two sources are implemented, both
-free (they read rows the poster has already fetched):
+WHAT IT COUNTS: EVIDENCE, NOT STATUS. A post that happened cannot un-happen,
+so a row counts if ANY source says it did -- see counts_as_posted, which is a
+UNION and deliberately not a max of two counts (a max undercounts whenever a
+day holds both an evidence-only and a status-only row, and that undercount is
+an overshoot). Undercounting is what causes overshoot, so a corrupted source
+can be outvoted but never obeyed. Two sources are implemented, both free (they
+read rows the poster has already fetched):
 
   A. Posted_Status == PS_POSTED          -- today's behaviour; survives nothing
   B. Posted_Comment_ID non-blank         -- survives a Posted_Status overwrite
@@ -57,11 +59,11 @@ PURE. No sheets, no env, no clock -- every value is passed in by the caller,
 the same discipline that made src/pacing.py and src/assignment.py
 table-testable. `now` and `cutoff` are parameters, not calls.
 
-STAGE 1 IS PARITY. Nothing calls this module yet. On clean data every answer
-below equals what pacing/assignment return today, and tests_logic.py asserts
-that row by row -- without it, the stage-2 refactor that repoints the five
-call sites would be unattributable. The two places where later stages change
-behaviour are marked STAGE 3 (eligible) and STAGE 4 (discrepancies) inline.
+STAGES 1-4 ARE LIVE. Stage 1 landed this module at parity with the five
+counters (that comparison lives permanently at commit 79ce271, which still had
+both sides); stage 2 repointed the call sites and deleted them; stage 3 gave
+eligible() the evidence clause; stage 4 wired discrepancies to run_log.alert.
+Stage 5 (sources C and D) is deliberately unbuilt -- see above.
 """
 from __future__ import annotations
 
@@ -74,12 +76,12 @@ from .core import ET, PS_FAILED_PREFIX, PS_POSTED, PS_POSTING
 def attributed_to(row: dict, account_id: str, fallback_account_id: str) -> bool:
     """The attribution proxy.
 
-    MOVED HERE FROM src/pacing.py [2026-08-13], unchanged. src.pacing
-    re-exports this name so its own callers (and every existing test) keep
-    working; stage 2 deletes the duplicated USES as it repoints the five call
-    sites at this module. It is moved rather than copied on purpose -- a
-    second definition of attribution living beside the first, for the length
-    of one refactor, is exactly the drift this module exists to end.
+    MOVED HERE FROM src/pacing.py [2026-08-13], unchanged. It briefly
+    lived there as a re-export so the two stages could land separately; stage
+    2 removed that along with the five counters, and a test now asserts
+    `pacing` exposes no such name. THIS IS THE ONLY DEFINITION -- moved rather
+    than copied on purpose, because a second definition of attribution living
+    beside the first is exactly the drift this module exists to end.
 
     A queue row counts toward `account_id` when its Posted_By_Account equals
     it, OR when Posted_By_Account is blank AND account_id ==
@@ -134,6 +136,33 @@ def has_evidence(row: dict) -> bool:
     Posted_Comment_ID is evidence of a real, public comment regardless of what
     the status cell says today."""
     return bool((row.get("Posted_Comment_ID") or "").strip())
+
+
+def counts_as_posted(row: dict) -> bool:
+    """THE counting predicate: a post happened if ANY source says it did.
+
+    THIS IS A UNION, NOT A MAX OF TWO COUNTS, and the difference is a live
+    overshoot -- it was the first version of this module and a cold review
+    caught it [2026-08-13].
+
+    The old code took `max(len(A), len(B))`. That equals |A union B| only when
+    one set contains the other. A day holding BOTH an evidence-only row (the
+    observed P78 sweep shape) AND a status-only row (a legacy row, a 201 that
+    returned no comment id, or a human hand-setting Posted during remediation)
+    is short by min(|A minus B|, |B minus A|). Measured on a 25-post day with 3 swept
+    rows and 1 status-only row: |A|=22, |B|=24, max=24, truth=25 -- the cap
+    does not bind and a 26th comment posts. That is precisely the failure this
+    module exists to prevent, one layer down.
+
+    The rule the module claims -- "no single source can LOWER a count" -- is
+    what a union implements. A max only approximates it.
+
+    FAIL DIRECTION, restated because the union is the one that matches it: a
+    union can OVER-count if a human hand-writes Posted on a row that never
+    posted, which costs one post. A max UNDER-counts, which permits an extra
+    one. This module fails CLOSED, so it takes the union.
+    """
+    return says_posted(row) or has_evidence(row)
 
 
 def _stamp_text(row: dict) -> str:
@@ -218,11 +247,12 @@ class AccountLedger:
         were still blank.
         """
         today = now.date().isoformat()
-        rows = self._rows()
-        by_status = sum(1 for r in rows if says_posted(r) and _stamp_text(r).startswith(today))
-        by_evidence = sum(1 for r in rows if has_evidence(r) and _stamp_text(r).startswith(today))
+        counted = sum(
+            1 for r in self._rows()
+            if counts_as_posted(r) and _stamp_text(r).startswith(today)
+        )
         fresh = sum(1 for ts in self._stamps_this_wake() if ts.date().isoformat() == today)
-        return max(by_status, by_evidence) + fresh
+        return counted + fresh
 
     def posted_since(self, cutoff: datetime) -> int:
         """Posts attributed to this account at or after `cutoff`, plus any
@@ -235,17 +265,13 @@ class AccountLedger:
         question a later stage asks (a ramp, a weekly bound) without growing
         a second signature.
         """
-        rows = self._rows()
-        by_status = sum(
-            1 for r in rows
-            if says_posted(r) and (ts := _parse_stamp(r)) is not None and ts >= cutoff
-        )
-        by_evidence = sum(
-            1 for r in rows
-            if has_evidence(r) and (ts := _parse_stamp(r)) is not None and ts >= cutoff
+        counted = sum(
+            1 for r in self._rows()
+            if counts_as_posted(r)
+            and (ts := _parse_stamp(r)) is not None and ts >= cutoff
         )
         fresh = sum(1 for ts in self._stamps_this_wake() if ts >= cutoff)
-        return max(by_status, by_evidence) + fresh
+        return counted + fresh
 
     def last_post_at(self) -> datetime | None:
         """The most recent post time attributed to this account, or None when
@@ -258,7 +284,7 @@ class AccountLedger:
         """
         latest: datetime | None = None
         for row in self._rows():
-            if not (says_posted(row) or has_evidence(row)):
+            if not counts_as_posted(row):
                 continue
             ts = _parse_stamp(row)
             if ts is None:
@@ -458,21 +484,44 @@ class Ledger:
         return out
 
     def discrepancies_on(self, day: datetime) -> list[Anomaly]:
-        """discrepancies(), scoped to rows stamped on `day` -- what the live
-        alert should call.
+        """discrepancies(), filtered to what is worth waking someone for.
+        What the live alert should call.
 
-        THE SCOPE IS THE POINT, not a convenience. Legacy rows posted before
-        the Posted_Comment_ID column existed read as STATUS_WITHOUT_EVIDENCE
-        forever; alerting on them every wake is how an alarm becomes noise,
-        gets filtered, and loses the next real sighting -- the exact failure
-        this module is built to prevent. The cost, stated plainly: this
-        detects a live corruption on the day it happens and is NOT an audit of
-        history. The unscoped list stays available above for that.
+        SCOPED BY KIND, NOT BY DATE [2026-08-13, after a cold review]. The
+        first version filtered on Posted_At starting with today, and that was
+        wrong in a way that defeated the alarm's purpose: a row posted on the
+        5th and swept on the 9th carries Posted_At = the 5th, so it is
+        filtered out on the 9th -- and on the 5th the corruption had not
+        happened yet. It alerts on NO day, ever. Not hypothetical for the
+        writer we have: P78 supersedes by author-WEEK, and a fourth swept row
+        (QID 313) had never been posted at all, so it sweeps candidates
+        generally. The 2026-08-08 rows happening to be same-day was a property
+        of that incident, not of the writer.
 
-        KNOWN BLIND SPOT: a writer that cleared Posted_At along with
-        Posted_Status would evade this scope entirely. The observed writer
-        preserves Posted_At (measured 2026-08-12, all four rows), so this
-        bounds a hypothetical successor, not the one we have.
+        The two kinds deserve opposite treatment, which is what the date scope
+        was clumsily approximating:
+
+        - EVIDENCE_WITHOUT_STATUS is NEVER benign. Only a successful post
+          writes a Posted_Comment_ID, so this always means a real, public
+          comment whose status cell no longer says so. Reported regardless of
+          date.
+        - STATUS_WITHOUT_EVIDENCE is the legacy shape: rows posted before the
+          Posted_Comment_ID column existed read this way forever, and alerting
+          on them every wake is how an alarm becomes noise, gets filtered, and
+          loses the next real sighting. Scoped to today, where it can only
+          mean something that happened today.
+
+        CONSEQUENCE, STATED BECAUSE IT IS AN OPERATIONAL COST: the three known
+        unrepaired rows from 2026-08-08 (QIDs 279, 310, 322) are
+        EVIDENCE_WITHOUT_STATUS, so this reports them every wake until they
+        are repaired. Deliberate -- the sheet under-records what is public and
+        that should not be forgettable -- and repairing them (a hand edit via
+        the breaker-triage skill) is the way to silence it, not a lookback
+        window. run_log.alert comments on ONE open issue rather than opening
+        new ones, so the cost is comments on a single issue.
         """
         today = day.date().isoformat()
-        return [a for a in self.discrepancies() if a.posted_at.startswith(today)]
+        return [
+            a for a in self.discrepancies()
+            if a.kind == EVIDENCE_WITHOUT_STATUS or a.posted_at.startswith(today)
+        ]

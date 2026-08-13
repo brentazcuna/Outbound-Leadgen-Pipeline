@@ -31,7 +31,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from .core import ET, PS_FAILED_PREFIX, PS_POSTED, PS_POSTING
+# No .core imports remain: every constant this module used (ET,
+# PS_POSTED, PS_POSTING, PS_FAILED_PREFIX) belonged to the counters that
+# moved to src/ledger.py at stage 2. What is left here is pacing policy,
+# which reads no sheet values at all.
 
 # STAGE 2 [2026-08-13]: posted_today, posted_in_last_hour,
 # consecutive_failures and attributed_to are GONE from this module. They live

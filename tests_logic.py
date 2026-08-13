@@ -11557,29 +11557,61 @@ check("ledger 08-08: a status-only reader returns None here, confirming the "
       "check above discriminates rather than merely agreeing",
       _lg_status_only_last([_lg_overwritten[0]], _LG_FALLBACK, _LG_FALLBACK) is None)
 
-# --- max() MUST BE A MAX -------------------------------------------------
-# The rule is: no single source may LOWER the count. Drive it by taking a
-# source away rather than by mocking -- a row with evidence but no status is
-# source B alone, a row with status but no evidence is source A alone, and
-# the count must be the larger of the two, never the smaller and never the
-# sum.
+# --- THE COUNT IS A UNION, NOT A MAX OF TWO COUNTS -----------------------
+# This block asserted `max(A, B)` until a cold review caught it [2026-08-13],
+# and the tests below are the ones that ENSHRINED the bug: the old fixture is
+# exactly the discriminating case and the old assertion pinned the wrong
+# answer. Keeping the fixture and correcting the expected value is deliberate.
+#
+# max(|A|, |B|) equals |A union B| only when one set contains the other. Three
+# distinct posts happened below -- one visible only to status, one only to
+# evidence, one to both -- so the count is 3. The old assertion said 2.
+#
+# The framing error is worth naming: "NOT the sum" and "the max" are not the
+# same claim. The SUM (4 here) double-counts the row both sources see. The
+# UNION (3) is the number of posts that actually happened.
 _lg_mixed = [
     _lg_row(1, _PS_POSTED2, _lg_at(10), "", ""),        # source A only
     _lg_row(2, "", _lg_at(20), "", "cid-2"),            # source B only
     _lg_row(3, _PS_POSTED2, _lg_at(30), "", "cid-3"),   # both
 ]
 _lg_mx = _lg.Ledger.from_rows(_lg_mixed, _LG_FALLBACK).for_account(_LG_FALLBACK)
-check("ledger max(): count is max(A=2, B=2) = 2, NOT the sum and NOT the min",
-      _lg_mx.posted_today(_LG_NOW) == 2, str(_lg_mx.posted_today(_LG_NOW)))
+check("ledger union: three distinct posts count as 3 -- NOT max(A=2, B=2)=2, "
+      "which is the undercount that lets an extra comment through, and NOT "
+      "the sum of 4, which double-counts the row both sources see",
+      _lg_mx.posted_today(_LG_NOW) == 3, str(_lg_mx.posted_today(_LG_NOW)))
+check("ledger union: the same holds for the rolling hour, which had the "
+      "identical defect",
+      _lg_mx.posted_since(_LG_NOW - timedelta(minutes=60)) == 3,
+      str(_lg_mx.posted_since(_LG_NOW - timedelta(minutes=60))))
 _lg_b_heavy = _lg_mixed + [_lg_row(4, "", _lg_at(40), "", "cid-4")]
 _lg_mxb = _lg.Ledger.from_rows(_lg_b_heavy, _LG_FALLBACK).for_account(_LG_FALLBACK)
-check("ledger max(): adding a row only source B can see RAISES the count "
-      "(A=2, B=3 -> 3)",
-      _lg_mxb.posted_today(_LG_NOW) == 3, str(_lg_mxb.posted_today(_LG_NOW)))
-check("ledger max(): the weaker source cannot lower it -- a status-only "
-      "reader still reads 2 on that same fixture",
+check("ledger union: adding a row only source B can see RAISES the count",
+      _lg_mxb.posted_today(_LG_NOW) == 4, str(_lg_mxb.posted_today(_LG_NOW)))
+check("ledger union: neither source alone can lower it -- a status-only "
+      "reader reads 2 on that fixture where the truth is 4",
       _lg_status_only_today(_lg_b_heavy, _LG_FALLBACK, _LG_FALLBACK, _LG_NOW) == 2,
       str(_lg_status_only_today(_lg_b_heavy, _LG_FALLBACK, _LG_FALLBACK, _LG_NOW)))
+
+# THE REGRESSION CASE, at the scale where it costs a post. A max returns 24 on
+# this fixture and the cap does not bind; the union returns 25 and it does.
+# Reproduced from the cold review's own counter-example.
+_lg_union_rows = (
+    [_lg_row(i, _PS_POSTED2, _lg_at(30), "", "cid-%d" % i) for i in range(21)]
+    + [_lg_row(100 + i, "Skipped: superseded (P78 ...)", _lg_at(30), "", "cid-s%d" % i)
+       for i in range(3)]
+    + [_lg_row(200, _PS_POSTED2, _lg_at(30), "", "")]
+)
+_lg_union_led = _lg.Ledger.from_rows(_lg_union_rows, _LG_FALLBACK).for_account(_LG_FALLBACK)
+check("ledger union: 25 real posts (21 both / 3 evidence-only / 1 status-only) "
+      "count as 25 -- max(22, 24) = 24 would leave a cap of 25 unbound and "
+      "let a 26th comment post",
+      _lg_union_led.posted_today(_LG_NOW) == 25,
+      str(_lg_union_led.posted_today(_LG_NOW)))
+check("ledger union: ...and the cap therefore BINDS, which is the whole point",
+      isinstance(pacing.decide(ledger=_lg_union_led, cap=25, now=_LG_NOW, npnb=None),
+                 pacing.Blocked),
+      str(pacing.decide(ledger=_lg_union_led, cap=25, now=_LG_NOW, npnb=None)))
 
 # --- record(): the within-wake merge -------------------------------------
 # Replaces posted_stamps_by_account / posts_this_wake_by_account and the
@@ -11665,9 +11697,32 @@ check("ledger discrepancies: a legacy pre-evidence row IS a discrepancy "
       "unscoped (status without evidence)",
       [a.kind for a in _lg.Ledger.from_rows(_lg_legacy, _LG_FALLBACK).discrepancies()]
       == [_lg.STATUS_WITHOUT_EVIDENCE])
-check("ledger discrepancies_on: ...and is SCOPED OUT on a later day, which is "
-      "what keeps the live alert from firing on history every wake",
+check("ledger discrepancies_on: a legacy STATUS-WITHOUT-EVIDENCE row is "
+      "scoped out on a later day -- that kind is the pre-evidence-column "
+      "noise source, and firing on it every wake is how an alarm gets filtered",
       _lg.Ledger.from_rows(_lg_legacy, _LG_FALLBACK).discrepancies_on(_LG_NOW) == [])
+
+# THE SCOPE IS BY KIND, NOT BY DATE, and the first version got this wrong in a
+# way that defeated the alarm entirely. A row posted on the 5th and swept on
+# the 9th carries Posted_At = the 5th: a date scope filters it out on the 9th,
+# and on the 5th the corruption had not happened yet. It alerted on NO day.
+# Not hypothetical -- P78 supersedes by author-WEEK, and QID 313 was swept
+# without ever having been posted.
+_lg_old_swept = _lg_row(310, "Skipped: superseded (P78 ...)",
+                        "2026-08-05T10:00:00-04:00", "", "7492006564111777792")
+check("ledger discrepancies_on: a row posted DAYS AGO and swept since is still "
+      "reported -- evidence-without-status is never benign, whatever its date",
+      [a.queue_id for a in
+       _lg.Ledger.from_rows([_lg_old_swept], _LG_FALLBACK).discrepancies_on(_LG_NOW)]
+      == ["310"])
+check("ledger discrepancies_on: ...and a date scope WOULD have dropped it, "
+      "which is what makes the check above discriminate",
+      not _lg_old_swept["Posted_At"].startswith(_LG_NOW.date().isoformat()))
+check("ledger discrepancies_on: a TODAY status-without-evidence row is still "
+      "reported -- only the aged ones of that kind are scoped out",
+      [a.kind for a in _lg.Ledger.from_rows(
+          [_lg_row(400, _PS_POSTED2, _lg_at(30), "", "")], _LG_FALLBACK)
+          .discrepancies_on(_LG_NOW)] == [_lg.STATUS_WITHOUT_EVIDENCE])
 check("ledger discrepancies_on: today's real corruption is still reported",
       [a.queue_id for a in
        _lg.Ledger.from_rows(_lg_overwritten, _LG_FALLBACK).discrepancies_on(_LG_NOW)]
@@ -11978,6 +12033,46 @@ check("ledger stage 4: ...and that wake really did exit at the cap, so the "
       _lg_s4_cap_sum["skipped_reason"] == "daily cap 1 reached",
       str(_lg_s4_cap_sum))
 
+# ...and before the stale-sentinel latch, which also returns early. A crashed
+# wake is exactly when sheet state is worth inspecting.
+_lg_s4_sent_rows = [_lg_s4_corrupt(), _lg_pw_row(1, 2, posted_status="posting",
+                                                 posted_at="2026-08-03T09:00:00-04:00")]
+_lg_s4_sent_sum, _lg_s4_sent_alerts, _ = _lg_run_capturing_alerts(
+    _PWCfg(), _lg_s4_sent_rows)
+check("ledger stage 4: the alert fires on a wake that latches on a stale "
+      "'posting' sentinel -- a crashed wake is when sheet state most needs "
+      "inspecting",
+      len(_lg_s4_sent_alerts) == 1, str(_lg_s4_sent_alerts))
+check("ledger stage 4: ...and that wake really did latch, so the check above "
+      "discriminates on placement",
+      _lg_s4_sent_sum["skipped_reason"] == "stale posting sentinel, latched",
+      str(_lg_s4_sent_sum))
+
+# The alert body must describe the kinds actually present. A fixed paragraph
+# about an overwrite was wrong whenever the anomaly ran the other way -- and
+# that direction is reachable on a SUCCESSFUL post, since unipile returns
+# body.get("comment_id", "") and a 201 without one writes Posted + blank
+# evidence.
+_lg_s4_swe = _lg_pw_row(77, 90, posted_status=_PS_POSTED,
+                        posted_at="2026-08-03T09:00:00-04:00")
+_lg_s4_swe["Posted_Comment_ID"] = ""
+_lg_s4_swe_sum, _lg_s4_swe_alerts, _ = _lg_run_capturing_alerts(
+    _PWCfg(), [_lg_s4_swe, _lg_pw_row(1, 2)])
+check("ledger stage 4: a status-without-evidence row gets the body describing "
+      "THAT case, not the overwrite narrative",
+      len(_lg_s4_swe_alerts) == 1
+      and "STATUS WITHOUT EVIDENCE" in _lg_s4_swe_alerts[0][1]
+      and "EVIDENCE WITHOUT STATUS" not in _lg_s4_swe_alerts[0][1],
+      str(_lg_s4_swe_alerts)[:300])
+check("ledger stage 4: ...and it says NOT necessarily corruption, because a "
+      "201 with no comment_id in the body produces exactly this shape",
+      "NOT necessarily corruption" in _lg_s4_swe_alerts[0][1])
+check("ledger stage 4: the overwrite narrative still appears for the kind it "
+      "actually describes",
+      "EVIDENCE WITHOUT STATUS" in _lg_s4_alerts[0][1]
+      and "STATUS WITHOUT EVIDENCE" not in _lg_s4_alerts[0][1],
+      str(_lg_s4_alerts[0][1])[:300])
+
 # THE ALARM MUST NEVER STOP THE WAKE. This runs outside run()'s per-post try,
 # so a raise here would abort posting -- and an alarm that can halt the
 # pipeline is worse than no alarm.
@@ -12028,6 +12123,53 @@ check("ledger: ...and the set actually found includes the evidence column, so "
       "Posted_Comment_ID" in _lg_keys, str(sorted(_lg_keys)))
 check("ledger: the poster writes evidence to the SAME column the Ledger reads",
       'QUEUE.cell("Posted_Comment_ID"' in _lg_inspect.getsource(_poster))
+
+# --- THE SIXTH COUNTING SITE --------------------------------------------
+# poster_canary counted with `status != PS_POSTED: continue` -- status only,
+# from raw rows. The same writer that caused the 08-08 overshoot would lower
+# this count too and could push the canary under its floor, opening a
+# "throughput collapsed" issue on a day when nothing collapsed.
+import poster_canary as _lg_canary
+
+# DRIVEN, NOT GREPPED. The first version of these checks asked whether the
+# string "counts_as_posted" appeared in the function's source -- and both
+# mutants survived, because getsource() includes the DOCSTRING, which names
+# the function too. A source-text check that its own docstring satisfies tests
+# nothing. These call _posts_since against a stubbed sheet instead.
+def _lg_canary_count(rows):
+    """_posts_since over a fake U:X read. Rows are [status, at, sync, cid],
+    the real shape of that range."""
+    _orig = _lg_canary.sheets.get_values
+    try:
+        _lg_canary.sheets.get_values = lambda rng: rows
+        return _lg_canary._posts_since(_LG_NOW - timedelta(hours=24))
+    finally:
+        _lg_canary.sheets.get_values = _orig
+
+
+_lg_canary_swept = ["Skipped: superseded (P78 ...)", _lg_at(60), "Synced", "cid-1"]
+_lg_canary_clean = [_PS_POSTED2, _lg_at(30), "Synced", "cid-2"]
+check("ledger: the canary counts a SWEPT row -- it was a sixth counting site "
+      "reading Posted_Status alone, so the 08-08 writer would have lowered "
+      "its count and could push it under its floor, opening a "
+      "'throughput collapsed' issue on a day nothing collapsed",
+      _lg_canary_count([_lg_canary_swept, _lg_canary_clean]) == 2,
+      str(_lg_canary_count([_lg_canary_swept, _lg_canary_clean])))
+check("ledger: ...and a status-only reader would have said 1, which is what "
+      "makes that check discriminate",
+      _lg_canary_count([_lg_canary_clean]) == 1)
+# Offset: the evidence column is index 3 of the U:X range. Reading index 2
+# would treat Sync_Status as a comment id -- and "Synced" is non-blank, so
+# EVERY synced row would count as posted.
+check("ledger: the canary reads the evidence column at the right offset -- "
+      "index 2 is Sync_Status, whose 'Synced' value is non-blank, so an "
+      "off-by-one would count every synced row as a post",
+      _lg_canary_count([["", _lg_at(30), "Synced", ""]]) == 0,
+      str(_lg_canary_count([["", _lg_at(30), "Synced", ""]])))
+check("ledger: the canary's U:X range really does put Posted_Comment_ID at "
+      "offset 3, so the stub above mirrors the live read",
+      _QCOLS[_QCOLS.index("Posted_Status"):_QCOLS.index("Posted_Comment_ID") + 1]
+      == ["Posted_Status", "Posted_At", "Sync_Status", "Posted_Comment_ID"])
 
 # --- one counter per question -------------------------------------------
 # STAGE 2 replaced the stage-1 identity check (pacing.attributed_to IS

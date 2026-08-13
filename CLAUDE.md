@@ -300,10 +300,12 @@ throughput falls to whatever generation delivers.
     - **THIS MECHANISM IS CLOSED AS OF 2026-08-13 — see `src/ledger.py`.**
       Every count now takes the MAXIMUM across `Posted_Status` and the
       posting EVIDENCE (`Posted_Comment_ID`, which only a successful post ever
-      writes), so no single source can LOWER a count. Replayed against these
-      three rows the count holds at 28 and the cap binds at 25. **What is
-      closed is the UNDERCOUNT, not the writer** — read the bullets below
-      before concluding anything else was fixed.
+      writes) — a UNION, so no single source can LOWER a count. **Reproduced
+      in miniature, not replayed:** the test fixture is two rows, and no cap of
+      25 is exercised. Nothing re-runs the 08-08 day; the mechanism is
+      demonstrated, the day is not. **What is closed is the UNDERCOUNT, not the
+      writer** — read the bullets below before concluding anything else was
+      fixed.
 
     | ET day | Posted | Rows not reading `Posted` | Cap |
     |---|---|---|---|
@@ -340,12 +342,19 @@ throughput falls to whatever generation delivers.
         which was never posted** (measured 2026-08-12), so the writer sweeps
         candidates generally rather than targeting posted rows; version
         history on any ONE of the four answers it.
-      - **What DID change: the next occurrence announces itself the same
-        day.** The poster now opens a GitHub issue naming the Queue_IDs whose
-        status and evidence disagree, and the text written over them, on every
-        wake — including wakes that exit early at the cap gate, which is what
-        08-08's wakes were doing. **Two sightings have been lost to nobody
-        looking; the third will not be.** Watch the repo.
+      - **What DID change: the next occurrence announces itself.** The poster
+        opens a GitHub issue naming the Queue_IDs whose status and evidence
+        disagree, and the text written over them. It runs before the cap gate
+        and the sentinel latch — which is what 08-08's wakes were exiting at —
+        but **NOT before the breaker latch**, so a latched breaker silences it
+        until a human clears the latch. **Two sightings have been lost to
+        nobody looking; the third will not be.** Watch the repo.
+      - **EXPECT THIS ISSUE TO KEEP COMMENTING UNTIL THE THREE ROWS ARE
+        REPAIRED.** QIDs 279/310/322 still read evidence-without-status, which
+        is never benign, so it is reported every wake by design rather than
+        aged out. **The way to silence it is to repair the rows** (a hand edit
+        via `breaker-triage`), not to widen the filter. If it is ever quiet
+        while those rows are still broken, the alarm is broken.
     - **P78 prevented nothing here.** All three rows had already posted, so the
       author genuinely *was* over-engaged; superseding afterwards removed the
       evidence, not the exposure.
