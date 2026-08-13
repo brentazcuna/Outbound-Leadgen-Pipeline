@@ -160,7 +160,26 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1412), # 1392 -> 1412: +20 for the SCRAPE-SEAM REFACTOR.
+    ("tests_logic.py", 1436), # 1412 -> 1436: +24 for the SPEND GATE REGISTRY
+                              # (src/spend_gate.py). The invariant "gates at
+                              # the call site, never in shared code" was
+                              # enforced by scanning run_pass's source for four
+                              # literal tokens -- a property of TEXT, and P90
+                              # made the hazard concrete by giving two scripts
+                              # with two budgets ONE run_pass body. require()
+                              # now returns an opaque authorization that the
+                              # shared body demands as a parameter, so an
+                              # ungated billed call is unreachable rather than
+                              # merely unwritten. Registry <-> source parity is
+                              # asserted BOTH ways; disjointness is derived, not
+                              # restated. Eight mutations, all killed by a NAMED
+                              # check -- two only after fixes: check()'s
+                              # gate-name comparison had no test at all, and
+                              # deleting the gate check CRASHED the suite
+                              # instead of failing a check until the stand-in
+                              # returned a well-formed ScrapeResult.
+                              # RECOUNTED from `grep -c '^PASS'`. [2026-08-13]
+                              # 1392 -> 1412: +20 for the SCRAPE-SEAM REFACTOR.
                               # scrape_lane is now the one seam and returns a
                               # frozen ScrapeResult; run_scrape went private.
                               # New coverage: raw=True makes no retry call,

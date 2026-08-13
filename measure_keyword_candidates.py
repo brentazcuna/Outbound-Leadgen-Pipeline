@@ -97,7 +97,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, ".")
-from src import action_tier, apify_client, sheets
+from src import action_tier, apify_client, sheets, spend_gate
 from src.core import SCORED, rows_to_dicts
 from src.scoring import build_system_prompt, score_batch
 
@@ -661,7 +661,14 @@ def main() -> int:
     print(f"  {len(candidates)} keywords x {MAX_POSTS} maxPosts x "
           f"${ky.COST_PER_POST_USD}/post = ${scrape_est:.2f}")
     print("=" * 78)
-    if CONFIRM_SCRAPE.strip() != "yes":
+    # Registry read at the CALL SITE (src/spend_gate.py). The refusal text and
+    # exit code are unchanged; what a confirmed run now gets is an
+    # AUTHORIZATION to hand to the shared run_pass, which since P90 is
+    # literally keyword_yield's function object. Two scripts, two budgets,
+    # one body -- the token is what keeps this script's confirmation from
+    # authorising keyword_yield's spend and vice versa.
+    scrape_auth = spend_gate.require("KEYWORD_CANDIDATES_CONFIRM_SCRAPE")
+    if scrape_auth is None:
         print("KEYWORD_CANDIDATES_CONFIRM_SCRAPE is not 'yes'. Nothing scraped, nothing spent.")
         print("Set KEYWORD_CANDIDATES_CONFIRM_SCRAPE=yes to run pass 1 (recommended first run: "
               "leave the score gate off to see volume/US-share/overlap for $0 of Anthropic spend).")
@@ -672,7 +679,7 @@ def main() -> int:
     errors: dict[str, str] = {}
     for kw, arm in candidates:
         print(f"\n--- [{arm}] {kw!r} ---")
-        records, err, result = run_pass(kw, MAX_POSTS, POSTED_LIMIT)
+        records, err, result = run_pass(kw, MAX_POSTS, POSTED_LIMIT, scrape_auth)
         if err is not None:
             print(f"  FAILED ({type(err).__name__}: {err})")
             errors[kw] = f"{type(err).__name__}: {err}"

@@ -164,3 +164,47 @@ docstring, and `rescore_sample.py` — and the preflight docstring had already
 self-corrected `QUERY`'s half of the same sentence while leaving
 `AUTHOR_LOCATION`'s standing. **Half-corrected is the shape to watch for.**
 <!-- binds: emits:!QUERY -->
+
+## Spending
+
+**Spend Gate** — a named environment variable one billed harness refuses to run
+without. Seven scripts in this repo can spend real money (Apify credit or
+Anthropic tokens) and each owns its own gate; the registry is
+`src/spend_gate.py`, which records for every gate the script that owns it, what
+the spending buys, and what happens when it is unset. **The unset behaviours
+genuinely disagree** — the scrape-side scripts exit 2 having spent nothing, the
+Anthropic-side ones exit 0 after printing a dry-run report — and the registry
+records that disagreement rather than normalising it, because making seven
+scripts uniform is a real decision with real blast radius and not a thing to do
+on the way past.
+
+Gate names are **disjoint across every script, by construction**: the registry
+is keyed by gate name, so one confirmation authorising two scripts cannot even
+be expressed. Membership is checked both ways against the names derived from
+each script's own source, so a registered gate no script mentions is stale and
+a gate a script reads that is not registered is invisible to every check.
+
+**Nothing under `src/` imports this module, and a test asserts that absence.**
+Production does not spend through these harnesses — `main.daily` scrapes
+because scraping is its job — so gating the daily cycle on a confirmation
+variable would halt the pipeline every morning. It is a `src/` module with no
+`src/` caller, the same shape as `src/surface_preflight.py`.
+<!-- binds: constants:src.spend_gate.GATES -->
+
+**Spend Authorization** — proof that a gate was set *at the call site*, before
+any billed work was reached, carried as an object rather than a boolean. It
+names the gate that minted it, because "authorised by something" is exactly the
+ambiguity a shared body cannot survive: `keyword_yield` and
+`measure_keyword_candidates` share one `run_pass` and spend from two budgets.
+
+The rule it enforces — *gates at the call site, never in shared code* — was
+previously enforced by scanning `run_pass`'s source for four literal tokens.
+That check is still there and still correct, but it is a property of **text**:
+it tells you afterwards that nobody wrote an environment read into the shared
+body. Requiring an authorization makes the billed call **unreachable** without
+one the caller obtained by name. **It is not a security boundary**, and the
+module says so: Python will let a determined caller reach the private mint,
+exactly as `scrape_probe.py` already imports `apify_client._token`. What it buys
+is that spending without a gate stops being an omission and becomes a statement
+that shows up in a diff.
+<!-- binds: dataclass:src.spend_gate.SpendAuthorization -->

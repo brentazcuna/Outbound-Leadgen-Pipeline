@@ -70,7 +70,7 @@ import os
 import sys
 
 sys.path.insert(0, ".")
-from src import action_tier, apify_client, sheets
+from src import action_tier, apify_client, sheets, spend_gate
 from src.core import SCORED, extract_activity_id, normalize_url, rows_to_dicts
 from scrape_probe import COST_PER_POST_USD, RATES, tier_of
 
@@ -223,10 +223,25 @@ def _returned_join_key(post_url: str) -> str | None:
 
 
 def run_pass(keyword: str, max_posts: int, posted_limit: str,
+             auth: "spend_gate.SpendAuthorization",
              raw: bool = False) -> tuple[list[dict], Exception | None,
                                          apify_client.ScrapeResult | None]:
     """One keyword, one apify_client.scrape_lane() call. Returns (mapped
     records, error-or-None, ScrapeResult-or-None).
+
+    `auth` IS THE GATE, AND IT IS A PARAMETER ON PURPOSE. This body is shared
+    with measure_keyword_candidates, which spends from a different
+    confirmation; the rule that keeps them apart is "gates at the call site,
+    never in the shared body", and before this it was enforced by scanning
+    this function's own source for four literal tokens. That check is still
+    there and still right, but it is a property of TEXT: it tells you
+    afterwards that nobody wrote an environment read here -- and it caught
+    this very docstring naming one of its own tokens, which is a fair
+    demonstration that it works. Requiring an authorization
+    object makes the billed call unreachable without one a caller had to
+    obtain by name, which is the same invariant enforced at the call instead
+    of after it. spend_gate.check() below raises on None, on a hand-built
+    authorization, and on one minted for a different gate.
 
     THE SHARED BODY. This is now the ONE run_pass, used by both
     keyword_yield.py and measure_keyword_candidates.py. The two used to be
@@ -270,6 +285,11 @@ def run_pass(keyword: str, max_posts: int, posted_limit: str,
     body would let one script's confirmation authorise the other script's
     spend, silently -- nothing would fail, the wrong script would simply
     run."""
+    # BEFORE the try, and before anything billable. A refusal here is a
+    # programming error -- somebody reached shared billed code without a
+    # gate -- so it must NOT be swallowed by the except below, which exists
+    # to isolate one keyword's actor failure from the other twenty.
+    spend_gate.check(auth)
     try:
         result = apify_client.scrape_lane(
             [keyword], overrides={"maxPosts": max_posts, "postedLimit": posted_limit},
@@ -526,8 +546,18 @@ def main() -> int:
         print(f"KEYWORD_YIELD_POSTED_LIMIT={posted_limit!r} is not valid. "
               f"Valid: {sorted(VALID_POSTED_LIMITS)}")
         return 2
-    confirm = os.environ.get("KEYWORD_YIELD_CONFIRM", "no")
-    deep = os.environ.get("KEYWORD_YIELD_DEEP", "no")
+    # Both gates read through the registry (src/spend_gate.py), at the CALL
+    # SITE, exactly where they were read before. What changed is that a
+    # confirmed pass now yields an AUTHORIZATION that run_pass demands as a
+    # parameter -- run_pass is shared with measure_keyword_candidates as of
+    # P90, and without a token in the signature the two scripts' budgets are
+    # separated only by the fact that nobody has yet written os.environ into
+    # the shared body. `require` returns None when unset; the refusal text
+    # and exit code below are unchanged, because the seven harnesses disagree
+    # about what an unconfirmed run should do and this is not the change that
+    # settles that.
+    pass1_auth = spend_gate.require("KEYWORD_YIELD_CONFIRM")
+    deep_auth = spend_gate.require("KEYWORD_YIELD_DEEP")
 
     # Step 1: free pre-check, always, before any spend check or spend.
     free_precheck()
@@ -571,7 +601,7 @@ def main() -> int:
     errors: dict[str, str] = {}
     for keyword in all_queries:
         print(f"\n--- keyword {keyword!r} ---")
-        records, err, _ = run_pass(keyword, max_posts, posted_limit)
+        records, err, _ = run_pass(keyword, max_posts, posted_limit, pass1_auth)
         if err is not None:
             print(f"  FAILED ({type(err).__name__}: {err})")
             errors[keyword] = f"{type(err).__name__}: {err}"
@@ -597,7 +627,7 @@ def main() -> int:
 
     # Step 4: pass 2, gated separately.
     pass2_records: dict[str, list[dict]] = {}
-    pass2_ran = deep.strip() == "yes"
+    pass2_ran = deep_auth is not None
     if not pass2_ran:
         est_pass2_cost = len(saturating_keywords) * deep_max_posts * COST_PER_POST_USD
         print("\n" + "=" * 78)
@@ -617,7 +647,8 @@ def main() -> int:
         print("=" * 78)
         for keyword in saturating_keywords:
             print(f"\n--- deep re-scrape {keyword!r} ---")
-            records, err, _ = run_pass(keyword, deep_max_posts, posted_limit)
+            records, err, _ = run_pass(keyword, deep_max_posts, posted_limit,
+                                       deep_auth)
             if err is not None:
                 print(f"  FAILED ({type(err).__name__}: {err}) -- keeping pass-1 data "
                       f"for this keyword, still treated as a lower bound")
