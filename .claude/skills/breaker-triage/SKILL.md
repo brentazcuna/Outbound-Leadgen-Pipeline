@@ -94,6 +94,37 @@ confirmed, prefer UI edits for `Actioned` and let the trigger do the append.)
   characters, a bug this repo has already shipped once.]
 - Change one field at a time and read it back. The pipeline's own writes
   all read back; manual fixes don't get to skip that.
+- **RE-READ THE BEFORE-VALUE AT THE MOMENT YOU WRITE, NOT FROM THE SNAPSHOT
+  YOU PLANNED FROM. A read-back that confirms your own write is not a
+  read-back.** Reading a range, deciding on a batch of edits, then writing
+  them proves only that the write landed — it cannot tell you the cell still
+  held what it held when you looked. **This has already cost a real
+  incident.** The 2026-08-08 author-cap sweep (Run_Log, two `TRIAGE` rows that
+  day) edited eleven queue rows and logged that they were *"all blank BEFORE,
+  all read back after"*. Three of them — QIDs 279, 310, 322 — had **posted in
+  the interval**, carrying `Posted_At` of 17:31/19:23/19:59 ET and real
+  `Posted_Comment_ID`s. The sweep stamped `Skipped: superseded` over live
+  posted rows, the daily cap counted `Posted_Status` only, and **28 comments
+  posted against a cap of 25**. It took five days to find, and this file's own
+  read-back rule was followed as written.
+  - The pipeline is LIVE and posts on its own schedule — roughly 48 poster
+    wakes a day. **Any queue row can change under you mid-session**, and the
+    busiest hours are exactly when you are most likely to be triaging.
+  - Cheap and sufficient: immediately before each write, re-read that row's
+    `Posted_Status`, `Posted_At` and `Posted_Comment_ID`. **If `Posted_At` or
+    `Posted_Comment_ID` is non-blank, the comment is PUBLIC — do not overwrite
+    `Posted_Status`, whatever your plan said.** Only a successful post writes a
+    comment id.
+  - If a batch is large enough that re-reading per row feels expensive, that
+    is the signal the batch is too large to be doing by hand at all.
+- **The Ledger now catches this class after the fact, but it is not a
+  substitute for the check above.** `src/ledger.py` counts a row as posted if
+  EITHER its status or its posting evidence says so, so an overwritten status
+  can no longer lower the cap's count, and the poster opens a GitHub issue
+  naming any row where the two disagree. That bounds the damage and makes the
+  next occurrence visible the same day — it does not stop you erasing the
+  sheet's record of a public comment. A whole-queue census is one dispatch:
+  `gh workflow run discrepancy-census.yml --ref master`.
 - Respect field ownership: `Reviewer_*` belongs to the verifier,
   `Posted_*` to the poster, `Comment_Status` to scoring/generation/sync.
   Triage may override any of them, but note every cross-owner edit in the
@@ -127,3 +158,21 @@ was (rows read, with row numbers); the resolution taken (every cell edited,
 before → after); the latch action; the TRIAGE Run_Log line as written; and
 any handoff item (rubric-patcher, Derek decision, Phase-B prerequisite)
 left open by name.
+
+**The "before" you report must be the value you re-read at write time, not
+the one you planned from** — see the rails above. The 2026-08-08 sweep logged
+`before = blank` for eleven cells from a stale snapshot; three of those cells
+said `Posted`. **A wrong before-value in a TRIAGE line is worse than no
+line**, because it is the artifact the next session trusts: this one read as
+a clean, careful, fully-verified sweep for five days while three public
+comments sat unrecorded. If you did not re-read a cell at write time, write
+that instead of a value.
+
+**And read the existing TRIAGE rows before concluding a mystery edit came
+from outside.** They are the record of every hand edit and they are the
+cheapest place to look. When the origin of some sheet state is unknown, a
+repo-wide code search answering "nothing in this repo writes that" does NOT
+mean an external writer — an agent following this skill writes without
+committing code, and that is what happened on 2026-08-08. Check this tab
+first; Sheets version history is the more expensive second answer, not the
+first.
