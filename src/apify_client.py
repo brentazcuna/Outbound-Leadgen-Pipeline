@@ -428,15 +428,32 @@ BASE_INPUT = {
 # at $0.20 and converts 0 eligible. That is what the 3-cycle read is for.
 #
 # HOW TO READ THE RESULT -- and this is the part to get right.
-#   ELIGIBLE IS `Total_Score >= 45`, COLUMN I. Not the ACTION label.
-#   src/scoring.py:324 -- "the only threshold that decides anything." ACTION is
-#   derived from the score and the two have a documented history of disagreeing
-#   (the Patch 30 band-mismatch guard exists for exactly that). Auto-skips write
-#   Total_Score = 0 rather than overriding the label, so >= 45 excludes them for
-#   free -- no separate filter needed, which matters for the LETRS TAIL strings
-#   whose whole risk is the Personal-announcement auto-skip.
-#   Group column I >= 45 by column AA. Exclude multi-query cells or count them
-#   as shared credit; do not silently assign them to one string.
+#
+# --- eligibility-guidance:begin ---
+#   ELIGIBLE IS `action_tier.is_eligible(ACTION)`. Canonical definition and the
+#   reasoning behind it: CONTEXT.md > Scoring output > Eligibility. Cited, NOT
+#   restated -- this block asserted its own rival definition until 2026-08-13
+#   and nothing compared the two. Do not put a threshold back here; P96's
+#   check_eligibility_guidance will fail the build if you do.
+#   Group by column AA. Exclude multi-query cells or count them as shared
+#   credit; do not silently assign them to one string.
+# --- eligibility-guidance:end ---
+#
+# WHAT THIS BLOCK USED TO SAY, kept because the error is instructive: "ELIGIBLE
+# IS `Total_Score >= 45`, COLUMN I. Not the ACTION label." Every harness
+# computed the ACTION version, so the documented method for a live keyword study
+# was one nothing implemented. Three separate defects in four lines --
+#   * it cited "src/scoring.py:324" for a sentence that lives at 388, and that
+#     sentence was itself a claim about TIERS, not eligibility (now corrected
+#     in place);
+#   * it offered ">= 45 excludes auto-skips for free" as an advantage, but
+#     `is_eligible(ACTION)` already excludes them -- an auto-skipped row is
+#     ACTION = Skip. The stated advantage was not an advantage;
+#   * it conceded, four lines later, that "the 45 floor sits exactly where the
+#     variance is", which undercuts its own stability argument.
+# MEASURED 2026-08-13 before choosing: the two definitions disagree on ONE row
+# in 346 post-guard rows. Neither was wrong enough to notice, which is why this
+# survived.
 #
 # THE ERROR BAR IS ~1 ELIGIBLE POST. Per-string counts run 0-3 per cycle and
 # scoring flips ACTION on ~16.7% of rows at identical input, with the 45 floor

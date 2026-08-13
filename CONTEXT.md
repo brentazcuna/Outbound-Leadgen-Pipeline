@@ -165,6 +165,45 @@ self-corrected `QUERY`'s half of the same sentence while leaving
 `AUTHOR_LOCATION`'s standing. **Half-corrected is the shape to watch for.**
 <!-- binds: emits:!QUERY -->
 
+## Scoring output
+
+**Eligibility** — whether a scored row becomes a comment candidate. It is
+`action_tier.is_eligible(ACTION)`, i.e. `ACTION in {Engage, Usually Engage}`,
+and nothing else. This is the whole comment-supply gate — no other rule
+decides supply. Its readers are `generation.py`, `scoring.py` (twice), both
+keyword harnesses, and `calibrate_icp_proxy.py`. **That list is descriptive,
+not a count to rely on:** an earlier version of this entry said "five call
+sites" and missed `calibrate_icp_proxy.py`. Nothing derives the number, so do
+not cite one — grep for the symbol.
+
+**`Total_Score >= 45` is NOT this, and the distinction cost a real
+contradiction.** 45 is `USUALLY_ENGAGE_MIN`: the threshold deciding which
+*tier* a Total plainly earns, consumed inside `plain_tier` and read by no gate.
+Until 2026-08-13 `src/apify_client.py` instructed the opposite in the
+imperative — *"ELIGIBLE IS `Total_Score >= 45`, COLUMN I. Not the ACTION
+label."* — and that instruction was the documented method for a live keyword
+study while every harness computed the other thing.
+
+**MEASURED EQUIVALENT, which is why the contradiction survived: 346 post-guard
+rows (2026-08-06 → 08-12, Scored Posts I/J, read 2026-08-13) disagree on ONE
+row** — a Total of 43 labelled `Usually Engage`, inside the zone the
+band-mismatch guard deliberately skips. Zero rows disagreed the other way, so
+that guard fully closed the eleven-row defect that motivated it. Both
+definitions were nearly right, which is exactly why neither being canonical was
+noticed.
+
+The **count** is complete on two columns, because each definition reads only
+one of them. *Why* that row disagrees was **not** adjudicated — that needs
+`ICP_Unverified` and the factor columns, per the standing two-column rule.
+
+`Total_Score >= 45` is recorded as **measured equivalent, not rejected** — a
+future session should not reopen it as an untested alternative. See
+`docs/adr/0001-eligibility-stays-in-action-tier.md`.
+<!-- binds: callable:src.action_tier.is_eligible -->
+<!-- binds: member:src.action_tier.ELIGIBLE_ACTIONS#Engage -->
+<!-- binds: member:src.action_tier.ELIGIBLE_ACTIONS#Usually Engage -->
+<!-- binds: member:!src.action_tier.ELIGIBLE_ACTIONS#Monitor -->
+
 ## Spending
 
 **Spend Gate** — a named environment variable one billed harness refuses to run

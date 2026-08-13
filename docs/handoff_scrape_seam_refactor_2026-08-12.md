@@ -200,6 +200,48 @@ are not lost:
    disagree** (`Total_Score >= 45` is read by nothing downstream;
    `is_eligible(ACTION)` is the real gate). *Strong — flagged as the cheapest
    high-value alternative to this one.*
+   - **MEASURED 2026-08-13, NOT DECIDED — Brent's call, deliberately not
+     settled mid-flight while the P86 three-cycle read is running.** Full
+     write-up: `docs/candidate_2_eligibility_contradiction_2026-08-13.md`.
+     **No code changed.**
+   - **The parenthetical is right; the headline is wrong.** `Total_Score >= 45`
+     is read by nothing downstream — confirmed, the only `45` in production
+     code is `USUALLY_ENGAGE_MIN` inside `plain_tier`. But **the code does NOT
+     disagree with itself**: all five call sites (`generation.py:110`,
+     `scoring.py:228`, `scoring.py:581`, `keyword_yield.py:404`,
+     `measure_keyword_candidates.py:393`) compute `is_eligible(ACTION)`.
+     `action_tier.py` already consolidated that ladder. **There is no
+     scattered-copies defect left to fix.** (Line numbers dropped: review found
+     `scoring.py:581` had already moved to 600 inside this same patch.)
+   - **What IS wrong: one prose surface contradicts every call site, in the
+     imperative.** `apify_client.py:431` — *"ELIGIBLE IS `Total_Score >= 45`,
+     COLUMN I. Not the ACTION label."* Nothing implements it, and **it is the
+     stated method for the P86 read that is mid-flight**, so the plan and the
+     tools disagree about what the study measures. Its cited evidence
+     (`scoring.py:324`) is a **stale line number** — the sentence is at 388 —
+     and its auto-skip argument does not survive checking, since
+     `is_eligible(ACTION)` already excludes auto-skips as `Skip`.
+   - **The two definitions answer different questions**, which is why this is a
+     decision and not a bug: `is_eligible(ACTION)` = "did this become a
+     comment"; `Total >= 45` = "should it have". They disagree in both
+     directions, and the band-mismatch guard cannot close the gap because it
+     skips `TIEBREAKER_ZONES` by design.
+   - **RESOLVED SAME DAY as P96 — the number DOES exist now, and taking it is
+     what unblocked the decision.** Measured 2026-08-13 off Scored Posts I/J,
+     346 post-guard rows (08-06 → 08-12): **1 disagreement**, a 43 labelled
+     `Usually Engage`. **Zero** in the other direction — the band-mismatch
+     guard fully closed the 11-row defect that motivated it. Decision and
+     evidence: `docs/adr/0001-eligibility-stays-in-action-tier.md`.
+   - **`is_eligible(ACTION)` is canonical; NO module was built.** The
+     architecture review recommended one and that was wrong: `action_tier`
+     already owns the question, so a wrapper fails the deletion test. What
+     shipped is a claims fix — `CONTEXT.md` gains a P88-bound **Eligibility**
+     term, `apify_client`'s block becomes a sentinel-delimited citation guarded
+     by `check_eligibility_guidance`, and `scoring.py`'s seed sentence is
+     corrected.
+   - **Consequence for candidate 5's neighbour, candidate C ("one seam for
+     per-keyword yield"): NOT WARRANTED.** Its case was that the winning
+     definition would have to change in two harnesses. Both already compute it.
 3. **`_verify_scores`: five correction rules behind a `-> None`.** Docstring says
    three, `core.py` says four. Order load-bearing but invisible in the outcome.
    Audit trail appended into a model-authored field that gets truncated at 2000

@@ -385,13 +385,32 @@ def _verify_scores(obj: dict) -> None:
     # BAND MISMATCH. A non-Skip ACTION that ranks BELOW the tier its Total
     # plainly earns -- Monitor on a 50, Skip on a 53. Measured, not
     # hypothetical: a whole-tab review of Scored Posts on 2026-08-05 found
-    # ELEVEN rows with Total >= 45 -- the only threshold that decides anything
-    # -- labelled Monitor or Skip instead of Usually Engage: rows 290, 368,
+    # ELEVEN rows with Total >= 45 -- the threshold deciding which TIER a Total
+    # plainly earns -- labelled Monitor or Skip instead of Usually Engage: rows
+    # 290, 368,
     # 577, 696, 702, 703, 730, 734, 1063, 1250, 1267. Worst is row 734, a 53
     # assigned Skip. Ten of the eleven are Monitor, so the invalid-Skip guard
     # above never looked at them -- it only ever checks Skip. All eleven have
     # Total == sum(F1..F5), so arithmetic was fine; the label just did not
     # follow the factors.
+    #
+    # THIS SENTENCE USED TO READ "the only threshold that decides anything",
+    # and read as a claim about ELIGIBILITY it is false -- 45 decides a tier;
+    # `action_tier.is_eligible(ACTION)` decides supply, and no gate reads 45.
+    # src/apify_client.py cited this exact line to justify an incompatible
+    # definition of "eligible" that no harness implemented (P96). Corrected
+    # here rather than only downstream, because this was the seed.
+    #
+    # THE GUARD WORKED, RE-MEASURED 2026-08-13: across 346 post-guard rows
+    # (2026-08-06 -> 08-12) ZERO were Total >= 45 while ACTION-ineligible. The
+    # eleven-row defect above is closed. One row disagreed the other way -- a
+    # 43 labelled Usually Engage, inside the zone this guard deliberately
+    # skips. NOT ADJUDICATED: that row is equally consistent with a Patch 34
+    # round-up and with a model error this guard never catches, since it only
+    # corrects UPWARD. Telling them apart needs ICP_Unverified and the factor
+    # columns -- the two-column rule in docs/scored_posts_review_2026-08-05.md
+    # section 8. The eligibility COUNT is complete on two columns; the
+    # explanation is not.
     #
     # PROXY, STATED: this fires on a mechanical disagreement between ACTION
     # and Total and knowingly cannot tell a model scoring error from an
