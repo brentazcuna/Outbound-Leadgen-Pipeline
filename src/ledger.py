@@ -382,17 +382,30 @@ class Ledger:
         account has done, and folding them in here would make this module
         the arbiter of things it cannot see.
 
-        STAGE 1 IS TODAY'S PREDICATE EXACTLY: a blank Posted_Status. STAGE 3
-        adds `and not has_evidence(row)`, which closes a hazard the counting
-        fix does not: cross-wake double-post protection IS the Posted_Status
-        cell, so a writer that BLANKED it on an already-posted row would make
-        that row a candidate again and the poster would comment a second time
-        under the same LinkedIn post as the same identity. The observed writer
-        stamps text rather than clearing it, so nothing was double-posted --
-        that is luck, not design. Deriving this predicate from the same
-        evidence the counters use closes it for free, which is a direct
-        consequence of putting it in one place instead of five.
+        TWO CLAUSES SINCE STAGE 3 [2026-08-13], and the second is the point.
+        Cross-wake double-post protection IS the Posted_Status cell: a writer
+        that BLANKED it on an already-posted row would make that row a
+        candidate again, and the poster would comment a second time under the
+        same LinkedIn post as the same identity. `excluded_urls` is
+        within-wake only and would not catch it. The observed 2026-08-08
+        writer stamps text rather than clearing it, so nothing was
+        double-posted -- that is luck, not design.
+
+        A row carrying a Posted_Comment_ID is not a candidate, whatever its
+        status cell says. This costs nothing and needed no new read, because
+        it is derived from the same evidence the counters use -- a direct
+        consequence of putting the predicate in ONE place instead of five.
+
+        WHAT THIS CHANGES FOR MANUAL REMEDIATION, stated because it is the one
+        way a human can trip over it: clearing Posted_Status by hand no longer
+        re-queues a row that already posted. That is the intended behaviour --
+        the comment is public and posting again would duplicate it -- but a
+        row genuinely needing a retry must have its Posted_Comment_ID cleared
+        too, and that edit goes through the `breaker-triage` skill. A row that
+        never posted has no comment id, so ordinary remediation is unaffected.
         """
+        if has_evidence(row):
+            return False
         return not (row.get("Posted_Status") or "").strip()
 
     def discrepancies(self) -> list[Anomaly]:

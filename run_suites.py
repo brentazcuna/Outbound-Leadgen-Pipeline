@@ -160,7 +160,31 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1574), # 1559 -> 1574 (RECOUNTED from grep -c '^PASS'):
+    ("tests_logic.py", 1580), # 1574 -> 1580 (RECOUNTED from grep -c '^PASS'):
+                              # +6 for Posting Ledger stage 3, which gives
+                              # eligible() the evidence clause -- the first
+                              # stage that changes what the poster DOES, which
+                              # is why it ships alone.
+                              # THE SHAPE IT GUARDS DOES NOT EXIST IN
+                              # PRODUCTION, and that is the reason it needs a
+                              # test rather than a note: the observed
+                              # 2026-08-08 writer STAMPS Posted_Status rather
+                              # than clearing it, so every overwritten row
+                              # correctly stayed out of candidacy and nothing
+                              # was double-posted. That was luck. A writer
+                              # that BLANKED the cell on an already-posted row
+                              # would have re-admitted it, and the poster
+                              # would have commented twice under the same
+                              # LinkedIn post as the same identity --
+                              # excluded_urls is within-wake only and would
+                              # not catch it. Nothing in the live sheet would
+                              # fail if this regressed.
+                              # Checked at the unit level AND end to end
+                              # through poster.run, where the candidate filter
+                              # actually lives, each paired with a clean-row
+                              # control so the clause cannot pass by closing
+                              # candidacy for everything.
+                              # 1559 -> 1574 (RECOUNTED from grep -c '^PASS'):
                               # +15 for Posting Ledger stage 2, the repoint.
                               # NET of rewrites: the stage-1 parity block
                               # compared the Ledger against pacing.posted_today

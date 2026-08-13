@@ -11607,19 +11607,39 @@ _lg_rec_yday.record(_LG_FALLBACK, _LG_NOW - timedelta(days=1))
 check("ledger record(): a stamp from another day does not count toward today",
       _lg_rec_yday.for_account(_LG_FALLBACK).posted_today(_LG_NOW) == 0)
 
-# --- eligible(): STAGE 1 IS TODAY'S PREDICATE ----------------------------
-# Deliberately NOT the evidence predicate yet. Stage 3 adds
-# `and not has_evidence(row)`, which closes the blanked-status double-post
-# hazard; asserting that here would make stage 1 a behaviour change and its
-# parity claim false. What IS pinned now: eligible() equals the clause it
-# replaces in poster.run()'s candidate filter, on every fixture row.
+# --- eligible(): STAGE 3 ADDS THE EVIDENCE CLAUSE ------------------------
+# Stage 1 pinned this at today's predicate (blank Posted_Status) so that
+# stage's parity claim stayed true. Stage 3 is the first stage that changes
+# what the poster DOES, which is why the plan ships it alone.
 _lg_el = _lg.Ledger.from_rows(_lg_clean, _LG_FALLBACK)
-check("ledger eligible(): matches poster.run's blank-Posted_Status clause on "
-      "every clean fixture row (stage 1 parity; stage 3 adds evidence)",
+check("ledger eligible(): on CLEAN data it still agrees with the blank-"
+      "Posted_Status clause it replaced -- stage 3 changes only corrupt rows",
       all(_lg_el.eligible(r) == (not r["Posted_Status"].strip()) for r in _lg_clean))
 check("ledger eligible(): the untouched candidate is eligible and the posted "
       "rows are not -- the fixture discriminates",
       _lg_el.eligible(_lg_clean[5]) and not _lg_el.eligible(_lg_clean[0]))
+
+# THE BLANKED-STATUS HAZARD, which is the whole reason for stage 3. This shape
+# does NOT exist in production -- the observed writer stamps text rather than
+# clearing it -- and that is exactly why it needs a test rather than a note:
+# nothing in the live sheet would ever fail if this regressed.
+_lg_blanked = _lg_row(279, "", _lg_at(45), "", "7491997666189635584")
+check("ledger eligible(): a row with Posted_Status CLEARED but a "
+      "Posted_Comment_ID intact is NOT a candidate -- otherwise the poster "
+      "comments twice under the same post as the same identity",
+      not _lg.Ledger.from_rows([_lg_blanked], _LG_FALLBACK).eligible(_lg_blanked))
+check("ledger eligible(): ...and the pre-stage-3 predicate WOULD have "
+      "re-admitted it, confirming the check discriminates",
+      not _lg_blanked["Posted_Status"].strip())
+check("ledger eligible(): a genuinely unposted row with a blank status is "
+      "still a candidate -- the new clause gates on EVIDENCE, not on the "
+      "row having been touched",
+      _lg.Ledger.from_rows([_lg_row(400)], _LG_FALLBACK).eligible(_lg_row(400)))
+check("ledger eligible(): the 08-08 shape (status STAMPED, evidence intact) "
+      "stays out of candidacy too -- it was already out via the status "
+      "clause, and it must not become eligible now",
+      not _lg.Ledger.from_rows(_lg_overwritten, _LG_FALLBACK)
+      .eligible(_lg_overwritten[0]))
 
 # --- discrepancies(): the alarm ------------------------------------------
 _lg_disc = _lg.Ledger.from_rows(_lg_overwritten, _LG_FALLBACK).discrepancies()
@@ -11795,6 +11815,26 @@ check("ledger stage 2: an already-posted row is NOT a candidate -- the wake "
       _lg_m4_sum["posted"] == 0, str(_lg_m4_sum))
 check("ledger stage 2: ...and says so, rather than failing silently",
       _lg_m4_sum["skipped_reason"] == "no approved unposted rows", str(_lg_m4_sum))
+
+# STAGE 3, END TO END: the same guard, but for a row whose Posted_Status has
+# been CLEARED while its evidence survives. Before stage 3 this row was a
+# candidate and the wake would have posted a second comment under a post it
+# had already commented on.
+_lg_s3_row = _lg_pw_row(1, 2, posted_status="",
+                        posted_at=(_PW_NOW - timedelta(minutes=90)).isoformat(timespec="seconds"))
+_lg_s3_row["Posted_Comment_ID"] = "7491997666189635584"
+_lg_s3_sum, *_ = _pw_run(_PWCfg(), [_lg_s3_row])
+check("ledger stage 3: a blanked-status row with posting evidence does not "
+      "re-enter candidacy through poster.run -- the double-post is prevented "
+      "where it would actually have happened",
+      _lg_s3_sum["posted"] == 0
+      and _lg_s3_sum["skipped_reason"] == "no approved unposted rows",
+      str(_lg_s3_sum))
+_lg_s3_clean = _lg_pw_row(1, 2)
+_lg_s3_clean_sum, *_ = _pw_run(_PWCfg(), [_lg_s3_clean])
+check("ledger stage 3: ...and an ordinary fresh row still posts, so the new "
+      "clause did not simply close candidacy for everything",
+      _lg_s3_clean_sum["posted"] == 1, str(_lg_s3_clean_sum))
 
 # 5 + 6. B2 IS WIRED, and the wake-start cap gate SHORT-CIRCUITS IT. Two
 #    consecutive Failed: rows must trip the breaker through poster.run, not
