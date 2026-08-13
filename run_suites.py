@@ -160,7 +160,20 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1446), # 1436 -> 1446: +10 for COMPOSING THE SCORED-ROW
+    ("tests_logic.py", 1450), # 1446 -> 1450 (RECOUNTED from grep -c '^PASS',
+                              # not added as a delta): candidate 3 fixes the
+                              # truncation defect the entry below pinned. The
+                              # pinned KNOWN-DEFECT check was REWRITTEN to
+                              # assert the fix, not deleted (net -1 +3 there),
+                              # plus an under-cap no-change check and a pin on
+                              # F4_REASON_CAP's VALUE. That last one exists
+                              # because a mutation raising the cap 2000 ->
+                              # 50000 SURVIVED the whole suite -- every other
+                              # assertion about it was written `<= the
+                              # constant` and moved with it, which is exactly
+                              # the wrong fix for this defect wearing a
+                              # plausible face.
+                              # 1436 -> 1446: +10 for COMPOSING THE SCORED-ROW
                               # WRITE PATH. `scoring.complete_json` was rebound
                               # NOWHERE in this suite, so score_batch had never
                               # executed in a test at all, and the run()

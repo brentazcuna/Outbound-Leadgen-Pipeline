@@ -204,6 +204,37 @@ are not lost:
    three, `core.py` says four. Order load-bearing but invisible in the outcome.
    Audit trail appended into a model-authored field that gets truncated at 2000
    chars — the correction is at the end, so it is what gets cut. *Strong.*
+   - **BUILT 2026-08-13 as P93.** Both halves shipped. The truncation fix is
+     `scoring._fit_with_audit`: the trail is reserved whole and the model's
+     prose is cut, but only on overflow and only by as much as the overflow
+     requires, with a `PROSE_ELIDED` marker so a cut cell is distinguishable
+     from a model that simply stopped writing. An under-cap row comes through
+     byte-identical. Chosen over prepending the trail (sacrifices prose
+     unconditionally) and over a fixed prose budget (an arbitrary number that
+     cuts rows that never needed cutting). Each rule now appends to a local
+     `notes` dict and the fields are composed once at the end, so two rules
+     firing on one row share one budget instead of each getting their own.
+   - **The count was exactly as described: docstring three, `core.py` four,
+     code five, and `Patch 46 content-maximal promotion` is the rule both
+     prose surfaces forgot.** Both corrected, and both now also record that
+     Patch 46's note goes to `F4_Reason`, not `F1_Reason`.
+   - **ONE CLAIM IN THIS ENTRY WAS WRONG, and the correction is the more
+     useful finding.** *"Order load-bearing but invisible in the outcome"* —
+     restated in `docs/handoff_candidate_3_verify_scores_2026-08-13.md` as
+     *"Nothing mechanically checks that ordering. A reordering would pass the
+     entire suite."* **It does not.** `tests_logic.py`'s `P46 then P30:
+     promoted row with ICP_Unverified lands on Usually Engage` kills the
+     reorder. Verified by actually moving the Patch 30 block above the Patch
+     46 block **on pristine `origin/master`**, not on the patched tree — so
+     the guard predates this patch and no test was added for it. A claim that
+     a check is missing is a claim about code and is as mutable as any other:
+     mutate before writing the test it asks for.
+   - **WHAT WAS ACTUALLY MISSING, found by mutation and not by reading:**
+     raising `F4_REASON_CAP` 2000 → 50000 **survived the entire suite**, because
+     every assertion about the cap was written `<= the constant` and moved with
+     it. That is the wrong fix for this very defect wearing a plausible face —
+     and the cap is shared by `F1_Reason`, `F2_Reason` and `F4_Reason`, so
+     widening it is a three-column change. Now pinned to its value.
 4. **The scored-row write path is never composed in any test.** `run()` is tested
    over seven stubs and **`score_batch` is executed by no test at all** —
    `scoring.complete_json` is never rebound anywhere in the suite. *Strong.*

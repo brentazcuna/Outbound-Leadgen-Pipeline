@@ -1,4 +1,27 @@
-# Handoff — candidate 3: `_verify_scores`. NOT BUILT, build in a fresh session.
+# Handoff — candidate 3: `_verify_scores`. **BUILT 2026-08-13 as P93.**
+
+**BUILT. Read this header before acting on anything below it.** Both halves
+shipped on branch `candidate-3-verify-scores`; suites **1450 / 78 / 25**.
+Everything below is the brief as written the day before, preserved because its
+measurements were right and its instructions were followed — with **two
+corrections**, both marked inline:
+
+- **The ordering claim was wrong.** "Nothing mechanically checks that
+  ordering. A reordering would pass the entire suite" — it does not. The
+  guard already existed and kills the reorder mutation on pristine
+  `origin/master`. No test was added. See Half 2.
+- **The real gap was one this brief did not predict**, and reading would not
+  have found it: raising `F4_REASON_CAP` survived the whole suite. Mutation
+  found it; the constant is now pinned to its value. See Half 1.
+
+The truncation fix chosen was the third option, not either of the two the
+brief listed: reserve the trail whole and cut only the overflow from the
+prose (`scoring._fit_with_audit`), so an under-cap row is byte-identical and
+no arbitrary budget gets picked. Decided with Brent.
+
+Original text follows, unedited except for those two marks.
+
+---
 
 **Written 2026-08-13, end of the P90/P91/P92 session. Brent's instruction: do
 this in a NEW session.** Master is `560b87f`, suites **1446 / 78 / 25**, all
@@ -57,6 +80,14 @@ mechanical one:
 exists for.** The cap is a write-boundary constant shared with `F4_Reason`;
 raising it changes two columns.
 
+> **THIS WARNING WAS RIGHT AND NOTHING ENFORCED IT, P93.** Raising the cap
+> 2000 → 50000 **survived the entire suite** — every assertion about it was
+> written `<= _sc.F4_REASON_CAP` and moved with the constant, so the wrong fix
+> for this very defect would have shipped green. Found by mutation, not by
+> reading; the brief above named the hazard and still could not see that
+> nothing caught it. `tests_logic.py` now pins the value, and it is three
+> columns, not two: `F1_Reason`, `F2_Reason` and `F4_Reason` all share it.
+
 ---
 
 ## Half 2 — the count. MEASURED THIS SESSION, AND THE REVIEW WAS RIGHT.
@@ -82,8 +113,16 @@ different directions.
 **ORDER IS LOAD-BEARING and the code already says so** — rule 4's comment
 explains it must run ABOVE rule 5, because a content-maximal 62 with
 `ICP_Unverified=Yes` must be promoted before the ICP downgrade looks at it.
-Nothing mechanically checks that ordering. **A reordering would pass the entire
-suite**, which is worth a test whatever else you do here.
+~~Nothing mechanically checks that ordering. **A reordering would pass the entire
+suite**, which is worth a test whatever else you do here.~~
+
+> **CORRECTED 2026-08-13, P93. That was wrong.** `tests_logic.py`'s check
+> `P46 then P30: promoted row with ICP_Unverified lands on Usually Engage`
+> already discriminates the ordering, and its own comment says so. Verified by
+> moving the Patch 30 block above the Patch 46 block on **pristine
+> `origin/master`** — the reorder fails that named check and nothing else.
+> No test was added. The claim was written from reading the code, and the
+> code was not the thing to read.
 
 ---
 

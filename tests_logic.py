@@ -601,6 +601,19 @@ check("band mismatch -> still ends at Usually Engage with Patch 30 in play (orde
 from src.scoring import assemble_row as _asm_row, F4_REASON_CAP as _F4CAP
 from src.core import SCORED_POSTS_COLUMNS as _asm_spc
 
+# F4_REASON_CAP PINNED TO ITS VALUE, not just used as a symbol. Found by
+# mutation 2026-08-13: raising it 2000 -> 50000 passed the ENTIRE suite,
+# because every other assertion about it is written as `<= _sc.F4_REASON_CAP`
+# and therefore moves with the constant. That is the shape of the wrong fix
+# for the audit-trail truncation defect -- widening the cap makes the fitting
+# in _fit_with_audit look unnecessary while silently changing what F4_Reason
+# and F2_Reason write too, since all three share this one constant. Changing
+# this number is a deliberate edit against the Sheets cell limit it exists
+# for; this check is here to make sure it is deliberate.
+check("F4_REASON_CAP is 2000 -- shared by F1/F2/F4_Reason, so widening it is "
+      "a three-column change and never the fix for a truncation defect",
+      _F4CAP == 2000, str(_F4CAP))
+
 check("F1_Reason is the third-from-last column of SCORED_POSTS_COLUMNS",
       _asm_spc[-3] == "F1_Reason", _asm_spc[-3])
 check("F2_Reason is the second-from-last column of SCORED_POSTS_COLUMNS",
@@ -2993,20 +3006,21 @@ try:
           f"{len(_comp_appended)} rows, "
           f"width {len(_comp_appended[0]) if _comp_appended else 0}")
 
-    # --- THE DEFECT THIS COMPOSITION FOUND ---------------------------------
-    # assemble_row truncates F1_Reason at F4_REASON_CAP (2000), and
-    # _verify_scores APPENDS its audit trail to the END of that same field. So
-    # a model that writes a long F1_Reason loses the CORRECTION, not the prose
-    # -- the row silently records a corrected ACTION with no trace of why.
-    # Neither half is wrong on its own; only composing them shows it, which is
-    # precisely why no existing test could.
+    # --- THE DEFECT THIS COMPOSITION FOUND, NOW FIXED [candidate 3] --------
+    # WAS: assemble_row truncates F1_Reason at F4_REASON_CAP (2000) and
+    # _verify_scores APPENDED its audit trail to the end of that same field, so
+    # a model writing prose at the cap lost the CORRECTION rather than the
+    # prose -- the row recorded a corrected ACTION with no trace of why.
+    # Neither half was wrong alone, which is why no non-composed test could see
+    # it. This block pinned that behaviour deliberately, with its own
+    # instruction to REWRITE rather than delete when someone fixed it. This is
+    # that rewrite; the ratchet fired as designed, same as P88's inverted
+    # glossary binding.
     #
-    # PINNED AS CURRENT BEHAVIOUR, NOT BLESSED. This is candidate 3 of
-    # docs/architecture_review_2026-08-13_claims_surface.md, which predicted it
-    # from reading; this is the demonstration. Fixing it is a separate,
-    # deliberate change -- prepend the trail, or cap the model's prose instead
-    # of the whole field. If this test fails because someone did that, rewrite
-    # it to assert the fix.
+    # NOW: scoring._fit_with_audit reserves the trail whole and cuts only as
+    # much prose as the overflow requires. Three facts are the contract --
+    # trail present, field still within the cap, prose visibly elided rather
+    # than silently shortened.
     _comp_setup([{
         "ACTION": "Skip", "Total_Score": 50,
         "F1_Score": 10, "F2_Score": 10, "F3_Score": 10, "F4_Score": 10,
@@ -3015,14 +3029,43 @@ try:
     }])
     _comp_sum2 = _sc.run([_comp_record(2)], _iso_t, _NS2(scoring_batch_size=12))
     _comp_row2 = _comp_sum2["rows"][0]
-    check("composed write path [KNOWN DEFECT, pinned]: a model F1_Reason at the "
-          "cap silently DROPS the override audit trail -- ACTION is still "
-          "corrected on the row, but nothing records that it was, because "
-          "_verify_scores appends and assemble_row truncates the tail",
+    check("composed write path: a model F1_Reason AT the cap no longer costs "
+          "the override audit trail -- the correction survives to the row, "
+          "which is the whole reason the F1_Reason column exists",
           _comp_row2["ACTION"] == "Usually Engage"
-          and "Invalid Skip corrected" not in _comp_row2["F1_Reason"]
-          and len(_comp_row2["F1_Reason"]) == _sc.F4_REASON_CAP,
-          f"ACTION={_comp_row2['ACTION']}, len={len(_comp_row2['F1_Reason'])}")
+          and "Invalid Skip corrected" in _comp_row2["F1_Reason"],
+          f"ACTION={_comp_row2['ACTION']}, "
+          f"tail={_comp_row2['F1_Reason'][-80:]!r}")
+    check("composed write path: the fitted field still respects the "
+          "write-boundary cap -- the fix must not quietly become a widened "
+          "cap, which would change F4_Reason too",
+          len(_comp_row2["F1_Reason"]) <= _sc.F4_REASON_CAP,
+          str(len(_comp_row2["F1_Reason"])))
+    check("composed write path: the prose the orchestrator cut is MARKED cut, "
+          "so a shortened cell is distinguishable from a model that simply "
+          "stopped writing",
+          _sc.PROSE_ELIDED in _comp_row2["F1_Reason"]
+          and _comp_row2["F1_Reason"].startswith("x"),
+          _comp_row2["F1_Reason"][-160:])
+
+    # The other half of the boundary: a row that FITS must come through exactly
+    # as the old append produced it. A fix that reformats every row would be a
+    # silent change to essentially all of Scored Posts, and nothing else here
+    # would catch it.
+    _comp_setup([{
+        "ACTION": "Skip", "Total_Score": 50,
+        "F1_Score": 10, "F2_Score": 10, "F3_Score": 10, "F4_Score": 10,
+        "F5_Score": 10, "F1_Reason": "short prose",
+        "F4_Reason": "f4", "ICP_Unverified": "No",
+    }])
+    _comp_row3 = _sc.run([_comp_record(5)], _iso_t,
+                         _NS2(scoring_batch_size=12))["rows"][0]
+    check("composed write path: an UNDER-cap row is untouched by the fitting "
+          "-- prose then trail, no elision marker, byte-identical to the "
+          "pre-fix append",
+          _comp_row3["F1_Reason"].startswith("short prose [Invalid Skip")
+          and _sc.PROSE_ELIDED not in _comp_row3["F1_Reason"],
+          _comp_row3["F1_Reason"][:120])
 
     # --- the shape guard, which only score_batch can reach ------------------
     # A model returning the wrong number of objects must fail the BATCH, not
