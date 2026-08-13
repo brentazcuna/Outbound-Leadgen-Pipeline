@@ -468,7 +468,7 @@ def run(cfg: Config) -> dict:
         return summary
 
     # fallback_account_id [2026-08-06] -- the account attributed pre-roster
-    # history (see pacing.attributed_to). Kept as its own name distinct from
+    # history (see ledger.attributed_to). Kept as its own name distinct from
     # "the account currently posting," because Stage 5 has more than one of
     # the latter: this id is specifically the one whose blank-Posted_By_Account
     # history the attribution proxy folds in, and the one _resolve_accounts
@@ -799,11 +799,11 @@ def run(cfg: Config) -> dict:
         except Exception as exc:  # noqa: BLE001 - every failure becomes sheet state
             # Posted_At on the failure path too [2026-08-04]: previously this
             # wrote ONLY Posted_Status, leaving Posted_At blank on every
-            # Failed: row. That made _consecutive_failures's sort key ("" for
+            # Failed: row. That made the failure-streak sort key ("" for
             # every failure) sort BEFORE every real Posted_At timestamp, so
             # reversed() always started at the most recent SUCCESS instead of
             # the most recent attempt -- B2 could never trip on a live queue
-            # (see _consecutive_failures's docstring). A real timestamp here
+            # (see ledger.AccountLedger.failure_streak). A real timestamp here
             # makes that sort chronological again.
             #
             # Posted_By_Account is deliberately NOT written here [2026-08-05].

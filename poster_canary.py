@@ -149,7 +149,7 @@ def _posts_since(cutoff: datetime) -> int:
             # Every real Posted_At is tz-aware ET (poster.run uses now_et()).
             # A naive value is legacy sheet data; treat it as ET rather than
             # raising or comparing aware against naive. Same choice
-            # pacing.posted_in_last_hour makes, for the same reason.
+            # ledger._parse_stamp makes, for the same reason.
             ts = ts.replace(tzinfo=ET)
         if ts >= cutoff:
             count += 1

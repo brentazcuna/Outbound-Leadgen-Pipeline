@@ -6,7 +6,7 @@ the build order in docs/multi_account_priority_plan_2026-08-12.md.
 
 WHY THIS EXISTS. On ET 2026-08-08, 28 comments posted against a
 daily_post_cap of 25. The pacing code was correct -- it was fed a corrupted
-input. `pacing.posted_today` counts rows whose Posted_Status cell reads
+input. The daily counter USED TO read only rows whose Posted_Status cell said
 "Posted"; three already-posted rows (Queue_IDs 279, 310, 322) were
 overwritten by an external writer to "Skipped: superseded (...)", the count
 fell by three, and the cap's effective ceiling rose by three. A gate that any
@@ -14,13 +14,16 @@ future writer can silently relax is wrong independently of who relaxed it,
 so the fix belongs in how the input is DERIVED, not in the gate.
 **Do not patch src/pacing.py's decision logic; it is not the defect.**
 
-WHY A MODULE AND NOT A PATCH. Five places independently answer "what has
-this account done", and each re-derives it from raw rows: pacing.posted_today
+WHY A MODULE AND NOT A PATCH. Five places USED TO independently answer "what
+has this account done", each re-deriving it from raw rows: pacing.posted_today
 (the daily cap), pacing.posted_in_last_hour (the rolling-hour bound),
 pacing.consecutive_failures (B2), assignment.last_post_at (which account
 posts next), and poster.run's candidate filter (whether a row may post at
-all). Four of the five apply the attribution proxy separately, and all five
-encode their own notion of what a completed post looks like. Applying "count
+all). All five are gone as of stage 2 -- they are named here because the
+SHAPE is the argument, and because a future session finding one of those
+names in an old doc should know where it went. Four of the five applied the
+attribution proxy separately, and all five encoded their own notion of what a
+completed post looks like. Applying "count
 evidence, not status" to five sites by hand leaves four precedents and no
 rule, and the next counter added makes six. Delete this module and that
 scattering returns -- which is the whole case for it.
@@ -135,8 +138,8 @@ def has_evidence(row: dict) -> bool:
 
 def _stamp_text(row: dict) -> str:
     """Posted_At as written. Deliberately NOT stripped and NOT parsed: the
-    daily count matches on an ISO date PREFIX, exactly as pacing.posted_today
-    does today, so parity does not depend on this module's parser agreeing
+    daily count matches on an ISO date PREFIX, exactly as the counter this
+    replaced did, so parity never depended on this module's parser agreeing
     with a string comparison."""
     return row.get("Posted_At") or ""
 
