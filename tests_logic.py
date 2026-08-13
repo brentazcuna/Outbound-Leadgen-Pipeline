@@ -12096,9 +12096,15 @@ finally:
 check("ledger stage 4: a raise inside the discrepancy check does NOT stop the "
       "wake -- the comment still posts",
       _lg_s4_boom_sum["posted"] == 1, str(_lg_s4_boom_sum))
-check("ledger stage 4: ...and the broken check reports nothing rather than a "
-      "fabricated zero",
-      _lg_s4_boom_sum.get("discrepancies") is None, str(_lg_s4_boom_sum))
+check("ledger stage 4: ...and a broken check reports FAILURE, never a "
+      "fabricated zero -- 'checked, found none' and 'never ran' must not look "
+      "identical in the run record",
+      str(_lg_s4_boom_sum.get("discrepancies")).startswith("check failed"),
+      str(_lg_s4_boom_sum))
+check("ledger stage 4: ...and the key is always present, so a caller reading "
+      "summary['discrepancies'] cannot KeyError in the one case the blanket "
+      "except exists to survive",
+      "discrepancies" in _lg_s4_boom_sum, str(_lg_s4_boom_sum))
 
 # --- THE COLUMN NAMES MUST BE REAL --------------------------------------
 # The whole module reads the queue through string keys. If Posted_Comment_ID
@@ -12124,6 +12130,31 @@ check("ledger: ...and the set actually found includes the evidence column, so "
 check("ledger: the poster writes evidence to the SAME column the Ledger reads",
       'QUEUE.cell("Posted_Comment_ID"' in _lg_inspect.getsource(_poster))
 
+# --- THE SILENT-IN-BOTH-DIRECTIONS CASE ---------------------------------
+# A row carrying posting evidence whose Posted_At was cleared used to be
+# invisible twice over: posted_today matches on an ISO date PREFIX, which a
+# blank fails, so it counted toward no cap; and discrepancies() skipped any
+# row it could not parse a stamp from, so it raised no alarm either. The
+# blind-spot note that said so was deleted when the scope changed; the code
+# kept the blind spot.
+_lg_nostamp = _lg_row(313, "", "", "", "7492006564111777792")
+check("ledger: an evidence row with NO Posted_At is reported -- it was silent "
+      "in both directions before, counting toward no cap and raising no alarm",
+      [a.queue_id for a in
+       _lg.Ledger.from_rows([_lg_nostamp], _LG_FALLBACK).discrepancies()] == ["313"])
+check("ledger: ...and it survives the live kind filter too, since "
+      "evidence-without-status passes on kind rather than on date",
+      [a.queue_id for a in _lg.Ledger.from_rows([_lg_nostamp], _LG_FALLBACK)
+       .discrepancies_on(_LG_NOW)] == ["313"])
+check("ledger: its empty posted_at is itself the signal -- a comment id with "
+      "no timestamp is not a state the poster can produce",
+      _lg.Ledger.from_rows([_lg_nostamp], _LG_FALLBACK)
+      .discrepancies()[0].posted_at == "")
+check("ledger: an untimed STATUS-without-evidence row still does NOT reach "
+      "the live alert -- that is the legacy shape, not a live event",
+      _lg.Ledger.from_rows([_lg_row(54, _PS_POSTED2, "", "", "")], _LG_FALLBACK)
+      .discrepancies_on(_LG_NOW) == [])
+
 # --- THE SIXTH COUNTING SITE --------------------------------------------
 # poster_canary counted with `status != PS_POSTED: continue` -- status only,
 # from raw rows. The same writer that caused the 08-08 overshoot would lower
@@ -12136,12 +12167,30 @@ import poster_canary as _lg_canary
 # mutants survived, because getsource() includes the DOCSTRING, which names
 # the function too. A source-text check that its own docstring satisfies tests
 # nothing. These call _posts_since against a stubbed sheet instead.
+_lg_canary_ranges = []
+
+
 def _lg_canary_count(rows):
     """_posts_since over a fake U:X read. Rows are [status, at, sync, cid],
-    the real shape of that range."""
+    the real shape of that range.
+
+    CAPTURES THE RANGE ARGUMENT, and that is not incidental. The first version
+    of this stub was `lambda rng: rows` -- it threw the range away, so a mutant
+    that asked for U:W instead of U:X SURVIVED the entire suite. Live, that
+    mutant returns 3-wide rows, `len(row) > 3` is never true, the evidence cell
+    is always blank, and the canary silently degrades to counting
+    Posted_Status alone -- exactly the defect this hunk exists to remove, with
+    a green suite and a docstring claiming otherwise. The repo has a name for
+    that shape: a patch that ships INERT.
+    """
     _orig = _lg_canary.sheets.get_values
+
+    def _capture(rng):
+        _lg_canary_ranges.append(rng)
+        return rows
+
     try:
-        _lg_canary.sheets.get_values = lambda rng: rows
+        _lg_canary.sheets.get_values = _capture
         return _lg_canary._posts_since(_LG_NOW - timedelta(hours=24))
     finally:
         _lg_canary.sheets.get_values = _orig
@@ -12170,6 +12219,18 @@ check("ledger: the canary's U:X range really does put Posted_Comment_ID at "
       "offset 3, so the stub above mirrors the live read",
       _QCOLS[_QCOLS.index("Posted_Status"):_QCOLS.index("Posted_Comment_ID") + 1]
       == ["Posted_Status", "Posted_At", "Sync_Status", "Posted_Comment_ID"])
+check("ledger: the canary ASKS FOR that range -- pinning the column order "
+      "proves nothing unless the read actually requests it, and a stub that "
+      "drops the argument let a wrong-range mutant survive the whole suite",
+      _lg_canary_ranges
+      and _lg_canary_ranges[-1] == _lg_canary.QUEUE.cols(
+          "Posted_Status", "Posted_Comment_ID"),
+      str(_lg_canary_ranges[-1:]))
+check("ledger: ...and that range really is 4 columns wide, so offset 3 exists "
+      "in the live response and is not silently truncated",
+      _lg_canary_ranges[-1].split("!")[-1].startswith("U")
+      and _lg_canary_ranges[-1].split("!")[-1].split(":")[1].startswith("X"),
+      str(_lg_canary_ranges[-1]))
 
 # --- one counter per question -------------------------------------------
 # STAGE 2 replaced the stage-1 identity check (pacing.attributed_to IS

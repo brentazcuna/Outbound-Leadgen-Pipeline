@@ -116,21 +116,24 @@ def _alert_discrepancies(led: ledger.Ledger, now: datetime, summary: dict) -> No
     """Stage 4 of the Posting Ledger: report rows whose sources disagree.
     [2026-08-13]
 
-    Taking the max PREVENTS the overshoot. THIS is what makes the writer
-    findable. The 2026-08-08 incident needed a human on Sheets version history
+    Counting the union PREVENTS the overshoot. THIS is what makes the
+    writer findable. The 2026-08-08 incident needed a human on Sheets version history
     and sat unread for three days; the 2026-08-04 sighting was never chased at
     all and its note reads "origin unknown; not in any doc." Two sightings,
     both lost. An alert naming the rows the same day turns version history
     from archaeology into a one-look answer.
 
     PLACEMENT, STATED PRECISELY. This docstring used to claim "called before
-    EVERY early-exit gate"; that was false -- five gates returned ahead of it
-    -- and a cold review caught it [2026-08-13]. What is true: it runs the
+    EVERY early-exit gate"; that was false, and a cold review caught it
+    [2026-08-13]. What is true: it runs the
     moment the queue rows exist, ahead of every gate that can be reached with
     them in hand.
 
     AHEAD OF: the stale-`posting` sentinel latch, the daily-cap gate, the
-    spacing gate and B2. The cap gate is the one that matters most -- on ET
+    spacing gate and B2. FOUR gates still precede it, listed below -- an
+    earlier draft of this docstring said five and the commit message said
+    four; it is four, and verify_schemas is among them by RAISING rather than
+    returning. The cap gate is the one that matters most -- on ET
     2026-08-08 the cap had been reached, so wake after wake returned there,
     and an alert sited after it would not have fired on the one day it was
     needed. The sentinel latch matters for the same reason: a crashed wake is
@@ -151,24 +154,48 @@ def _alert_discrepancies(led: ledger.Ledger, now: datetime, summary: dict) -> No
     oversight. Where it costs nothing it fires: the rows are already in memory
     and there is no API call unless something is actually wrong.
 
-    SCOPED TO TODAY via discrepancies_on. A legacy row posted before the
-    Posted_Comment_ID column existed reads as status-without-evidence forever;
-    alerting on those every wake is how an alarm becomes noise, gets filtered,
-    and loses the next real sighting -- the exact failure this exists to
-    prevent. See discrepancies_on's docstring for the blind spot that buys.
+    SCOPED BY KIND via discrepancies_on, NOT by date. Evidence-without-
+    status is never benign and is reported whenever it appears; the legacy
+    status-without-evidence shape is scoped to today, because rows posted
+    before the Posted_Comment_ID column existed read that way forever and
+    alerting on them every wake is how an alarm becomes noise, gets filtered,
+    and loses the next real sighting. See discrepancies_on for the full
+    argument and for what that asymmetry costs.
 
-    RECURRENCE IS BY DESIGN, NOT A LEAK. run_log.alert() comments on the
-    existing open issue rather than opening a new one, and the subject here is
-    a fixed string so every wake of a bad day collapses onto ONE issue. The
-    poster is stateless across wakes, so it genuinely cannot dedupe further;
-    a persistent same-day discrepancy will comment once per wake, which is the
-    intended cost of same-day visibility.
+    RECURRENCE IS BY DESIGN, AND ITS COST IS REAL. run_log.alert() comments
+    on the existing OPEN issue rather than opening a new one, and the subject
+    here is a fixed string, so wakes collapse onto one issue. The poster is
+    stateless across wakes and cannot dedupe further.
+
+    Since evidence-without-status stopped being date-scoped, an UNREPAIRED row
+    alerts every wake indefinitely -- at ~32 dispatcher runs a day plus cron,
+    tens of comments a day until a human fixes the cells. Deliberate (a public
+    comment the sheet does not record should not be forgettable), but not
+    free, and two consequences are worth knowing:
+
+    - THE DEDUPE ONLY HOLDS WHILE THE ISSUE IS OPEN. The natural response to a
+      noisy issue is to close it, and the next wake then opens a NEW one with
+      the same title. Repair the rows; do not close the issue.
+    - There is no rate limit and no high-water mark of already-reported
+      Queue_IDs. Either would mean persisting state the poster does not have
+      -- that is source D of the plan, deliberately unbuilt.
 
     NEVER RAISES. Everything here runs OUTSIDE run()'s per-post try, so an
     exception would abort the wake -- and an alarm that can stop the pipeline
     posting is worse than no alarm. run_log.alert() already has this contract
     for the same reason; the belt-and-braces except is for the code around it.
     """
+    # THE KEY IS ALWAYS SET -- on the success path below, and on the failure
+    # path in the except. A pre-assignment here would be dead code: the except
+    # already covers every way the try can exit early, and a mutation pass
+    # proved it (deleting the pre-assignment changed no test, because nothing
+    # could reach a state it was protecting).
+    #
+    # Never a fabricated zero. Absent, a caller doing
+    # summary["discrepancies"] would KeyError in exactly the case the blanket
+    # except exists to survive; zero would claim "checked, found none" when
+    # the check never ran -- the negative-observation-as-standing-property
+    # error this project keeps paying for.
     try:
         anomalies = led.discrepancies_on(now)
         summary["discrepancies"] = len(anomalies)
@@ -211,6 +238,7 @@ def _alert_discrepancies(led: ledger.Ledger, now: datetime, summary: dict) -> No
             + "\n".join(lines),
         )
     except Exception as exc:  # noqa: BLE001 - an alarm must never stop the wake
+        summary["discrepancies"] = f"check failed: {type(exc).__name__}"
         print(f"[ledger discrepancy check FAILED: {type(exc).__name__}: {exc}]")
 
 
@@ -506,8 +534,18 @@ def run(cfg: Config) -> dict:
     # ledger is built before the sentinel latch can return.
     fallback_account_id = cfg.unipile_account_id
 
-    # led: built and checked HERE, before the sentinel latch below can return
-    # -- see _alert_discrepancies for the full placement rationale.
+    # led [2026-08-13]: the wake's single record of what every account has
+    # done, built ONCE from the wake-start snapshot that five separate
+    # counters used to re-derive from, and kept current by led.record() as
+    # this wake posts. Those five each read Posted_Status, a mutable
+    # spreadsheet cell, so an external writer that overwrote it lowered the
+    # daily count and raised the cap's effective ceiling (ET 2026-08-08: 28
+    # posted against a cap of 25). The Ledger counts a row if EITHER the
+    # status or the posting evidence says it posted -- a UNION -- so no single
+    # source can lower a count.
+    #
+    # Built and checked HERE, before the sentinel latch below can return --
+    # see _alert_discrepancies for the full placement rationale.
     led = ledger.Ledger.from_rows(rows, fallback_account_id)
     _alert_discrepancies(led, now, summary)
 
@@ -531,15 +569,6 @@ def run(cfg: Config) -> dict:
     # account has ever existed.
     accounts = _resolve_accounts(fallback_account_id)
 
-    # ledger [2026-08-13]: the wake's single record of what every account has
-    # done, built ONCE from the same wake-start snapshot everything below used
-    # to re-derive its own counts from, and kept current by ledger.record() as
-    # this wake posts. See src/ledger.py -- the short version is that the five
-    # counters this replaces each read Posted_Status, a mutable spreadsheet
-    # cell, so an external writer that overwrote it lowered the daily count
-    # and raised the cap's effective ceiling (ET 2026-08-08: 28 posted against
-    # a cap of 25). The Ledger counts EVIDENCE too and takes the max, so no
-    # single source can lower a count.
     # Wake-start early-exit gates keep gating on the FALLBACK account only
     # [2026-08-06] -- cheap short-circuits before the per-account loop below
     # does the real (and more expensive) per-account gating. `accounts[0]`

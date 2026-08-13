@@ -143,7 +143,8 @@ def counts_as_posted(row: dict) -> bool:
 
     THIS IS A UNION, NOT A MAX OF TWO COUNTS, and the difference is a live
     overshoot -- it was the first version of this module and a cold review
-    caught it [2026-08-13].
+    caught it [2026-08-13]. Any sentence claiming this module "takes the
+    maximum" is stale wherever it appears; that word IS the error.
 
     The old code took `max(len(A), len(B))`. That equals |A union B| only when
     one set contains the other. A day holding BOTH an evidence-only row (the
@@ -441,8 +442,8 @@ class Ledger:
         """Rows where the sources disagree -- the alarm, and the more
         valuable half of this module.
 
-        Taking the max PREVENTS the overshoot; this is what makes the writer
-        findable. The 2026-08-08 incident needed a human on Sheets version
+        Counting the union PREVENTS the overshoot; this is what makes the
+        writer findable. The 2026-08-08 incident needed a human on Sheets version
         history and went unread for three days; the 2026-08-04 sighting was
         never chased at all and its note reads "origin unknown; not in any
         doc." Two sightings, both lost. A same-day alert naming the rows turns
@@ -451,13 +452,18 @@ class Ledger:
         UNSCOPED -- every row in the snapshot, whatever its date. The live
         alert wants discrepancies_on(now) instead; see that method for why.
 
-        A row with no parseable Posted_At is skipped rather than reported.
-        Both sources are timestamped facts, and an anomaly with no time on it
-        tells the human reading the alert nothing about when to look in
-        version history, which is the whole use.
+        A ROW WITH NO PARSEABLE Posted_At IS STILL REPORTED [fixed
+        2026-08-13 after a second cold review]. It used to be skipped, on the
+        reasoning that an anomaly with no time on it tells the reader nothing
+        about where to look in version history. That was wrong, and it hid the
+        worse case: a row carrying a Posted_Comment_ID whose stamp was cleared
+        is invisible to posted_today as well -- the day match is a prefix test
+        on Posted_At, which a blank fails -- so it counted toward NO cap and
+        raised NO alarm, silent in both directions at once. It is now reported
+        with an empty posted_at, which is itself the signal: a comment id with
+        no timestamp is not a state the poster can produce.
 
-        STAGE 4 wires a non-empty result to run_log.alert(). Nothing calls it
-        at stage 1. Log the disagreement even when it does not change the
+        Log the disagreement even when it does not change the
         decision -- a wake where evidence exceeds status by one, with the cap
         nowhere near binding, is still evidence about the writer's cadence.
         """
@@ -466,9 +472,6 @@ class Ledger:
             status = says_posted(row)
             evidence = has_evidence(row)
             if status == evidence:
-                continue
-            ts = _parse_stamp(row)
-            if ts is None:
                 continue
             posted_by = (row.get("Posted_By_Account") or "").strip()
             out.append(
@@ -518,7 +521,18 @@ class Ledger:
         that should not be forgettable -- and repairing them (a hand edit via
         the breaker-triage skill) is the way to silence it, not a lookback
         window. run_log.alert comments on ONE open issue rather than opening
-        new ones, so the cost is comments on a single issue.
+        new ones, so the cost is comments on a single issue -- but only
+        while that issue stays OPEN. run_log._open_alert_issue searches open
+        issues, so closing a noisy one makes the next wake open a fresh issue
+        with the same title. Repairing the rows is the way to stop it; closing
+        the issue is not.
+
+        A STAMP-LESS row reaches this filter now (see discrepancies). An
+        EVIDENCE_WITHOUT_STATUS row passes on kind, which is what closes the
+        silent-in-both-directions case above. A STATUS_WITHOUT_EVIDENCE row
+        with no stamp does NOT pass -- a blank cannot match today's date
+        prefix -- and that is the right answer: an untimed row reading Posted
+        with no evidence is the legacy shape, not a live event.
         """
         today = day.date().isoformat()
         return [

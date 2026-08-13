@@ -160,7 +160,36 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1610), # 1595 -> 1610 (RECOUNTED from grep -c '^PASS'):
+    ("tests_logic.py", 1617), # 1610 -> 1617 (RECOUNTED from grep -c '^PASS'):
+                              # +7 from a SECOND cold review, which found a
+                              # SURVIVING MUTANT in the checks added by the
+                              # first one.
+                              # The canary test stubbed sheets.get_values as
+                              # `lambda rng: rows` -- THE RANGE ARGUMENT WAS
+                              # DISCARDED. Asking for U:W instead of U:X
+                              # passed all 1610 tests. Live, that returns
+                              # 3-wide rows, `len(row) > 3` is never true, the
+                              # evidence cell is always blank, and the canary
+                              # silently reverts to counting Posted_Status
+                              # alone -- the exact defect that hunk removes,
+                              # green suite, docstring claiming otherwise.
+                              # PINNING THE COLUMN ORDER PROVES NOTHING UNLESS
+                              # THE READ ACTUALLY REQUESTS THAT RANGE. The
+                              # stub captures `rng` now.
+                              # Also: a row carrying evidence with a CLEARED
+                              # Posted_At was silent in BOTH directions --
+                              # posted_today matches on an ISO date prefix,
+                              # which a blank fails, so it counted toward no
+                              # cap; and discrepancies() skipped any row it
+                              # could not parse a stamp from, so it raised no
+                              # alarm. The blind-spot note saying so had been
+                              # deleted when the scope changed while the code
+                              # kept the blind spot.
+                              # And the run summary now carries an explicit
+                              # failure marker rather than a fabricated zero:
+                              # "checked, found none" and "never ran" must not
+                              # look identical in the record.
+                              # 1595 -> 1610 (RECOUNTED from grep -c '^PASS'):
                               # +15 from a COLD REVIEW of the branch, and one
                               # of them was a live overshoot the module was
                               # built to prevent.

@@ -298,9 +298,14 @@ throughput falls to whatever generation delivers.
     wakes late: real 25th post at 00:30:54Z, first `daily cap 25 reached` at
     02:30:54Z.
     - **THIS MECHANISM IS CLOSED AS OF 2026-08-13 — see `src/ledger.py`.**
-      Every count now takes the MAXIMUM across `Posted_Status` and the
-      posting EVIDENCE (`Posted_Comment_ID`, which only a successful post ever
-      writes) — a UNION, so no single source can LOWER a count. **Reproduced
+      Every count is now the UNION of `Posted_Status` and the posting
+      EVIDENCE (`Posted_Comment_ID`, which only a successful post ever
+      writes): a row counts if EITHER says it posted, so no single source can
+      LOWER a count. **It said "MAXIMUM" until 2026-08-13 and the first
+      implementation took one** — `max(|A|,|B|)` equals the union only when
+      one set contains the other, so a day holding both an evidence-only and a
+      status-only row undercounted and the cap failed to bind. Caught by a
+      cold review. **The word is the error; do not reintroduce it.** **Reproduced
       in miniature, not replayed:** the test fixture is two rows, and no cap of
       25 is exercised. Nothing re-runs the 08-08 day; the mechanism is
       demonstrated, the day is not. **What is closed is the UNDERCOUNT, not the
