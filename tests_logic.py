@@ -11383,66 +11383,257 @@ check("ISD: RATES records the run id it was remeasured by",
       "31404184535" in _sp_src)
 
 # --- census_discrepancies.py: the read-only audit tool [2026-08-13] --------
-# Three SAFETY properties, testable on this ref. The behavioural tests (what
-# it counts) need src/ledger.py and live on the branch that introduces it --
-# this script is on master only so GitHub exposes its workflow for dispatch,
-# since workflow_dispatch is offered only for workflows on the default branch.
+# SAFETY properties, then BEHAVIOUR. The behaviour half exists because a cold
+# review mutated the two load-bearing lines of the census -- dropping undated
+# rows from the lifetime total, and swapping counts_as_posted for
+# says_posted (which reverts to the exact undercount src/ledger.py was built
+# to fix) -- and BOTH SURVIVED the whole suite. run_suites.py claimed the
+# counting was "tested on the branch that carries src/ledger.py"; it was not
+# tested anywhere. A bare mutant score beside untested arithmetic reads as
+# more coverage than exists.
 import subprocess as _cd_sub
 import pathlib as _cd_path
+import types as _cd_types
+import importlib as _cd_imp
 
 _CD_SRC = _cd_path.Path("census_discrepancies.py").read_text(encoding="utf-8")
 _CD_WF = _cd_path.Path(".github/workflows/discrepancy-census.yml").read_text(encoding="utf-8")
 
 # 1. READ-ONLY AT THE CODE LEVEL, not just by which credentials are present.
-#    dump-rows.yml makes the same claim about dump_rows.py; this pins it for
-#    the new script rather than trusting the comment.
+#    ensure_tab and ensure_columns are on this list because they WRITE (they
+#    create tabs and append header columns); the first version of this check
+#    listed clear_values, which exists nowhere in the repo, and missed both of
+#    them. A guard list padded with fictional names and missing real ones is
+#    worse than none: it reads as thorough.
 _CD_WRITERS = ("update_values", "batch_update_values", "append_rows", "set_value",
-               "trip_breaker", "clear_values")
-check("census: imports/calls no write function -- read-only is enforced in the "
-      "code, not only by the workflow's secrets",
+               "trip_breaker", "ensure_tab", "ensure_columns")
+check("census: calls no write function -- read-only is enforced in the code, "
+      "not only by the workflow's secrets",
       not [w for w in _CD_WRITERS if w in _CD_SRC],
       str([w for w in _CD_WRITERS if w in _CD_SRC]))
+check("census: the writer guard list names only functions that REALLY EXIST "
+      "in src/sheets.py or src/config.py -- a list with fictional entries "
+      "reads as thorough while guarding nothing",
+      all(f"def {w}(" in _cd_path.Path("src/sheets.py").read_text(encoding="utf-8")
+          or f"def {w}(" in _cd_path.Path("src/config.py").read_text(encoding="utf-8")
+          for w in _CD_WRITERS),
+      str([w for w in _CD_WRITERS
+           if f"def {w}(" not in _cd_path.Path("src/sheets.py").read_text(encoding="utf-8")
+           and f"def {w}(" not in _cd_path.Path("src/config.py").read_text(encoding="utf-8")]))
 
-# 2. THE WORKFLOW CANNOT SPEND. No ANTHROPIC_API_KEY and no APIFY_TOKEN in the
-#    env means a billed model call and a scrape are impossible by
-#    construction, which is the property dump-rows.yml relies on too.
-#    CODE LINES ONLY. The first version of this check searched the whole
-#    file and FAILED -- because the header comment explains that those two
-#    secrets are deliberately absent, so the prose describing the safety
-#    property tripped the check meant to enforce it. Strip comments first:
-#    a check a comment can satisfy (or break) is testing the wrong text.
+# 2. THE WORKFLOW CANNOT SPEND AND CANNOT POST.
+#    CODE LINES ONLY, and the first version of this check did not do that: it
+#    searched the whole file and FAILED, because the header comment explains
+#    that those secrets are deliberately absent -- the prose describing the
+#    safety property tripped the check meant to enforce it. A check a comment
+#    can satisfy (or break) is testing the wrong text.
 _CD_WF_CODE = "\n".join(
     l for l in _CD_WF.splitlines() if not l.lstrip().startswith("#"))
+_CD_FORBIDDEN = ("ANTHROPIC_API_KEY", "APIFY_TOKEN", "UNIPILE")
 check("census workflow: passes GOOGLE_SERVICE_ACCOUNT_JSON and nothing else, "
-      "so no billed call is possible by construction",
+      "so no billed call, no scrape and no POST are possible by construction",
       "GOOGLE_SERVICE_ACCOUNT_JSON" in _CD_WF_CODE
-      and "ANTHROPIC_API_KEY" not in _CD_WF_CODE
-      and "APIFY_TOKEN" not in _CD_WF_CODE,
-      _CD_WF_CODE[-200:])
-check("census workflow: the comment DOES still name the two absent secrets -- "
+      and not [k for k in _CD_FORBIDDEN if k in _CD_WF_CODE],
+      str([k for k in _CD_FORBIDDEN if k in _CD_WF_CODE]))
+check("census workflow: the comment DOES still name the absent credentials -- "
       "stripping comments must not become an excuse to stop documenting why",
-      "ANTHROPIC_API_KEY" in _CD_WF and "APIFY_TOKEN" in _CD_WF)
+      all(k in _CD_WF for k in _CD_FORBIDDEN))
 
-# 3. THE GUARD GIVES AN INSTRUCTION, NOT A TRACEBACK. On a ref without the
-#    Ledger this script cannot run, and that is the normal case on master --
-#    so the failure has to tell the operator what to do instead of dumping an
-#    ImportError. Run as a subprocess: importing it in-process would either
-#    succeed or raise SystemExit here.
-_cd_run = _cd_sub.run([sys.executable, "census_discrepancies.py"],
-                      capture_output=True, text=True, timeout=120)
-_cd_has_ledger = _cd_path.Path("src/ledger.py").exists()
-if not _cd_has_ledger:
+# 3. BEHAVIOUR. Driven against a STUB Ledger so these run identically on a ref
+#    with src/ledger.py and one without -- an `if module exists` guard would
+#    change the check COUNT between refs and break the floor, which is how the
+#    previous version of this block was structured.
+#    The stub reproduces only the two predicates the census consumes. It is
+#    not a second definition of them: the real semantics are tested against
+#    the real module on the branch that owns it, and the check below pins that
+#    this stub agrees with the real one whenever the real one is present.
+def _cd_stub_ledger():
+    m = _cd_types.ModuleType("src.ledger")
+    m.EVIDENCE_WITHOUT_STATUS = "evidence without status"
+    m.STATUS_WITHOUT_EVIDENCE = "status without evidence"
+
+    def says_posted(row):
+        return (row.get("Posted_Status") or "").strip() == "Posted"
+
+    def has_evidence(row):
+        return bool((row.get("Posted_Comment_ID") or "").strip())
+
+    def counts_as_posted(row):
+        return says_posted(row) or has_evidence(row)
+
+    class _Anom:
+        def __init__(self, row, kind):
+            self.queue_id = str(row.get("Queue_ID", "")).strip()
+            self.account_id = (row.get("Posted_By_Account") or "").strip() or "fb"
+            self.kind = kind
+            self.posted_status = row.get("Posted_Status") or ""
+            self.posted_at = row.get("Posted_At") or ""
+            self.posted_comment_id = row.get("Posted_Comment_ID") or ""
+
+    class Ledger:
+        def __init__(self, rows): self.rows = rows
+        @classmethod
+        def from_rows(cls, rows, fallback): return cls(rows)
+        def discrepancies(self):
+            out = []
+            for r in self.rows:
+                st, ev = says_posted(r), has_evidence(r)
+                if st == ev:
+                    continue
+                out.append(_Anom(r, m.EVIDENCE_WITHOUT_STATUS if ev
+                                 else m.STATUS_WITHOUT_EVIDENCE))
+            return out
+
+    m.says_posted, m.has_evidence = says_posted, has_evidence
+    m.counts_as_posted, m.Ledger = counts_as_posted, Ledger
+    return m
+
+
+def _cd_row(qid, status="", at="", cid="", by=""):
+    return {"Queue_ID": qid, "Posted_Status": status, "Posted_At": at,
+            "Posted_Comment_ID": cid, "Posted_By_Account": by}
+
+
+# 21 clean + 1 swept (evidence only) + 1 status-only + 1 undated posted +
+# 1 non-ISO stamp + 1 never-posted + 1 blank Queue_ID that must be filtered.
+_CD_ROWS = (
+    [_cd_row(i, "Posted", "2026-08-09T10:00:00-04:00", f"cid-{i}") for i in range(21)]
+    + [_cd_row(100, "Skipped: superseded (P78 ...)", "2026-08-08T19:23:58-04:00", "cid-s")]
+    + [_cd_row(101, "Posted", "2026-08-09T11:00:00-04:00", "")]
+    + [_cd_row(102, "Posted", "", "cid-u")]
+    + [_cd_row(103, "Posted", "8/9/2026 13:05:00", "cid-n")]
+    + [_cd_row(104, "", "", "")]
+    # Leading space: the ONLY fixture that discriminates _iso_day's
+    # deliberate no-strip from a stripping one. Both give the same lifetime
+    # TOTAL, so only the bucketing can catch it.
+    + [_cd_row(105, "Posted", " 2026-08-09T10:00:00-04:00", "cid-sp")]
+    + [_cd_row("  ", "Posted", "2026-08-09T12:00:00-04:00", "cid-x")]
+)
+
+
+def _cd_run_main():
+    """Drive census main() with sheets, config and the Ledger all stubbed."""
+    import census_discrepancies as _cd_mod
+    _cd_imp.reload(_cd_mod)
+    _stub = _cd_stub_ledger()
+    _cfg = _cd_types.SimpleNamespace(unipile_account_id="fb")
+    _cfg_mod = _cd_types.ModuleType("src.config")
+    _cfg_mod.load = lambda: _cfg
+    _o_load, _o_gv, _o_vs = _cd_mod._load_ledger, _cd_mod.sheets.get_values, _cd_mod.sheets.verify_schemas
+    _asked = []
+    import io as _io, contextlib as _ctx
+    buf = _io.StringIO()
+    try:
+        _cd_mod._load_ledger = lambda: (_stub, _cfg_mod)
+        _cd_mod.sheets.verify_schemas = lambda *a: _asked.append("verify")
+        _cd_mod.sheets.get_values = lambda rng: (
+            _asked.append(rng)
+            or [[r.get(c, "") for c in _QCOLS] for r in _CD_ROWS])
+        with _ctx.redirect_stdout(buf):
+            rc = _cd_mod.main()
+    finally:
+        _cd_mod._load_ledger, _cd_mod.sheets.get_values = _o_load, _o_gv
+        _cd_mod.sheets.verify_schemas = _o_vs
+    return rc, buf.getvalue(), _asked
+
+
+import census_discrepancies as _cd_probe
+_cd_mod_QALL = _cd_probe.QUEUE.all()
+_CD_RC, _CD_OUT, _CD_ASKED = _cd_run_main()
+
+check("census: the lifetime total counts SWEPT rows -- reverting to a "
+      "status-only predicate drops them, which is the exact undercount "
+      "src/ledger.py exists to fix",
+      "LIFETIME TOTAL: 26" in _CD_OUT,
+      [l for l in _CD_OUT.splitlines() if "LIFETIME TOTAL" in l])
+check("census: ...and the fixture discriminates -- a status-only count of the "
+      "same rows is 25, one short",
+      sum(1 for r in _CD_ROWS if (r.get("Posted_Status") or "").strip() == "Posted"
+          and str(r.get("Queue_ID", "")).strip()) == 25)
+check("census: an UNDATED posted row is counted in the total but not bucketed "
+      "-- dropping it from the total is a silent undercount of what is public",
+      "3 posted row(s) with a missing or non-ISO" in _CD_OUT,
+      [l for l in _CD_OUT.splitlines() if "non-ISO" in l])
+check("census: a LEADING-SPACE Posted_At is NOT stripped before bucketing -- "
+      "ledger._stamp_text deliberately does not strip, and a census that did "
+      "would bucket a row to a day the cap's own counter assigns to no day: "
+      "the two-sites divergence this script exists not to create",
+      "Queue_ID 105" in _CD_OUT.split("posted row(s) with a missing")[1],
+      _CD_OUT.split("LIFETIME POSTED CENSUS")[1][-400:])
+check("census: a NON-ISO stamp does not invent a day bucket",
+      "8/9/2026" not in _CD_OUT.split("LIFETIME POSTED CENSUS")[1].split("posted row(s)")[0],
+      _CD_OUT.split("LIFETIME POSTED CENSUS")[1][:200])
+check("census: per-day buckets are real ET days from the ISO prefix",
+      "2026-08-09   22" in _CD_OUT or "2026-08-09  22" in _CD_OUT,
+      [l for l in _CD_OUT.splitlines() if "2026-08" in l])
+check("census: the swept row is reported as evidence-without-status, which is "
+      "what the live alarm fires on every wake",
+      "EVIDENCE WITHOUT STATUS -- 1 row(s)" in _CD_OUT
+      and "Queue_ID 100" in _CD_OUT)
+check("census: the status-only row is reported as status-without-evidence",
+      "STATUS WITHOUT EVIDENCE -- 1 row(s)" in _CD_OUT and "Queue_ID 101" in _CD_OUT)
+check("census: a blank Queue_ID row is filtered out, exactly as "
+      "poster._queue_rows filters it -- otherwise the census counts rows the "
+      "poster never sees",
+      "Queue_ID   " not in _CD_OUT and _CD_RC == 0)
+check("census: it VERIFIES THE HEADER before reading the tab -- rows_to_dicts "
+      "is a bare zip, so an inserted column would shift every cell and the "
+      "census would report confident fabricated anomalies",
+      _CD_ASKED and _CD_ASKED[0] == "verify", str(_CD_ASKED[:2]))
+check("census: ...and it asks for the whole queue range, not a slice",
+      any(a == _cd_mod_QALL for a in _CD_ASKED), str(_CD_ASKED))
+# Naming the PAIRING, not just the phrase: "sheet row" appears in two
+# sections, so asserting the substring alone survives deleting it from one.
+check("census: the evidence-without-status row names its SHEET ROW beside its "
+      "Queue_ID -- repairing by hand needs the row number, and a bare "
+      "'sheet row' substring check passes even when one section drops it",
+      "Queue_ID 100  sheet row 23" in _CD_OUT,
+      [l for l in _CD_OUT.splitlines() if "Queue_ID 100" in l])
+check("census: the status-without-evidence row names its sheet row too",
+      "Queue_ID 101  sheet row 24" in _CD_OUT,
+      [l for l in _CD_OUT.splitlines() if "Queue_ID 101" in l])
+
+# The stub above is only honest if it agrees with the real module wherever the
+# real module exists. On a ref without it this check is vacuously true and
+# says so, rather than silently disappearing and changing the check count.
+_CD_REAL = _cd_path.Path("src/ledger.py").exists()
+if _CD_REAL:
+    from src import ledger as _cd_real_led
+    _cd_stub = _cd_stub_ledger()
+    check("census: the stub Ledger agrees with the REAL counts_as_posted on "
+          "every fixture row -- otherwise these behavioural checks are "
+          "measuring a fiction",
+          all(_cd_stub.counts_as_posted(r) == _cd_real_led.counts_as_posted(r)
+              for r in _CD_ROWS))
+else:
+    check("census: no src/ledger.py on this ref, so the stub cannot be "
+          "cross-checked here -- it is on the branch that owns the module",
+          True)
+
+# 4. THE GUARD gives an instruction, not a traceback. Run as a subprocess ONLY
+#    when the Ledger is absent: with it present this would execute the REAL
+#    census inside the offline suite -- config.load() -> a live Sheets read on
+#    any machine with GOOGLE_SERVICE_ACCOUNT_JSON exported, and a slow read
+#    would blow the timeout into an uncaught TimeoutExpired that crashes the
+#    run rather than failing a named check. The previous version ran it
+#    unconditionally.
+if not _CD_REAL:
+    _cd_run = _cd_sub.run([sys.executable, "census_discrepancies.py"],
+                          capture_output=True, text=True, timeout=120)
     check("census: on a ref WITHOUT the Ledger it exits 2 with an instruction, "
           "not a traceback",
           _cd_run.returncode == 2 and "Traceback" not in _cd_run.stderr,
           f"rc={_cd_run.returncode} stderr={_cd_run.stderr[:160]}")
-    check("census: ...and the instruction names the dispatch that actually "
-          "works, so the operator is not left guessing",
-          "--ref" in _cd_run.stderr and "workflow run" in _cd_run.stderr,
-          _cd_run.stderr[:200])
+    check("census: ...and the instruction says all three pieces must be on the "
+          "SAME ref, which is the thing the first version got wrong",
+          "--ref" in _cd_run.stderr and "same ref" in _cd_run.stderr.lower(),
+          _cd_run.stderr[:220])
 else:
-    check("census: this ref HAS the Ledger, so the guard is not the path under "
-          "test here (behavioural tests live with the module)", True)
+    check("census guard: not exercised on a ref that HAS the Ledger -- running "
+          "the script here would do a live Sheets read inside the offline "
+          "suite", True)
+    check("census guard: ...and the instruction text is pinned statically "
+          "instead", "must all be on the SAME ref" in _CD_SRC)
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
