@@ -200,6 +200,34 @@ are not lost:
    disagree** (`Total_Score >= 45` is read by nothing downstream;
    `is_eligible(ACTION)` is the real gate). *Strong — flagged as the cheapest
    high-value alternative to this one.*
+   - **MEASURED 2026-08-13, NOT DECIDED — Brent's call, deliberately not
+     settled mid-flight while the P86 three-cycle read is running.** Full
+     write-up: `docs/candidate_2_eligibility_contradiction_2026-08-13.md`.
+     **No code changed.**
+   - **The parenthetical is right; the headline is wrong.** `Total_Score >= 45`
+     is read by nothing downstream — confirmed, the only `45` in production
+     code is `USUALLY_ENGAGE_MIN` inside `plain_tier`. But **the code does NOT
+     disagree with itself**: all five call sites (`generation.py:110`,
+     `scoring.py:228`, `scoring.py:581`, `keyword_yield.py:404`,
+     `measure_keyword_candidates.py:393`) compute `is_eligible(ACTION)`.
+     `action_tier.py` already consolidated that ladder. **There is no
+     scattered-copies defect left to fix.**
+   - **What IS wrong: one prose surface contradicts every call site, in the
+     imperative.** `apify_client.py:431` — *"ELIGIBLE IS `Total_Score >= 45`,
+     COLUMN I. Not the ACTION label."* Nothing implements it, and **it is the
+     stated method for the P86 read that is mid-flight**, so the plan and the
+     tools disagree about what the study measures. Its cited evidence
+     (`scoring.py:324`) is a **stale line number** — the sentence is at 388 —
+     and its auto-skip argument does not survive checking, since
+     `is_eligible(ACTION)` already excludes auto-skips as `Skip`.
+   - **The two definitions answer different questions**, which is why this is a
+     decision and not a bug: `is_eligible(ACTION)` = "did this become a
+     comment"; `Total >= 45` = "should it have". They disagree in both
+     directions, and the band-mismatch guard cannot close the gap because it
+     skips `TIEBREAKER_ZONES` by design.
+   - **The number that would settle it does not exist:** the residual
+     disagreement rate SINCE the band-mismatch guard shipped has never been
+     counted. The 11 rows in `scored_posts_review_2026-08-05.md` predate it.
 3. **`_verify_scores`: five correction rules behind a `-> None`.** Docstring says
    three, `core.py` says four. Order load-bearing but invisible in the outcome.
    Audit trail appended into a model-authored field that gets truncated at 2000
