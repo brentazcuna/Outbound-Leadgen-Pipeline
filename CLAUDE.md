@@ -370,21 +370,64 @@ throughput falls to whatever generation delivers.
         acting on a snapshot read before those wakes posted. **A read-back that
         confirms your own write is not a read-back.** Check the before-value at
         the moment of writing, not from an earlier fetch.
-      - **WHERE TO LOOK NEXT TIME: the Run_Log TRIAGE rows.** They are the
-        record of every hand edit, they were written correctly and in detail,
+      - **WHERE TO LOOK NEXT TIME: the Run_Log TRIAGE rows — but they are NOT
+        complete.** For this sweep they were written correctly and in detail,
         and for five days nobody read them while this file said the answer
-        needed Sheets version history. Version history would have worked too —
-        it was just the more expensive of two available answers.
-    - **THE 2026-08-04 SIGHTING IS STILL UNEXPLAINED, and it is now the only
-      unexplained part.** `docs/handoff_2026-08-04.md:55` records 26 rows
-      reading `Skipped: superseded (P60 frame reset)` — *"Origin unknown; not
-      in any doc."* Same string shape, different patch name. **Checked
-      2026-08-13: there is NO `TRIAGE` row on 2026-08-04** (Run_Log rows 28-36
-      are all `OK`), so that batch was not logged the way the 08-08 sweep was.
-      Same author, unlogged? A different session? Unknown. The shape strongly
-      suggests the same mechanism — an agent hand-editing `Posted_Status` —
-      and if so the lesson is that the 08-08 sweep logging itself was the
-      exception, not the rule.
+        needed Sheets version history. **Read them first.**
+        - **They are not "the record of every hand edit" — this bullet claimed
+          that on 2026-08-13 and the P60 sweep below disproves it:** 34 rows
+          reset with no entry at all. Four of five sweeps logged is good odds,
+          not a guarantee, so **a missing TRIAGE row is not evidence that an
+          edit did not happen.** Fall back to the queue's own columns —
+          `Reviewed_At` and `Date_Added` date a block, `Posted_At` and
+          `Posted_Comment_ID` say whether it cost anything.
+    - **THE "2026-08-04 SIGHTING" IS RESOLVED, 2026-08-14 — and its date, its
+      count and its framing were ALL wrong.** It is **34 rows, QIDs 141-174**
+      (sheet rows 142-175), and they were written **on or just after
+      2026-07-26**. 08-04 is only when somebody looked.
+      `docs/handoff_2026-08-04.md:55` says 26 and is left uncorrected as the
+      dated record it is; **34 is the number to use.**
+      - **The batch is identified beyond reasonable doubt.** All 34 carry
+        `Reviewed_At = 2026-07-25T23:04:49` and `Date_Added = 2026-07-25`, one
+        contiguous block ending immediately before QID 175 (which posted
+        08-02). Run_Log **row 24** (2026-07-26, `TRIAGE`) is an inspection-gate
+        entry on exactly that batch: *"Three findings from reading all 34
+        comments … The 34 comments stay queued and approved but MUST NOT post
+        as-is."* Row 25 then ships P60. Count, date and stated intent agree.
+      - **This file searched the wrong window and said so confidently.** The
+        superseded reading: *"there is NO `TRIAGE` row on 2026-08-04 (Run_Log
+        rows 28-36 are all `OK`)"*. Both halves true, and irrelevant — rows
+        28-36 span 07-28 → 08-04, days AFTER the write. **A point-in-time
+        observation was hardened into the date of the event**, which is this
+        file's single most repeated error, committed here against its own
+        standing warning about exactly that.
+      - **THE STRING WAS NEVER ANOMALOUS — there are FIVE of these sweeps, not
+        two sightings.** Hand-writing `Skipped: superseded (...)` over
+        `Posted_Status` is the project's **documented manual-reset path**;
+        Run_Log row 14 calls it that in those words. Four of five are logged:
+
+        | Sweep | Run_Log entry |
+        |---|---|
+        | v1.6.4 refresh | row 14 (07-22) |
+        | P57 closer reset — 31 rows | row 17 (07-24) |
+        | P59 closer-family reset — QID 98-140, 39 rows | row 22 (07-26) |
+        | **P60 frame reset — QID 141-174, 34 rows** | **NONE** |
+        | P78 author weekly cap — 11 cells | rows 44-45 (08-08) |
+
+        So the 08-08 sweep logging itself was the **rule, not the exception** —
+        the opposite of what this bullet used to guess.
+      - **NOTHING PUBLIC WAS OVERWRITTEN BY THIS ONE.** `Posted_At` and
+        `Posted_Comment_ID` read directly across all 34 rows on 2026-08-14:
+        both entirely empty, every row `Synced`. It hit only never-posted
+        candidates — unlike 08-08, which hit three that had already gone out.
+        **The one unlogged sweep is the only harmless one**, and the damaging
+        one logged itself in detail. Do not read the gap as a cover-up; read
+        it as evidence the logging discipline is real but not total.
+      - **Sheets version history was never needed, and it is NOT readable from
+        here.** Checked 2026-08-14: neither the Sheets connector nor the Drive
+        connector exposes a revisions endpoint — Drive returns `modifiedTime`
+        only, with no revision list and no `lastModifyingUser`. Every answer
+        above came from the Run_Log and the queue's own columns.
     - **Do NOT write a guard against "the supersede writer" — there is nothing
       in the repo to guard.** That fix was proposed before the search was run
       and is withdrawn. **Identify the writer first** (Apps Script trigger vs. a
