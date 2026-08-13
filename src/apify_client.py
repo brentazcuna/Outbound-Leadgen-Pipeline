@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import os
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import requests
@@ -477,7 +478,7 @@ CANDIDATE_QUERIES = [
 
 # Scrape lanes as DATA, so main.py's control flow does not change when a lane is
 # added. Each entry is (label, queries, overrides): the label goes to Run_Log's
-# lanes column, and the overrides go to run_scrape() per lane.
+# lanes column, and the overrides go to _run_scrape() per lane.
 #
 # Lane A's override repeats what BASE_INPUT already says. That is deliberate: it
 # makes the lane self-describing about its population, which is the entire point
@@ -516,13 +517,13 @@ def theoretical_max_records() -> int:
     lane saturating that LANE'S maxPosts cap. 22 queries x 20 = 440 today.
 
     Per-lane, not BASE_INPUT-wide, because maxPosts is an overridable key and
-    run_scrape applies each lane's overrides to the payload (scrape_probe's arm A
+    _run_scrape applies each lane's overrides to the payload (scrape_probe's arm A
     already raises it to 50 through the same mechanism). Reading the global would
     understate the bound for any lane that raised it -- a lane of 22 queries at
     maxPosts 50 has a true bound of 1100, and a global read computes 440 and arms
     B7 at 595 on a perfectly legitimate configuration. That is the exact trap
     deriving the ceiling exists to remove, so the derivation has to follow the
-    same override precedence run_scrape does."""
+    same override precedence _run_scrape does."""
     return sum(len(queries) * (overrides or {}).get("maxPosts", BASE_INPUT["maxPosts"])
                for _, queries, overrides in LANES)
 
@@ -540,8 +541,21 @@ def _token() -> str:
 _TERMINAL = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT")
 
 
-def run_scrape(queries: list[str], timeout_s: int = 1800,
-               overrides: dict | None = None) -> dict:
+# PRIVATE as of this refactor: scrape_lane is now THE ONE SEAM, and every
+# substitution point in the repo used to sit one level below it, at this
+# function. That is not a hypothetical risk -- it is exactly how three
+# measurement harnesses (keyword_yield.py, measure_keyword_candidates.py and
+# scrape_probe.py) ended up on the un-retried path without anyone
+# deciding that on purpose, and every "measured dead keyword" verdict this
+# project holds was taken that way. Renaming this private does not close that
+# hole by itself -- it is a CONVENTION, not enforcement. Python does not stop
+# `from .apify_client import _run_scrape`, and scrape_probe.py already imports
+# `_token`, a private of exactly this shape, for its own probing needs. What
+# the underscore buys is that reaching the raw path now requires writing an
+# explicit, greppable, code-reviewable import of a name that says "private" on
+# its face -- instead of calling a function that looked like the normal way in.
+def _run_scrape(queries: list[str], timeout_s: int = 1800,
+                overrides: dict | None = None) -> dict:
     """Start an actor run and poll to completion. Returns the run object
     (contains defaultDatasetId and finishedAt). Retry policy per the module
     header: bounded retry on start, fault-tolerant ticks on the poll.
@@ -684,7 +698,7 @@ def _parse_finished_at(finished: str) -> datetime:
 #
 # WHY BATCH. The serial arm -- one query per actor call, which is what
 # keyword_yield.py and measure_keyword_candidates.py both do
-# (`run_scrape([keyword])`) -- reads a 30.0% zero rate on demonstrably-alive
+# (`_run_scrape([keyword])`) -- reads a 30.0% zero rate on demonstrably-alive
 # keywords, 12 of 40 draws across two designs
 # (docs/step1_serial_baseline_2026-08-12.md). Production at 18-in-one-call read
 # 44% first-pass on the cycle above. If that gap is concurrency, a smaller
@@ -754,8 +768,72 @@ def _batched(queries: list[str]) -> list[list[str]]:
             for i in range(0, len(queries), SCRAPE_BATCH_SIZE)] or [list(queries)]
 
 
+@dataclass(frozen=True)
+class ScrapeRun:
+    """One actor call's own facts -- one instance per `_run_scrape`
+    invocation, first-pass batch or retry batch alike. Exists so per-run
+    metadata (what did THIS call cost, what dataset did it write) survives
+    past the merge into ScrapeResult.items, instead of being discarded the
+    moment the items are pooled.
+
+    `usage_total_usd` is why this is worth keeping at all: the vendor's
+    pay-per-event schedule prices a zero-result run at exactly $0.00105,
+    which makes per-query zero rates readable for free straight off this
+    field, retention-proof, instead of being reconstructed after the fact
+    from an Apify bill (which is how the 2026-08-12 measurement that led to
+    batching had to be done -- see SCRAPE_BATCH_SIZE's comment)."""
+    run_id: str | None
+    dataset_id: str | None
+    usage_total_usd: float | None
+
+
+@dataclass(frozen=True)
+class ScrapeResult:
+    """What one scrape_lane call produced. It reports; it decides nothing --
+    facts and named absences only, same register as AuthorProfile and
+    PostingAccount. Nothing here judges whether a lane's yield was good,
+    whether a query is dead, or what to do about it; that judgment stays
+    with the caller.
+
+    `runs` carries ONE ENTRY PER ACTOR CALL, across every batch AND the
+    retry pass -- there are N runs per scrape_lane call, not one.
+    SCRAPE_BATCH_SIZE alone makes a 31-query lane four first-pass runs
+    before any retry batch is even counted.
+
+    `retried` is a NAMED ABSENCE, and it exists because `still_missing == ()`
+    is ambiguous on its own: it means "nothing stayed empty" when a retry ran
+    and "no retry was attempted" (raw=True) when one did not. `retried` is
+    the only thing that separates those two readings. A caller that reads
+    `still_missing` without reading `retried` can silently treat a raw,
+    un-retried result as a clean one -- which is the exact failure mode this
+    whole refactor exists to make impossible to reach by accident.
+
+    `first_call_counts` / `retry_counts` stay plain dicts, not frozen ones:
+    `frozen=True` on the dataclass prevents rebinding the FIELD, not
+    mutating the mapping it points to, and typing them as some frozen-map
+    wrapper would be a claim about immutability the type does not actually
+    make.
+
+    Per-run metadata lives here, on `runs`, rather than being dug out of the
+    Apify run-list API after the fact, because it carries a measurement that
+    is otherwise expensive to recover: a zero-result run costs exactly
+    $0.00105 on the vendor's pay-per-event schedule, which makes per-query
+    zero rates readable for free off `runs` and retention-proof -- no need
+    to reconstruct them from a bill days later, the way the batching change
+    above had to be justified."""
+    items: tuple[dict, ...]
+    finished_at: datetime | None
+    requested: tuple[str, ...]
+    first_call_counts: dict[str, int]
+    missing: tuple[str, ...]
+    retry_counts: dict[str, int]
+    still_missing: tuple[str, ...]
+    runs: tuple[ScrapeRun, ...]
+    retried: bool
+
+
 def scrape_lane(queries: list[str], overrides: dict | None = None,
-                 timeout_s: int = 1800) -> tuple[list[dict], datetime, dict]:
+                 timeout_s: int = 1800, raw: bool = False) -> ScrapeResult:
     """Run one lane end-to-end -- start, fetch, detect and recover per-query
     empty returns -- and hand back everything main.py's lane loop needs.
 
@@ -801,25 +879,47 @@ def scrape_lane(queries: list[str], overrides: dict | None = None,
     function could ever make that false, fix the function; do not loosen the
     ceiling to compensate.
 
-    Returns (raw_items, finished_at, diagnostics):
-      raw_items      -- every item from the first call plus (if it ran) the
-                         retry call, unprocessed (map_record has not run).
-      finished_at    -- aware UTC datetime, the max of both calls.
-      diagnostics    -- {
-        "requested": queries requested (echoed back, for logging),
-        "first_call_counts": {query: count} observed in the first call,
-        "missing": queries that returned exactly 0 in the first call,
-        "retry_counts": {query: count} recovered by the retry
-                         ({} if no retry ran),
-        "still_missing": queries that read 0 again after the retry
-                          ([] if no retry ran or nothing stayed empty),
-      }
-    """
+    B7 PRECONDITION, STATED BUT NOT VERIFIED: the bound above only holds if
+    `missing` is computed correctly, and `missing` is computed by EXACT
+    STRING MATCH against the actor's own echoed `query.search`. Nothing here
+    verifies that field stays present and unnormalised. If the actor ever
+    stops echoing it, or starts echoing a normalised form (case-folded,
+    trimmed, reordered), every query would read as missing, a full retry
+    would fire every cycle at doubled spend, silently, and unattributed
+    items would arrive from BOTH the first-pass and retry calls -- which
+    breaks the very non-overlap the B7 note above depends on. This is a
+    known unverified precondition, not something this change fixes.
+
+    THE `raw` ARGUMENT. `raw=False` (the default) is retry-on: it is
+    unabridged from this function's pre-refactor behaviour, and production
+    reads this path. `raw=True` runs the first pass only and returns
+    whatever came back, no retry call made at all.
+
+    Both readings are wanted, but they answer different questions: retried
+    answers "what is this string worth IN PRODUCTION", raw answers "how
+    UNRELIABLE is the actor on this string". `retried` being the *default*,
+    and the *easiest* path to reach (a bare `_run_scrape([keyword])` call,
+    no retry logic to opt into), is what corrupted the dead-keyword corpus
+    this project has been correcting ever since P82 added the retry here.
+    The trigger case, worth naming so it is not repeated: "elementary
+    reading teacher" read zero on the un-retried path in two separate paid
+    studies, then scored 71 (Engage) in production hours later. Prefer
+    `raw=False` for any claim about whether a keyword is alive; reach for
+    `raw=True` only when the question is explicitly about the actor's own
+    reliability, not about a specific string's worth.
+
+    Returns a ScrapeResult (see its docstring for what each field reports
+    and, for `retried`, why it exists as a named absence rather than being
+    inferred from `still_missing`)."""
     items: list[dict] = []
     finished_at = None
     first_call_counts: dict[str, int] = {}
+    runs: list[ScrapeRun] = []
     for batch in _batched(queries):
-        run = run_scrape(batch, timeout_s=timeout_s, overrides=overrides)
+        run = _run_scrape(batch, timeout_s=timeout_s, overrides=overrides)
+        runs.append(ScrapeRun(run_id=run.get("id"),
+                              dataset_id=run.get("defaultDatasetId"),
+                              usage_total_usd=run.get("usageTotalUsd")))
         batch_finished = _parse_finished_at(run.get("finishedAt", ""))
         finished_at = (batch_finished if finished_at is None
                        else max(finished_at, batch_finished))
@@ -833,12 +933,17 @@ def scrape_lane(queries: list[str], overrides: dict | None = None,
 
     retry_counts: dict[str, int] = {}
     still_missing: list[str] = []
-    if missing:
+    retried = False
+    if missing and not raw:
+        retried = True
         # The retry is batched too, on the same ceiling. Each missing query
         # appears in exactly ONE retry batch, so this is still "retry once"
         # per query -- a partition, not a loop.
         for batch in _batched(missing):
-            retry_run = run_scrape(batch, timeout_s=timeout_s, overrides=overrides)
+            retry_run = _run_scrape(batch, timeout_s=timeout_s, overrides=overrides)
+            runs.append(ScrapeRun(run_id=retry_run.get("id"),
+                                  dataset_id=retry_run.get("defaultDatasetId"),
+                                  usage_total_usd=retry_run.get("usageTotalUsd")))
             retry_finished_at = _parse_finished_at(retry_run.get("finishedAt", ""))
             finished_at = max(finished_at, retry_finished_at)
             retry_items = fetch_items(retry_run["defaultDatasetId"])
@@ -849,14 +954,17 @@ def scrape_lane(queries: list[str], overrides: dict | None = None,
             items.extend(retry_items)
         still_missing = [q for q in missing if q not in retry_counts]
 
-    diagnostics = {
-        "requested": list(queries),
-        "first_call_counts": first_call_counts,
-        "missing": missing,
-        "retry_counts": retry_counts,
-        "still_missing": still_missing,
-    }
-    return items, finished_at, diagnostics
+    return ScrapeResult(
+        items=tuple(items),
+        finished_at=finished_at,
+        requested=tuple(queries),
+        first_call_counts=first_call_counts,
+        missing=tuple(missing),
+        retry_counts=retry_counts,
+        still_missing=tuple(still_missing),
+        runs=tuple(runs),
+        retried=retried,
+    )
 
 
 def map_record(item: dict, query_fallback: str = "") -> dict:

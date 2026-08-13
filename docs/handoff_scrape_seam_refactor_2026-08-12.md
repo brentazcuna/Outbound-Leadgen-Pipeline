@@ -1,7 +1,67 @@
-# Handoff — the scrape-seam refactor. DESIGNED, NOT BUILT.
+# Handoff — the scrape-seam refactor. **BUILT 2026-08-13.**
 
-**Written 2026-08-12 ~17:50 ET. Brent's instruction: build this in a NEW
-session, when he says so. Do not start it because you found this file.**
+**BUILT 2026-08-13 on Brent's word, branch `scrape-seam-refactor`.** Decisions
+1–8 are implemented; this section records what actually landed and the two
+things that came out differently from the plan. **Candidate 2 — the
+`src/spend_gate.py` registry — is NOT built.** It was settled as part of this
+work and is the next step, not a loose end nobody noticed.
+
+Everything below this section is the plan as written on 2026-08-12, kept
+unedited because its reasoning is what the new code comments point back at.
+
+## What landed
+
+| Decision | Where |
+|---|---|
+| 1 retried by default, raw available | `scrape_lane(..., raw=False)` |
+| 2 one seam | `run_scrape` → `_run_scrape`; no alias, no compatibility shim |
+| 3 frozen `ScrapeResult` | plus `ScrapeRun`, one per actor call |
+| 4 raw = un-retried only | batch size stays a module constant |
+| 5 collapse the two `run_pass` | shared body in `keyword_yield`; `measure_keyword_candidates.run_pass = ky.run_pass`, pinned by an IDENTITY check |
+| 6 names | `ScrapeResult` / Empty Return; the `CONTEXT.md` binding is flipped |
+| 7 internal seam + transport fake | `tests_logic` keeps its fixtures; `tests_main_integration`'s `_lane_ptr` / `_retry_expected` are gone |
+| 8 merge then verify | **NOT DONE — the open step. Protocol is at the bottom of this file.** |
+
+Suites: **1412 / 78 / 25**, floors recounted from `grep -c '^PASS'`.
+Seven mutations run, all killed by a named check.
+
+**Two things the plan did not predict:**
+
+- **`ScrapeResult` gained a ninth field, `retried`, which decision 3 did not
+  list.** Decision 1 forces it: once a raw path exists, `still_missing == ()`
+  is ambiguous — "nothing stayed empty" under a retry, "no retry was
+  attempted" under raw — and a caller reading one without the other takes a
+  raw result for a clean one. That is the exact confusion this refactor
+  exists to remove, so the flag is not decoration.
+- **One mutation SURVIVED on the first pass and bought a real test.**
+  Defaulting `usage_total_usd` to `0.0` at the *first-pass* capture site
+  passed the entire suite: there are TWO capture sites (the first-pass loop
+  and the retry loop) and the coverage only reached the retry one. Recorded
+  because it is exactly the failure `run_suites.py`'s own rules warn about —
+  a green suite proving less than it looks like it proves.
+
+**Risk 1 is now pinned by a test, not by care.** The Run_Log Notes string is
+asserted byte-for-byte in `tests_main_integration.py` scenario L, and the
+mutation that reverts one `list(...)` to a tuple interpolation is killed by
+it. `ScrapeResult`'s sequence fields are tuples, and `('q',)` is not `['q']` —
+that one-character difference would have rewritten the live instrument
+mid-measurement with every other test green.
+
+**Risk 3 is untouched: every spend gate still sits at its call site.** The P89
+gate test and the `$0 by construction` recompute test both had their
+rebindings MOVED from `run_scrape` to `scrape_lane`. Left alone they would
+have gone on passing while watching a function the code under test no longer
+calls — a gate test that cannot fail, which reads as coverage and is worse
+than none.
+
+**A consequence to carry, written into `scrape_probe.py` at the call site:**
+arms now batch and retry, where arms A/B/D/F/G/H were each one un-retried
+call. Re-running an arm is not directly comparable to its recorded figure.
+The same caveat applies to both keyword harnesses and to
+`docs/step1_serial_baseline_2026-08-12.md`'s 30.0% zero rate, which stays a
+raw-path number.
+
+---
 
 Eight decisions were settled with Brent in a grilling pass. They are **not open
 for re-litigation** — if you disagree, say so and get his call, do not quietly

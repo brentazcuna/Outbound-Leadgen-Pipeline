@@ -81,29 +81,34 @@ holds the display name instead, because that tab is the human-facing one.
 
 ## Scraping
 
-**Scrape Result** — what one scrape call produced: the raw records, the finish
-time (the **max** across every actor call the request made, never the last
-one), the per-run metadata — run id, dataset id, `usageTotalUsd` — and the
-Empty Returns as its named absences. It reports; it decides nothing.
+**Scrape Result** — what one `scrape_lane` call produced: the raw records, the
+finish time (the **max** across every actor call the request made, never the
+last one), the per-run metadata — run id, dataset id, `usageTotalUsd`, one
+entry per actor call rather than one per request — and the Empty Returns as
+its named absences. It reports; it decides nothing. Returned as a frozen
+dataclass in the same register as `Author Profile` and `Posting Account`.
 
-**DESIGNED, NOT BUILT — and this entry stated otherwise for a day.** As
-written on 2026-08-12 this paragraph said the concept is "returned as a frozen
-dataclass in the same register as `Author Profile` and `Posting Account`."
-Present tense, and false at the moment of writing: `scrape_lane` returns a
-3-tuple today. The dataclass is decision 3 of
-`docs/handoff_scrape_seam_refactor_2026-08-12.md`, which is deliberately not
-built and is not to be started without Brent's word. **The concept is real and
-worth naming now** — the code already produces every one of these facts, just
-not behind one type — so the entry stays, saying which half is code and which
-half is plan. The binding below asserts the ABSENCE, so the day the dataclass
-lands this check fails and makes whoever built it correct these words.
+**BUILT 2026-08-13**, as decision 3 of
+`docs/handoff_scrape_seam_refactor_2026-08-12.md`. This entry was written on
+2026-08-12 describing the concept in the present tense while `scrape_lane`
+still returned a 3-tuple, so the binding below was inverted to assert the
+type's **absence** — which meant the P88 glossary check failed the moment the
+dataclass landed, forcing whoever built it to come back and correct these
+words. That is what happened, and the inversion is now gone: the binding
+asserts the type exists and is frozen.
+
+`retried` is the field that carries the least obvious fact. `still_missing`
+being empty is ambiguous on its own — it means "nothing stayed empty" after a
+retry and "no retry was attempted" under `raw=True` — so the flag is what
+separates a clean result from an un-retried one. Reading `still_missing`
+without it is how a raw reading gets mistaken for a production one.
 
 Per-run metadata belongs in the result rather than somewhere a caller digs out
 of the Apify run-list API afterwards, because it carries a measurement that is
 otherwise expensive to recover: a zero-result run costs exactly `$0.00105`
 (vendor pay-per-event schedule), which makes per-query zero rates readable for
 free and retention-proof.
-<!-- binds: dataclass:!src.apify_client.ScrapeResult -->
+<!-- binds: dataclass:src.apify_client.ScrapeResult -->
 
 **Empty Return** — a query that came back with **zero rows while the actor run
 SUCCEEDED**. Not an error, and that is the whole point of naming it: the run is

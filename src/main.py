@@ -58,8 +58,7 @@ def daily() -> None:
             # once. finished_at is already the max across the lane's own
             # calls; see scrape_lane()'s docstring for why an earlier clock
             # is never allowed to win.
-            items, finished_at, diagnostics = apify_client.scrape_lane(
-                queries, overrides=overrides)
+            result = apify_client.scrape_lane(queries, overrides=overrides)
             # MAX across lanes, not the last one seen. scrape_time is NOT what
             # anchors Engage_Before -- Patch 50 anchors that on POST_DATE
             # (scoring.compute_times) -- but it does set two things that an
@@ -68,7 +67,8 @@ def daily() -> None:
             # decide which rows are "this cycle's". Taking the earlier of two
             # lanes would make every post look younger than it is and misdate the
             # whole batch.
-            scrape_time = finished_at if scrape_time is None else max(scrape_time, finished_at)
+            scrape_time = (result.finished_at if scrape_time is None
+                          else max(scrape_time, result.finished_at))
             # map_record's query_fallback is a single STRING, and this lane
             # runs `queries` (plural, currently 22) as one Apify call -- the
             # actor's response only tells us which lane a post came from, not
@@ -87,22 +87,31 @@ def daily() -> None:
             # honest about the loss instead.
             lane_id = label.split(":", 1)[0].strip()
             query_fallback = f"lane:{lane_id} (unattributed, {len(queries)} queries)"
-            records.extend(apify_client.map_record(i, query_fallback) for i in items)
+            records.extend(apify_client.map_record(i, query_fallback) for i in result.items)
             lanes_run.append(label)
-            still_missing_all.extend(diagnostics["still_missing"])
+            still_missing_all.extend(result.still_missing)
             # Surface the empty-query recovery so a cycle that lost supply is
             # visible after the fact, same channel as every other per-cycle
             # note. Silent when nothing was missing -- the common case.
-            if diagnostics["missing"]:
-                n = len(diagnostics["missing"])
+            #
+            # result.missing / result.still_missing are TUPLES on ScrapeResult
+            # (frozen-dataclass idiom, see apify_client.ScrapeResult), but the
+            # Notes string below is a byte-for-byte-preserved instrument --
+            # P85's batching hypothesis was falsified against it and P86's
+            # candidate read depends on it staying identical. A tuple
+            # interpolates as `('a', 'b')`; the list it replaces interpolated
+            # as `['a', 'b']`. list(...) here is not a style choice, it is
+            # what keeps the rendered string unchanged.
+            if result.missing:
+                n = len(result.missing)
                 note = (f"apify lane '{lane_id}': {n} quer{'y' if n == 1 else 'ies'} "
-                        f"returned 0 on the first call {diagnostics['missing']}, "
+                        f"returned 0 on the first call {list(result.missing)}, "
                         f"retried once")
-                recovered = sorted(diagnostics["retry_counts"])
+                recovered = sorted(result.retry_counts)
                 if recovered:
                     note += f"; recovered {recovered}"
-                if diagnostics["still_missing"]:
-                    note += f"; still empty after retry: {diagnostics['still_missing']}"
+                if result.still_missing:
+                    note += f"; still empty after retry: {list(result.still_missing)}"
                 notes.append(note)
         if scrape_time is None:
             raise RuntimeError("No scrape completed")

@@ -276,28 +276,19 @@ def _resolve_control_n() -> int:
     return CONTROL_N_DEFAULT
 
 
-def run_pass(keyword: str, max_posts: int, posted_limit: str) -> tuple[list[dict], Exception | None, dict]:
-    """One keyword, one Apify run. Mirrors keyword_yield.run_pass exactly
-    (never raises -- a failed keyword must not cost the others) with one
-    addition: the raw run metadata (id, dataset, usageTotalUsd) is returned
-    too, for the cost reconciliation at the end. `authorsIndustryId: ["67"]`
-    is NOT overridden -- BASE_INPUT already carries it, so the population
-    stays identical to production's without restating it here."""
-    try:
-        run = apify_client.run_scrape(
-            [keyword], overrides={"maxPosts": max_posts, "postedLimit": posted_limit}
-        )
-        items = apify_client.fetch_items(run["defaultDatasetId"])
-    except Exception as exc:  # noqa: BLE001 -- isolate one keyword's failure
-        return [], exc, {}
-    records = [apify_client.map_record(item, query_fallback=keyword) for item in items]
-    meta = {
-        "keyword": keyword,
-        "run_id": run.get("id"),
-        "dataset_id": run.get("defaultDatasetId"),
-        "usageTotalUsd": run.get("usageTotalUsd"),
-    }
-    return records, None, meta
+# run_pass is bound, not copied. The two bodies were near-identical -- this
+# module's own docstring used to say it "mirrors keyword_yield.run_pass
+# exactly ... with one addition", and that addition (the raw run metadata:
+# id, dataset, usageTotalUsd) is now a field on apify_client.ScrapeResult,
+# which keyword_yield.run_pass already returns. There is nothing left for a
+# second copy to add, so this is deliberately the SAME OBJECT as
+# ky.run_pass, not a reimplementation that could drift from it -- see
+# ky.run_pass's docstring (keyword_yield.py) for what it does, the
+# scrape_lane behaviour change (passes are now retried by default) and why
+# it reads no environment. `authorsIndustryId: ["67"]` is still not
+# overridden here -- BASE_INPUT already carries it, so the population stays
+# identical to production's without restating it in either script.
+run_pass = ky.run_pass
 
 
 def dedup_records(keyword_records: dict[str, list[dict]]) -> tuple[dict[str, dict], dict[str, set[str]]]:
@@ -490,23 +481,39 @@ def run_control(
     }
 
 
-def reconcile_cost(run_metas: list[dict], gate_estimate: float) -> list[str]:
-    """Real Apify spend, read off usageTotalUsd on each run's own result
-    object, against the arithmetic printed at the gate -- the 08-09 study
-    never did this and its '$4.40' figure was never checked against a bill.
-    Fix that here."""
+def reconcile_cost(run_results: list[tuple[str, apify_client.ScrapeResult]],
+                   gate_estimate: float) -> list[str]:
+    """Real Apify spend, read off usage_total_usd on each ACTOR RUN's own
+    result object, against the arithmetic printed at the gate -- the 08-09
+    study never did this and its '$4.40' figure was never checked against a
+    bill. Fix that here.
+
+    UNIT OF MEASUREMENT CHANGED: per-keyword -> per-actor-run. Before the
+    scrape_lane collapse, run_pass made exactly one actor call per keyword,
+    so a per-keyword dict could only ever record one run's usage. run_pass
+    now goes through scrape_lane, which retries a keyword that came back
+    empty -- a retried keyword genuinely costs TWO actor runs, and a
+    per-keyword count could never represent that; it would either drop the
+    retry's spend or overwrite the first call's. Counting every
+    apify_client.ScrapeRun across every ScrapeResult is more accurate, not a
+    regression: if this reports more runs than there are keywords, that is
+    retries being counted correctly, not a bug -- see scrape_lane's
+    docstring in src/apify_client.py for why a keyword can cost two runs."""
     lines = ["## Cost reconciliation (Apify)", "",
              f"gate estimate (before any run): ${gate_estimate:.2f}"]
-    measured = [m for m in run_metas if m.get("usageTotalUsd") is not None]
+    all_runs: list[tuple[str, apify_client.ScrapeRun]] = [
+        (kw, run) for kw, result in run_results for run in result.runs
+    ]
+    measured = [(kw, run) for kw, run in all_runs if run.usage_total_usd is not None]
     if measured:
-        total = sum(m["usageTotalUsd"] for m in measured)
-        lines.append(f"actual total (usageTotalUsd, {len(measured)}/{len(run_metas)} "
+        total = sum(run.usage_total_usd for _kw, run in measured)
+        lines.append(f"actual total (usage_total_usd, {len(measured)}/{len(all_runs)} "
                      f"runs reported it): ${total:.4f}")
-        if len(measured) < len(run_metas):
-            missing = [m["keyword"] for m in run_metas if m.get("usageTotalUsd") is None]
-            lines.append(f"  usageTotalUsd missing on: {missing}")
+        if len(measured) < len(all_runs):
+            missing = [kw for kw, run in all_runs if run.usage_total_usd is None]
+            lines.append(f"  usage_total_usd missing on runs for: {missing}")
     else:
-        lines.append("actual total: unavailable -- usageTotalUsd absent on every run object")
+        lines.append("actual total: unavailable -- usage_total_usd absent on every run object")
     lines.append("")
     return lines
 
@@ -518,7 +525,8 @@ def _fmt_pct(x: float | None) -> str:
 def build_report(
     candidates: list[tuple[str, str]], arms_used: list[str], keyword_reports: list[dict],
     arm_agg: dict[str, dict], live_us_share: float | None, live_us_n: int,
-    control: dict | None, run_metas: list[dict], gate_estimate: float,
+    control: dict | None,
+    run_results: list[tuple[str, apify_client.ScrapeResult]], gate_estimate: float,
     scored: bool, posted_limit: str, queries_label: str,
 ) -> str:
     lines: list[str] = []
@@ -605,7 +613,7 @@ def build_report(
         lines.append(row)
     lines.append("")
 
-    lines.extend(reconcile_cost(run_metas, gate_estimate))
+    lines.extend(reconcile_cost(run_results, gate_estimate))
 
     lines.append("## Caveats")
     lines.append("")
@@ -660,20 +668,28 @@ def main() -> int:
         return 2
 
     keyword_records: dict[str, list[dict]] = {}
-    run_metas: list[dict] = []
+    run_results: list[tuple[str, apify_client.ScrapeResult]] = []
     errors: dict[str, str] = {}
     for kw, arm in candidates:
         print(f"\n--- [{arm}] {kw!r} ---")
-        records, err, meta = run_pass(kw, MAX_POSTS, POSTED_LIMIT)
+        records, err, result = run_pass(kw, MAX_POSTS, POSTED_LIMIT)
         if err is not None:
             print(f"  FAILED ({type(err).__name__}: {err})")
             errors[kw] = f"{type(err).__name__}: {err}"
             keyword_records[kw] = []
             continue
+        # usage_total_usd lives per-ScrapeRun now, not per-keyword -- a
+        # retried keyword has two runs, each with its own usage. Sum across
+        # every run this keyword's pass made and print only if at least one
+        # run reported it, preserving the old "print only if present"
+        # behaviour rather than printing a misleading $0.00 when the field
+        # is simply absent from every run object.
+        usd_values = [run.usage_total_usd for run in result.runs
+                      if run.usage_total_usd is not None]
         print(f"  returned {len(records)} records"
-              + (f"  usd={meta.get('usageTotalUsd')}" if meta.get("usageTotalUsd") is not None else ""))
+              + (f"  usd={sum(usd_values)}" if usd_values else ""))
         keyword_records[kw] = records
-        run_metas.append(meta)
+        run_results.append((kw, result))
     if errors:
         print(f"\n{len(errors)} of {len(candidates)} keyword(s) failed: {errors}")
 
@@ -738,7 +754,7 @@ def main() -> int:
 
     report = build_report(
         candidates, arms_used, keyword_reports, arm_agg, live_us_share, live_us_n,
-        control_result, run_metas, scrape_est, scored_mode, POSTED_LIMIT, queries_label,
+        control_result, run_results, scrape_est, scored_mode, POSTED_LIMIT, queries_label,
     )
     print()
     print(report)
