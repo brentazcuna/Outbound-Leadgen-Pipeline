@@ -160,7 +160,214 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1536), # 1516 -> 1536 (RECOUNTED from grep -c '^PASS'):
+    ("tests_logic.py", 1637), # 1617 + 1536 chains MERGED 2026-08-13.
+                              # RECOUNTED from grep -c '^PASS' after the
+                              # merge, NOT derived by adding the two
+                              # branch floors -- this file's own rule,
+                              # and the arithmetic happens to agree
+                              # (1516 base + 101 ledger + 20 census),
+                              # which is a check on the recount rather
+                              # than a substitute for it.
+                              # 1610 -> 1617 (RECOUNTED from grep -c '^PASS'):
+                              # +7 from a SECOND cold review, which found a
+                              # SURVIVING MUTANT in the checks added by the
+                              # first one.
+                              # The canary test stubbed sheets.get_values as
+                              # `lambda rng: rows` -- THE RANGE ARGUMENT WAS
+                              # DISCARDED. Asking for U:W instead of U:X
+                              # passed all 1610 tests. Live, that returns
+                              # 3-wide rows, `len(row) > 3` is never true, the
+                              # evidence cell is always blank, and the canary
+                              # silently reverts to counting Posted_Status
+                              # alone -- the exact defect that hunk removes,
+                              # green suite, docstring claiming otherwise.
+                              # PINNING THE COLUMN ORDER PROVES NOTHING UNLESS
+                              # THE READ ACTUALLY REQUESTS THAT RANGE. The
+                              # stub captures `rng` now.
+                              # Also: a row carrying evidence with a CLEARED
+                              # Posted_At was silent in BOTH directions --
+                              # posted_today matches on an ISO date prefix,
+                              # which a blank fails, so it counted toward no
+                              # cap; and discrepancies() skipped any row it
+                              # could not parse a stamp from, so it raised no
+                              # alarm. The blind-spot note saying so had been
+                              # deleted when the scope changed while the code
+                              # kept the blind spot.
+                              # And the run summary now carries an explicit
+                              # failure marker rather than a fabricated zero:
+                              # "checked, found none" and "never ran" must not
+                              # look identical in the record.
+                              # 1595 -> 1610 (RECOUNTED from grep -c '^PASS'):
+                              # +15 from a COLD REVIEW of the branch, and one
+                              # of them was a live overshoot the module was
+                              # built to prevent.
+                              # THE COUNT WAS max(|A|, |B|), NOT |A union B|.
+                              # Those are equal only when one set contains the
+                              # other. A day holding BOTH an evidence-only row
+                              # (the P78 sweep shape) AND a status-only row (a
+                              # legacy row, a 201 with no comment_id, or a hand
+                              # edit during remediation) came up short.
+                              # Measured: 25 real posts, |A|=22, |B|=24,
+                              # max=24 -> a cap of 25 does not bind and a 26th
+                              # comment posts. The old test ENSHRINED it --
+                              # same fixture, wrong expected value -- because
+                              # "NOT the sum" and "the max" were conflated.
+                              # The sum double-counts the intersection; the
+                              # union is the number of posts that happened.
+                              # Fixture kept, expected value corrected, plus
+                              # the 25-post regression case at the scale where
+                              # it costs a post.
+                              # Also: discrepancies are scoped BY KIND, not by
+                              # date -- a row posted the 5th and swept the 9th
+                              # carries Posted_At = the 5th, so a date scope
+                              # dropped it on the 9th while nothing was wrong
+                              # yet on the 5th. It alerted on NO day. The alert
+                              # now also precedes the stale-sentinel latch, and
+                              # its body describes the kind actually present
+                              # (a 201 with no comment_id yields the opposite
+                              # kind on a genuinely successful post).
+                              # poster_canary was a SIXTH counting site with
+                              # the identical defect; it counts through the
+                              # Ledger now.
+                              # THE CANARY CHECKS ARE DRIVEN, NOT GREPPED: the
+                              # first pair asked whether "counts_as_posted"
+                              # appeared in the function source and BOTH
+                              # mutants survived, because getsource() includes
+                              # the docstring, which names it. A source-text
+                              # check its own docstring satisfies tests
+                              # nothing.
+                              # 1592 -> 1595 (RECOUNTED from grep -c '^PASS'):
+                              # +3 pinning that the queue COLUMN NAMES the
+                              # Ledger reads by string key actually exist in
+                              # QUEUE_COLUMNS, and that the poster writes
+                              # evidence to the same one the Ledger reads.
+                              # Misspell Posted_Comment_ID and source B
+                              # vanishes for every row forever: counts fall
+                              # back to status-only, eligible() stops
+                              # guarding, the alarm goes quiet -- and every
+                              # other test stays green, because the fixtures
+                              # build their own dicts. That is the PR #54
+                              # failure mode (a change that ships inert while
+                              # its title claims an effect), which is why
+                              # this is a mechanical check and not a comment.
+                              # The second check exists because the first is
+                              # a regex over source: it pins that the regex
+                              # actually FOUND the evidence column, so it
+                              # cannot pass by matching nothing.
+                              # 1580 -> 1592 (RECOUNTED from grep -c '^PASS'):
+                              # +12 for Posting Ledger stage 4, the alarm.
+                              # Taking the max PREVENTS the overshoot; this is
+                              # the half that makes the WRITER findable, which
+                              # is the part still unsolved. Two sightings have
+                              # been lost already -- 2026-08-08 sat unread for
+                              # three days and 2026-08-04 was never chased at
+                              # all ("origin unknown; not in any doc").
+                              # Checked BOTH ways, because an alarm has two
+                              # failure modes and only one of them is loud: it
+                              # fires naming the Queue_ID and the overwriting
+                              # Posted_Status text, AND it stays silent on
+                              # clean data and on legacy pre-evidence rows. An
+                              # alarm that cries wolf every wake gets filtered,
+                              # and then the third sighting is lost like the
+                              # first two.
+                              # The PLACEMENT is pinned by its own check: the
+                              # call sits before every early-exit gate, because
+                              # on ET 2026-08-08 the cap was reached and wake
+                              # after wake returned at the daily-cap gate -- an
+                              # alert sited after it would not have fired on
+                              # the one day it was needed. Mutation-verified by
+                              # moving the call, not by reading it.
+                              # And it must NEVER stop the wake: it runs
+                              # outside run()'s per-post try, so an alarm that
+                              # can halt posting is worse than no alarm.
+                              # 1574 -> 1580 (RECOUNTED from grep -c '^PASS'):
+                              # +6 for Posting Ledger stage 3, which gives
+                              # eligible() the evidence clause -- the first
+                              # stage that changes what the poster DOES, which
+                              # is why it ships alone.
+                              # THE SHAPE IT GUARDS DOES NOT EXIST IN
+                              # PRODUCTION, and that is the reason it needs a
+                              # test rather than a note: the observed
+                              # 2026-08-08 writer STAMPS Posted_Status rather
+                              # than clearing it, so every overwritten row
+                              # correctly stayed out of candidacy and nothing
+                              # was double-posted. That was luck. A writer
+                              # that BLANKED the cell on an already-posted row
+                              # would have re-admitted it, and the poster
+                              # would have commented twice under the same
+                              # LinkedIn post as the same identity --
+                              # excluded_urls is within-wake only and would
+                              # not catch it. Nothing in the live sheet would
+                              # fail if this regressed.
+                              # Checked at the unit level AND end to end
+                              # through poster.run, where the candidate filter
+                              # actually lives, each paired with a clean-row
+                              # control so the clause cannot pass by closing
+                              # candidacy for everything.
+                              # 1559 -> 1574 (RECOUNTED from grep -c '^PASS'):
+                              # +15 for Posting Ledger stage 2, the repoint.
+                              # NET of rewrites: the stage-1 parity block
+                              # compared the Ledger against pacing.posted_today
+                              # / posted_in_last_hour / consecutive_failures
+                              # and assignment.last_post_at, and stage 2
+                              # DELETES all four. Those checks now pin the
+                              # values those functions returned on the same
+                              # fixture, verified green at commit 79ce271 --
+                              # which is where the parity claim permanently
+                              # lives, in a commit that still had both sides.
+                              # Deleting them instead would have retired the
+                              # only evidence the refactor changed nothing.
+                              # A mutation pass over the repoint left SEVEN
+                              # survivors, and that is the real content of
+                              # this raise. SIX were PRE-EXISTING gaps stage 2
+                              # merely exposed: nothing drove the candidate
+                              # filter (the cross-wake DOUBLE-POST guard),
+                              # B2's wiring, the wake-start cap gate's
+                              # ordering, or -- because they are inert at N=1
+                              # -- the global per-wake ceiling, decide()'s
+                              # per-account ledger view, or last_posts. The
+                              # seventh was stage 2's own and is the trap
+                              # decide()'s docstring warns about in capitals:
+                              # re-adding `+ posts_this_wake` to a daily count
+                              # that record() already folds it into. A
+                              # docstring warning is not a test. All seven are
+                              # now killed by a named check.
+                              # 1516 -> 1559 (RECOUNTED from grep -c '^PASS'):
+                              # +43 for the Posting Ledger, stage 1
+                              # (src/ledger.py). The load-bearing block is
+                              # PARITY: on clean fixture data every Ledger
+                              # answer is compared against the pacing /
+                              # assignment function it will replace, for two
+                              # accounts, plus four checks pinning that the
+                              # fixture actually discriminates (a fixture
+                              # where every answer is 0 or None would pass
+                              # parity while proving nothing). Without that
+                              # block the stage-2 refactor that repoints five
+                              # call sites is unattributable.
+                              # Then the 2026-08-08 case as a fixture: an
+                              # overwritten Posted_Status with the evidence
+                              # cells intact must STILL count toward the
+                              # daily total, the rolling hour and
+                              # last_post_at -- each paired with the assertion
+                              # that today's pacing/assignment function gets
+                              # that same fixture WRONG, which is what makes
+                              # the test discriminate rather than merely
+                              # agree. max() is driven by taking a source
+                              # away rather than by mocking. discrepancies()
+                              # is checked BOTH ways: it fires on the
+                              # corrupted row and stays silent on clean data,
+                              # because an alarm that fires on clean data
+                              # becomes noise and the next sighting is lost
+                              # (two have been already).
+                              # eligible() is pinned at TODAY'S predicate on
+                              # purpose -- stage 3 adds the evidence clause;
+                              # asserting it here would make stage 1 a
+                              # behaviour change and falsify its parity claim.
+                              # ---- merged from master 2026-08-13: the
+                              # census PR raised the same floor in
+                              # parallel. Both chains kept; the live number
+                              # above is RECOUNTED post-merge, not the sum.
+                              # 1516 -> 1536 (RECOUNTED from grep -c '^PASS'):
                               # +20 for census_discrepancies.py, a read-only
                               # whole-queue audit. SAFETY properties AND
                               # BEHAVIOUR.

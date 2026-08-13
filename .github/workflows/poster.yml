@@ -49,7 +49,8 @@ on:
     # is 04:59 UTC. In-window slots go ~48/day -> ~64/day.
     #
     # No date-rollover hazard from the post-midnight-UTC hours: every gate
-    # (_window_start, _inside_window, _posted_today, _todays_cap) works off
+    # (_window_start, _inside_window, the Ledger's daily count, _todays_cap)
+    # works off
     # ET-local `now`, and the ET date rolls at 04:00 UTC, after the last
     # in-window slot. A 03:00 UTC wake is 23:00 ET the SAME ET day and counts
     # against that day's cap correctly.

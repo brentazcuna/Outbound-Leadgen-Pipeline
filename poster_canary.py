@@ -44,8 +44,8 @@ from datetime import datetime, timedelta, timezone
 import requests
 
 sys.path.insert(0, ".")
-from src import run_log, sheets
-from src.core import ET, PS_POSTED, QUEUE, now_et
+from src import ledger, run_log, sheets
+from src.core import ET, QUEUE, now_et
 
 WINDOW_HOURS = 24
 GH_TIMEOUT = 30
@@ -129,17 +129,28 @@ def _dispatched_runs_since(repo: str, token: str, cutoff: datetime) -> int | Non
 
 
 def _posts_since(cutoff: datetime) -> int:
-    """Comments posted since `cutoff`, from Comment_Review_Queue U:V.
+    """Comments posted since `cutoff`, from Comment_Review_Queue U:X.
 
-    Two columns, not the whole tab: this runs on a schedule and has no reason
-    to pull 29 columns of every row to count timestamps.
+    A narrow column range, not the whole tab: this runs on a schedule and has
+    no reason to pull 29 columns of every row to count timestamps.
+
+    COUNTS THROUGH ledger.counts_as_posted [2026-08-13]. This was a SIXTH
+    place deciding what a completed post looks like, and it read Posted_Status
+    alone -- so the same external writer that caused the 2026-08-08 cap
+    overshoot would also lower this count and could push the canary under its
+    floor, opening a "throughput collapsed" issue on a day when nothing
+    collapsed. Widened U:V -> U:X to carry the evidence column; two extra
+    columns on a once-daily read is not a cost worth reasoning about.
     """
-    values = sheets.get_values(QUEUE.cols("Posted_Status", "Posted_At"))
+    values = sheets.get_values(QUEUE.cols("Posted_Status", "Posted_Comment_ID"))
     count = 0
     for row in values:
-        status = (row[0] if len(row) > 0 else "").strip()
+        cells = {
+            "Posted_Status": row[0] if len(row) > 0 else "",
+            "Posted_Comment_ID": row[3] if len(row) > 3 else "",
+        }
         stamp = (row[1] if len(row) > 1 else "").strip()
-        if status != PS_POSTED or not stamp:
+        if not ledger.counts_as_posted(cells) or not stamp:
             continue
         try:
             ts = datetime.fromisoformat(stamp)
@@ -149,7 +160,7 @@ def _posts_since(cutoff: datetime) -> int:
             # Every real Posted_At is tz-aware ET (poster.run uses now_et()).
             # A naive value is legacy sheet data; treat it as ET rather than
             # raising or comparing aware against naive. Same choice
-            # pacing.posted_in_last_hour makes, for the same reason.
+            # ledger._parse_stamp makes, for the same reason.
             ts = ts.replace(tzinfo=ET)
         if ts >= cutoff:
             count += 1

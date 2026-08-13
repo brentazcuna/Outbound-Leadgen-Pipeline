@@ -28,10 +28,11 @@ Nothing here is built. No code has been written against it.
 **Revised 2026-08-12** after an architecture review of the posting subsystem.
 Still unbuilt and waiting on a go-ahead, in the order they should land:
 
-1. **The Posting Ledger** (`docs/overshoot_prevention_plan_2026-08-12.md`) —
-   one module answering "what has this account done", with the
-   evidence-not-status fix inside it. Free at runtime, and the **prerequisite
-   for anything that concentrates posting on one identity**.
+1. ~~**The Posting Ledger**~~ (`docs/overshoot_prevention_plan_2026-08-12.md`)
+   — **SHIPPED 2026-08-13, stages 1-4** (branch `ledger-stage-1`, `79ce271` →
+   `a38cbf4`). `src/ledger.py` answers "what has this account done" for all
+   five former call sites; counts take the max across status and evidence, so
+   no single source can lower one. The prerequisite for 7d is met.
 2. **Cap resolution as a seam** — `(PostingAccount, Config, now) →
    EffectiveLimits`. **Before 7b, not after** (see below).
 3. **Priority waterfall, stages 7a–7f** (this document) — sheet widening first,

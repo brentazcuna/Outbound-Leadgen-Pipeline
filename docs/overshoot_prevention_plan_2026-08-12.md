@@ -6,7 +6,28 @@ at every counting site." **That phrasing was the finding.** A change described a
 *at every site* is a change asking for a module. This revision lands it as one.
 
 Prerequisite for `docs/multi_account_priority_plan_2026-08-12.md` stage 7d.
-Nothing built.
+
+**STAGES 1-4 SHIPPED 2026-08-13**, branch `ledger-stage-1`, commits `79ce271`
+(module at parity), `2e0d164` (43 checks), `d530a3b` (the repoint), `cac286d`
+(`eligible()` gains the evidence clause), `a38cbf4` (the alarm). Suites
+1595/78/25. **STAGE 5 IS DELIBERATELY NOT BUILT** -- see its row in the
+staging table: sources C and D defend against a FUTURE writer that clears the
+evidence columns, which the observed one does not, and this plan says not to
+build them on speculation. Nothing about them is blocked; behind the Ledger's
+interface they are internal detail, addable without touching a caller.
+
+Two things worth carrying forward from building it:
+
+- **A mutation pass over stage 2 left seven survivors, and six were
+  PRE-EXISTING gaps the refactor merely exposed.** Nothing drove the candidate
+  filter (the cross-wake double-post guard) or B2's wiring through
+  `poster.run` at all, and three more branches are inert at N=1 by
+  construction. Repointing a call site is a good moment to discover the site
+  was never really tested.
+- **The seventh survivor was the trap this plan's own text warns about** --
+  re-adding `+ posts_this_wake` to a count `record()` already folds it into.
+  It survived because the warning had been written into `decide()`'s
+  docstring, in capitals, and a docstring is not a test.
 
 **This document is item 1 of 2 in the build order.** See that plan's "Build
 order" section, which is the single place both plans are sequenced.

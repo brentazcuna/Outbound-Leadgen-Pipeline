@@ -43,9 +43,9 @@ VIEWS = {
     # WHY: this view could show WHETHER a row says Posted, and nothing about
     # when, as whom, or with what evidence. No workflow in this repo could
     # read those three cells -- sheet-maintenance reads Config only, and the
-    # poster writes them without ever reading them back. So the column
-    # `pacing.posted_today` actually counts (Posted_At) was unreadable, and
-    # every posted-count claim had to be reconstructed from run summaries.
+    # poster writes them without ever reading them back. So the column the
+    # cap's own counter reads (Posted_At) was unreadable, and every
+    # posted-count claim had to be reconstructed from run summaries.
     #
     # That gap is not theoretical. On ET 2026-08-08 the daily cap was
     # overshot (28 against 25) because three already-Posted rows were

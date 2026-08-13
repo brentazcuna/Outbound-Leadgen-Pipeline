@@ -38,7 +38,7 @@ read is what added the `regen_max_cycles` row below:
 | `weekend_post_cap` | **`25`** | was 0, then 3; **raised to 25 on 2026-08-04 (Brent, asked and confirmed)** so weekends match weekdays |
 | `verifier_enabled` | **absent** | falls back to the code default, `TRUE` |
 | `verifier_version` | `verifier_v8` | hand-edited 2026-08-03; agrees with the code default as of P75 |
-| `breaker_tripped` | **empty — NOT tripped** | measured 2026-08-04 by reading the Config tab directly. Was recorded "unknown" because `mode=report` does not print it; that was a tooling limit, not a real unknown. `dump_rows` still cannot read Config — **and it does not expose `Posted_At` or `Posted_By_Account` either** (fixed column set; verified 2026-08-11), so no workflow in this repo can read the timestamp the cap counts. **Still empty 2026-08-08 13:40 UTC — the 08-08 B4 halt did NOT latch it** |
+| `breaker_tripped` | **empty — NOT tripped** | measured 2026-08-04 by reading the Config tab directly. Was recorded "unknown" because `mode=report` does not print it; that was a tooling limit, not a real unknown. `dump_rows` still cannot read Config. **It CAN now read the posting columns — `Posted_At`, `Posted_Comment_ID` and `Posted_By_Account` were added to its queue view on 2026-08-12 (PR #119).** This line said the opposite ("fixed column set; verified 2026-08-11"), and it was overtaken the next day: a `Posted_At` census IS runnable from this repo now. **Still empty 2026-08-08 13:40 UTC — the 08-08 B4 halt did NOT latch it** |
 | `regen_max_cycles` | **`2`** | **THE SHEET DEFINES IT, so the sheet wins.** Read 2026-08-08 13:40 UTC; agrees with `src/config.py`'s default, so the Stage 3 attempt ladder is exactly `max_cycles + 1` = **3**: generate → repair → regenerate. **Raising the regeneration budget is a CELL EDIT, not a code edit** — changing the `raw.get()` default alone is completely inert and every test still passes. Sheet note: "After 2 failed cycles, offenders are dropped (stay Not_Queued); >50% dropped trips B4" |
 
 **Verified ABSENT from the Config tab, 2026-08-08 13:40 UTC — these are CODE
@@ -97,15 +97,19 @@ summaries.
 The daily rows above are complete and independently verified; the lifetime total
 is not. Adding the daily rows to 43 would be wrong — 08-06 was still in progress
 when its row was written. **Count it, do not add it.** A real total needs a
-`Posted_At` census across the whole queue, which nothing in this repo can run
-(see the `dump_rows` limit above).
+`Posted_At` census across the whole queue — **and that is no longer blocked.**
+`dump_rows` gained the posting columns on 2026-08-12 (PR #119), so the census
+is one dispatch away. This line read "which nothing in this repo can run" from
+2026-08-06 until 2026-08-13; the tool changed underneath it and the running
+total went uncounted for a week longer than it needed to. **Whoever wants the
+lifetime number next: run it, do not re-derive it.**
 
 **The 08-07 row said 24 until 2026-08-08 20:45 UTC**, tallied from poster run
-summaries. Recounting off `Posted_At` — the column `pacing.posted_today`
-itself reads — gives 25. **Prefer the sheet to the run summaries for any
-posted count:** the sheet is what the cap counts, so a sheet count and the
-cap message corroborate each other, while a run-summary tally is a separate
-artifact that can silently disagree.
+summaries. Recounting off `Posted_At` — the column the cap's own counter reads
+— gives 25. **Prefer the sheet to the run summaries for any posted count:** the
+sheet is what the cap counts, so a sheet count and the cap message corroborate
+each other, while a run-summary tally is a separate artifact that can silently
+disagree.
 - **QUALIFIED 2026-08-11, and the qualification is important.** That rule is
   right about what the CAP counts and wrong as a general claim about truth. On
   ET 08-08 the sheet said 25 and the run summaries said 28; **the run summaries
@@ -288,10 +292,25 @@ throughput falls to whatever generation delivers.
     since ET 08-08 programmatically and bucketing by ET, then cross-referencing
     every queue_id against the sheet. **Three rows that had posted — QIDs 279,
     310, 322 — were overwritten to `Skipped: superseded (P78 author weekly cap;
-    week of ... already engaged by QID ...)`.** `pacing.posted_today` counts
-    `Posted_Status.strip() == PS_POSTED`, so those three stopped counting.
-    28 − 3 = 25 exactly, no residual. The cap bound three wakes late: real 25th
-    post at 00:30:54Z, first `daily cap 25 reached` at 02:30:54Z.
+    week of ... already engaged by QID ...)`.** The cap's counter read
+    `Posted_Status.strip() == PS_POSTED` and nothing else, so those three
+    stopped counting. 28 − 3 = 25 exactly, no residual. The cap bound three
+    wakes late: real 25th post at 00:30:54Z, first `daily cap 25 reached` at
+    02:30:54Z.
+    - **THIS MECHANISM IS CLOSED AS OF 2026-08-13 — see `src/ledger.py`.**
+      Every count is now the UNION of `Posted_Status` and the posting
+      EVIDENCE (`Posted_Comment_ID`, which only a successful post ever
+      writes): a row counts if EITHER says it posted, so no single source can
+      LOWER a count. **It said "MAXIMUM" until 2026-08-13 and the first
+      implementation took one** — `max(|A|,|B|)` equals the union only when
+      one set contains the other, so a day holding both an evidence-only and a
+      status-only row undercounted and the cap failed to bind. Caught by a
+      cold review. **The word is the error; do not reintroduce it.** **Reproduced
+      in miniature, not replayed:** the test fixture is two rows, and no cap of
+      25 is exercised. Nothing re-runs the 08-08 day; the mechanism is
+      demonstrated, the day is not. **What is closed is the UNDERCOUNT, not the
+      writer** — read the bullets below before concluding anything else was
+      fixed.
 
     | ET day | Posted | Rows not reading `Posted` | Cap |
     |---|---|---|---|
@@ -320,6 +339,27 @@ throughput falls to whatever generation delivers.
       completely between those. **NEEDS A HUMAN:** Sheets **version history** on
       `Comment_Review_Queue` for QIDs 279, 310, 322 names the editing account
       and timestamp in one look.
+      - **STILL TRUE AND STILL OPEN 2026-08-13.** The Ledger does not guard
+        against the writer and was not built to: it counts evidence the writer
+        leaves alone, which bounds the damage without needing to know who it
+        is. **The identification is untouched and it is still the only open
+        half of this incident.** A fourth candidate row exists — **QID 313,
+        which was never posted** (measured 2026-08-12), so the writer sweeps
+        candidates generally rather than targeting posted rows; version
+        history on any ONE of the four answers it.
+      - **What DID change: the next occurrence announces itself.** The poster
+        opens a GitHub issue naming the Queue_IDs whose status and evidence
+        disagree, and the text written over them. It runs before the cap gate
+        and the sentinel latch — which is what 08-08's wakes were exiting at —
+        but **NOT before the breaker latch**, so a latched breaker silences it
+        until a human clears the latch. **Two sightings have been lost to
+        nobody looking; the third will not be.** Watch the repo.
+      - **EXPECT THIS ISSUE TO KEEP COMMENTING UNTIL THE THREE ROWS ARE
+        REPAIRED.** QIDs 279/310/322 still read evidence-without-status, which
+        is never benign, so it is reported every wake by design rather than
+        aged out. **The way to silence it is to repair the rows** (a hand edit
+        via `breaker-triage`), not to widen the filter. If it is ever quiet
+        while those rows are still broken, the alarm is broken.
     - **P78 prevented nothing here.** All three rows had already posted, so the
       author genuinely *was* over-engaged; superseding afterwards removed the
       evidence, not the exposure.
@@ -329,12 +369,19 @@ throughput falls to whatever generation delivers.
       sheet is authoritative for what the *cap counts*, but on 08-08 the run
       summaries were the truer record of what actually shipped. **Neither
       artifact is authoritative alone. Reconcile them.**
+      - **The reconciliation is now performed by the code, every wake**
+        (2026-08-13) — but only between the two columns of the SHEET, and the
+        three 08-08 rows are still not repaired. **The sheet still
+        under-records what is public**, and fixing those rows is still a hand
+        edit through the `breaker-triage` skill.
     - Bounded on Brent's testing account. **Not bounded if `unipile_account_id`
       moves to Derek** — same pairing already flagged as the highest-consequence
       cell in the sheet.
-  - **A FAILED ATTEMPT DOES NOT CONSUME A CAP SLOT.** `pacing.posted_today`
-    counts only rows whose `Posted_Status.strip() == "Posted"`; a `Failed:`
-    row does not match. Read from the code 2026-08-08, not inferred.
+  - **A FAILED ATTEMPT DOES NOT CONSUME A CAP SLOT.** Read from the code
+    2026-08-08, not inferred, and **still true after the 2026-08-13 counting
+    change**: a `Failed:` row matches neither source — the status is not
+    `Posted`, and the failure path writes no `Posted_Comment_ID`, so there is
+    no evidence to count either. Re-verified by reading both predicates.
   - **This bullet said "24 posted, and the gap to 25 is almost certainly the
     failed attempt consuming a slot." BOTH HALVES WERE WRONG and they
     cancelled.** The 24 came from tallying poster run summaries and was one
@@ -541,7 +588,9 @@ throughput falls to whatever generation delivers.
   - **`ALERT_EMAIL_TO` was set on 2026-08-04 and then deleted** when the design
     changed to Issues. If you see it referenced anywhere, that doc is stale.
   - **What has NOT changed:** #54 fixed B2, which until then **could never trip
-    on a live queue** (`_consecutive_failures` sorted by `Posted_At` while the
+    on a live queue** (the failure-streak counter — `_consecutive_failures`
+    then, `ledger.AccountLedger.failure_streak` since 2026-08-13 — sorted by
+    `Posted_At` while the
     failure path wrote only `Posted_Status`, so every `Failed:` row sorted to
     the front on the `""` key and the function returned 0 whenever any post had
     ever succeeded). B2 is newly live — it now has somewhere to fire.

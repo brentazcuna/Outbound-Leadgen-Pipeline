@@ -8,7 +8,7 @@ alone (catch-up throughput, 2026-08-03) was not a rate limit, and run()'s
 loop / the anchor-clamp comment for the catch-up scheduling itself:
 1. Gate, ONCE at wake start: pipeline_enabled, breaker latch clear, inside ET
    window, verify_schemas, stale sentinel check, daily cap not reached,
-   now >= next_post_not_before, B2 (_consecutive_failures). The rolling-hour
+   now >= next_post_not_before, B2 (ledger failure_streak). The rolling-hour
    count (MAX_POSTS_PER_HOUR) is checked fresh before EACH post in the loop,
    not just once at wake start, because it changes as this wake posts.
 2. Pick the oldest Approved row with blank Posted_Status, excluding rows
@@ -37,7 +37,7 @@ The FIRST failure (an exception, or a B3 non-increment) stops the wake
 immediately -- no further posts are attempted even if capacity/schedule
 would otherwise allow more. Both the exception path and the B3 path write a
 real Posted_At alongside the Failed: status, not just Posted_Status -- see
-_consecutive_failures's docstring for why that matters for B2.
+ledger.AccountLedger.failure_streak's docstring for why that matters for B2.
 
 B2: two consecutive Failed posts trip the latch."""
 from __future__ import annotations
@@ -47,6 +47,8 @@ from datetime import date, datetime, timedelta
 
 from . import assignment
 from . import config as config_mod
+from . import ledger
+from . import run_log
 from . import pacing
 from . import posting_account
 from . import sheets
@@ -108,6 +110,136 @@ def _todays_cap(cfg: Config, now: datetime, account: PostingAccount) -> int:
     if now.weekday() >= 5:
         return account.weekend_cap if account.weekend_cap is not None else cfg.weekend_post_cap
     return account.daily_cap if account.daily_cap is not None else cfg.daily_post_cap
+
+
+def _alert_discrepancies(led: ledger.Ledger, now: datetime, summary: dict) -> None:
+    """Stage 4 of the Posting Ledger: report rows whose sources disagree.
+    [2026-08-13]
+
+    Counting the union PREVENTS the overshoot. THIS is what makes the
+    writer findable. The 2026-08-08 incident needed a human on Sheets version history
+    and sat unread for three days; the 2026-08-04 sighting was never chased at
+    all and its note reads "origin unknown; not in any doc." Two sightings,
+    both lost. An alert naming the rows the same day turns version history
+    from archaeology into a one-look answer.
+
+    PLACEMENT, STATED PRECISELY. This docstring used to claim "called before
+    EVERY early-exit gate"; that was false, and a cold review caught it
+    [2026-08-13]. What is true: it runs the
+    moment the queue rows exist, ahead of every gate that can be reached with
+    them in hand.
+
+    AHEAD OF: the stale-`posting` sentinel latch, the daily-cap gate, the
+    spacing gate and B2. FOUR gates still precede it, listed below -- an
+    earlier draft of this docstring said five and the commit message said
+    four; it is four, and verify_schemas is among them by RAISING rather than
+    returning. The cap gate is the one that matters most -- on ET
+    2026-08-08 the cap had been reached, so wake after wake returned there,
+    and an alert sited after it would not have fired on the one day it was
+    needed. The sentinel latch matters for the same reason: a crashed wake is
+    exactly when sheet state is worth inspecting.
+
+    BEHIND (deliberately, and this is the honest boundary): pipeline_enabled,
+    the breaker latch, the posting-window check and verify_schemas. The first
+    three run before `_queue_rows()` has been called, so moving this above
+    them would mean a full-tab read on every disabled, latched or
+    out-of-window wake -- tens per day, to report on rows nobody is changing.
+    A disabled or out-of-window pipeline is not a corruption signal.
+    verify_schemas must stay ahead of any positional read of the tab, which is
+    the whole reason that check exists.
+
+    THE ONE REAL GAP THIS LEAVES: a latched breaker silences this alarm until
+    a human clears the latch. That is worth knowing while investigating a
+    latch, and it is a deliberate trade against the read cost, not an
+    oversight. Where it costs nothing it fires: the rows are already in memory
+    and there is no API call unless something is actually wrong.
+
+    SCOPED BY KIND via discrepancies_on, NOT by date. Evidence-without-
+    status is never benign and is reported whenever it appears; the legacy
+    status-without-evidence shape is scoped to today, because rows posted
+    before the Posted_Comment_ID column existed read that way forever and
+    alerting on them every wake is how an alarm becomes noise, gets filtered,
+    and loses the next real sighting. See discrepancies_on for the full
+    argument and for what that asymmetry costs.
+
+    RECURRENCE IS BY DESIGN, AND ITS COST IS REAL. run_log.alert() comments
+    on the existing OPEN issue rather than opening a new one, and the subject
+    here is a fixed string, so wakes collapse onto one issue. The poster is
+    stateless across wakes and cannot dedupe further.
+
+    Since evidence-without-status stopped being date-scoped, an UNREPAIRED row
+    alerts every wake indefinitely -- at ~32 dispatcher runs a day plus cron,
+    tens of comments a day until a human fixes the cells. Deliberate (a public
+    comment the sheet does not record should not be forgettable), but not
+    free, and two consequences are worth knowing:
+
+    - THE DEDUPE ONLY HOLDS WHILE THE ISSUE IS OPEN. The natural response to a
+      noisy issue is to close it, and the next wake then opens a NEW one with
+      the same title. Repair the rows; do not close the issue.
+    - There is no rate limit and no high-water mark of already-reported
+      Queue_IDs. Either would mean persisting state the poster does not have
+      -- that is source D of the plan, deliberately unbuilt.
+
+    NEVER RAISES. Everything here runs OUTSIDE run()'s per-post try, so an
+    exception would abort the wake -- and an alarm that can stop the pipeline
+    posting is worse than no alarm. run_log.alert() already has this contract
+    for the same reason; the belt-and-braces except is for the code around it.
+    """
+    # THE KEY IS ALWAYS SET -- on the success path below, and on the failure
+    # path in the except. A pre-assignment here would be dead code: the except
+    # already covers every way the try can exit early, and a mutation pass
+    # proved it (deleting the pre-assignment changed no test, because nothing
+    # could reach a state it was protecting).
+    #
+    # Never a fabricated zero. Absent, a caller doing
+    # summary["discrepancies"] would KeyError in exactly the case the blanket
+    # except exists to survive; zero would claim "checked, found none" when
+    # the check never ran -- the negative-observation-as-standing-property
+    # error this project keeps paying for.
+    try:
+        anomalies = led.discrepancies_on(now)
+        summary["discrepancies"] = len(anomalies)
+        if not anomalies:
+            return
+        lines = [
+            f"Queue_ID {a.queue_id} ({a.account_id}): {a.kind}. "
+            f"Posted_Status={a.posted_status!r} Posted_At={a.posted_at} "
+            f"Posted_Comment_ID={a.posted_comment_id}"
+            for a in anomalies
+        ]
+        # Explain only the kinds actually present. A fixed paragraph
+        # describing an overwrite was wrong whenever the anomaly ran the other
+        # way -- and that direction is reachable on a SUCCESSFUL post:
+        # unipile.post_comment returns body.get("comment_id", ""), so a 201
+        # carrying no comment_id writes Posted + Posted_At with blank
+        # evidence, which is status-without-evidence on a comment that really
+        # did land.
+        kinds = {a.kind for a in anomalies}
+        why = []
+        if ledger.EVIDENCE_WITHOUT_STATUS in kinds:
+            why.append(
+                "EVIDENCE WITHOUT STATUS -- the 2026-08-08 shape. The row "
+                "carries a Posted_Comment_ID, which only a successful post "
+                "ever writes, but its status cell no longer says Posted. The "
+                "comment is public and the sheet does not record it."
+            )
+        if ledger.STATUS_WITHOUT_EVIDENCE in kinds:
+            why.append(
+                "STATUS WITHOUT EVIDENCE. The row reads Posted but carries no "
+                "Posted_Comment_ID. Either it was recorded without one (a 201 "
+                "whose body had no comment_id), or the status was set by "
+                "hand. NOT necessarily corruption -- check before acting."
+            )
+        run_log.alert(
+            "Posting Ledger: posted-status and posting-evidence disagree",
+            "\n\n".join(why)
+            + "\n\nCheck Sheets VERSION HISTORY on these rows now, while any "
+            "edit is recent: it names the editing account in one look.\n\n"
+            + "\n".join(lines),
+        )
+    except Exception as exc:  # noqa: BLE001 - an alarm must never stop the wake
+        summary["discrepancies"] = f"check failed: {type(exc).__name__}"
+        print(f"[ledger discrepancy check FAILED: {type(exc).__name__}: {exc}]")
 
 
 def _resolve_accounts(fallback_account_id: str) -> list[PostingAccount]:
@@ -392,6 +524,31 @@ def run(cfg: Config) -> dict:
 
     rows = _queue_rows()
 
+    # fallback_account_id [2026-08-06] -- the account attributed pre-roster
+    # history (see ledger.attributed_to). Kept as its own name distinct from
+    # "the account currently posting," because Stage 5 has more than one of
+    # the latter: this id is specifically the one whose blank-Posted_By_Account
+    # history the attribution proxy folds in, and the one _resolve_accounts
+    # puts first when it is present in the roster.
+    # HOISTED here [2026-08-13] because the ledger below needs it, and the
+    # ledger is built before the sentinel latch can return.
+    fallback_account_id = cfg.unipile_account_id
+
+    # led [2026-08-13]: the wake's single record of what every account has
+    # done, built ONCE from the wake-start snapshot that five separate
+    # counters used to re-derive from, and kept current by led.record() as
+    # this wake posts. Those five each read Posted_Status, a mutable
+    # spreadsheet cell, so an external writer that overwrote it lowered the
+    # daily count and raised the cap's effective ceiling (ET 2026-08-08: 28
+    # posted against a cap of 25). The Ledger counts a row if EITHER the
+    # status or the posting evidence says it posted -- a UNION -- so no single
+    # source can lower a count.
+    #
+    # Built and checked HERE, before the sentinel latch below can return --
+    # see _alert_discrepancies for the full placement rationale.
+    led = ledger.Ledger.from_rows(rows, fallback_account_id)
+    _alert_discrepancies(led, now, summary)
+
     stale_sentinels = [r for r in rows if r["Posted_Status"].strip() == PS_POSTING]
     if stale_sentinels:
         config_mod.trip_breaker(
@@ -403,14 +560,6 @@ def run(cfg: Config) -> dict:
         )
         summary["skipped_reason"] = "stale posting sentinel, latched"
         return summary
-
-    # fallback_account_id [2026-08-06] -- the account attributed pre-roster
-    # history (see pacing.attributed_to). Kept as its own name distinct from
-    # "the account currently posting," because Stage 5 has more than one of
-    # the latter: this id is specifically the one whose blank-Posted_By_Account
-    # history the attribution proxy folds in, and the one _resolve_accounts
-    # puts first when it is present in the roster.
-    fallback_account_id = cfg.unipile_account_id
 
     # accounts [2026-08-06]: the roster this wake may post from, resolved
     # ONCE at wake start (not re-read mid-wake, same discipline as `rows`).
@@ -427,9 +576,7 @@ def run(cfg: Config) -> dict:
     # ordering guarantee, so this is not an arbitrary choice of which
     # account's cap/schedule stands in for "should this wake even try."
     cap = _todays_cap(cfg, now, accounts[0])
-    posted_today_snapshot = pacing.posted_today(
-        rows, now, account_id=fallback_account_id, fallback_account_id=fallback_account_id
-    )
+    posted_today_snapshot = led.for_account(fallback_account_id).posted_today(now)
     if posted_today_snapshot >= cap:
         summary["skipped_reason"] = f"daily cap {cap} reached"
         return summary
@@ -451,9 +598,7 @@ def run(cfg: Config) -> dict:
     # the existing whole-pipeline halt. Do NOT build per-account breaker
     # scoping; that is out of scope for this stage.
     for _b2_account in accounts:
-        if pacing.consecutive_failures(
-            rows, account_id=_b2_account.account_id, fallback_account_id=fallback_account_id
-        ) >= 2:
+        if led.for_account(_b2_account.account_id).failure_streak() >= 2:
             config_mod.trip_breaker("B2", "2 consecutive Unipile post failures")
             summary["skipped_reason"] = "B2 tripped"
             return summary
@@ -491,16 +636,15 @@ def run(cfg: Config) -> dict:
             )
 
     # `rows` (and posted_today_snapshot, taken from it above) is a wake-start
-    # snapshot and goes stale as we post within this wake. Everything below
-    # is keyed PER ACCOUNT, plus one GLOBAL total -- posts_this_wake_total
-    # and MAX_POSTS_PER_WAKE's additional global enforcement (see the loop)
-    # are what stop N accounts from together bursting N x MAX_POSTS_PER_WAKE
-    # in one wake; each account's own entry in posts_this_wake_by_account is
-    # what keeps that same per-account ceiling working, unchanged, for the
-    # single-account case.
-    posts_this_wake_total = 0
-    posts_this_wake_by_account: dict[str, int] = {}
-    posted_stamps_by_account: dict[str, list[datetime]] = {}
+    # snapshot and goes stale as we post within this wake. THE LEDGER IS WHAT
+    # KEEPS UP [2026-08-13]: one ledger.record() per successful post now does
+    # what posts_this_wake_total, posts_this_wake_by_account and
+    # posted_stamps_by_account did between them -- three counters of the same
+    # event, incremented at three different lines, which is how they could get
+    # out of step. The per-account ceiling reads led.for_account(id)
+    # .posts_this_wake() and the ADDITIONAL global ceiling reads
+    # led.posts_this_wake_total(); at N=1 those are numerically identical every
+    # wake, which is exactly why confusing them would slip past every N=1 test.
     posted_ids: list[str] = []
     excluded_rows: set[int] = set()  # sheet rows posted or expiry-marked this wake
     # excluded_urls [2026-08-06]: the same-post/CIB invariant. excluded_rows
@@ -519,28 +663,20 @@ def run(cfg: Config) -> dict:
         # RIGHT NOW, re-evaluated fresh every iteration (same reason the old
         # single-account decide() call was re-evaluated fresh every
         # iteration: the rolling-hour count changes as this wake posts).
-        # posts_this_wake passed to decide() here is the PER-ACCOUNT count,
-        # not the global one -- this is deliberate and easy to get backwards.
-        # At N=1 the two counts are numerically IDENTICAL every wake, which
-        # is exactly why a mistake here would slip past every N=1 test: the
-        # per-wake ceiling must still bind an account to MAX_POSTS_PER_WAKE
-        # of ITS OWN posts (unchanged from before Stage 5), while the
-        # ADDITIONAL global ceiling below (posts_this_wake_total) is what
-        # stops N accounts from together bursting past MAX_POSTS_PER_WAKE
-        # for the wake as a whole.
+        # The AccountLedger handed to decide() is this account's PER-ACCOUNT
+        # view, so the per-wake ceiling binds an account to MAX_POSTS_PER_WAKE
+        # of ITS OWN posts (unchanged from before Stage 5); the ADDITIONAL
+        # global ceiling below is what stops N accounts from together bursting
+        # past MAX_POSTS_PER_WAKE for the wake as a whole.
         available: list[PostingAccount] = []
         first_blocked_reason: str | None = None
         for _account in accounts:
             _cap = _todays_cap(cfg, now, _account)
             _decision = pacing.decide(
-                rows=rows,
-                account_id=_account.account_id,
-                fallback_account_id=fallback_account_id,
+                ledger=led.for_account(_account.account_id),
                 cap=_cap,
                 now=now,
                 npnb=npnb_by_account.get(_account.account_id),
-                posts_this_wake=posts_this_wake_by_account.get(_account.account_id, 0),
-                posted_stamps=posted_stamps_by_account.get(_account.account_id, []),
             )
             if isinstance(_decision, pacing.Allowed):
                 available.append(_account)
@@ -555,7 +691,7 @@ def run(cfg: Config) -> dict:
             # ordering guarantee) -- exactly today's message strings
             # ("daily cap {cap} reached", "spacing: next post not before
             # ...", etc.) when there is only one account.
-            if posts_this_wake_total == 0:
+            if led.posts_this_wake_total() == 0:
                 summary["skipped_reason"] = first_blocked_reason or ""
             break
         # Additional GLOBAL bound [2026-08-06]: IN ADDITION to whatever
@@ -565,19 +701,19 @@ def run(cfg: Config) -> dict:
         # ceiling has already emptied `available` on the branch above (both
         # counts are identical then), so this branch is inert for today's
         # single-account case and exists for N>1.
-        if posts_this_wake_total >= pacing.MAX_POSTS_PER_WAKE:
+        if led.posts_this_wake_total() >= pacing.MAX_POSTS_PER_WAKE:
             break
 
         candidates = [
             r for r in rows
             if r["Reviewer_Decision"].strip() == "Approve"
             and r["Sync_Status"].strip() == "Synced"
-            and not r["Posted_Status"].strip()
+            and led.eligible(r)
             and r["_sheet_row"] not in excluded_rows
             and normalize_url(r["Post_URL"]) not in excluded_urls
         ]
         if not candidates:
-            if posts_this_wake_total == 0:
+            if led.posts_this_wake_total() == 0:
                 summary["skipped_reason"] = "no approved unposted rows"
             break
         # Phase B freshness guard: mark expired/unverifiable candidates out of
@@ -614,27 +750,26 @@ def run(cfg: Config) -> dict:
                 if cand["_sheet_row"] in expired_rows_this_pass:
                     excluded_urls.add(normalize_url(cand["Post_URL"]))
         if target is None:
-            if posts_this_wake_total == 0:
+            if led.posts_this_wake_total() == 0:
                 summary["skipped_reason"] = "no FRESH approved rows (expired ones marked)"
             break
 
         # Assignment [2026-08-06]: WHICH of the available accounts posts this
-        # target. last_posts is rebuilt fresh every iteration (not hoisted
-        # out of the loop) because posted_stamps_by_account grows as this
-        # wake posts -- assignment.last_post_at needs to see THIS wake's own
-        # posts, not just the wake-start snapshot, or two posts in one wake
-        # could both look like they belong to whichever account happened to
-        # post first.
+        # target. last_posts is rebuilt fresh every iteration (not hoisted out
+        # of the loop) because the Ledger's record of THIS wake grows as we
+        # post -- last_post_at has to see this wake's own posts, not just the
+        # wake-start snapshot, or two posts in one wake could both look like
+        # they belong to whichever account happened to post first.
+        # The reason it must not be hoisted is unchanged; what changed
+        # [2026-08-13] is that the freshness now comes from led.record()
+        # rather than from a hand-maintained stamps dict.
         last_posts = {
-            _a.account_id: assignment.last_post_at(
-                rows, _a.account_id, fallback_account_id,
-                extra_stamps=posted_stamps_by_account.get(_a.account_id, []),
-            )
+            _a.account_id: led.for_account(_a.account_id).last_post_at()
             for _a in available
         }
         chosen = assignment.pick_account(target, available, last_posts=last_posts)
         if isinstance(chosen, assignment.Unavailable):
-            if posts_this_wake_total == 0:
+            if led.posts_this_wake_total() == 0:
                 summary["skipped_reason"] = chosen.reason
             break
 
@@ -678,7 +813,25 @@ def run(cfg: Config) -> dict:
             sheets.update_values(QUEUE.cell("Posted_By_Account", sheet_row), [[chosen.account_id]])
             _set_actioned(target["Post_URL"])
             _append_engagement_log(target, post_now, chosen.display_name or chosen.account_id)
-            posted_stamps_by_account.setdefault(chosen.account_id, []).append(post_now)
+            # RECORDED AT THE MOMENT THE POST LANDED [2026-08-13], not after
+            # the spacing write below -- and this is the one place stage 2 is
+            # not a byte-for-byte refactor, so it is stated rather than left
+            # to be discovered.
+            #
+            # Before the Ledger, three counters tracked this event:
+            # posted_stamps_by_account was appended HERE, while
+            # posts_this_wake_total (which summary["posted"] reported) was
+            # incremented AFTER config_mod.set_value. If that Config write
+            # raised, the wake reported "posted: 0" for a comment that was
+            # already public. That is the same class of error as the
+            # 2026-08-08 overshoot -- a real post not counted because a later,
+            # unrelated write disagreed -- and reintroducing it in miniature
+            # inside the module built to end it would be perverse.
+            #
+            # posted_ids moves up with it so summary's count and its
+            # queue_id list can never disagree about the same post.
+            led.record(chosen.account_id, post_now)
+            posted_ids.append(str(target["Queue_ID"]))
             lo, hi = cfg.spacing_minutes
             gap = max(random.randint(lo, hi), MIN_GAP_HARD_FLOOR_MIN)
             # Catch-up anchor [2026-08-03; per-account since 2026-08-06]:
@@ -711,11 +864,6 @@ def run(cfg: Config) -> dict:
                 pacing.npnb_key(chosen.account_id, fallback_account_id),
                 npnb_by_account[chosen.account_id].isoformat(),
             )
-            posts_this_wake_by_account[chosen.account_id] = (
-                posts_this_wake_by_account.get(chosen.account_id, 0) + 1
-            )
-            posts_this_wake_total += 1
-            posted_ids.append(str(target["Queue_ID"]))
             excluded_rows.add(sheet_row)
             # Same-post invariant (see excluded_urls's comment above): every
             # URL that posts this wake is excluded from every OTHER row this
@@ -725,11 +873,11 @@ def run(cfg: Config) -> dict:
         except Exception as exc:  # noqa: BLE001 - every failure becomes sheet state
             # Posted_At on the failure path too [2026-08-04]: previously this
             # wrote ONLY Posted_Status, leaving Posted_At blank on every
-            # Failed: row. That made _consecutive_failures's sort key ("" for
+            # Failed: row. That made the failure-streak sort key ("" for
             # every failure) sort BEFORE every real Posted_At timestamp, so
             # reversed() always started at the most recent SUCCESS instead of
             # the most recent attempt -- B2 could never trip on a live queue
-            # (see _consecutive_failures's docstring). A real timestamp here
+            # (see ledger.AccountLedger.failure_streak). A real timestamp here
             # makes that sort chronological again.
             #
             # Posted_By_Account is deliberately NOT written here [2026-08-05].
@@ -750,7 +898,7 @@ def run(cfg: Config) -> dict:
             # more -- the summary above still reflects whatever posted
             # successfully before this failure.
 
-    summary["posted"] = posts_this_wake_total
+    summary["posted"] = led.posts_this_wake_total()
     if posted_ids:
         summary["queue_id"] = ",".join(posted_ids)
     return summary

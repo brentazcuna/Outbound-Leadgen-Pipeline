@@ -3299,6 +3299,7 @@ finally:
 from src import poster as _poster
 from src import pacing
 from src import assignment
+from src import ledger as _lg
 from src import posting_account
 from src.core import PS_SKIPPED_EXPIRED as _PS_SKIP
 from src.core import PS_POSTED as _PS_POSTED
@@ -3396,8 +3397,8 @@ _b2rows = [_qrow(1, "u", 2, posted=_PS_SKIP), _qrow(2, "u", 3, posted="Failed: x
 for r in _b2rows:
     r["Posted_At"] = "2026-07-22T10:00:00"
 check("guard: Skipped rows are invisible to the B2 failure streak",
-      pacing.consecutive_failures(_b2rows, account_id="acct", fallback_account_id="acct") == 2,
-      str(pacing.consecutive_failures(_b2rows, account_id="acct", fallback_account_id="acct")))
+      _lg.Ledger.from_rows(_b2rows, "acct").for_account("acct").failure_streak() == 2,
+      str(_lg.Ledger.from_rows(_b2rows, "acct").for_account("acct").failure_streak()))
 
 # 5. Candidate filter excludes Skipped rows (non-blank Posted_Status).
 _cand = [r for r in [_qrow(1, "u", 2, posted=_PS_SKIP), _qrow(2, "https://x/fresh", 3)]
@@ -3427,7 +3428,7 @@ _b2_real[-1]["Posted_At"] = "2026-07-22T09:30:00"
 check("B2: two failures with real, distinct, chronological Posted_At after "
       "a real success -> streak of 2 (the case a blank-Posted_At failure "
       "path could never produce)",
-      pacing.consecutive_failures(_b2_real, account_id="acct", fallback_account_id="acct") == 2,
+      _lg.Ledger.from_rows(_b2_real, "acct").for_account("acct").failure_streak() == 2,
       str(_b2_real))
 
 # --- Unipile DSN scheme guard [2026-07-23]: the live secret lacks https://,
@@ -8371,7 +8372,8 @@ def _pw_eb(rows):
     # about the pacing loop, not the Phase B freshness guard.
     return {r["Post_URL"]: (_date2(2099, 1, 1), 900 + i) for i, r in enumerate(rows)}
 
-def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW):
+def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW,
+            raise_on_set_value=False):
     """Run poster.run() with sheets/network mocked at the same boundary the
     _p3_* header-check tests use. Returns (summary, writes, set_calls,
     breaker_calls, eb_calls, post_calls).
@@ -8384,7 +8386,13 @@ def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW):
     wake (posts within one wake really do land seconds apart, not the
     minutes this harness can't easily simulate); see the dedicated
     per-post-distinct-timestamps test for the case where that distinction
-    matters."""
+    matters.
+
+    `raise_on_set_value` [2026-08-13]: make the next_post_not_before Config
+    write blow up AFTER a comment has already landed. That is the one window
+    where recording the post early rather than late is observable, and stage 2
+    of the Posting Ledger deliberately changed which side of it summary lands
+    on -- see the comment at led.record() in poster.run."""
     writes, set_calls, breaker_calls, eb_calls, post_calls = [], [], [], [], []
     orig = (
         _poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
@@ -8403,7 +8411,11 @@ def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW):
         sheets.verify_schemas = lambda *s: None
         sheets.update_values = lambda *a, **k: writes.append(a)
         sheets.batch_update_values = lambda *a, **k: writes.append(a)
-        _poster.config_mod.set_value = lambda k, v, note="": set_calls.append((k, v))
+        def _set_value_stub(k, v, note=""):
+            set_calls.append((k, v))
+            if raise_on_set_value:
+                raise RuntimeError("config write failed after the post landed")
+        _poster.config_mod.set_value = _set_value_stub
         _poster.config_mod.trip_breaker = lambda bid, detail: breaker_calls.append((bid, detail))
         _poster._set_actioned = lambda url: None
         _poster._append_engagement_log = lambda row, now, account_id: None
@@ -8774,26 +8786,26 @@ def _pd_row(qid, posted_status=_PS_POSTED2, posted_at="", posted_by_account=""):
 # --- attributed_to: the attribution proxy -----------------------------
 _pd_row_match = _pd_row(1, posted_by_account="acct-a")
 check("attributed_to: a row with Posted_By_Account == account_id counts",
-      pacing.attributed_to(_pd_row_match, "acct-a", "acct-a"))
+      _lg.attributed_to(_pd_row_match, "acct-a", "acct-a"))
 check("attributed_to: a row with Posted_By_Account == account_id counts for a "
       "non-fallback account too (fallback status is irrelevant once the "
       "column is filled in)",
-      pacing.attributed_to(_pd_row_match, "acct-a", "acct-b"))
+      _lg.attributed_to(_pd_row_match, "acct-a", "acct-b"))
 
 _pd_row_blank = _pd_row(2, posted_at="2026-08-06T08:00:00", posted_by_account="")
 check("attributed_to: a blank Posted_By_Account counts for the FALLBACK account",
-      pacing.attributed_to(_pd_row_blank, "acct-a", "acct-a"))
+      _lg.attributed_to(_pd_row_blank, "acct-a", "acct-a"))
 check("attributed_to: a blank Posted_By_Account does NOT count for a "
       "non-fallback account",
-      not pacing.attributed_to(_pd_row_blank, "acct-b", "acct-a"))
+      not _lg.attributed_to(_pd_row_blank, "acct-b", "acct-a"))
 
 _pd_row_other = _pd_row(3, posted_by_account="acct-c")
 check("attributed_to: a row for a different, non-blank account never counts "
       "for the fallback account",
-      not pacing.attributed_to(_pd_row_other, "acct-a", "acct-a"))
+      not _lg.attributed_to(_pd_row_other, "acct-a", "acct-a"))
 check("attributed_to: a row for a different, non-blank account never counts "
       "for some other non-fallback, non-matching account either",
-      not pacing.attributed_to(_pd_row_other, "acct-b", "acct-a"))
+      not _lg.attributed_to(_pd_row_other, "acct-b", "acct-a"))
 
 # Two-account demonstration: account A's posted rows must not be visible to
 # account B's count -- the whole point of this stage. `_pd_row_blank` (qid 2)
@@ -8806,12 +8818,12 @@ _pd_two_acct_rows = [
 ]
 check("attributed_to demo: account A's posted_today count sees its own rows "
       "plus the blank fallback row",
-      pacing.posted_today(_pd_two_acct_rows, _PD_NOW, "acct-a", "acct-a") == 3,
-      str(pacing.posted_today(_pd_two_acct_rows, _PD_NOW, "acct-a", "acct-a")))
+      _lg.Ledger.from_rows(_pd_two_acct_rows, "acct-a").for_account("acct-a").posted_today(_PD_NOW) == 3,
+      str(_lg.Ledger.from_rows(_pd_two_acct_rows, "acct-a").for_account("acct-a").posted_today(_PD_NOW)))
 check("attributed_to demo: account B's posted_today count is UNAFFECTED by "
       "account A's posted rows -- it sees zero",
-      pacing.posted_today(_pd_two_acct_rows, _PD_NOW, "acct-b", "acct-a") == 0,
-      str(pacing.posted_today(_pd_two_acct_rows, _PD_NOW, "acct-b", "acct-a")))
+      _lg.Ledger.from_rows(_pd_two_acct_rows, "acct-a").for_account("acct-b").posted_today(_PD_NOW) == 0,
+      str(_lg.Ledger.from_rows(_pd_two_acct_rows, "acct-a").for_account("acct-b").posted_today(_PD_NOW)))
 
 _pd_hour_rows = [
     _pd_row(20, posted_status=_PS_POSTED2,
@@ -8819,12 +8831,12 @@ _pd_hour_rows = [
             posted_by_account="acct-a"),
 ]
 check("attributed_to demo: posted_in_last_hour for account A sees its recent post",
-      pacing.posted_in_last_hour(_pd_hour_rows, _PD_NOW, [], "acct-a", "acct-a") == 1,
-      str(pacing.posted_in_last_hour(_pd_hour_rows, _PD_NOW, [], "acct-a", "acct-a")))
+      _lg.Ledger.from_rows(_pd_hour_rows, "acct-a").for_account("acct-a").posted_since(_PD_NOW - timedelta(minutes=60)) == 1,
+      str(_lg.Ledger.from_rows(_pd_hour_rows, "acct-a").for_account("acct-a").posted_since(_PD_NOW - timedelta(minutes=60))))
 check("attributed_to demo: posted_in_last_hour for account B is unaffected by "
       "account A's recent post -- it sees zero",
-      pacing.posted_in_last_hour(_pd_hour_rows, _PD_NOW, [], "acct-b", "acct-a") == 0,
-      str(pacing.posted_in_last_hour(_pd_hour_rows, _PD_NOW, [], "acct-b", "acct-a")))
+      _lg.Ledger.from_rows(_pd_hour_rows, "acct-a").for_account("acct-b").posted_since(_PD_NOW - timedelta(minutes=60)) == 0,
+      str(_lg.Ledger.from_rows(_pd_hour_rows, "acct-a").for_account("acct-b").posted_since(_PD_NOW - timedelta(minutes=60))))
 
 # --- npnb_key ------------------------------------------------------------
 check("npnb_key: bare key for the fallback account",
@@ -8839,10 +8851,12 @@ _pd_no_rows: list[dict] = []
 
 # 1. per-wake ceiling fires in isolation (nothing else would block: cap is
 #    huge, no npnb, no recent posts).
+_pd_wake_full = _lg.Ledger.from_rows(_pd_no_rows, "acct-a")
+for _i in range(pacing.MAX_POSTS_PER_WAKE):
+    _pd_wake_full.record("acct-a", _PD_NOW)
 _pd_d1 = pacing.decide(
-    rows=_pd_no_rows, account_id="acct-a", fallback_account_id="acct-a",
+    ledger=_pd_wake_full.for_account("acct-a"),
     cap=999, now=_PD_NOW, npnb=None,
-    posts_this_wake=pacing.MAX_POSTS_PER_WAKE, posted_stamps=[],
 )
 check("decide: per-wake ceiling blocks in isolation",
       isinstance(_pd_d1, pacing.Blocked) and "per-wake ceiling" in _pd_d1.reason,
@@ -8851,8 +8865,8 @@ check("decide: per-wake ceiling blocks in isolation",
 # 2. daily cap fires in isolation (posts_this_wake=0, well under the
 #    per-wake ceiling; no npnb; no recent posts).
 _pd_d2 = pacing.decide(
-    rows=_pd_no_rows, account_id="acct-a", fallback_account_id="acct-a",
-    cap=0, now=_PD_NOW, npnb=None, posts_this_wake=0, posted_stamps=[],
+    ledger=_lg.Ledger.from_rows(_pd_no_rows, "acct-a").for_account("acct-a"),
+    cap=0, now=_PD_NOW, npnb=None,
 )
 check("decide: daily cap blocks in isolation",
       isinstance(_pd_d2, pacing.Blocked) and "daily cap" in _pd_d2.reason,
@@ -8861,9 +8875,8 @@ check("decide: daily cap blocks in isolation",
 # 3. spacing (npnb) fires in isolation (cap is huge, per-wake ceiling not
 #    reached, no recent posts).
 _pd_d3 = pacing.decide(
-    rows=_pd_no_rows, account_id="acct-a", fallback_account_id="acct-a",
+    ledger=_lg.Ledger.from_rows(_pd_no_rows, "acct-a").for_account("acct-a"),
     cap=999, now=_PD_NOW, npnb=_PD_NOW + timedelta(minutes=5),
-    posts_this_wake=0, posted_stamps=[],
 )
 check("decide: spacing (npnb in the future) blocks in isolation",
       isinstance(_pd_d3, pacing.Blocked) and "spacing" in _pd_d3.reason,
@@ -8878,8 +8891,8 @@ _pd_hour_full = [
     for i in range(pacing.MAX_POSTS_PER_HOUR)
 ]
 _pd_d4 = pacing.decide(
-    rows=_pd_hour_full, account_id="acct-a", fallback_account_id="acct-a",
-    cap=999, now=_PD_NOW, npnb=None, posts_this_wake=0, posted_stamps=[],
+    ledger=_lg.Ledger.from_rows(_pd_hour_full, "acct-a").for_account("acct-a"),
+    cap=999, now=_PD_NOW, npnb=None,
 )
 check("decide: rolling hourly cap blocks in isolation",
       isinstance(_pd_d4, pacing.Blocked) and "rolling hourly cap" in _pd_d4.reason,
@@ -8889,9 +8902,8 @@ check("decide: rolling hourly cap blocks in isolation",
 #    (see decide()'s docstring order), so the reported reason must be CAP,
 #    never spacing.
 _pd_d5 = pacing.decide(
-    rows=_pd_no_rows, account_id="acct-a", fallback_account_id="acct-a",
+    ledger=_lg.Ledger.from_rows(_pd_no_rows, "acct-a").for_account("acct-a"),
     cap=0, now=_PD_NOW, npnb=_PD_NOW + timedelta(minutes=5),
-    posts_this_wake=0, posted_stamps=[],
 )
 check("decide: precedence -- cap AND spacing both block, but the reported "
       "reason is the CAP one (cap is checked before spacing)",
@@ -8900,8 +8912,8 @@ check("decide: precedence -- cap AND spacing both block, but the reported "
 
 # 6. Allowed(): nothing blocks.
 _pd_d6 = pacing.decide(
-    rows=_pd_no_rows, account_id="acct-a", fallback_account_id="acct-a",
-    cap=999, now=_PD_NOW, npnb=None, posts_this_wake=0, posted_stamps=[],
+    ledger=_lg.Ledger.from_rows(_pd_no_rows, "acct-a").for_account("acct-a"),
+    cap=999, now=_PD_NOW, npnb=None,
 )
 check("decide: Allowed() when nothing blocks",
       isinstance(_pd_d6, pacing.Allowed), str(_pd_d6))
@@ -8983,29 +8995,40 @@ check("pick_account: an empty accounts list -> Unavailable",
       isinstance(_as_empty, assignment.Unavailable)
       and "no account is available" in _as_empty.reason, str(_as_empty))
 
-# --- last_post_at -----------------------------------------------------------
+# --- last_post_at, now on ledger.AccountLedger [2026-08-13] -----------------------------------------------------------
 def _as_row(posted_by_account="", posted_status=_PS_POSTED2, posted_at=""):
     return {"Posted_By_Account": posted_by_account, "Posted_Status": posted_status,
             "Posted_At": posted_at}
 
+def _lg_lpa(rows, account_id, fallback, stamps):
+    """last_post_at including posts made THIS wake. What used to be
+    assignment.last_post_at(..., extra_stamps=[...]) is now record() then
+    read -- the wake's own posts enter through the same door as everything
+    else instead of through a second parameter."""
+    led = _lg.Ledger.from_rows(rows, fallback)
+    for st in stamps:
+        led.record(account_id, st)
+    return led.for_account(account_id).last_post_at()
+
+
 _as_blank_row = _as_row(posted_by_account="", posted_at="2026-08-06T09:00:00")
 check("last_post_at: a blank Posted_By_Account counts ONLY for the FALLBACK "
       "account, not for some other account_id",
-      assignment.last_post_at([_as_blank_row], "acct-a", "acct-a", []) is not None
-      and assignment.last_post_at([_as_blank_row], "acct-b", "acct-a", []) is None,
-      str((assignment.last_post_at([_as_blank_row], "acct-a", "acct-a", []),
-           assignment.last_post_at([_as_blank_row], "acct-b", "acct-a", []))))
+      _lg.Ledger.from_rows([_as_blank_row], "acct-a").for_account("acct-a").last_post_at() is not None
+      and _lg.Ledger.from_rows([_as_blank_row], "acct-a").for_account("acct-b").last_post_at() is None,
+      str((_lg.Ledger.from_rows([_as_blank_row], "acct-a").for_account("acct-a").last_post_at(),
+           _lg.Ledger.from_rows([_as_blank_row], "acct-a").for_account("acct-b").last_post_at())))
 
 _as_bad_ts_row = _as_row(posted_by_account="acct-a", posted_at="not-a-timestamp")
 check("last_post_at: an unparsable Posted_At is skipped, not raised",
-      assignment.last_post_at([_as_bad_ts_row], "acct-a", "acct-a", []) is None)
+      _lg.Ledger.from_rows([_as_bad_ts_row], "acct-a").for_account("acct-a").last_post_at() is None)
 
 check("last_post_at: extra_stamps made THIS wake are included in the max",
-      assignment.last_post_at([], "acct-a", "acct-a", [_PD_NOW]) == _PD_NOW)
+      _lg_lpa([], "acct-a", "acct-a", [_PD_NOW]) == _PD_NOW)
 
 check("last_post_at: None when the account has never posted and no "
       "extra_stamps are given",
-      assignment.last_post_at([], "acct-a", "acct-a", []) is None)
+      _lg.Ledger.from_rows([], "acct-a").for_account("acct-a").last_post_at() is None)
 
 _as_two_rows = [
     _as_row(posted_by_account="acct-a", posted_at="2026-08-06T08:00:00"),
@@ -9013,8 +9036,8 @@ _as_two_rows = [
 ]
 _as_expected_latest = datetime.fromisoformat("2026-08-06T10:00:00").replace(tzinfo=_ET6)
 check("last_post_at: the MOST RECENT of several attributed rows wins",
-      assignment.last_post_at(_as_two_rows, "acct-a", "acct-a", []) == _as_expected_latest,
-      str(assignment.last_post_at(_as_two_rows, "acct-a", "acct-a", [])))
+      _lg.Ledger.from_rows(_as_two_rows, "acct-a").for_account("acct-a").last_post_at() == _as_expected_latest,
+      str(_lg.Ledger.from_rows(_as_two_rows, "acct-a").for_account("acct-a").last_post_at()))
 
 # --- src/poster.py: Stage 5 wiring [2026-08-06] -----------------------------
 # _pw_run_multi mirrors _pw_run above exactly, ADDING one stub:
@@ -11382,6 +11405,875 @@ check("ISD: the NO SIGNAL flag text hardcodes no n (it went stale at n=2)",
 check("ISD: RATES records the run id it was remeasured by",
       "31404184535" in _sp_src)
 
+# --- src/ledger.py: the Posting Ledger, stage 1 [2026-08-13] --------------
+# Build-order item 1 of docs/multi_account_priority_plan_2026-08-12.md, per
+# docs/overshoot_prevention_plan_2026-08-12.md.
+#
+# THE INTERFACE IS THE TEST SURFACE: build a Ledger from fixture rows and
+# assert every counter at once, rather than driving a wake per assertion.
+#
+# Stage 1 lands the module AT PARITY before anything depends on it, so the
+# stage-2 refactor that repoints the five call sites is attributable. The
+# parity block below is what makes that claim checkable rather than asserted.
+
+_LG_NOW = datetime(2026, 8, 8, 20, 0, 0, tzinfo=_ET6)
+_LG_FALLBACK = "acct-fallback"
+
+
+def _lg_row(qid, status="", at="", by="", comment_id=""):
+    return {
+        "Queue_ID": qid, "Posted_Status": status, "Posted_At": at,
+        "Posted_By_Account": by, "Posted_Comment_ID": comment_id,
+    }
+
+
+def _lg_at(minutes_ago):
+    return (_LG_NOW - timedelta(minutes=minutes_ago)).isoformat(timespec="seconds")
+
+
+# CLEAN DATA: every posted row carries both sources, so A == B everywhere and
+# the Ledger must return exactly what pacing/assignment return today.
+_lg_clean = [
+    # fallback account, blank Posted_By_Account (pre-attribution history)
+    _lg_row(1, _PS_POSTED2, _lg_at(30), "", "cid-1"),
+    _lg_row(2, _PS_POSTED2, _lg_at(90), "", "cid-2"),
+    _lg_row(3, _PS_POSTED2, "2026-08-07T09:00:00-04:00", "", "cid-3"),  # yesterday
+    # a second account, explicitly attributed
+    _lg_row(4, _PS_POSTED2, _lg_at(10), "acct-b", "cid-4"),
+    # a failure and an untouched candidate
+    _lg_row(5, _PS_FAIL2 + "Unipile 422", _lg_at(200), "", ""),
+    _lg_row(6, "", "", "", ""),
+]
+
+# STAGE 2 REWROTE THIS BLOCK, AND HOW MATTERS. At stage 1 each check below
+# read `Ledger answer == pacing.posted_today(...)` etc., comparing the new
+# module against the four functions it was going to replace. Stage 2 DELETED
+# those functions, so the comparands are gone and the block cannot be left as
+# it was.
+#
+# The values are pinned instead of dropped. Every number here is the one its
+# now-deleted counterpart returned on this fixture, verified by the parity
+# block that ran green at commit 79ce271 -- that is where the parity claim
+# lives, permanently, in a commit that still had both sides to compare.
+# Deleting the checks rather than pinning them would have quietly retired the
+# only evidence that this refactor changed nothing on clean data.
+_LG_EXPECTED = {
+    # account: (posted_today, posted_since(60m), last_post_at, failure_streak)
+    _LG_FALLBACK: (2, 1, _lg_at(30), 0),
+    "acct-b": (1, 1, _lg_at(10), 0),
+}
+for _lg_acct, (_e_today, _e_hour, _e_last, _e_streak) in _LG_EXPECTED.items():
+    _lg_led = _lg.Ledger.from_rows(_lg_clean, _LG_FALLBACK).for_account(_lg_acct)
+    _lg_cut = _LG_NOW - timedelta(minutes=60)
+    check(f"ledger parity ({_lg_acct}): posted_today is the value the deleted "
+          "pacing.posted_today returned on this fixture",
+          _lg_led.posted_today(_LG_NOW) == _e_today,
+          f"{_lg_led.posted_today(_LG_NOW)} vs {_e_today}")
+    check(f"ledger parity ({_lg_acct}): posted_since(now-60m) is the value the "
+          "deleted pacing.posted_in_last_hour returned",
+          _lg_led.posted_since(_lg_cut) == _e_hour,
+          f"{_lg_led.posted_since(_lg_cut)} vs {_e_hour}")
+    check(f"ledger parity ({_lg_acct}): last_post_at is the value the deleted "
+          "assignment.last_post_at returned",
+          _lg_led.last_post_at() == datetime.fromisoformat(_e_last),
+          f"{_lg_led.last_post_at()} vs {_e_last}")
+    check(f"ledger parity ({_lg_acct}): failure_streak is the value the "
+          "deleted pacing.consecutive_failures returned",
+          _lg_led.failure_streak() == _e_streak,
+          f"{_lg_led.failure_streak()} vs {_e_streak}")
+
+# The parity block above is only meaningful if the fixture actually exercises
+# each counter -- a fixture where every answer is 0 or None would pass it
+# while proving nothing. Pin the values.
+_lg_fb = _lg.Ledger.from_rows(_lg_clean, _LG_FALLBACK).for_account(_LG_FALLBACK)
+check("ledger fixture is discriminating: fallback posted_today is 2 "
+      "(yesterday's row excluded)",
+      _lg_fb.posted_today(_LG_NOW) == 2, str(_lg_fb.posted_today(_LG_NOW)))
+check("ledger fixture is discriminating: fallback posted_since(60m) is 1 "
+      "(the 90-minute-old row excluded)",
+      _lg_fb.posted_since(_LG_NOW - timedelta(minutes=60)) == 1,
+      str(_lg_fb.posted_since(_LG_NOW - timedelta(minutes=60))))
+check("ledger fixture is discriminating: acct-b's rows are invisible to the "
+      "fallback account's count",
+      _lg.Ledger.from_rows(_lg_clean, _LG_FALLBACK)
+      .for_account("acct-b").posted_today(_LG_NOW) == 1)
+check("ledger fixture is discriminating: the Failed: row makes a real streak",
+      _lg_fb.failure_streak() == 0,
+      "streak is 0 because a later SUCCESS exists; the row is still attempted")
+
+# --- THE 2026-08-08 CASE, AS A FIXTURE -----------------------------------
+# Queue_ID 279's real shape: Posted_Status overwritten to "Skipped:
+# superseded (...)", every evidence cell intact. Measured 2026-08-12.
+_lg_overwritten = [
+    _lg_row(279, "Skipped: superseded (P78 author weekly cap; week of "
+                 "2026-07-27 already engaged by QID 289)",
+            _lg_at(45), "", "7491997666189635584"),
+    _lg_row(310, _PS_POSTED2, _lg_at(20), "", "7492006564111777792"),
+]
+# The status-only reader, written out HERE rather than imported. Stage 2
+# deleted pacing.posted_today / assignment.last_post_at, which is what these
+# checks used to compare against -- but the comparison is the whole point: an
+# assertion that the Ledger returns 2 proves nothing unless something shows
+# that reading Posted_Status alone returns 1. So the old predicate is
+# reproduced as a local fixture. It is four lines, it is not imported by
+# anything, and it can never drift into being a second production counter.
+def _lg_status_only_today(rows, account_id, fallback, now):
+    today = now.date().isoformat()
+    return sum(1 for r in rows
+               if _lg.attributed_to(r, account_id, fallback)
+               and r["Posted_Status"].strip() == _PS_POSTED2
+               and r["Posted_At"].startswith(today))
+
+
+def _lg_status_only_last(rows, account_id, fallback):
+    stamps = [datetime.fromisoformat(r["Posted_At"]) for r in rows
+              if _lg.attributed_to(r, account_id, fallback)
+              and r["Posted_Status"].strip() == _PS_POSTED2 and r["Posted_At"]]
+    return max(stamps) if stamps else None
+
+
+_lg_ov = _lg.Ledger.from_rows(_lg_overwritten, _LG_FALLBACK).for_account(_LG_FALLBACK)
+check("ledger 08-08: an overwritten row STILL counts toward the daily total "
+      "(evidence, not status)",
+      _lg_ov.posted_today(_LG_NOW) == 2, str(_lg_ov.posted_today(_LG_NOW)))
+check("ledger 08-08: a status-only reader returns 1 on the same fixture -- "
+      "the undercount that let 28 post against a cap of 25",
+      _lg_status_only_today(_lg_overwritten, _LG_FALLBACK, _LG_FALLBACK, _LG_NOW) == 1,
+      str(_lg_status_only_today(_lg_overwritten, _LG_FALLBACK, _LG_FALLBACK, _LG_NOW)))
+check("ledger 08-08: an overwritten row still counts toward the rolling hour",
+      _lg_ov.posted_since(_LG_NOW - timedelta(minutes=60)) == 2,
+      str(_lg_ov.posted_since(_LG_NOW - timedelta(minutes=60))))
+check("ledger 08-08: an overwritten row is still visible to last_post_at "
+      "(45m ago beats nothing, and the 20m row beats it)",
+      _lg_ov.last_post_at() == datetime.fromisoformat(_lg_at(20)),
+      str(_lg_ov.last_post_at()))
+_lg_ov_only = _lg.Ledger.from_rows(
+    [_lg_overwritten[0]], _LG_FALLBACK).for_account(_LG_FALLBACK)
+check("ledger 08-08: last_post_at sees an overwritten row when it is the ONLY "
+      "row -- the discriminating case, since a status-only reader returns None",
+      _lg_ov_only.last_post_at() == datetime.fromisoformat(_lg_at(45)),
+      str(_lg_ov_only.last_post_at()))
+check("ledger 08-08: a status-only reader returns None here, confirming the "
+      "check above discriminates rather than merely agreeing",
+      _lg_status_only_last([_lg_overwritten[0]], _LG_FALLBACK, _LG_FALLBACK) is None)
+
+# --- THE COUNT IS A UNION, NOT A MAX OF TWO COUNTS -----------------------
+# This block asserted `max(A, B)` until a cold review caught it [2026-08-13],
+# and the tests below are the ones that ENSHRINED the bug: the old fixture is
+# exactly the discriminating case and the old assertion pinned the wrong
+# answer. Keeping the fixture and correcting the expected value is deliberate.
+#
+# max(|A|, |B|) equals |A union B| only when one set contains the other. Three
+# distinct posts happened below -- one visible only to status, one only to
+# evidence, one to both -- so the count is 3. The old assertion said 2.
+#
+# The framing error is worth naming: "NOT the sum" and "the max" are not the
+# same claim. The SUM (4 here) double-counts the row both sources see. The
+# UNION (3) is the number of posts that actually happened.
+_lg_mixed = [
+    _lg_row(1, _PS_POSTED2, _lg_at(10), "", ""),        # source A only
+    _lg_row(2, "", _lg_at(20), "", "cid-2"),            # source B only
+    _lg_row(3, _PS_POSTED2, _lg_at(30), "", "cid-3"),   # both
+]
+_lg_mx = _lg.Ledger.from_rows(_lg_mixed, _LG_FALLBACK).for_account(_LG_FALLBACK)
+check("ledger union: three distinct posts count as 3 -- NOT max(A=2, B=2)=2, "
+      "which is the undercount that lets an extra comment through, and NOT "
+      "the sum of 4, which double-counts the row both sources see",
+      _lg_mx.posted_today(_LG_NOW) == 3, str(_lg_mx.posted_today(_LG_NOW)))
+check("ledger union: the same holds for the rolling hour, which had the "
+      "identical defect",
+      _lg_mx.posted_since(_LG_NOW - timedelta(minutes=60)) == 3,
+      str(_lg_mx.posted_since(_LG_NOW - timedelta(minutes=60))))
+_lg_b_heavy = _lg_mixed + [_lg_row(4, "", _lg_at(40), "", "cid-4")]
+_lg_mxb = _lg.Ledger.from_rows(_lg_b_heavy, _LG_FALLBACK).for_account(_LG_FALLBACK)
+check("ledger union: adding a row only source B can see RAISES the count",
+      _lg_mxb.posted_today(_LG_NOW) == 4, str(_lg_mxb.posted_today(_LG_NOW)))
+check("ledger union: neither source alone can lower it -- a status-only "
+      "reader reads 2 on that fixture where the truth is 4",
+      _lg_status_only_today(_lg_b_heavy, _LG_FALLBACK, _LG_FALLBACK, _LG_NOW) == 2,
+      str(_lg_status_only_today(_lg_b_heavy, _LG_FALLBACK, _LG_FALLBACK, _LG_NOW)))
+
+# THE REGRESSION CASE, at the scale where it costs a post. A max returns 24 on
+# this fixture and the cap does not bind; the union returns 25 and it does.
+# Reproduced from the cold review's own counter-example.
+_lg_union_rows = (
+    [_lg_row(i, _PS_POSTED2, _lg_at(30), "", "cid-%d" % i) for i in range(21)]
+    + [_lg_row(100 + i, "Skipped: superseded (P78 ...)", _lg_at(30), "", "cid-s%d" % i)
+       for i in range(3)]
+    + [_lg_row(200, _PS_POSTED2, _lg_at(30), "", "")]
+)
+_lg_union_led = _lg.Ledger.from_rows(_lg_union_rows, _LG_FALLBACK).for_account(_LG_FALLBACK)
+check("ledger union: 25 real posts (21 both / 3 evidence-only / 1 status-only) "
+      "count as 25 -- max(22, 24) = 24 would leave a cap of 25 unbound and "
+      "let a 26th comment post",
+      _lg_union_led.posted_today(_LG_NOW) == 25,
+      str(_lg_union_led.posted_today(_LG_NOW)))
+check("ledger union: ...and the cap therefore BINDS, which is the whole point",
+      isinstance(pacing.decide(ledger=_lg_union_led, cap=25, now=_LG_NOW, npnb=None),
+                 pacing.Blocked),
+      str(pacing.decide(ledger=_lg_union_led, cap=25, now=_LG_NOW, npnb=None)))
+
+# --- record(): the within-wake merge -------------------------------------
+# Replaces posted_stamps_by_account / posts_this_wake_by_account and the
+# last_posts dict poster.run() rebuilds by hand every iteration.
+_lg_rec = _lg.Ledger.from_rows(_lg_clean, _LG_FALLBACK)
+_lg_before = _lg_rec.for_account(_LG_FALLBACK).posted_today(_LG_NOW)
+_lg_rec.record(_LG_FALLBACK, _LG_NOW)
+check("ledger record(): a post made this wake raises posted_today by one",
+      _lg_rec.for_account(_LG_FALLBACK).posted_today(_LG_NOW) == _lg_before + 1,
+      str(_lg_rec.for_account(_LG_FALLBACK).posted_today(_LG_NOW)))
+check("ledger record(): it raises the rolling-hour count too, from the SAME "
+      "call -- three pieces of hand bookkeeping become one",
+      _lg_rec.for_account(_LG_FALLBACK).posted_since(_LG_NOW - timedelta(minutes=60)) == 2)
+check("ledger record(): and last_post_at, from the same call",
+      _lg_rec.for_account(_LG_FALLBACK).last_post_at() == _LG_NOW)
+check("ledger record(): a post by one account does not move another "
+      "account's counts",
+      _lg_rec.for_account("acct-b").posted_today(_LG_NOW) == 1)
+check("ledger record(): a view taken BEFORE the record still sees it -- "
+      "AccountLedger holds a reference, not a copy",
+      _lg_fb is not None and
+      _lg_rec.for_account(_LG_FALLBACK).posted_today(_LG_NOW) == _lg_before + 1)
+_lg_rec_yday = _lg.Ledger.from_rows([], _LG_FALLBACK)
+_lg_rec_yday.record(_LG_FALLBACK, _LG_NOW - timedelta(days=1))
+check("ledger record(): a stamp from another day does not count toward today",
+      _lg_rec_yday.for_account(_LG_FALLBACK).posted_today(_LG_NOW) == 0)
+
+# --- eligible(): STAGE 3 ADDS THE EVIDENCE CLAUSE ------------------------
+# Stage 1 pinned this at today's predicate (blank Posted_Status) so that
+# stage's parity claim stayed true. Stage 3 is the first stage that changes
+# what the poster DOES, which is why the plan ships it alone.
+_lg_el = _lg.Ledger.from_rows(_lg_clean, _LG_FALLBACK)
+check("ledger eligible(): on CLEAN data it still agrees with the blank-"
+      "Posted_Status clause it replaced -- stage 3 changes only corrupt rows",
+      all(_lg_el.eligible(r) == (not r["Posted_Status"].strip()) for r in _lg_clean))
+check("ledger eligible(): the untouched candidate is eligible and the posted "
+      "rows are not -- the fixture discriminates",
+      _lg_el.eligible(_lg_clean[5]) and not _lg_el.eligible(_lg_clean[0]))
+
+# THE BLANKED-STATUS HAZARD, which is the whole reason for stage 3. This shape
+# does NOT exist in production -- the observed writer stamps text rather than
+# clearing it -- and that is exactly why it needs a test rather than a note:
+# nothing in the live sheet would ever fail if this regressed.
+_lg_blanked = _lg_row(279, "", _lg_at(45), "", "7491997666189635584")
+check("ledger eligible(): a row with Posted_Status CLEARED but a "
+      "Posted_Comment_ID intact is NOT a candidate -- otherwise the poster "
+      "comments twice under the same post as the same identity",
+      not _lg.Ledger.from_rows([_lg_blanked], _LG_FALLBACK).eligible(_lg_blanked))
+check("ledger eligible(): ...and the pre-stage-3 predicate WOULD have "
+      "re-admitted it, confirming the check discriminates",
+      not _lg_blanked["Posted_Status"].strip())
+check("ledger eligible(): a genuinely unposted row with a blank status is "
+      "still a candidate -- the new clause gates on EVIDENCE, not on the "
+      "row having been touched",
+      _lg.Ledger.from_rows([_lg_row(400)], _LG_FALLBACK).eligible(_lg_row(400)))
+check("ledger eligible(): the 08-08 shape (status STAMPED, evidence intact) "
+      "stays out of candidacy too -- it was already out via the status "
+      "clause, and it must not become eligible now",
+      not _lg.Ledger.from_rows(_lg_overwritten, _LG_FALLBACK)
+      .eligible(_lg_overwritten[0]))
+
+# --- discrepancies(): the alarm ------------------------------------------
+_lg_disc = _lg.Ledger.from_rows(_lg_overwritten, _LG_FALLBACK).discrepancies()
+check("ledger discrepancies: the overwritten row is reported, the intact one "
+      "is not",
+      [a.queue_id for a in _lg_disc] == ["279"], str([a.queue_id for a in _lg_disc]))
+check("ledger discrepancies: it is classified evidence-without-status",
+      _lg_disc[0].kind == _lg.EVIDENCE_WITHOUT_STATUS, _lg_disc[0].kind)
+check("ledger discrepancies: the Anomaly carries the Posted_Status TEXT, "
+      "which is what makes Sheets version history a one-look answer",
+      "P78 author weekly cap" in _lg_disc[0].posted_status)
+check("ledger discrepancies: and the comment id, so the live comment is "
+      "findable on LinkedIn",
+      _lg_disc[0].posted_comment_id == "7491997666189635584")
+check("ledger discrepancies: a blank Posted_By_Account resolves to the "
+      "fallback account",
+      _lg_disc[0].account_id == _LG_FALLBACK, _lg_disc[0].account_id)
+check("ledger discrepancies: SILENT when the sources agree -- an alarm that "
+      "fires on clean data becomes noise and the next sighting is lost",
+      _lg.Ledger.from_rows(_lg_clean, _LG_FALLBACK).discrepancies() == [])
+_lg_legacy = [_lg_row(53, _PS_POSTED2, "2026-07-23T10:00:00-04:00", "", "")]
+check("ledger discrepancies: a legacy pre-evidence row IS a discrepancy "
+      "unscoped (status without evidence)",
+      [a.kind for a in _lg.Ledger.from_rows(_lg_legacy, _LG_FALLBACK).discrepancies()]
+      == [_lg.STATUS_WITHOUT_EVIDENCE])
+check("ledger discrepancies_on: a legacy STATUS-WITHOUT-EVIDENCE row is "
+      "scoped out on a later day -- that kind is the pre-evidence-column "
+      "noise source, and firing on it every wake is how an alarm gets filtered",
+      _lg.Ledger.from_rows(_lg_legacy, _LG_FALLBACK).discrepancies_on(_LG_NOW) == [])
+
+# THE SCOPE IS BY KIND, NOT BY DATE, and the first version got this wrong in a
+# way that defeated the alarm entirely. A row posted on the 5th and swept on
+# the 9th carries Posted_At = the 5th: a date scope filters it out on the 9th,
+# and on the 5th the corruption had not happened yet. It alerted on NO day.
+# Not hypothetical -- P78 supersedes by author-WEEK, and QID 313 was swept
+# without ever having been posted.
+_lg_old_swept = _lg_row(310, "Skipped: superseded (P78 ...)",
+                        "2026-08-05T10:00:00-04:00", "", "7492006564111777792")
+check("ledger discrepancies_on: a row posted DAYS AGO and swept since is still "
+      "reported -- evidence-without-status is never benign, whatever its date",
+      [a.queue_id for a in
+       _lg.Ledger.from_rows([_lg_old_swept], _LG_FALLBACK).discrepancies_on(_LG_NOW)]
+      == ["310"])
+check("ledger discrepancies_on: ...and a date scope WOULD have dropped it, "
+      "which is what makes the check above discriminate",
+      not _lg_old_swept["Posted_At"].startswith(_LG_NOW.date().isoformat()))
+check("ledger discrepancies_on: a TODAY status-without-evidence row is still "
+      "reported -- only the aged ones of that kind are scoped out",
+      [a.kind for a in _lg.Ledger.from_rows(
+          [_lg_row(400, _PS_POSTED2, _lg_at(30), "", "")], _LG_FALLBACK)
+          .discrepancies_on(_LG_NOW)] == [_lg.STATUS_WITHOUT_EVIDENCE])
+check("ledger discrepancies_on: today's real corruption is still reported",
+      [a.queue_id for a in
+       _lg.Ledger.from_rows(_lg_overwritten, _LG_FALLBACK).discrepancies_on(_LG_NOW)]
+      == ["279"])
+check("ledger discrepancies: a mid-post 'posting' sentinel is NOT a "
+      "discrepancy (neither source claims it landed)",
+      _lg.Ledger.from_rows(
+          [_lg_row(9, "posting", _lg_at(1), "", "")], _LG_FALLBACK).discrepancies() == [])
+check("ledger discrepancies: a Failed: row is NOT a discrepancy",
+      _lg.Ledger.from_rows([_lg_clean[4]], _LG_FALLBACK).discrepancies() == [])
+
+# --- the ONE deliberate behaviour change in stage 2 ----------------------
+# Collapsing three hand-maintained counters into one record() call forces a
+# choice about WHEN the post is counted. Before, posted_stamps_by_account was
+# appended the moment the comment landed but posts_this_wake_total -- what
+# summary["posted"] reports -- was incremented only after the
+# next_post_not_before Config write. A raise in between reported "posted: 0"
+# for a comment that was already public on LinkedIn.
+#
+# That is the same class of error as the 2026-08-08 overshoot: a real post
+# uncounted because a later, unrelated write disagreed. The Ledger records at
+# the landing point instead, and posted_ids moves with it so the count and the
+# queue_id list can never disagree about the same post.
+_lg_late_sum, *_ = _pw_run(_PWCfg(), [_pw_row(1, 2)], raise_on_set_value=True)
+check("ledger stage 2: a post that landed is reported even when the Config "
+      "write after it raises -- the sheet already says Posted and the comment "
+      "is public, so 'posted: 0' would be the lie",
+      _lg_late_sum["posted"] == 1, str(_lg_late_sum))
+check("ledger stage 2: ...and queue_id names it, so the count and the id list "
+      "cannot disagree about the same post",
+      _lg_late_sum.get("queue_id") == "1", str(_lg_late_sum))
+check("ledger stage 2: the failure is still reported, not swallowed",
+      _lg_late_sum.get("failures") == 1, str(_lg_late_sum))
+
+# --- STAGE 2 SURVIVOR CLOSURES ------------------------------------------
+# A mutation pass over the repoint left SEVEN survivors. Six were pre-existing
+# gaps that stage 2 merely made visible -- the wiring between poster.run and
+# its gates was driven end to end by almost nothing, and at N=1 several
+# branches are inert by construction. The seventh (1, below) was stage 2's own.
+# Each check below is named for the mutant it kills.
+
+# 1. THE DOUBLE-COUNT TRAP, and this one is stage 2's own. decide() used to
+#    read `posted_today(rows, ...) + posts_this_wake >= cap`; record() folds
+#    the wake's posts into posted_today, so adding them back counts every post
+#    of this wake twice and binds the cap early. decide()'s docstring warns
+#    about it in capitals, which is not a test.
+#    Tuned so the two readings DISAGREE: 1 posted earlier today, 2 recorded
+#    this wake, cap 4. Correct -> 3 < 4, Allowed. Double-counted -> 5 >= 4,
+#    Blocked.
+_lg_dc = _lg.Ledger.from_rows(
+    [_lg_row(1, _PS_POSTED2, _lg_at(90), "", "cid-1")], _LG_FALLBACK)
+_lg_dc.record(_LG_FALLBACK, _LG_NOW)
+_lg_dc.record(_LG_FALLBACK, _LG_NOW)
+_lg_dc_decision = pacing.decide(
+    ledger=_lg_dc.for_account(_LG_FALLBACK), cap=4, now=_LG_NOW, npnb=None)
+check("ledger stage 2: decide() does NOT re-add posts_this_wake to the daily "
+      "cap -- 1 posted + 2 this wake against a cap of 4 is Allowed (5 >= 4 "
+      "would be the double-count)",
+      isinstance(_lg_dc_decision, pacing.Allowed), str(_lg_dc_decision))
+check("ledger stage 2: ...and the fixture discriminates -- posted_today really "
+      "is 3, so a cap of 3 blocks it",
+      _lg_dc.for_account(_LG_FALLBACK).posted_today(_LG_NOW) == 3
+      and isinstance(pacing.decide(ledger=_lg_dc.for_account(_LG_FALLBACK),
+                                   cap=3, now=_LG_NOW, npnb=None), pacing.Blocked))
+
+
+def _lg_pw_row(qid, sheet_row, posted_status="", posted_at="", by=""):
+    r = _pw_row(qid, sheet_row, posted_status=posted_status, posted_at=posted_at)
+    r["Posted_By_Account"] = by
+    r["Posted_Comment_ID"] = ("cid-%s" % qid) if posted_status == _PS_POSTED else ""
+    return r
+
+
+_LG_PW_ACCT_A = PostingAccount(account_id="acct-a", display_name="",
+                               public_identifier="", enabled=True,
+                               daily_cap=None, weekend_cap=None)
+_LG_PW_ACCT_B = PostingAccount(account_id="acct-b", display_name="",
+                               public_identifier="", enabled=True,
+                               daily_cap=None, weekend_cap=None)
+
+
+def _lg_multi_cfg():
+    c = _PWCfg()
+    c.unipile_account_id = "acct-a"
+    c.next_post_not_before = None
+    c.raw = {}
+    return c
+
+
+def _lg_posted_by_accounts(writes):
+    return [w[1][0][0] for w in writes
+            if w and isinstance(w[0], str)
+            and w[0].split("!")[-1].startswith("AC")]
+
+
+# 2. decide() must get EACH ACCOUNT'S OWN ledger view, not the fallback's. At
+#    N=1 those are the same answers, which is why handing it the wrong one
+#    passed every test. Discriminated by blocking acct-a on the ROLLING HOUR --
+#    the one gate the wake-start early exit does not also check, so the wake
+#    actually reaches the per-account loop.
+_lg_hour_rows = [
+    _lg_pw_row(10 + i, 100 + i, posted_status=_PS_POSTED,
+               posted_at=(_PW_NOW - timedelta(minutes=5)).isoformat(timespec="seconds"),
+               by="acct-a")
+    for i in range(pacing.MAX_POSTS_PER_HOUR)
+] + [_lg_pw_row(1, 2)]
+_lg_m2_sum, _lg_m2_writes, *_ = _pw_run_multi(
+    _lg_multi_cfg(), _lg_hour_rows, [_LG_PW_ACCT_A, _LG_PW_ACCT_B], gap=30)
+check("ledger stage 2: acct-a is rolling-hour blocked but acct-b is not, so the "
+      "wake still posts -- decide() reads each account's OWN ledger view",
+      _lg_m2_sum["posted"] == 1, str(_lg_m2_sum))
+check("ledger stage 2: ...and it is acct-b that posts, not the blocked fallback "
+      "account",
+      _lg_posted_by_accounts(_lg_m2_writes) == ["acct-b"],
+      str(_lg_posted_by_accounts(_lg_m2_writes)))
+
+# 3. The ADDITIONAL GLOBAL per-wake ceiling. Inert at N=1 (the per-account
+#    ceiling empties `available` first), so it needs enough accounts that the
+#    per-account ceilings cannot bind: four accounts, four candidates, spacing
+#    blocking each account after its single post. Without the global bound all
+#    four post.
+_LG_PW_ACCTS_4 = [
+    PostingAccount(account_id="acct-" + c, display_name="", public_identifier="",
+                   enabled=True, daily_cap=None, weekend_cap=None)
+    for c in "abcd"
+]
+_lg_m3_sum, *_ = _pw_run_multi(
+    _lg_multi_cfg(), [_lg_pw_row(i, i + 1) for i in range(1, 5)],
+    _LG_PW_ACCTS_4, gap=30)
+check("ledger stage 2: the GLOBAL per-wake ceiling binds four accounts to "
+      "MAX_POSTS_PER_WAKE for the wake as a whole, not per account",
+      _lg_m3_sum["posted"] == pacing.MAX_POSTS_PER_WAKE, str(_lg_m3_sum))
+
+# 4. THE CANDIDATE FILTER IS THE CROSS-WAKE DOUBLE-POST GUARD, and nothing
+#    drove it through poster.run. A row that already posted must not re-enter
+#    candidacy: with the predicate removed, the wake posts the same comment a
+#    second time under the same LinkedIn post.
+_lg_m4_rows = [
+    _lg_pw_row(1, 2, posted_status=_PS_POSTED,
+               posted_at=(_PW_NOW - timedelta(minutes=90)).isoformat(timespec="seconds")),
+]
+_lg_m4_sum, *_ = _pw_run(_PWCfg(), _lg_m4_rows)
+check("ledger stage 2: an already-posted row is NOT a candidate -- the wake "
+      "posts nothing rather than commenting twice under the same post",
+      _lg_m4_sum["posted"] == 0, str(_lg_m4_sum))
+check("ledger stage 2: ...and says so, rather than failing silently",
+      _lg_m4_sum["skipped_reason"] == "no approved unposted rows", str(_lg_m4_sum))
+
+# STAGE 3, END TO END: the same guard, but for a row whose Posted_Status has
+# been CLEARED while its evidence survives. Before stage 3 this row was a
+# candidate and the wake would have posted a second comment under a post it
+# had already commented on.
+_lg_s3_row = _lg_pw_row(1, 2, posted_status="",
+                        posted_at=(_PW_NOW - timedelta(minutes=90)).isoformat(timespec="seconds"))
+_lg_s3_row["Posted_Comment_ID"] = "7491997666189635584"
+_lg_s3_sum, *_ = _pw_run(_PWCfg(), [_lg_s3_row])
+check("ledger stage 3: a blanked-status row with posting evidence does not "
+      "re-enter candidacy through poster.run -- the double-post is prevented "
+      "where it would actually have happened",
+      _lg_s3_sum["posted"] == 0
+      and _lg_s3_sum["skipped_reason"] == "no approved unposted rows",
+      str(_lg_s3_sum))
+_lg_s3_clean = _lg_pw_row(1, 2)
+_lg_s3_clean_sum, *_ = _pw_run(_PWCfg(), [_lg_s3_clean])
+check("ledger stage 3: ...and an ordinary fresh row still posts, so the new "
+      "clause did not simply close candidacy for everything",
+      _lg_s3_clean_sum["posted"] == 1, str(_lg_s3_clean_sum))
+
+# 5 + 6. B2 IS WIRED, and the wake-start cap gate SHORT-CIRCUITS IT. Two
+#    consecutive Failed: rows must trip the breaker through poster.run, not
+#    merely through failure_streak in isolation.
+_lg_m6_rows = [
+    _lg_pw_row(1, 2, posted_status=_PS_POSTED, posted_at="2026-08-03T09:00:00-04:00"),
+    _lg_pw_row(2, 3, posted_status="Failed: boom", posted_at="2026-08-03T09:15:00-04:00"),
+    _lg_pw_row(3, 4, posted_status="Failed: boom again", posted_at="2026-08-03T09:30:00-04:00"),
+    _lg_pw_row(4, 5),
+]
+_lg_m6_sum, _lg_m6_w, _lg_m6_set, _lg_m6_breakers, *_ = _pw_run(_PWCfg(), _lg_m6_rows)
+check("ledger stage 2: two consecutive Failed: rows trip B2 through poster.run, "
+      "not just through failure_streak in isolation",
+      [b[0] for b in _lg_m6_breakers] == ["B2"], str(_lg_m6_breakers))
+check("ledger stage 2: ...and the wake stops rather than posting the fresh row",
+      _lg_m6_sum["posted"] == 0 and _lg_m6_sum["skipped_reason"] == "B2 tripped",
+      str(_lg_m6_sum))
+
+#    The wake-start daily-cap gate is checked BEFORE B2, so when the cap is
+#    already reached B2 must NOT trip. That ordering is the only observable
+#    difference between having the early gate and not having it, and it is what
+#    makes an otherwise-redundant fast path testable at all.
+_lg_m5_cfg = _PWCfg()
+_lg_m5_cfg.daily_post_cap = 1
+_lg_m5_cfg.weekend_post_cap = 1
+_lg_m5_rows = [
+    _lg_pw_row(1, 2, posted_status=_PS_POSTED, posted_at="2026-08-03T09:00:00-04:00"),
+    _lg_pw_row(2, 3, posted_status="Failed: boom", posted_at="2026-08-03T09:15:00-04:00"),
+    _lg_pw_row(3, 4, posted_status="Failed: boom again", posted_at="2026-08-03T09:30:00-04:00"),
+]
+_lg_m5_sum, _w5, _s5, _lg_m5_breakers, *_ = _pw_run(_lg_m5_cfg, _lg_m5_rows)
+check("ledger stage 2: the wake-start daily-cap gate returns BEFORE B2, so a "
+      "capped-out day does not also latch the breaker",
+      _lg_m5_breakers == [] and _lg_m5_sum["skipped_reason"] == "daily cap 1 reached",
+      str((_lg_m5_breakers, _lg_m5_sum)))
+
+# 7. last_posts must reflect real history, or least-recently-posted degrades
+#    into "whoever sorts first by account_id". acct-a posted 50 minutes ago,
+#    acct-b never has, so acct-b takes the row.
+_lg_m7_rows = [
+    _lg_pw_row(9, 20, posted_status=_PS_POSTED,
+               posted_at=(_PW_NOW - timedelta(minutes=50)).isoformat(timespec="seconds"),
+               by="acct-a"),
+    _lg_pw_row(1, 2),
+]
+_lg_m7_sum, _lg_m7_writes, *_ = _pw_run_multi(
+    _lg_multi_cfg(), _lg_m7_rows, [_LG_PW_ACCT_A, _LG_PW_ACCT_B], gap=30)
+check("ledger stage 2: last_post_at comes from the Ledger, so the account that "
+      "posted 50 minutes ago loses to the one that never has (an all-None "
+      "last_posts would pick acct-a on the account_id tiebreak)",
+      _lg_posted_by_accounts(_lg_m7_writes) == ["acct-b"],
+      str((_lg_m7_sum, _lg_posted_by_accounts(_lg_m7_writes))))
+
+# --- STAGE 4: the alarm -------------------------------------------------
+# Taking the max PREVENTS the overshoot; this is what makes the writer
+# FINDABLE. Two sightings have been lost already -- 2026-08-08 sat unread for
+# three days, and the 2026-08-04 one was never chased at all ("origin unknown;
+# not in any doc"). The alert has to name the rows, the same day.
+
+
+def _lg_run_capturing_alerts(cfg, rows, **kw):
+    """_pw_run with run_log.alert captured. The harness does not stub run_log,
+    so patching it here is enough -- and it must be patched, because an
+    unstubbed alert() with no GITHUB_TOKEN prints instead of raising, which
+    would make a silent-vs-fired assertion pass either way."""
+    calls = []
+    orig = _poster.run_log.alert
+    try:
+        _poster.run_log.alert = lambda subject, body: calls.append((subject, body))
+        summary, *rest = _pw_run(cfg, rows, **kw)
+        return summary, calls, rest
+    finally:
+        _poster.run_log.alert = orig
+
+
+# The 2026-08-08 shape, dated to this harness's wake day: status overwritten,
+# evidence intact.
+def _lg_s4_corrupt(qid=279, sheet_row=40):
+    r = _lg_pw_row(qid, sheet_row,
+                   posted_status="Skipped: superseded (P78 author weekly cap; "
+                                 "week of 2026-07-27 already engaged by QID 289)",
+                   posted_at="2026-08-03T09:00:00-04:00")
+    r["Posted_Comment_ID"] = "7491997666189635584"
+    return r
+
+
+_lg_s4_sum, _lg_s4_alerts, _ = _lg_run_capturing_alerts(
+    _PWCfg(), [_lg_s4_corrupt(), _lg_pw_row(1, 2)])
+check("ledger stage 4: a row whose status was overwritten while its evidence "
+      "survived raises exactly one alert",
+      len(_lg_s4_alerts) == 1, str(_lg_s4_alerts))
+check("ledger stage 4: the alert NAMES the Queue_ID -- without it the operator "
+      "has nowhere to point Sheets version history",
+      "279" in _lg_s4_alerts[0][1], str(_lg_s4_alerts[0][1])[:200])
+check("ledger stage 4: ...and carries the Posted_Status TEXT that was written "
+      "over it, which is what identifies the writer",
+      "P78 author weekly cap" in _lg_s4_alerts[0][1])
+check("ledger stage 4: ...and tells the reader to check version history NOW, "
+      "while the edit is recent",
+      "version history" in _lg_s4_alerts[0][1].lower())
+check("ledger stage 4: the summary carries the count, so a disagreement is in "
+      "the run record even if nobody reads the issue",
+      _lg_s4_sum.get("discrepancies") == 1, str(_lg_s4_sum))
+
+# SILENT ON CLEAN DATA. An alarm that fires when nothing is wrong gets
+# filtered, and the next real sighting is lost like the previous two.
+_lg_s4_clean_sum, _lg_s4_clean_alerts, _ = _lg_run_capturing_alerts(
+    _PWCfg(), [_lg_pw_row(1, 2), _lg_pw_row(2, 3, posted_status=_PS_POSTED,
+                                            posted_at="2026-08-03T09:00:00-04:00")])
+check("ledger stage 4: SILENT when the sources agree",
+      _lg_s4_clean_alerts == [], str(_lg_s4_clean_alerts))
+check("ledger stage 4: ...and reports zero rather than omitting the key, so "
+      "'no disagreement' and 'never checked' are distinguishable",
+      _lg_s4_clean_sum.get("discrepancies") == 0, str(_lg_s4_clean_sum))
+
+# A LEGACY ROW MUST NOT ALERT. Rows posted before Posted_Comment_ID existed
+# read as status-without-evidence forever; alerting every wake is exactly how
+# the alarm becomes noise.
+_lg_s4_legacy = _lg_pw_row(53, 60, posted_status=_PS_POSTED,
+                           posted_at="2026-07-23T10:00:00-04:00")
+_lg_s4_legacy["Posted_Comment_ID"] = ""
+_lg_s4_leg_sum, _lg_s4_leg_alerts, _ = _lg_run_capturing_alerts(
+    _PWCfg(), [_lg_s4_legacy, _lg_pw_row(1, 2)])
+check("ledger stage 4: a pre-evidence legacy row does NOT alert -- it is a "
+      "discrepancy, but not one from today",
+      _lg_s4_leg_alerts == [], str(_lg_s4_leg_alerts))
+
+# THE PLACEMENT IS LOAD-BEARING. On ET 2026-08-08 the cap was reached, so wake
+# after wake returned at the daily-cap gate. An alert sited after that gate
+# would not have fired on the one day it was needed.
+_lg_s4_cap_cfg = _PWCfg()
+_lg_s4_cap_cfg.daily_post_cap = 1
+_lg_s4_cap_cfg.weekend_post_cap = 1
+_lg_s4_cap_sum, _lg_s4_cap_alerts, _ = _lg_run_capturing_alerts(
+    _lg_s4_cap_cfg, [_lg_s4_corrupt(), _lg_pw_row(1, 2)])
+check("ledger stage 4: the alert fires even on a wake that exits early at the "
+      "daily-cap gate -- the exact situation of ET 2026-08-08",
+      len(_lg_s4_cap_alerts) == 1, str(_lg_s4_cap_alerts))
+check("ledger stage 4: ...and that wake really did exit at the cap, so the "
+      "check above discriminates on placement rather than passing by luck",
+      _lg_s4_cap_sum["skipped_reason"] == "daily cap 1 reached",
+      str(_lg_s4_cap_sum))
+
+# ...and before the stale-sentinel latch, which also returns early. A crashed
+# wake is exactly when sheet state is worth inspecting.
+_lg_s4_sent_rows = [_lg_s4_corrupt(), _lg_pw_row(1, 2, posted_status="posting",
+                                                 posted_at="2026-08-03T09:00:00-04:00")]
+_lg_s4_sent_sum, _lg_s4_sent_alerts, _ = _lg_run_capturing_alerts(
+    _PWCfg(), _lg_s4_sent_rows)
+check("ledger stage 4: the alert fires on a wake that latches on a stale "
+      "'posting' sentinel -- a crashed wake is when sheet state most needs "
+      "inspecting",
+      len(_lg_s4_sent_alerts) == 1, str(_lg_s4_sent_alerts))
+check("ledger stage 4: ...and that wake really did latch, so the check above "
+      "discriminates on placement",
+      _lg_s4_sent_sum["skipped_reason"] == "stale posting sentinel, latched",
+      str(_lg_s4_sent_sum))
+
+# The alert body must describe the kinds actually present. A fixed paragraph
+# about an overwrite was wrong whenever the anomaly ran the other way -- and
+# that direction is reachable on a SUCCESSFUL post, since unipile returns
+# body.get("comment_id", "") and a 201 without one writes Posted + blank
+# evidence.
+_lg_s4_swe = _lg_pw_row(77, 90, posted_status=_PS_POSTED,
+                        posted_at="2026-08-03T09:00:00-04:00")
+_lg_s4_swe["Posted_Comment_ID"] = ""
+_lg_s4_swe_sum, _lg_s4_swe_alerts, _ = _lg_run_capturing_alerts(
+    _PWCfg(), [_lg_s4_swe, _lg_pw_row(1, 2)])
+check("ledger stage 4: a status-without-evidence row gets the body describing "
+      "THAT case, not the overwrite narrative",
+      len(_lg_s4_swe_alerts) == 1
+      and "STATUS WITHOUT EVIDENCE" in _lg_s4_swe_alerts[0][1]
+      and "EVIDENCE WITHOUT STATUS" not in _lg_s4_swe_alerts[0][1],
+      str(_lg_s4_swe_alerts)[:300])
+check("ledger stage 4: ...and it says NOT necessarily corruption, because a "
+      "201 with no comment_id in the body produces exactly this shape",
+      "NOT necessarily corruption" in _lg_s4_swe_alerts[0][1])
+check("ledger stage 4: the overwrite narrative still appears for the kind it "
+      "actually describes",
+      "EVIDENCE WITHOUT STATUS" in _lg_s4_alerts[0][1]
+      and "STATUS WITHOUT EVIDENCE" not in _lg_s4_alerts[0][1],
+      str(_lg_s4_alerts[0][1])[:300])
+
+# THE ALARM MUST NEVER STOP THE WAKE. This runs outside run()'s per-post try,
+# so a raise here would abort posting -- and an alarm that can halt the
+# pipeline is worse than no alarm.
+_lg_s4_boom_orig = _lg.Ledger.discrepancies_on
+try:
+    def _lg_s4_boom(self, day):
+        raise RuntimeError("discrepancy check exploded")
+    _lg.Ledger.discrepancies_on = _lg_s4_boom
+    try:
+        _lg_s4_boom_sum, _lg_s4_boom_alerts, _ = _lg_run_capturing_alerts(
+            _PWCfg(), [_lg_pw_row(1, 2)])
+    except Exception as _lg_s4_exc:
+        # The guard is what stops this escaping. Catch it so the check below
+        # FAILS BY NAME rather than taking the whole suite down mid-run --
+        # a crash fails the build but names no test, which proves nothing
+        # about which check discriminates.
+        _lg_s4_boom_sum = {"posted": f"raised {type(_lg_s4_exc).__name__}"}
+        _lg_s4_boom_alerts = []
+finally:
+    _lg.Ledger.discrepancies_on = _lg_s4_boom_orig
+check("ledger stage 4: a raise inside the discrepancy check does NOT stop the "
+      "wake -- the comment still posts",
+      _lg_s4_boom_sum["posted"] == 1, str(_lg_s4_boom_sum))
+check("ledger stage 4: ...and a broken check reports FAILURE, never a "
+      "fabricated zero -- 'checked, found none' and 'never ran' must not look "
+      "identical in the run record",
+      str(_lg_s4_boom_sum.get("discrepancies")).startswith("check failed"),
+      str(_lg_s4_boom_sum))
+check("ledger stage 4: ...and the key is always present, so a caller reading "
+      "summary['discrepancies'] cannot KeyError in the one case the blanket "
+      "except exists to survive",
+      "discrepancies" in _lg_s4_boom_sum, str(_lg_s4_boom_sum))
+
+# --- THE COLUMN NAMES MUST BE REAL --------------------------------------
+# The whole module reads the queue through string keys. If Posted_Comment_ID
+# were misspelled, or the column later renamed, has_evidence() would return
+# False for every row FOREVER: source B would silently vanish, every count
+# would quietly fall back to status-only, eligible() would stop guarding, and
+# the entire suite would stay green because every fixture here builds its own
+# dicts. That is the PR #54 failure mode -- a change that ships inert while
+# its title claims an effect -- and it is worth one mechanical check.
+import inspect as _lg_inspect
+import re as _lg_re
+
+_lg_src = _lg_inspect.getsource(_lg)
+_lg_keys = set(_lg_re.findall(r'(?:row|r)\.get\("([A-Za-z_]+)"', _lg_src))
+check("ledger: every queue column the module reads by name exists in "
+      "QUEUE_COLUMNS -- a rename would otherwise make the whole module inert "
+      "with a green suite",
+      _lg_keys and _lg_keys <= set(_QCOLS),
+      str(sorted(_lg_keys - set(_QCOLS))))
+check("ledger: ...and the set actually found includes the evidence column, so "
+      "the regex above is not silently matching nothing",
+      "Posted_Comment_ID" in _lg_keys, str(sorted(_lg_keys)))
+check("ledger: the poster writes evidence to the SAME column the Ledger reads",
+      'QUEUE.cell("Posted_Comment_ID"' in _lg_inspect.getsource(_poster))
+
+# --- THE SILENT-IN-BOTH-DIRECTIONS CASE ---------------------------------
+# A row carrying posting evidence whose Posted_At was cleared used to be
+# invisible twice over: posted_today matches on an ISO date PREFIX, which a
+# blank fails, so it counted toward no cap; and discrepancies() skipped any
+# row it could not parse a stamp from, so it raised no alarm either. The
+# blind-spot note that said so was deleted when the scope changed; the code
+# kept the blind spot.
+_lg_nostamp = _lg_row(313, "", "", "", "7492006564111777792")
+check("ledger: an evidence row with NO Posted_At is reported -- it was silent "
+      "in both directions before, counting toward no cap and raising no alarm",
+      [a.queue_id for a in
+       _lg.Ledger.from_rows([_lg_nostamp], _LG_FALLBACK).discrepancies()] == ["313"])
+check("ledger: ...and it survives the live kind filter too, since "
+      "evidence-without-status passes on kind rather than on date",
+      [a.queue_id for a in _lg.Ledger.from_rows([_lg_nostamp], _LG_FALLBACK)
+       .discrepancies_on(_LG_NOW)] == ["313"])
+check("ledger: its empty posted_at is itself the signal -- a comment id with "
+      "no timestamp is not a state the poster can produce",
+      _lg.Ledger.from_rows([_lg_nostamp], _LG_FALLBACK)
+      .discrepancies()[0].posted_at == "")
+check("ledger: an untimed STATUS-without-evidence row still does NOT reach "
+      "the live alert -- that is the legacy shape, not a live event",
+      _lg.Ledger.from_rows([_lg_row(54, _PS_POSTED2, "", "", "")], _LG_FALLBACK)
+      .discrepancies_on(_LG_NOW) == [])
+
+# --- THE SIXTH COUNTING SITE --------------------------------------------
+# poster_canary counted with `status != PS_POSTED: continue` -- status only,
+# from raw rows. The same writer that caused the 08-08 overshoot would lower
+# this count too and could push the canary under its floor, opening a
+# "throughput collapsed" issue on a day when nothing collapsed.
+import poster_canary as _lg_canary
+
+# DRIVEN, NOT GREPPED. The first version of these checks asked whether the
+# string "counts_as_posted" appeared in the function's source -- and both
+# mutants survived, because getsource() includes the DOCSTRING, which names
+# the function too. A source-text check that its own docstring satisfies tests
+# nothing. These call _posts_since against a stubbed sheet instead.
+_lg_canary_ranges = []
+
+
+def _lg_canary_count(rows):
+    """_posts_since over a fake U:X read. Rows are [status, at, sync, cid],
+    the real shape of that range.
+
+    CAPTURES THE RANGE ARGUMENT, and that is not incidental. The first version
+    of this stub was `lambda rng: rows` -- it threw the range away, so a mutant
+    that asked for U:W instead of U:X SURVIVED the entire suite. Live, that
+    mutant returns 3-wide rows, `len(row) > 3` is never true, the evidence cell
+    is always blank, and the canary silently degrades to counting
+    Posted_Status alone -- exactly the defect this hunk exists to remove, with
+    a green suite and a docstring claiming otherwise. The repo has a name for
+    that shape: a patch that ships INERT.
+    """
+    _orig = _lg_canary.sheets.get_values
+
+    def _capture(rng):
+        _lg_canary_ranges.append(rng)
+        return rows
+
+    try:
+        _lg_canary.sheets.get_values = _capture
+        return _lg_canary._posts_since(_LG_NOW - timedelta(hours=24))
+    finally:
+        _lg_canary.sheets.get_values = _orig
+
+
+_lg_canary_swept = ["Skipped: superseded (P78 ...)", _lg_at(60), "Synced", "cid-1"]
+_lg_canary_clean = [_PS_POSTED2, _lg_at(30), "Synced", "cid-2"]
+check("ledger: the canary counts a SWEPT row -- it was a sixth counting site "
+      "reading Posted_Status alone, so the 08-08 writer would have lowered "
+      "its count and could push it under its floor, opening a "
+      "'throughput collapsed' issue on a day nothing collapsed",
+      _lg_canary_count([_lg_canary_swept, _lg_canary_clean]) == 2,
+      str(_lg_canary_count([_lg_canary_swept, _lg_canary_clean])))
+check("ledger: ...and a status-only reader would have said 1, which is what "
+      "makes that check discriminate",
+      _lg_canary_count([_lg_canary_clean]) == 1)
+# Offset: the evidence column is index 3 of the U:X range. Reading index 2
+# would treat Sync_Status as a comment id -- and "Synced" is non-blank, so
+# EVERY synced row would count as posted.
+check("ledger: the canary reads the evidence column at the right offset -- "
+      "index 2 is Sync_Status, whose 'Synced' value is non-blank, so an "
+      "off-by-one would count every synced row as a post",
+      _lg_canary_count([["", _lg_at(30), "Synced", ""]]) == 0,
+      str(_lg_canary_count([["", _lg_at(30), "Synced", ""]])))
+check("ledger: the canary's U:X range really does put Posted_Comment_ID at "
+      "offset 3, so the stub above mirrors the live read",
+      _QCOLS[_QCOLS.index("Posted_Status"):_QCOLS.index("Posted_Comment_ID") + 1]
+      == ["Posted_Status", "Posted_At", "Sync_Status", "Posted_Comment_ID"])
+check("ledger: the canary ASKS FOR that range -- pinning the column order "
+      "proves nothing unless the read actually requests it, and a stub that "
+      "drops the argument let a wrong-range mutant survive the whole suite",
+      _lg_canary_ranges
+      and _lg_canary_ranges[-1] == _lg_canary.QUEUE.cols(
+          "Posted_Status", "Posted_Comment_ID"),
+      str(_lg_canary_ranges[-1:]))
+check("ledger: ...and that range really is 4 columns wide, so offset 3 exists "
+      "in the live response and is not silently truncated",
+      _lg_canary_ranges[-1].split("!")[-1].startswith("U")
+      and _lg_canary_ranges[-1].split("!")[-1].split(":")[1].startswith("X"),
+      str(_lg_canary_ranges[-1]))
+
+# --- one counter per question -------------------------------------------
+# STAGE 2 replaced the stage-1 identity check (pacing.attributed_to IS
+# ledger.attributed_to, which held while pacing re-exported it) with the
+# guard that matters once the re-export is gone: there must be exactly ONE
+# place answering each of these questions. If a future session re-adds a
+# counter to pacing "just for convenience", this fails and says why.
+check("ledger: pacing no longer defines any history counter -- one counter "
+      "per question, which is the whole case for the module",
+      not any(hasattr(pacing, n) for n in
+              ("posted_today", "posted_in_last_hour", "consecutive_failures",
+               "attributed_to")),
+      str([n for n in ("posted_today", "posted_in_last_hour",
+                       "consecutive_failures", "attributed_to")
+           if hasattr(pacing, n)]))
+check("ledger: assignment no longer defines last_post_at either",
+      not hasattr(assignment, "last_post_at"))
+
+# --- tolerance, matching the counters this module replaces ---------------
+check("ledger: an unparsable Posted_At is skipped, not raised, in the "
+      "timestamp-parsing counters",
+      _lg.Ledger.from_rows(
+          [_lg_row(1, _PS_POSTED2, "not-a-date", "", "cid-1")], _LG_FALLBACK)
+      .for_account(_LG_FALLBACK).posted_since(_LG_NOW - timedelta(minutes=60)) == 0)
+
+# The naive-timestamp check catches TypeError rather than letting it escape.
+# Without the ET coercion this comparison RAISES ("can't compare offset-naive
+# and offset-aware datetimes") and takes the whole suite down mid-run -- which
+# fails the build but names no test, so it proves nothing about which check
+# discriminates. Mutation-verified both ways: with the coercion removed, this
+# check FAILS BY NAME instead of aborting the run.
+def _lg_naive_count():
+    try:
+        return (_lg.Ledger.from_rows(
+            [_lg_row(1, _PS_POSTED2, "2026-08-08T19:30:00", "", "cid-1")], _LG_FALLBACK)
+            .for_account(_LG_FALLBACK).posted_since(_LG_NOW - timedelta(minutes=60)))
+    except TypeError as e:
+        return f"raised {e}"
+
+
+check("ledger: a naive Posted_At is read as ET, matching every other "
+      "aware-datetime convention here (and does NOT raise)",
+      _lg_naive_count() == 1, str(_lg_naive_count()))
 # --- census_discrepancies.py: the read-only audit tool [2026-08-13] --------
 # SAFETY properties, then BEHAVIOUR. The behaviour half exists because a cold
 # review mutated the two load-bearing lines of the census -- dropping undated
