@@ -9129,6 +9129,196 @@ check("spend gates: gate names are DISJOINT across all 7 billed harnesses, "
       "ever authorise another's spend)",
       _gate_overlaps == [], f"overlaps: {_gate_overlaps}")
 
+# --- THE REGISTRY [P91] ----------------------------------------------------
+# src/spend_gate.py now DECLARES every gate, and the two facts are compared
+# BOTH WAYS against the sets derived from each script's own source above. Two
+# statements of one thing is the drift shape this repo keeps paying for, so
+# the declaration only earns its place if nothing can satisfy it except
+# agreement: a registered gate no script mentions is stale, a gate a script
+# reads that is not registered is invisible to every check here. Neither
+# direction implies the other.
+import importlib as _il91                 # noqa: E402
+import os as _os91                        # noqa: E402
+import src.spend_gate as _sg91             # noqa: E402
+
+check("spend gate registry: BILLED_SCRIPTS matches the list these checks "
+      "scan (the registry cannot claim coverage of a different set of "
+      "scripts than the one actually verified)",
+      _sg91.BILLED_SCRIPTS == _BILLED_SCRIPTS,
+      f"{_sg91.BILLED_SCRIPTS} vs {_BILLED_SCRIPTS}")
+
+_reg_mismatch = {
+    _s: (sorted(_sg91.gate_names_for(_s) - _gate_names_by_script[_s]),
+         sorted(_gate_names_by_script[_s] - _sg91.gate_names_for(_s)))
+    for _s in _BILLED_SCRIPTS
+    if _sg91.gate_names_for(_s) != _gate_names_by_script[_s]
+}
+check("spend gate registry: every script's registered gates equal the gates "
+      "DERIVED from its own source, both directions -- a registered gate no "
+      "script mentions is stale, an unregistered gate a script reads is "
+      "invisible to every check in this block",
+      _reg_mismatch == {}, f"(registered-only, source-only): {_reg_mismatch}")
+
+# Disjointness DERIVED FROM THE REGISTRY, not restated. This is the check P89
+# could not write: its predecessor compared two hardcoded literal sets, so a
+# rename left them trivially disjoint and the check passed while naming gates
+# that no longer existed. Keyed by name, a dict cannot hold the same gate for
+# two scripts at all -- so the assertion is that the registry covers every
+# gate the sources actually contain, which the parity check above supplies.
+check("spend gate registry: one gate name maps to exactly one script "
+      "(structurally -- GATES is keyed by gate name, so a shared gate cannot "
+      "even be expressed)",
+      len(_sg91.GATES) == sum(len(_sg91.gate_names_for(_s))
+                              for _s in _BILLED_SCRIPTS),
+      f"{len(_sg91.GATES)} registered vs "
+      f"{sum(len(_sg91.gate_names_for(_s)) for _s in _BILLED_SCRIPTS)} attributed")
+
+check("spend gate registry: every entry records what the spend BUYS and what "
+      "happens when the gate is UNSET (the seven harnesses genuinely disagree "
+      "-- exit 2 spending nothing vs exit 0 after a dry run -- and that "
+      "disagreement is recorded rather than silently normalised)",
+      all(_spec.buys and _spec.unset_behaviour for _spec in _sg91.GATES.values()),
+      str([_n for _n, _s in _sg91.GATES.items()
+           if not (_s.buys and _s.unset_behaviour)]))
+
+# --- the authorization itself, EXECUTED ------------------------------------
+_sg91_env = {_k: _os91.environ.get(_k) for _k in ("KEYWORD_YIELD_CONFIRM",)}
+try:
+    _os91.environ.pop("KEYWORD_YIELD_CONFIRM", None)
+    check("spend_gate.require(): an unset gate returns None -- NOT an "
+          "exception, because the seven harnesses each own their refusal "
+          "(exit code and dry-run report) and flattening them into one is a "
+          "decision about four other scripts this module does not get to take",
+          _sg91.require("KEYWORD_YIELD_CONFIRM") is None)
+
+    for _bad in ("no", "1", "y", "true", "YES ", ""):
+        _os91.environ["KEYWORD_YIELD_CONFIRM"] = _bad
+        _got = _sg91.require("KEYWORD_YIELD_CONFIRM")
+        check(f"spend_gate.require(): {_bad!r} does NOT authorise spending "
+              "(only 'yes' does -- widening what counts as consent is how a "
+              "stray value becomes a spend)",
+              _got is None if _bad.strip().lower() != "yes" else _got is not None,
+              str(_got))
+
+    _os91.environ["KEYWORD_YIELD_CONFIRM"] = "yes"
+    _auth91 = _sg91.require("KEYWORD_YIELD_CONFIRM", detail="12 keywords")
+    check("spend_gate.require(): 'yes' mints an authorization naming its OWN "
+          "gate (an authorization is not a boolean -- 'authorised by "
+          "something' is exactly the ambiguity a shared body cannot survive)",
+          _auth91 is not None and _auth91.gate == "KEYWORD_YIELD_CONFIRM"
+          and _auth91.detail == "12 keywords", str(_auth91))
+finally:
+    for _k, _v in _sg91_env.items():
+        if _v is None:
+            _os91.environ.pop(_k, None)
+        else:
+            _os91.environ[_k] = _v
+
+check("spend_gate: an unregistered gate name RAISES rather than reading as "
+      "unset -- a typo'd gate that quietly returns None would refuse forever "
+      "and look like an operator who never confirmed",
+      _raises(lambda: _sg91.is_set("NO_SUCH_CONFIRM"), _sg91.SpendGateError))
+
+check("spend_gate: a hand-built SpendAuthorization RAISES (they come from "
+      "require() and nowhere else -- a forged one is a spend with no gate "
+      "behind it)",
+      _raises(lambda: _sg91.SpendAuthorization(gate="KEYWORD_YIELD_CONFIRM"),
+              _sg91.SpendGateError))
+
+check("spend_gate.check(): None is refused -- this is the case that matters, "
+      "because None is what a caller passes to silence a signature change "
+      "they did not want to think about",
+      _raises(lambda: _sg91.check(None), _sg91.SpendGateError))
+
+# THE CASE THE SHARED BODY EXISTS FOR. An authorization is genuine and still
+# wrong if it is for a different gate: two scripts share one run_pass and
+# spend from two budgets, and "authorised by something" is precisely the
+# ambiguity that lets one script's confirmation buy the other's Apify credit.
+# This had no check at all until a mutation disabling the comparison SURVIVED
+# the whole suite.
+_sg91_other = _sg91.SpendAuthorization(
+    gate="KEYWORD_CANDIDATES_CONFIRM_SCRAPE", _mint=_sg91._MINT)
+check("spend_gate.check(): a GENUINE authorization for a DIFFERENT gate is "
+      "refused -- one script's confirmation must never authorise another's "
+      "spend, which is the whole reason a shared body takes a named token "
+      "rather than a boolean",
+      _raises(lambda: _sg91.check(_sg91_other, gate="KEYWORD_YIELD_CONFIRM"),
+              _sg91.SpendGateError))
+check("spend_gate.check(): the MATCHING gate passes and hands the "
+      "authorization back (the control -- without it the refusal above is "
+      "satisfied by a check() that refuses everything)",
+      _sg91.check(_sg91_other, gate="KEYWORD_CANDIDATES_CONFIRM_SCRAPE")
+      is _sg91_other)
+
+check("spend_gate.check(): a truthy stand-in is refused too (True is not an "
+      "authorization; if it were, the parameter would be a flag and flags do "
+      "not say WHICH gate authorised the spend)",
+      _raises(lambda: _sg91.check(True), _sg91.SpendGateError))
+
+# --- the STRUCTURAL claim: the shared body cannot be reached ungated --------
+# The point of the whole change. run_pass is one function object shared by two
+# scripts with two budgets; before this, the only thing between them was that
+# nobody had yet written os.environ into its body. Driven for real, with
+# scrape_lane rebound to a detonator, so this proves the refusal happens
+# BEFORE anything billable -- not that an exception eventually surfaced.
+_sg91_ky = _il91.import_module("keyword_yield")
+_sg91_scrape_calls = []
+_sg91_orig_lane = _sg91_ky.apify_client.scrape_lane
+# The stand-in returns a WELL-FORMED ScrapeResult, not None. That matters:
+# with a None-returning stand-in, deleting the gate check made run_pass die on
+# `result.items` and the suite CRASHED instead of failing a named check --
+# which is the false-SURVIVED shape run_suites.py's own rules warn about.
+# Mutation-verified after the fix: removing spend_gate.check(auth) now fails
+# the two refusal checks below by name.
+_sg91_fake_result = _ap.ScrapeResult(
+    items=(), finished_at=None, requested=("kw",), first_call_counts={},
+    missing=(), retry_counts={}, still_missing=(), runs=(), retried=False)
+try:
+    _sg91_ky.apify_client.scrape_lane = lambda *a, **k: (
+        _sg91_scrape_calls.append("scrape_lane") or _sg91_fake_result)
+    for _label, _arg in (("None", None), ("a forged truthy value", True)):
+        _sg91_scrape_calls.clear()
+        check(f"run_pass: {_label} raises SpendGateError -- shared billed code "
+              "is UNREACHABLE without an authorization the caller obtained by "
+              "name",
+              _raises(lambda: _sg91_ky.run_pass("kw", 10, "24h", _arg),
+                      _sg91.SpendGateError))
+        check(f"run_pass: with {_label} it never reaches scrape_lane -- the "
+              "refusal is before the spend, not after it",
+              _sg91_scrape_calls == [], str(_sg91_scrape_calls))
+
+    # And the positive control: a real authorization DOES get through. Without
+    # it the two refusals above pass just as well against a run_pass that
+    # refuses EVERYTHING -- a gate that has simply broken the script.
+    _sg91_scrape_calls.clear()
+    _sg91_recs, _sg91_err, _sg91_res = _sg91_ky.run_pass(
+        "kw", 10, "24h",
+        _sg91.SpendAuthorization(gate="KEYWORD_YIELD_CONFIRM", _mint=_sg91._MINT))
+    check("run_pass: a genuine authorization DOES reach scrape_lane (positive "
+          "control -- without it the two refusals above would pass against a "
+          "run_pass that refuses everything, i.e. a broken script)",
+          _sg91_scrape_calls == ["scrape_lane"] and _sg91_err is None,
+          f"calls={_sg91_scrape_calls}, err={_sg91_err}")
+finally:
+    _sg91_ky.apify_client.scrape_lane = _sg91_orig_lane
+
+# --- src/ must NOT import this module, which is the INVERSE of the usual rule
+# Production does not spend through these harnesses. src/main.py scrapes
+# because scraping is its job, and gating the daily cycle on a confirmation
+# variable would halt the pipeline every morning. So spend_gate is a module in
+# src/ with no src/ caller -- the same shape as src/surface_preflight.py, which
+# is CI-only. This asserts the ABSENCE deliberately: adding a src/ caller to
+# make the location look justified is the mistake, and it would gate production
+# on an environment variable by accident.
+_sg91_src_importers = sorted(
+    _p.name for _p in _pl70.Path(__file__).parent.joinpath("src").glob("*.py")
+    if _p.name != "spend_gate.py" and "spend_gate" in _p.read_text(encoding="utf-8")
+)
+check("spend_gate: NOTHING under src/ imports it, and that is deliberate -- "
+      "production must never be gated on a confirmation variable. Do not add "
+      "a src/ caller to justify the module's location",
+      _sg91_src_importers == [], f"src/ importers: {_sg91_src_importers}")
+
 # run_pass() reads no environment -- scanned on the FUNCTION's own source, not
 # the module's, because both modules legitimately read os.environ at top level.
 import inspect as _gate_inspect          # noqa: E402

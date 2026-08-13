@@ -85,7 +85,7 @@ import os
 import sys
 
 sys.path.insert(0, ".")
-from src import apify_client, scoring
+from src import apify_client, scoring, spend_gate
 from src.apify_client import _token
 from src.core import extract_activity_id, normalize_url
 from calibrate_icp_proxy import ORDER, tier_of
@@ -650,7 +650,17 @@ def main() -> int:
         for _arm, _label, queries, overrides in arms
     )
     est_cost = est_posts * COST_PER_POST_USD
-    if os.environ.get(SCRAPE_PROBE_CONFIRM, "no").strip() != "yes":
+    # Read through the registry (src/spend_gate.py) rather than off os.environ
+    # directly, so this script's gate is one of the nine the registry knows
+    # about and the parity/disjointness checks can DERIVE it instead of
+    # restating it. THE GATE HAS NOT MOVED: it is still here, at the call
+    # site, still before budget_ok(), still before any network call. This
+    # script does not take an authorization further in because it calls
+    # scrape_lane directly rather than through the shared run_pass -- and
+    # scrape_lane must NOT require one, because production calls it and
+    # gating the daily cycle on a confirmation variable would halt the
+    # pipeline every morning.
+    if spend_gate.require(SCRAPE_PROBE_CONFIRM) is None:
         print()
         print(f"SPEND GATE -- {SCRAPE_PROBE_CONFIRM} is not 'yes'. Nothing scraped, "
               "nothing spent.")
