@@ -1,6 +1,6 @@
 """Pull already-completed Apify actor runs and dedup them locally. NOT part
-of the pipeline -- not imported by tests_logic.py, not wired into any
-workflow that runs automatically. NEVER calls run_scrape() (no new scrape,
+of the pipeline -- not wired into any workflow that runs automatically.
+NEVER calls run_scrape() (no new scrape,
 no new Apify cost): only GET https://api.apify.com/v2/acts/.../runs (list
 recent runs) and the real src.apify_client.fetch_items() (a GET on a
 dataset already paid for). Never touches the Sheet, never calls Anthropic.
@@ -18,6 +18,12 @@ dataset already paid for). Never touches the Sheet, never calls Anthropic.
    normalize_url()" vs "caught only by extract_activity_id()" (i.e. would
    have slipped through the pre-hardening dedup()), by replaying the same
    seen-sets logic dedup() itself uses.
+
+This docstring said "not imported by tests_logic.py" until P95, when the suite
+began importing classify_duplicates to bind it to the real dedup(). MODULE
+IMPORT MUST STAY SIDE-EFFECT FREE AND OFFLINE for that to hold: every network
+call lives inside a function, and _token() is never read at import. Keep it
+that way, or the offline suite acquires a network dependency.
 
 Run: python3 pull_recent_runs.py
 """

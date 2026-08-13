@@ -302,6 +302,43 @@ are not lost:
 6. `dedup` returns three ints and six facts you must already know — mutates
    caller dicts in place, positional survivorship. *Speculative: one production
    caller, so the seam is hypothetical.*
+   - **CLOSED 2026-08-13 WITHOUT A PATCH [P95]. The "speculative" rating was
+     right, and this entry is the one that should not have been acted on.**
+     Verified clause by clause first:
+
+     | Claim | Verdict |
+     |---|---|
+     | "returns three ints" | **FALSE** — `tuple[list[dict], int, int]`: a list and two ints |
+     | mutates caller dicts in place | **TRUE**, and stated in the docstring (P80 `QUERY` accumulation) |
+     | positional survivorship | **TRUE**, and stated in the docstring (first-in-list-order) |
+     | one production caller | **TRUE** — `scoring.run` at `src/scoring.py:799`, the only one |
+
+     Both "surprising" behaviours are documented, there is no incident, and no
+     second caller pulls the contract in a different direction. **Reshaping a
+     return contract for a single caller on no evidence is the speculative-rule
+     pattern that cost a full version reversal at v1.5** — recorded in
+     `rubric-patcher`'s own failure example. Do not reopen without a triggering
+     case.
+   - **BUT VERIFYING IT FOUND A REAL ADJACENT GAP, and that is what shipped.**
+     `pull_recent_runs.classify_duplicates` **reimplements `dedup`'s seen-set
+     keying** to split duplicates into URL-caught vs activity-id-caught. Its
+     docstring promises the totals "agree with the real function" and the
+     script asserts exactly that — **behind a network call**, so nothing
+     offline checked it. A change to `dedup`'s keying would have drifted the
+     mirror silently until someone ran a paid harness. Now bound at suite time
+     by a differential over a randomized URL population.
+   - **THE INSTRUCTIVE PART IS A SURVIVOR.** The first fixture built ids of
+     `"999"`, but `ACTIVITY_ID_RE` requires **15-25 digits** — so
+     `extract_activity_id` returned `None` for every URL and the agreement held
+     while never once exercising id-matching. A coverage assertion on a
+     separate hand-built fixture did **not** catch it; only asserting that the
+     RANDOMIZED population reaches both branches did. **An agreement test over
+     a population that reaches one branch agrees about nothing** — and the
+     vacuity is invisible from the passing result.
+   - Mutation-verified, four mutants, each killed by a named `FAIL`: dedup
+     drops id-matching, the mirror drops id-matching, the mirror miscounts, and
+     the ids-too-short vacuity mutant that **survived until the population
+     coverage check existed**.
 
 ---
 

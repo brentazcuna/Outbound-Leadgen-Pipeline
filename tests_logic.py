@@ -912,6 +912,95 @@ check("dedup: Layer 2 (cross-sheet) still drops on existing_urls, unaffected "
       "by the QUERY accumulation change", _l2_fresh == [] and _l2_dropped == 1,
       f"fresh={_l2_fresh} dropped={_l2_dropped}")
 
+# ---- the dedup MIRROR: pull_recent_runs.classify_duplicates [P95] ----------
+# CANDIDATE 6 OF THE 2026-08-13 ARCHITECTURE REVIEW WAS CLOSED WITHOUT A PATCH
+# -- its own "speculative" rating was right, and its premise was wrong: dedup
+# returns tuple[list[dict], int, int], not "three ints". Both behaviours it
+# calls surprising (in-place QUERY mutation, positional survivorship) are
+# stated plainly in the docstring, there is ONE production caller
+# (scoring.run), and there is no incident. Reshaping a contract for one caller
+# on no evidence is the speculative-rule pattern that cost a full version
+# reversal at v1.5.
+#
+# VERIFYING IT FOUND THIS, WHICH IS REAL. pull_recent_runs.classify_duplicates
+# REIMPLEMENTS dedup()'s seen-set keying to split duplicates into "caught by
+# normalize_url" vs "caught only by extract_activity_id". Its docstring
+# promises the totals "agree with the real function" and the script asserts
+# exactly that -- but that assertion lives behind a network call (it lists
+# Apify runs), so NOTHING OFFLINE CHECKED IT. A change to dedup's keying would
+# drift the mirror silently until someone ran a paid harness.
+#
+# One fact, one place: this drives BOTH implementations over the same
+# randomized URL population and asserts they agree, so the mirror is bound to
+# the real function at suite time. Mutation-verified in BOTH directions --
+# breaking dedup's id-matching and breaking the mirror's each produce ~114
+# divergences.
+import importlib.util as _dm_ilu  # noqa: E402
+import random as _dm_random       # noqa: E402
+from pathlib import Path as _dm_Path  # noqa: E402
+
+_dm_spec = _dm_ilu.spec_from_file_location(
+    "_pull_recent_runs_probe", _dm_Path(__file__).parent / "pull_recent_runs.py")
+_dm_mod = _dm_ilu.module_from_spec(_dm_spec)
+_dm_spec.loader.exec_module(_dm_mod)   # import-safe: no network until a call
+
+# ACTIVITY_ID_RE requires 15-25 DIGITS. The first version of this fixture used
+# "999", so extract_activity_id returned None for every URL in it and the
+# agreement below held while NEVER ONCE exercising id-matching -- a vacuous
+# pass. The coverage assertions are what caught that, and they are the reason
+# this block has them: an agreement test over a population that reaches only
+# one branch agrees about nothing.
+_DM_IDS = ["7500000000000000001", "7500000000000000002", "7500000000000000003"]
+_DM_SHAPES = [
+    "https://www.linkedin.com/posts/x_a-activity-{n}-abcd",
+    "https://www.linkedin.com/posts/x_a-activity-{n}-abcd/",
+    "https://www.linkedin.com/posts/x_a-activity-{n}-abcd?utm_source=share",
+    "https://www.linkedin.com/feed/update/urn:li:activity:{n}/",
+    "https://www.linkedin.com/company/c-{n}/posts/",  # id None -- never id-matched
+]
+_dm_rng = _dm_random.Random(7)
+_dm_diverged = []
+_dm_url_seen = _dm_act_seen = 0
+for _dm_trial in range(400):
+    _dm_recs = [{"POST_URL": _dm_rng.choice(_DM_SHAPES).format(
+                     n=_dm_rng.choice(_DM_IDS)), "QUERY": "q"}
+                for _ in range(_dm_rng.randint(1, 7))]
+    _, _dm_xq, _ = dedup([dict(r) for r in _dm_recs], set(), set())
+    _dm_u, _dm_a = _dm_mod.classify_duplicates([dict(r) for r in _dm_recs])
+    _dm_url_seen += _dm_u
+    _dm_act_seen += _dm_a
+    if _dm_u + _dm_a != _dm_xq:
+        _dm_diverged.append((
+            [r["POST_URL"] for r in _dm_recs], _dm_xq, _dm_u + _dm_a))
+
+check("dedup mirror: pull_recent_runs.classify_duplicates agrees with the REAL "
+      "dedup() on every randomized URL population -- its only other assertion "
+      "is behind a paid network call, so this is what actually binds it",
+      _dm_diverged == [], f"{len(_dm_diverged)} divergences, first: "
+                          f"{_dm_diverged[0] if _dm_diverged else None}")
+
+# THE RANDOMIZED POPULATION ITSELF must reach both branches. Asserting this on
+# a separate hand-built fixture is NOT enough: mutation-verified, shortening
+# only _DM_IDS left the dedicated fixture passing and the agreement above
+# vacuous, and that mutant SURVIVED until this check existed.
+check("dedup mirror: the randomized population exercises BOTH match classes, "
+      "so the agreement above is not vacuous",
+      _dm_url_seen > 0 and _dm_act_seen > 0,
+      f"url-caught={_dm_url_seen} activity-only={_dm_act_seen}")
+
+# And the same two classes on a minimal, readable fixture -- one URL-caught
+# dupe (trailing slash) and one caught only by activity id (the d7ba5b3
+# hardening), which normalize_url alone cannot see.
+_dm_dupe_recs = [
+    {"POST_URL": "https://www.linkedin.com/posts/x_a-activity-7500000000000000009-abcd", "QUERY": "q"},
+    {"POST_URL": "https://www.linkedin.com/posts/x_a-activity-7500000000000000009-abcd/", "QUERY": "q"},
+    {"POST_URL": "https://www.linkedin.com/feed/update/urn:li:activity:7500000000000000009/", "QUERY": "q"},
+]
+_dm_du, _dm_da = _dm_mod.classify_duplicates([dict(r) for r in _dm_dupe_recs])
+check("dedup mirror: the minimal fixture reaches BOTH classes -- one URL-caught "
+      "dupe and one caught only by activity id",
+      _dm_du == 1 and _dm_da == 1, f"url={_dm_du} activity_only={_dm_da}")
+
 # Mechanical checks against the 5 REAL approved/rejected queue comments
 real_comments = [
  "Three days of unpacking Scarborough's Rope is real work. Pairing word recognition with language comprehension is the right frame, not treating them as parallel tracks. Come September, the harder test starts. A teacher who nodded along in the training still has to decide whether this week's plan actually weaves both strands. Most weeks, it's easier to default back to a phonics worksheet instead. Training gives everyone the same map. What happens to it once the room empties out?",

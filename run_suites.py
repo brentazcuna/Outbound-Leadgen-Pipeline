@@ -160,7 +160,20 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1462), # 1450 -> 1462 (RECOUNTED from grep -c '^PASS'):
+    ("tests_logic.py", 1465), # 1462 -> 1465 (RECOUNTED from grep -c '^PASS'):
+                              # P95, candidate 6 -- CLOSED WITHOUT A PATCH
+                              # (its premise was wrong: dedup returns a list
+                              # and two ints, not three ints, and both
+                              # "surprising" behaviours are documented).
+                              # Verifying it found the real gap:
+                              # pull_recent_runs.classify_duplicates mirrors
+                              # dedup's keying and its only agreement assertion
+                              # sat behind a network call. Now bound offline.
+                              # One of the three checks exists because a
+                              # vacuity mutant SURVIVED: ids shorter than
+                              # ACTIVITY_ID_RE's 15-digit floor made the
+                              # agreement hold without ever id-matching.
+                              # 1450 -> 1462 (RECOUNTED from grep -c '^PASS'):
                               # P94, candidate 5. check_query_count_claims --
                               # prose stating a DERIVED query count must agree
                               # with what the code derives. Four claims had
