@@ -404,8 +404,13 @@ def _verify_scores(obj: dict) -> None:
     # THE GUARD WORKED, RE-MEASURED 2026-08-13: across 346 post-guard rows
     # (2026-08-06 -> 08-12) ZERO were Total >= 45 while ACTION-ineligible. The
     # eleven-row defect above is closed. One row disagreed the other way -- a
-    # 43 labelled Usually Engage, the Patch 34 round-up inside the zone this
-    # guard deliberately skips, which is the design working, not a miss.
+    # 43 labelled Usually Engage, inside the zone this guard deliberately
+    # skips. NOT ADJUDICATED: that row is equally consistent with a Patch 34
+    # round-up and with a model error this guard never catches, since it only
+    # corrects UPWARD. Telling them apart needs ICP_Unverified and the factor
+    # columns -- the two-column rule in docs/scored_posts_review_2026-08-05.md
+    # section 8. The eligibility COUNT is complete on two columns; the
+    # explanation is not.
     #
     # PROXY, STATED: this fires on a mechanical disagreement between ACTION
     # and Total and knowingly cannot tell a model scoring error from an

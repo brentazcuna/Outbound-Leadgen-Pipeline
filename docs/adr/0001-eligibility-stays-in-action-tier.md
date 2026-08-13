@@ -63,9 +63,21 @@ Measured 2026-08-13, Scored Posts columns I/J, **346 post-guard rows**
 
 Two things follow. The band-mismatch guard **fully closed** the eleven-row
 defect that motivated it (`scored_posts_review_2026-08-05.md`): zero rows now
-disagree in that direction. And the single survivor is the *designed* case — a
-43 rounded up under Patch 34, inside `TIEBREAKER_ZONES`, which that guard
-deliberately does not touch.
+disagree in that direction. And the single survivor sits inside
+`TIEBREAKER_ZONES`, which that guard deliberately does not touch.
+
+**THE COUNT IS SOLID; THE ATTRIBUTION OF THAT ONE ROW IS NOT, and the
+distinction matters.** Eligibility-by-Total is a function of `Total_Score`
+alone and eligibility-by-ACTION of `ACTION` alone, so **two columns are
+complete for the count** — no third column can move either set. But *why* that
+row disagrees was not established: a 43 labelled `Usually Engage` is equally
+consistent with a Patch 34 round-up and with a model error the guard never
+catches, because the guard only ever corrects **upward**. Distinguishing them
+needs `ICP_Unverified` and the factor columns — see the standing rule *"never
+adjudicate a band mismatch on two columns"*
+(`docs/scored_posts_review_2026-08-05.md` §8), which a two-column scan once
+violated to the tune of 21 false violations. **The decision rests on the
+count, which is measured, not on the explanation, which is not.**
 
 **Both definitions were nearly right. That is why neither being canonical went
 unnoticed for so long** — no measurement ever diverged enough to force the

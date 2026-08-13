@@ -183,11 +183,15 @@ study while every harness computed the other thing.
 
 **MEASURED EQUIVALENT, which is why the contradiction survived: 346 post-guard
 rows (2026-08-06 → 08-12, Scored Posts I/J, read 2026-08-13) disagree on ONE
-row** — a Total of 43 labelled `Usually Engage`, the Patch 34 tiebreaker
-round-up, inside the zone the band-mismatch guard deliberately skips. Zero rows
-disagreed the other way, so that guard fully closed the eleven-row defect that
-motivated it. Both definitions were nearly right, which is exactly why neither
-being canonical was noticed.
+row** — a Total of 43 labelled `Usually Engage`, inside the zone the
+band-mismatch guard deliberately skips. Zero rows disagreed the other way, so
+that guard fully closed the eleven-row defect that motivated it. Both
+definitions were nearly right, which is exactly why neither being canonical was
+noticed.
+
+The **count** is complete on two columns, because each definition reads only
+one of them. *Why* that row disagrees was **not** adjudicated — that needs
+`ICP_Unverified` and the factor columns, per the standing two-column rule.
 
 `Total_Score >= 45` is recorded as **measured equivalent, not rejected** — a
 future session should not reopen it as an untested alternative. See
