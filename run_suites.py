@@ -160,7 +160,25 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1592), # 1580 -> 1592 (RECOUNTED from grep -c '^PASS'):
+    ("tests_logic.py", 1595), # 1592 -> 1595 (RECOUNTED from grep -c '^PASS'):
+                              # +3 pinning that the queue COLUMN NAMES the
+                              # Ledger reads by string key actually exist in
+                              # QUEUE_COLUMNS, and that the poster writes
+                              # evidence to the same one the Ledger reads.
+                              # Misspell Posted_Comment_ID and source B
+                              # vanishes for every row forever: counts fall
+                              # back to status-only, eligible() stops
+                              # guarding, the alarm goes quiet -- and every
+                              # other test stays green, because the fixtures
+                              # build their own dicts. That is the PR #54
+                              # failure mode (a change that ships inert while
+                              # its title claims an effect), which is why
+                              # this is a mechanical check and not a comment.
+                              # The second check exists because the first is
+                              # a regex over source: it pins that the regex
+                              # actually FOUND the evidence column, so it
+                              # cannot pass by matching nothing.
+                              # 1580 -> 1592 (RECOUNTED from grep -c '^PASS'):
                               # +12 for Posting Ledger stage 4, the alarm.
                               # Taking the max PREVENTS the overshoot; this is
                               # the half that makes the WRITER findable, which

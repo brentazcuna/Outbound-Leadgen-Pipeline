@@ -12005,6 +12005,30 @@ check("ledger stage 4: ...and the broken check reports nothing rather than a "
       "fabricated zero",
       _lg_s4_boom_sum.get("discrepancies") is None, str(_lg_s4_boom_sum))
 
+# --- THE COLUMN NAMES MUST BE REAL --------------------------------------
+# The whole module reads the queue through string keys. If Posted_Comment_ID
+# were misspelled, or the column later renamed, has_evidence() would return
+# False for every row FOREVER: source B would silently vanish, every count
+# would quietly fall back to status-only, eligible() would stop guarding, and
+# the entire suite would stay green because every fixture here builds its own
+# dicts. That is the PR #54 failure mode -- a change that ships inert while
+# its title claims an effect -- and it is worth one mechanical check.
+import inspect as _lg_inspect
+import re as _lg_re
+
+_lg_src = _lg_inspect.getsource(_lg)
+_lg_keys = set(_lg_re.findall(r'(?:row|r)\.get\("([A-Za-z_]+)"', _lg_src))
+check("ledger: every queue column the module reads by name exists in "
+      "QUEUE_COLUMNS -- a rename would otherwise make the whole module inert "
+      "with a green suite",
+      _lg_keys and _lg_keys <= set(_QCOLS),
+      str(sorted(_lg_keys - set(_QCOLS))))
+check("ledger: ...and the set actually found includes the evidence column, so "
+      "the regex above is not silently matching nothing",
+      "Posted_Comment_ID" in _lg_keys, str(sorted(_lg_keys)))
+check("ledger: the poster writes evidence to the SAME column the Ledger reads",
+      'QUEUE.cell("Posted_Comment_ID"' in _lg_inspect.getsource(_poster))
+
 # --- one counter per question -------------------------------------------
 # STAGE 2 replaced the stage-1 identity check (pacing.attributed_to IS
 # ledger.attributed_to, which held while pacing re-exported it) with the
