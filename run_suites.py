@@ -160,7 +160,15 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1617), # 1610 -> 1617 (RECOUNTED from grep -c '^PASS'):
+    ("tests_logic.py", 1637), # 1617 + 1536 chains MERGED 2026-08-13.
+                              # RECOUNTED from grep -c '^PASS' after the
+                              # merge, NOT derived by adding the two
+                              # branch floors -- this file's own rule,
+                              # and the arithmetic happens to agree
+                              # (1516 base + 101 ledger + 20 census),
+                              # which is a check on the recount rather
+                              # than a substitute for it.
+                              # 1610 -> 1617 (RECOUNTED from grep -c '^PASS'):
                               # +7 from a SECOND cold review, which found a
                               # SURVIVING MUTANT in the checks added by the
                               # first one.
@@ -355,6 +363,50 @@ SUITES = [
                               # purpose -- stage 3 adds the evidence clause;
                               # asserting it here would make stage 1 a
                               # behaviour change and falsify its parity claim.
+                              # ---- merged from master 2026-08-13: the
+                              # census PR raised the same floor in
+                              # parallel. Both chains kept; the live number
+                              # above is RECOUNTED post-merge, not the sum.
+                              # 1516 -> 1536 (RECOUNTED from grep -c '^PASS'):
+                              # +20 for census_discrepancies.py, a read-only
+                              # whole-queue audit. SAFETY properties AND
+                              # BEHAVIOUR.
+                              # THE BEHAVIOUR HALF EXISTS BECAUSE A COLD
+                              # REVIEW MUTATED THE TWO LOAD-BEARING LINES AND
+                              # BOTH SURVIVED: dropping undated rows from the
+                              # lifetime total, and swapping counts_as_posted
+                              # for says_posted -- which reverts to the exact
+                              # undercount src/ledger.py was built to fix.
+                              # This comment previously claimed the counting
+                              # was "tested on the branch that carries
+                              # src/ledger.py". IT WAS NOT TESTED ANYWHERE.
+                              # A bare mutant score beside untested arithmetic
+                              # reads as more coverage than exists.
+                              # main() is now driven against a STUB Ledger so
+                              # the checks run identically on a ref with the
+                              # module and one without -- an `if it exists`
+                              # guard would change the check COUNT between
+                              # refs and break this floor. Where the real
+                              # module IS present, a check pins that the stub
+                              # agrees with it, so the fixtures cannot be
+                              # measuring a fiction.
+                              # Two of these were WEAK on the first pass and a
+                              # mutation caught them: "sheet row" appears in
+                              # two output sections, so the substring survived
+                              # deleting it from one (now pins the Queue_ID/
+                              # row PAIRING); and no fixture had a
+                              # leading-space Posted_At, so _iso_day's
+                              # deliberate no-strip -- which matches
+                              # ledger._stamp_text, and whose absence would
+                              # bucket a row the cap assigns to no day -- was
+                              # unexercised.
+                              # The env check reads CODE LINES ONLY: the first
+                              # version searched the whole file and FAILED on
+                              # the header comment explaining that those
+                              # secrets are absent. The writer guard list also
+                              # dropped a function that exists nowhere in the
+                              # repo and gained ensure_tab/ensure_columns,
+                              # which really do write.
                               # 1509 -> 1516 (RECOUNTED from grep -c '^PASS'):
                               # P97 REVIEW FIXES. Fresh eyes found the check
                               # missed four MORE furniture shapes (bullets,
