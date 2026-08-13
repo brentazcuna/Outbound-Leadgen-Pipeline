@@ -160,7 +160,15 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1637), # 1617 + 1536 chains MERGED 2026-08-13.
+    ("tests_logic.py", 1645), # 1637 -> 1645: +8 for limits.resolve_limits
+                              # (stage 7a', the cap-resolution seam,
+                              # 2026-08-14) -- four daily_cap parity cases
+                              # against _todays_cap, hourly_cap/max_per_wake
+                              # against the pacing constants, frozen-ness,
+                              # and the exact field set. RECOUNTED via
+                              # `python tests_logic.py | grep -c '^PASS'`,
+                              # not computed by addition.
+                              # 1617 + 1536 chains MERGED 2026-08-13.
                               # RECOUNTED from grep -c '^PASS' after the
                               # merge, NOT derived by adding the two
                               # branch floors -- this file's own rule,
