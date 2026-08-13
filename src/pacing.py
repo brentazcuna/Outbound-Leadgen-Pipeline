@@ -33,20 +33,19 @@ from datetime import datetime, timedelta
 
 from .core import ET, PS_FAILED_PREFIX, PS_POSTED, PS_POSTING
 
-# attributed_to MOVED to src/ledger.py [2026-08-13] and re-exported here.
-# The Posting Ledger is where attribution belongs -- it is the module that
-# answers "what has this account done" -- and stage 2 of
-# docs/overshoot_prevention_plan_2026-08-12.md deletes the duplicated USES
-# below as it repoints the five counting sites at the Ledger.
+# STAGE 2 [2026-08-13]: posted_today, posted_in_last_hour,
+# consecutive_failures and attributed_to are GONE from this module. They live
+# on src/ledger.py's AccountLedger now, as posted_today / posted_since /
+# failure_streak, and decide() below takes one of those instead of raw rows.
 #
-# MOVED, NOT COPIED, ON PURPOSE. Leaving a second definition of attribution
-# here for the length of one refactor is precisely the drift the Ledger
-# exists to end, and this file's own history is the argument: five sites each
-# re-deriving the same notion is how the 2026-08-08 overshoot became
-# possible. This re-export keeps `pacing.attributed_to` a working name for
-# src/assignment.py and every existing test, so the move changes no
-# behaviour and no call site.
-from .ledger import attributed_to  # noqa: F401  (re-exported, see above)
+# DELETED RATHER THAN LEFT AS WRAPPERS, on purpose. A wrapper would keep a
+# second way to answer "what has this account done" reachable by name, which
+# is the exact condition that let five sites drift apart and made the
+# 2026-08-08 cap overshoot possible. There is one counter per question now.
+#
+# What stays here is what is genuinely about PACING and not about history:
+# the three ceilings below, npnb_key, and decide()'s ordering of the gates.
+from .ledger import AccountLedger
 
 # NOTE [2026-08-04]: this constant's name used to claim a guarantee it did
 # not provide -- the loop posts back-to-back with no sleep between posts in
@@ -113,97 +112,6 @@ MAX_POSTS_PER_HOUR = 3
 MAX_POSTS_PER_WAKE = 3
 
 
-def posted_today(
-    rows: list[dict], now: datetime, account_id: str, fallback_account_id: str
-) -> int:
-    """Ported from poster._posted_today [2026-08-06], filtered to the rows
-    attributed to `account_id` (see attributed_to) before counting."""
-    today = now.date().isoformat()
-    return sum(
-        1
-        for r in rows
-        if attributed_to(r, account_id, fallback_account_id)
-        and r["Posted_Status"].strip() == PS_POSTED
-        and r["Posted_At"].startswith(today)
-    )
-
-
-def posted_in_last_hour(
-    rows: list[dict],
-    now: datetime,
-    extra_stamps: list[datetime],
-    account_id: str,
-    fallback_account_id: str,
-) -> int:
-    """MAX_POSTS_PER_HOUR bound: count posts whose Posted_At falls within the
-    trailing 60 minutes of `now`, filtered to `account_id`'s rows (see
-    attributed_to). `rows` is the wake-start snapshot (posts from before this
-    wake started); `extra_stamps` are the fresh per-post timestamps this wake
-    has already made (rows is not refetched mid-wake, so those would
-    otherwise be invisible to this count). Robust to a stray unparsable
-    Posted_At (skipped, not counted, not raised).
-
-    Ported from poster._posted_in_last_hour [2026-08-06]. `extra_stamps` is
-    not itself filtered by account -- it always names posts made by the
-    caller's own `account_id` in the current wake, by construction (this
-    stage still posts as exactly one account per wake), so no attribution
-    check is needed on that half."""
-    cutoff = now - timedelta(minutes=60)
-    count = 0
-    for r in rows:
-        if not attributed_to(r, account_id, fallback_account_id):
-            continue
-        if r["Posted_Status"].strip() != PS_POSTED or not r["Posted_At"]:
-            continue
-        try:
-            ts = datetime.fromisoformat(r["Posted_At"])
-        except ValueError:
-            continue
-        if ts.tzinfo is None:
-            # Every real Posted_At written by run() is tz-aware ET (`now`
-            # comes from now_et()). A naive value here is either legacy sheet
-            # data or a test fixture -- treat it as ET rather than raising or
-            # silently miscomparing offset-aware vs offset-naive datetimes.
-            ts = ts.replace(tzinfo=ET)
-        if ts >= cutoff:
-            count += 1
-    count += sum(1 for ts in extra_stamps if ts >= cutoff)
-    return count
-
-
-def consecutive_failures(rows: list[dict], account_id: str, fallback_account_id: str) -> int:
-    """B2: count the trailing run of Failed: rows, most-recent-first, filtered
-    to `account_id`'s rows (see attributed_to) before walking the streak.
-
-    Ported from poster._consecutive_failures [2026-08-06].
-
-    [2026-08-04] The failure path in run() used to write only Posted_Status,
-    never Posted_At -- so every Failed: row's sort key was "", which sorts
-    BEFORE every real timestamp. reversed() therefore started at the most
-    recent SUCCESS (which has a real Posted_At), never matched the Failed:
-    prefix, and broke immediately: this returned 0 whenever any successful
-    post existed anywhere in the sheet, i.e. always, on a live queue. B2 could
-    never trip. The failure path now writes a real Posted_At (see run()), so
-    the primary sort key is chronological again. Queue_ID is kept as a
-    fallback tiebreaker (not `or ""`) so rows that still have a blank
-    Posted_At -- legacy rows written before this fix -- sort by insertion
-    order relative to each other instead of all colliding on "".
-    """
-    account_rows = [r for r in rows if attributed_to(r, account_id, fallback_account_id)]
-    attempted = [
-        r for r in account_rows
-        if r["Posted_Status"].strip() and r["Posted_Status"].strip() != PS_POSTING
-    ]
-    attempted.sort(key=lambda r: ((r["Posted_At"] or "").strip(), int(float(r["Queue_ID"]))))
-    streak = 0
-    for r in reversed(attempted):
-        if r["Posted_Status"].startswith(PS_FAILED_PREFIX.strip(": ")) or r["Posted_Status"].startswith("Failed"):
-            streak += 1
-        else:
-            break
-    return streak
-
-
 def npnb_key(account_id: str, fallback_account_id: str) -> str:
     """The Config key that stores an account's next_post_not_before.
 
@@ -236,35 +144,46 @@ class Blocked:
 
 def decide(
     *,
-    rows: list[dict],
-    account_id: str,
-    fallback_account_id: str,
+    ledger: AccountLedger,
     cap: int,
     now: datetime,
     npnb: datetime | None,
-    posts_this_wake: int,
-    posted_stamps: list[datetime],
 ) -> Allowed | Blocked:
     """The single pacing decision for one candidate post, replacing the four
     inline `if ...: break` checks that used to open poster.run()'s while
-    loop. [2026-08-06]
+    loop. [2026-08-06; takes an AccountLedger since 2026-08-13]
 
     Checks in EXACTLY this order, returning the FIRST that blocks -- this
     order matches poster.run()'s former inline loop order exactly and must
     not be reordered:
     1. per-wake ceiling (MAX_POSTS_PER_WAKE)
-    2. daily cap (posted_today + posts_this_wake >= cap)
+    2. daily cap
     3. spacing (npnb > now)
     4. rolling hourly cap (MAX_POSTS_PER_HOUR) -- re-evaluated fresh before
        EVERY post, not just once at wake start, because it changes as this
-       wake posts (posted_stamps grows each time this wake succeeds).
+       wake posts (the Ledger's recorded stamps grow each time this wake
+       succeeds).
+
+    NO `+ posts_this_wake` ON THE DAILY CAP ANY MORE, AND THAT IS THE EASY
+    MISTAKE HERE. This function used to read
+    `posted_today(rows, ...) + posts_this_wake >= cap`, because the wake-start
+    snapshot could not see the wake's own posts. Ledger.record() folds them in,
+    so ledger.posted_today(now) ALREADY includes them; adding posts_this_wake
+    back would count every post of this wake twice and bind the cap early.
+
+    WHAT THIS BUYS, beyond tidiness: the counts behind gates 2 and 4 are now
+    derived from EVIDENCE (a Posted_Comment_ID), not from the Posted_Status
+    cell alone. On ET 2026-08-08 an external writer overwrote that cell on
+    three already-posted rows, the count fell by three, and 28 comments posted
+    against a cap of 25. The gate below was correct then and is unchanged now
+    -- see src/ledger.py for why the fix belongs in the input.
     """
-    if posts_this_wake >= MAX_POSTS_PER_WAKE:
+    if ledger.posts_this_wake() >= MAX_POSTS_PER_WAKE:
         return Blocked(f"per-wake ceiling {MAX_POSTS_PER_WAKE} reached")
-    if posted_today(rows, now, account_id, fallback_account_id) + posts_this_wake >= cap:
+    if ledger.posted_today(now) >= cap:
         return Blocked(f"daily cap {cap} reached")
     if npnb is not None and npnb > now:
         return Blocked(f"spacing: next post not before {npnb.isoformat()}")
-    if posted_in_last_hour(rows, now, posted_stamps, account_id, fallback_account_id) >= MAX_POSTS_PER_HOUR:
+    if ledger.posted_since(now - timedelta(minutes=60)) >= MAX_POSTS_PER_HOUR:
         return Blocked(f"rolling hourly cap {MAX_POSTS_PER_HOUR} reached")
     return Allowed()

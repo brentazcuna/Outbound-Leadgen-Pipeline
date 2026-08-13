@@ -160,7 +160,35 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1559), # 1516 -> 1559 (RECOUNTED from grep -c '^PASS'):
+    ("tests_logic.py", 1574), # 1559 -> 1574 (RECOUNTED from grep -c '^PASS'):
+                              # +15 for Posting Ledger stage 2, the repoint.
+                              # NET of rewrites: the stage-1 parity block
+                              # compared the Ledger against pacing.posted_today
+                              # / posted_in_last_hour / consecutive_failures
+                              # and assignment.last_post_at, and stage 2
+                              # DELETES all four. Those checks now pin the
+                              # values those functions returned on the same
+                              # fixture, verified green at commit 79ce271 --
+                              # which is where the parity claim permanently
+                              # lives, in a commit that still had both sides.
+                              # Deleting them instead would have retired the
+                              # only evidence the refactor changed nothing.
+                              # A mutation pass over the repoint left SEVEN
+                              # survivors, and that is the real content of
+                              # this raise. SIX were PRE-EXISTING gaps stage 2
+                              # merely exposed: nothing drove the candidate
+                              # filter (the cross-wake DOUBLE-POST guard),
+                              # B2's wiring, the wake-start cap gate's
+                              # ordering, or -- because they are inert at N=1
+                              # -- the global per-wake ceiling, decide()'s
+                              # per-account ledger view, or last_posts. The
+                              # seventh was stage 2's own and is the trap
+                              # decide()'s docstring warns about in capitals:
+                              # re-adding `+ posts_this_wake` to a daily count
+                              # that record() already folds it into. A
+                              # docstring warning is not a test. All seven are
+                              # now killed by a named check.
+                              # 1516 -> 1559 (RECOUNTED from grep -c '^PASS'):
                               # +43 for the Posting Ledger, stage 1
                               # (src/ledger.py). The load-bearing block is
                               # PARITY: on clean fixture data every Ledger

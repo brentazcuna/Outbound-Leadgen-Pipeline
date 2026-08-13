@@ -267,6 +267,18 @@ class AccountLedger:
                 latest = ts
         return latest
 
+    def posts_this_wake(self) -> int:
+        """How many posts THIS wake are attributed to this account.
+
+        The per-wake ceiling's input. Replaces the `posts_this_wake` argument
+        pacing.decide() used to take from poster.run()'s hand-maintained
+        posts_this_wake_by_account dict -- which was the same information as
+        posted_stamps_by_account, counted separately, incremented at a
+        different line, and easy to get out of step. record() moves both at
+        once because there is now only one.
+        """
+        return len(self._stamps_this_wake())
+
     def failure_streak(self) -> int:
         """B2: the trailing run of Failed: rows, most-recent-first. Ported
         from pacing.consecutive_failures.
@@ -348,6 +360,17 @@ class Ledger:
 
     def recorded_stamps(self, account_id: str) -> list[datetime]:
         return list(self._recorded.get(account_id, []))
+
+    def posts_this_wake_total(self) -> int:
+        """Every account's posts this wake, summed.
+
+        poster.run() enforces a GLOBAL per-wake ceiling with this, IN ADDITION
+        to the per-account one -- otherwise N accounts could together burst N x
+        MAX_POSTS_PER_WAKE in a single wake. At N=1 the two numbers are
+        identical every wake, which is exactly why confusing them would slip
+        past every single-account test.
+        """
+        return sum(len(v) for v in self._recorded.values())
 
     def eligible(self, row: dict) -> bool:
         """May this row still be posted, as far as posting history is
