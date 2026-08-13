@@ -33,6 +33,21 @@ from datetime import datetime, timedelta
 
 from .core import ET, PS_FAILED_PREFIX, PS_POSTED, PS_POSTING
 
+# attributed_to MOVED to src/ledger.py [2026-08-13] and re-exported here.
+# The Posting Ledger is where attribution belongs -- it is the module that
+# answers "what has this account done" -- and stage 2 of
+# docs/overshoot_prevention_plan_2026-08-12.md deletes the duplicated USES
+# below as it repoints the five counting sites at the Ledger.
+#
+# MOVED, NOT COPIED, ON PURPOSE. Leaving a second definition of attribution
+# here for the length of one refactor is precisely the drift the Ledger
+# exists to end, and this file's own history is the argument: five sites each
+# re-deriving the same notion is how the 2026-08-08 overshoot became
+# possible. This re-export keeps `pacing.attributed_to` a working name for
+# src/assignment.py and every existing test, so the move changes no
+# behaviour and no call site.
+from .ledger import attributed_to  # noqa: F401  (re-exported, see above)
+
 # NOTE [2026-08-04]: this constant's name used to claim a guarantee it did
 # not provide -- the loop posts back-to-back with no sleep between posts in
 # the same wake, so nothing here prevents two posts seconds apart. It is also
@@ -96,40 +111,6 @@ MAX_POSTS_PER_HOUR = 3
 #     TESTING account (see CLAUDE.md); if unipile_account_id ever moves to a
 #     real one, re-decide this in the same breath as daily_post_cap.
 MAX_POSTS_PER_WAKE = 3
-
-
-def attributed_to(row: dict, account_id: str, fallback_account_id: str) -> bool:
-    """The attribution proxy -- the heart of this stage. [2026-08-06]
-
-    A queue row counts toward `account_id` when its Posted_By_Account equals
-    it, OR when Posted_By_Account is blank AND account_id ==
-    fallback_account_id.
-
-    STATED AS A PROXY, because that is what it is: it approximates
-    "everything before the attribution columns existed was posted by the one
-    account the pipeline had." It knowingly CANNOT distinguish the
-    2026-07-23 rows (Queue_IDs 53/54/56), which predate any measurement of
-    which account was live -- they simply have no Posted_By_Account value to
-    read, the same as every other pre-attribution row, and this proxy folds
-    them into the fallback account's history along with everything else that
-    is blank.
-
-    If the fallback account is ever repointed (e.g. Config's
-    unipile_account_id moves from the testing account to Derek's real one),
-    every historical blank-Posted_By_Account row silently RE-ATTRIBUTES to
-    the new fallback account the next time this function runs -- there is no
-    migration step, no snapshot, nothing pins the old rows to the old
-    account. So this proxy is only sound while there is exactly one
-    long-lived account, which is true now (see CLAUDE.md's live-state
-    section: staying on the testing account is a confirmed decision, not an
-    unfinished migration). It stops being sound the moment a second
-    long-lived account exists, at which point the blank rows become
-    genuinely ambiguous rather than merely unlabeled.
-    """
-    posted_by = (row.get("Posted_By_Account") or "").strip()
-    if posted_by:
-        return posted_by == account_id
-    return account_id == fallback_account_id
 
 
 def posted_today(

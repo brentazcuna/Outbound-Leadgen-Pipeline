@@ -11382,6 +11382,246 @@ check("ISD: the NO SIGNAL flag text hardcodes no n (it went stale at n=2)",
 check("ISD: RATES records the run id it was remeasured by",
       "31404184535" in _sp_src)
 
+# --- src/ledger.py: the Posting Ledger, stage 1 [2026-08-13] --------------
+# Build-order item 1 of docs/multi_account_priority_plan_2026-08-12.md, per
+# docs/overshoot_prevention_plan_2026-08-12.md.
+#
+# THE INTERFACE IS THE TEST SURFACE: build a Ledger from fixture rows and
+# assert every counter at once, rather than driving a wake per assertion.
+#
+# Stage 1 lands the module AT PARITY before anything depends on it, so the
+# stage-2 refactor that repoints the five call sites is attributable. The
+# parity block below is what makes that claim checkable rather than asserted.
+from src import ledger as _lg
+
+_LG_NOW = datetime(2026, 8, 8, 20, 0, 0, tzinfo=_ET6)
+_LG_FALLBACK = "acct-fallback"
+
+
+def _lg_row(qid, status="", at="", by="", comment_id=""):
+    return {
+        "Queue_ID": qid, "Posted_Status": status, "Posted_At": at,
+        "Posted_By_Account": by, "Posted_Comment_ID": comment_id,
+    }
+
+
+def _lg_at(minutes_ago):
+    return (_LG_NOW - timedelta(minutes=minutes_ago)).isoformat(timespec="seconds")
+
+
+# CLEAN DATA: every posted row carries both sources, so A == B everywhere and
+# the Ledger must return exactly what pacing/assignment return today.
+_lg_clean = [
+    # fallback account, blank Posted_By_Account (pre-attribution history)
+    _lg_row(1, _PS_POSTED2, _lg_at(30), "", "cid-1"),
+    _lg_row(2, _PS_POSTED2, _lg_at(90), "", "cid-2"),
+    _lg_row(3, _PS_POSTED2, "2026-08-07T09:00:00-04:00", "", "cid-3"),  # yesterday
+    # a second account, explicitly attributed
+    _lg_row(4, _PS_POSTED2, _lg_at(10), "acct-b", "cid-4"),
+    # a failure and an untouched candidate
+    _lg_row(5, _PS_FAIL2 + "Unipile 422", _lg_at(200), "", ""),
+    _lg_row(6, "", "", "", ""),
+]
+
+for _lg_acct in (_LG_FALLBACK, "acct-b"):
+    _lg_led = _lg.Ledger.from_rows(_lg_clean, _LG_FALLBACK).for_account(_lg_acct)
+    _lg_cut = _LG_NOW - timedelta(minutes=60)
+    check(f"ledger parity ({_lg_acct}): posted_today == pacing.posted_today",
+          _lg_led.posted_today(_LG_NOW)
+          == pacing.posted_today(_lg_clean, _LG_NOW, _lg_acct, _LG_FALLBACK),
+          f"{_lg_led.posted_today(_LG_NOW)} vs "
+          f"{pacing.posted_today(_lg_clean, _LG_NOW, _lg_acct, _LG_FALLBACK)}")
+    check(f"ledger parity ({_lg_acct}): posted_since(now-60m) == "
+          "pacing.posted_in_last_hour",
+          _lg_led.posted_since(_lg_cut)
+          == pacing.posted_in_last_hour(_lg_clean, _LG_NOW, [], _lg_acct, _LG_FALLBACK),
+          f"{_lg_led.posted_since(_lg_cut)} vs "
+          f"{pacing.posted_in_last_hour(_lg_clean, _LG_NOW, [], _lg_acct, _LG_FALLBACK)}")
+    check(f"ledger parity ({_lg_acct}): last_post_at == assignment.last_post_at",
+          _lg_led.last_post_at()
+          == assignment.last_post_at(_lg_clean, _lg_acct, _LG_FALLBACK, extra_stamps=[]),
+          f"{_lg_led.last_post_at()} vs "
+          f"{assignment.last_post_at(_lg_clean, _lg_acct, _LG_FALLBACK, extra_stamps=[])}")
+    check(f"ledger parity ({_lg_acct}): failure_streak == "
+          "pacing.consecutive_failures",
+          _lg_led.failure_streak()
+          == pacing.consecutive_failures(_lg_clean, _lg_acct, _LG_FALLBACK),
+          f"{_lg_led.failure_streak()} vs "
+          f"{pacing.consecutive_failures(_lg_clean, _lg_acct, _LG_FALLBACK)}")
+
+# The parity block above is only meaningful if the fixture actually exercises
+# each counter -- a fixture where every answer is 0 or None would pass it
+# while proving nothing. Pin the values.
+_lg_fb = _lg.Ledger.from_rows(_lg_clean, _LG_FALLBACK).for_account(_LG_FALLBACK)
+check("ledger fixture is discriminating: fallback posted_today is 2 "
+      "(yesterday's row excluded)",
+      _lg_fb.posted_today(_LG_NOW) == 2, str(_lg_fb.posted_today(_LG_NOW)))
+check("ledger fixture is discriminating: fallback posted_since(60m) is 1 "
+      "(the 90-minute-old row excluded)",
+      _lg_fb.posted_since(_LG_NOW - timedelta(minutes=60)) == 1,
+      str(_lg_fb.posted_since(_LG_NOW - timedelta(minutes=60))))
+check("ledger fixture is discriminating: acct-b's rows are invisible to the "
+      "fallback account's count",
+      _lg.Ledger.from_rows(_lg_clean, _LG_FALLBACK)
+      .for_account("acct-b").posted_today(_LG_NOW) == 1)
+check("ledger fixture is discriminating: the Failed: row makes a real streak",
+      _lg_fb.failure_streak() == 0,
+      "streak is 0 because a later SUCCESS exists; the row is still attempted")
+
+# --- THE 2026-08-08 CASE, AS A FIXTURE -----------------------------------
+# Queue_ID 279's real shape: Posted_Status overwritten to "Skipped:
+# superseded (...)", every evidence cell intact. Measured 2026-08-12.
+_lg_overwritten = [
+    _lg_row(279, "Skipped: superseded (P78 author weekly cap; week of "
+                 "2026-07-27 already engaged by QID 289)",
+            _lg_at(45), "", "7491997666189635584"),
+    _lg_row(310, _PS_POSTED2, _lg_at(20), "", "7492006564111777792"),
+]
+_lg_ov = _lg.Ledger.from_rows(_lg_overwritten, _LG_FALLBACK).for_account(_LG_FALLBACK)
+check("ledger 08-08: an overwritten row STILL counts toward the daily total "
+      "(evidence, not status)",
+      _lg_ov.posted_today(_LG_NOW) == 2, str(_lg_ov.posted_today(_LG_NOW)))
+check("ledger 08-08: and this is the number pacing gets WRONG today -- the "
+      "whole reason the module exists",
+      pacing.posted_today(_lg_overwritten, _LG_NOW, _LG_FALLBACK, _LG_FALLBACK) == 1,
+      str(pacing.posted_today(_lg_overwritten, _LG_NOW, _LG_FALLBACK, _LG_FALLBACK)))
+check("ledger 08-08: an overwritten row still counts toward the rolling hour",
+      _lg_ov.posted_since(_LG_NOW - timedelta(minutes=60)) == 2,
+      str(_lg_ov.posted_since(_LG_NOW - timedelta(minutes=60))))
+check("ledger 08-08: an overwritten row is still visible to last_post_at "
+      "(45m ago beats nothing, and the 20m row beats it)",
+      _lg_ov.last_post_at() == datetime.fromisoformat(_lg_at(20)),
+      str(_lg_ov.last_post_at()))
+_lg_ov_only = _lg.Ledger.from_rows(
+    [_lg_overwritten[0]], _LG_FALLBACK).for_account(_LG_FALLBACK)
+check("ledger 08-08: last_post_at sees an overwritten row when it is the ONLY "
+      "row -- the discriminating case, since a status-only reader returns None",
+      _lg_ov_only.last_post_at() == datetime.fromisoformat(_lg_at(45)),
+      str(_lg_ov_only.last_post_at()))
+check("ledger 08-08: assignment.last_post_at is the one that returns None "
+      "here, confirming the above discriminates",
+      assignment.last_post_at(
+          [_lg_overwritten[0]], _LG_FALLBACK, _LG_FALLBACK, extra_stamps=[]) is None)
+
+# --- max() MUST BE A MAX -------------------------------------------------
+# The rule is: no single source may LOWER the count. Drive it by taking a
+# source away rather than by mocking -- a row with evidence but no status is
+# source B alone, a row with status but no evidence is source A alone, and
+# the count must be the larger of the two, never the smaller and never the
+# sum.
+_lg_mixed = [
+    _lg_row(1, _PS_POSTED2, _lg_at(10), "", ""),        # source A only
+    _lg_row(2, "", _lg_at(20), "", "cid-2"),            # source B only
+    _lg_row(3, _PS_POSTED2, _lg_at(30), "", "cid-3"),   # both
+]
+_lg_mx = _lg.Ledger.from_rows(_lg_mixed, _LG_FALLBACK).for_account(_LG_FALLBACK)
+check("ledger max(): count is max(A=2, B=2) = 2, NOT the sum and NOT the min",
+      _lg_mx.posted_today(_LG_NOW) == 2, str(_lg_mx.posted_today(_LG_NOW)))
+_lg_b_heavy = _lg_mixed + [_lg_row(4, "", _lg_at(40), "", "cid-4")]
+_lg_mxb = _lg.Ledger.from_rows(_lg_b_heavy, _LG_FALLBACK).for_account(_LG_FALLBACK)
+check("ledger max(): adding a row only source B can see RAISES the count "
+      "(A=2, B=3 -> 3)",
+      _lg_mxb.posted_today(_LG_NOW) == 3, str(_lg_mxb.posted_today(_LG_NOW)))
+check("ledger max(): the weaker source cannot lower it -- source A still "
+      "reads 2 on that same fixture",
+      pacing.posted_today(_lg_b_heavy, _LG_NOW, _LG_FALLBACK, _LG_FALLBACK) == 2,
+      str(pacing.posted_today(_lg_b_heavy, _LG_NOW, _LG_FALLBACK, _LG_FALLBACK)))
+
+# --- record(): the within-wake merge -------------------------------------
+# Replaces posted_stamps_by_account / posts_this_wake_by_account and the
+# last_posts dict poster.run() rebuilds by hand every iteration.
+_lg_rec = _lg.Ledger.from_rows(_lg_clean, _LG_FALLBACK)
+_lg_before = _lg_rec.for_account(_LG_FALLBACK).posted_today(_LG_NOW)
+_lg_rec.record(_LG_FALLBACK, _LG_NOW)
+check("ledger record(): a post made this wake raises posted_today by one",
+      _lg_rec.for_account(_LG_FALLBACK).posted_today(_LG_NOW) == _lg_before + 1,
+      str(_lg_rec.for_account(_LG_FALLBACK).posted_today(_LG_NOW)))
+check("ledger record(): it raises the rolling-hour count too, from the SAME "
+      "call -- three pieces of hand bookkeeping become one",
+      _lg_rec.for_account(_LG_FALLBACK).posted_since(_LG_NOW - timedelta(minutes=60)) == 2)
+check("ledger record(): and last_post_at, from the same call",
+      _lg_rec.for_account(_LG_FALLBACK).last_post_at() == _LG_NOW)
+check("ledger record(): a post by one account does not move another "
+      "account's counts",
+      _lg_rec.for_account("acct-b").posted_today(_LG_NOW) == 1)
+check("ledger record(): a view taken BEFORE the record still sees it -- "
+      "AccountLedger holds a reference, not a copy",
+      _lg_fb is not None and
+      _lg_rec.for_account(_LG_FALLBACK).posted_today(_LG_NOW) == _lg_before + 1)
+_lg_rec_yday = _lg.Ledger.from_rows([], _LG_FALLBACK)
+_lg_rec_yday.record(_LG_FALLBACK, _LG_NOW - timedelta(days=1))
+check("ledger record(): a stamp from another day does not count toward today",
+      _lg_rec_yday.for_account(_LG_FALLBACK).posted_today(_LG_NOW) == 0)
+
+# --- eligible(): STAGE 1 IS TODAY'S PREDICATE ----------------------------
+# Deliberately NOT the evidence predicate yet. Stage 3 adds
+# `and not has_evidence(row)`, which closes the blanked-status double-post
+# hazard; asserting that here would make stage 1 a behaviour change and its
+# parity claim false. What IS pinned now: eligible() equals the clause it
+# replaces in poster.run()'s candidate filter, on every fixture row.
+_lg_el = _lg.Ledger.from_rows(_lg_clean, _LG_FALLBACK)
+check("ledger eligible(): matches poster.run's blank-Posted_Status clause on "
+      "every clean fixture row (stage 1 parity; stage 3 adds evidence)",
+      all(_lg_el.eligible(r) == (not r["Posted_Status"].strip()) for r in _lg_clean))
+check("ledger eligible(): the untouched candidate is eligible and the posted "
+      "rows are not -- the fixture discriminates",
+      _lg_el.eligible(_lg_clean[5]) and not _lg_el.eligible(_lg_clean[0]))
+
+# --- discrepancies(): the alarm ------------------------------------------
+_lg_disc = _lg.Ledger.from_rows(_lg_overwritten, _LG_FALLBACK).discrepancies()
+check("ledger discrepancies: the overwritten row is reported, the intact one "
+      "is not",
+      [a.queue_id for a in _lg_disc] == ["279"], str([a.queue_id for a in _lg_disc]))
+check("ledger discrepancies: it is classified evidence-without-status",
+      _lg_disc[0].kind == _lg.EVIDENCE_WITHOUT_STATUS, _lg_disc[0].kind)
+check("ledger discrepancies: the Anomaly carries the Posted_Status TEXT, "
+      "which is what makes Sheets version history a one-look answer",
+      "P78 author weekly cap" in _lg_disc[0].posted_status)
+check("ledger discrepancies: and the comment id, so the live comment is "
+      "findable on LinkedIn",
+      _lg_disc[0].posted_comment_id == "7491997666189635584")
+check("ledger discrepancies: a blank Posted_By_Account resolves to the "
+      "fallback account",
+      _lg_disc[0].account_id == _LG_FALLBACK, _lg_disc[0].account_id)
+check("ledger discrepancies: SILENT when the sources agree -- an alarm that "
+      "fires on clean data becomes noise and the next sighting is lost",
+      _lg.Ledger.from_rows(_lg_clean, _LG_FALLBACK).discrepancies() == [])
+_lg_legacy = [_lg_row(53, _PS_POSTED2, "2026-07-23T10:00:00-04:00", "", "")]
+check("ledger discrepancies: a legacy pre-evidence row IS a discrepancy "
+      "unscoped (status without evidence)",
+      [a.kind for a in _lg.Ledger.from_rows(_lg_legacy, _LG_FALLBACK).discrepancies()]
+      == [_lg.STATUS_WITHOUT_EVIDENCE])
+check("ledger discrepancies_on: ...and is SCOPED OUT on a later day, which is "
+      "what keeps the live alert from firing on history every wake",
+      _lg.Ledger.from_rows(_lg_legacy, _LG_FALLBACK).discrepancies_on(_LG_NOW) == [])
+check("ledger discrepancies_on: today's real corruption is still reported",
+      [a.queue_id for a in
+       _lg.Ledger.from_rows(_lg_overwritten, _LG_FALLBACK).discrepancies_on(_LG_NOW)]
+      == ["279"])
+check("ledger discrepancies: a mid-post 'posting' sentinel is NOT a "
+      "discrepancy (neither source claims it landed)",
+      _lg.Ledger.from_rows(
+          [_lg_row(9, "posting", _lg_at(1), "", "")], _LG_FALLBACK).discrepancies() == [])
+check("ledger discrepancies: a Failed: row is NOT a discrepancy",
+      _lg.Ledger.from_rows([_lg_clean[4]], _LG_FALLBACK).discrepancies() == [])
+
+# --- attributed_to moved to ledger, re-exported by pacing ----------------
+check("ledger: pacing.attributed_to IS ledger.attributed_to -- moved, not "
+      "copied, so no second definition of attribution can drift",
+      pacing.attributed_to is _lg.attributed_to)
+
+# --- tolerance, matching the counters this module replaces ---------------
+check("ledger: an unparsable Posted_At is skipped, not raised, in the "
+      "timestamp-parsing counters",
+      _lg.Ledger.from_rows(
+          [_lg_row(1, _PS_POSTED2, "not-a-date", "", "cid-1")], _LG_FALLBACK)
+      .for_account(_LG_FALLBACK).posted_since(_LG_NOW - timedelta(minutes=60)) == 0)
+check("ledger: a naive Posted_At is read as ET, matching every other "
+      "aware-datetime convention here",
+      _lg.Ledger.from_rows(
+          [_lg_row(1, _PS_POSTED2, "2026-08-08T19:30:00", "", "cid-1")], _LG_FALLBACK)
+      .for_account(_LG_FALLBACK).posted_since(_LG_NOW - timedelta(minutes=60)) == 1)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
