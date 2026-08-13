@@ -1,0 +1,42 @@
+name: Discrepancy census (manual, read-only)
+# Censuses the whole Comment_Review_Queue for rows whose Posted_Status and
+# posting evidence (Posted_Comment_ID) disagree, and counts what has actually
+# posted, bucketed by ET day. Reads and nothing else.
+#
+# GOOGLE_SERVICE_ACCOUNT_JSON is the ONLY secret in the env. ANTHROPIC_API_KEY,
+# APIFY_TOKEN and the UNIPILE_* credentials are deliberately absent, so a
+# billed model call, a scrape and a POST are all impossible by construction.
+# census_discrepancies.py itself imports no write function -- the read-only
+# property is enforced at the code level too, not just by which credentials
+# are present. Same discipline as dump-rows.yml and poster-canary.yml.
+#
+# DISPATCH: every piece must be on the SAME ref.
+#     gh workflow run discrepancy-census.yml --ref <ref with all three>
+# GitHub reads the workflow FILE from the ref you dispatch -- not from the
+# default branch. An earlier version of this comment claimed the opposite (yml
+# from master, script from the ref) and a cold review caught it: no ref then
+# had all of this file, census_discrepancies.py and src/ledger.py, so the
+# documented command 422'd and no dispatch could have produced a census.
+# The ref needs all three.
+#
+# There are no inputs on purpose. The census is whole-queue by definition, and
+# an input that selected a slice would reintroduce the thing it replaces: a
+# 60-row-at-a-time dump read by eye, which is the method that already produced
+# one wrong count in this repo.
+on:
+  workflow_dispatch:
+
+jobs:
+  census:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Census discrepancies and posted totals
+        run: python census_discrepancies.py
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
