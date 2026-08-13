@@ -160,7 +160,38 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1516), # 1509 -> 1516 (RECOUNTED from grep -c '^PASS'):
+    ("tests_logic.py", 1559), # 1516 -> 1559 (RECOUNTED from grep -c '^PASS'):
+                              # +43 for the Posting Ledger, stage 1
+                              # (src/ledger.py). The load-bearing block is
+                              # PARITY: on clean fixture data every Ledger
+                              # answer is compared against the pacing /
+                              # assignment function it will replace, for two
+                              # accounts, plus four checks pinning that the
+                              # fixture actually discriminates (a fixture
+                              # where every answer is 0 or None would pass
+                              # parity while proving nothing). Without that
+                              # block the stage-2 refactor that repoints five
+                              # call sites is unattributable.
+                              # Then the 2026-08-08 case as a fixture: an
+                              # overwritten Posted_Status with the evidence
+                              # cells intact must STILL count toward the
+                              # daily total, the rolling hour and
+                              # last_post_at -- each paired with the assertion
+                              # that today's pacing/assignment function gets
+                              # that same fixture WRONG, which is what makes
+                              # the test discriminate rather than merely
+                              # agree. max() is driven by taking a source
+                              # away rather than by mocking. discrepancies()
+                              # is checked BOTH ways: it fires on the
+                              # corrupted row and stays silent on clean data,
+                              # because an alarm that fires on clean data
+                              # becomes noise and the next sighting is lost
+                              # (two have been already).
+                              # eligible() is pinned at TODAY'S predicate on
+                              # purpose -- stage 3 adds the evidence clause;
+                              # asserting it here would make stage 1 a
+                              # behaviour change and falsify its parity claim.
+                              # 1509 -> 1516 (RECOUNTED from grep -c '^PASS'):
                               # P97 REVIEW FIXES. Fresh eyes found the check
                               # missed four MORE furniture shapes (bullets,
                               # table pipes, emphasis around the digits, and

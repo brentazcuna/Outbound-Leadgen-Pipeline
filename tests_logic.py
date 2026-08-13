@@ -11616,11 +11616,25 @@ check("ledger: an unparsable Posted_At is skipped, not raised, in the "
       _lg.Ledger.from_rows(
           [_lg_row(1, _PS_POSTED2, "not-a-date", "", "cid-1")], _LG_FALLBACK)
       .for_account(_LG_FALLBACK).posted_since(_LG_NOW - timedelta(minutes=60)) == 0)
+
+# The naive-timestamp check catches TypeError rather than letting it escape.
+# Without the ET coercion this comparison RAISES ("can't compare offset-naive
+# and offset-aware datetimes") and takes the whole suite down mid-run -- which
+# fails the build but names no test, so it proves nothing about which check
+# discriminates. Mutation-verified both ways: with the coercion removed, this
+# check FAILS BY NAME instead of aborting the run.
+def _lg_naive_count():
+    try:
+        return (_lg.Ledger.from_rows(
+            [_lg_row(1, _PS_POSTED2, "2026-08-08T19:30:00", "", "cid-1")], _LG_FALLBACK)
+            .for_account(_LG_FALLBACK).posted_since(_LG_NOW - timedelta(minutes=60)))
+    except TypeError as e:
+        return f"raised {e}"
+
+
 check("ledger: a naive Posted_At is read as ET, matching every other "
-      "aware-datetime convention here",
-      _lg.Ledger.from_rows(
-          [_lg_row(1, _PS_POSTED2, "2026-08-08T19:30:00", "", "cid-1")], _LG_FALLBACK)
-      .for_account(_LG_FALLBACK).posted_since(_LG_NOW - timedelta(minutes=60)) == 1)
+      "aware-datetime convention here (and does NOT raise)",
+      _lg_naive_count() == 1, str(_lg_naive_count()))
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
