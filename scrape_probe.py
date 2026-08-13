@@ -99,6 +99,16 @@ NEW_TOPIC_QUERIES = [
 
 PROD_QUERIES = apify_client.TIER1_QUERIES + apify_client.TIER2_QUERIES
 
+# Lane A's LIVE query list, in production order.
+#
+# DELIBERATELY NOT `PROD_QUERIES`. That name is TIER1 + TIER2 = 10 strings and
+# stopped tracking the lane when P83, P84 and P86 took it to 31 -- the same
+# drift P94 caught in prose, here in a variable an arm would otherwise have
+# silently measured the wrong population with. Read from LANES so it cannot
+# drift again.
+LANE_A_QUERIES = list(apify_client.LANES[0][1])
+LANE_A_OVERRIDES = dict(apify_client.LANES[0][2])
+
 # Vendor pay-per-event schedule, confirmed 2026-08-12: post $0.002 + main
 # profile $0.002. THE ONLY DECLARATION -- keyword_yield.py imports it from here
 # (it already imports RATES and tier_of from this module), and
@@ -145,6 +155,39 @@ BROAD_QUERIES = [
 ]
 
 ARMS = [
+    # --- THE POSITION TEST [2026-08-13] ---------------------------------
+    # N and R are ONE experiment and are meaningless apart. Same 31 queries,
+    # same overrides, run back-to-back minutes apart; the ONLY difference is
+    # the order, and therefore which batch each query lands in and where it
+    # sits inside that batch (scrape_lane batches at <= SCRAPE_BATCH_SIZE).
+    #
+    # WHAT IT DISCRIMINATES. Both of today's production cycles (00:48 and
+    # 07:03 ET) showed first-call zero rates of 20/60/90% by batch, rising
+    # with position -- but positions 21-30 are exactly the sparse LETRS and
+    # mandate strings, so position and query character are perfectly collinear
+    # in the live order and that gradient cannot be attributed to either.
+    #
+    #   Zeros follow the QUERY -> the mandate strings stay ~90% even though
+    #   they now run FIRST, core literacy stays ~40% running last, and R's
+    #   per-batch profile is the MIRROR of N's.
+    #   Zeros follow the POSITION -> R's profile matches N's batch-for-batch,
+    #   third batch ~90% whatever is in it.
+    #
+    # WHY A PAIRED CONTROL RATHER THAN COMPARING R TO PRODUCTION. The zero
+    # rate varies by OCCASION -- that is the whole finding of the 08-11 study
+    # and of docs/step1_serial_baseline_2026-08-12.md -- so an arm compared
+    # against a cycle hours earlier confounds order with occasion. Running the
+    # control inside the same invocation is the repo's own practice: "both
+    # controls in that same run passed" is what made the P83/P84 zero
+    # measurements usable at all.
+    #
+    # N RUNS FIRST, deliberately. If any depletion-within-invocation exists it
+    # penalises R -- the arm whose hypothesis is "position does not matter" --
+    # so the experiment is biased AGAINST the answer it expects.
+    ("N", "position test CONTROL: lane A queries, production order, code 67",
+     LANE_A_QUERIES, LANE_A_OVERRIDES),
+    ("R", "position test: lane A queries REVERSED, code 67",
+     LANE_A_QUERIES[::-1], LANE_A_OVERRIDES),
     ("A", "depth: prod queries, code 69, maxPosts 50", PROD_QUERIES, {"maxPosts": 50}),
     ("B", "breadth: 10 new topics, code 69", NEW_TOPIC_QUERIES, {}),
     ("D", "industry: prod queries, code 67", PROD_QUERIES, {"authorsIndustryId": ["67"]}),

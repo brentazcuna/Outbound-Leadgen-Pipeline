@@ -28,6 +28,17 @@ on:
         description: "Comma-separated arms, e.g. 'D' or 'D,E'. Blank = ALL. In recompute mode, valid arms are A,B,D."
         required: false
         default: ""
+      # P89's spend gate, surfaced as an INPUT rather than hardcoded into env.
+      # The default is "no", so the gate stays a gate: dispatching this
+      # workflow without deliberately typing "yes" scrapes nothing and spends
+      # nothing, exactly as running the script locally does. Before this
+      # existed the workflow could not spend at all -- the gate was added at
+      # P89 and the workflow was never given a way to satisfy it.
+      confirm:
+        description: "Type 'yes' to allow live mode to SPEND Apify credit. Anything else = no scrape, no spend."
+        required: false
+        default: "no"
+        type: string
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -50,5 +61,6 @@ jobs:
         env:
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SCRAPE_PROBE_CONFIRM: ${{ inputs.confirm }}
           PROBE_ARMS: ${{ inputs.arms }}
           PROBE_MODE: ${{ inputs.mode }}
