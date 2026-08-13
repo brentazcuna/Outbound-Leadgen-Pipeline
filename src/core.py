@@ -193,8 +193,13 @@ SCORED_POSTS_COLUMNS = [
 # Posts column still goes on the end, for the same reason.
 #
 # They exist because src/scoring.py's _verify_scores already WRITES an audit
-# string into obj["F1_Reason"] when it corrects a row (Patch 41 arithmetic,
-# invalid-Skip, the band-mismatch guard, Patch 30) -- but until this append,
+# string into obj["F1_Reason"] when it corrects a row. FIVE rules write one,
+# in this order: Patch 41 arithmetic, invalid-Skip, the band-mismatch guard,
+# Patch 46 content-maximal promotion (which writes to F4_Reason, not F1 --
+# Patch 46 names that field), Patch 30 ICP downgrade. This comment said FOUR
+# and omitted Patch 46 until 2026-08-13, while _verify_scores' own docstring
+# said THREE; neither count was derived from the code, so both drifted, in
+# different directions. -- but until this append,
 # assemble_row never copied that key into the row dict, so write_rows
 # silently discarded it and every one of those corrections was invisible in
 # the sheet. F1_Reason and F2_Reason exist to let that audit trail actually

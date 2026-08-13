@@ -36,6 +36,11 @@ from .core import (
 RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_v7_patched57.md"
 POST_TEXT_SHEET_CAP = 5000
 F4_REASON_CAP = 2000
+# Marker written in place of the model prose this orchestrator cut to keep an
+# override audit trail inside F4_REASON_CAP. It exists so a truncated cell is
+# distinguishable from a model that simply stopped writing -- see
+# _fit_with_audit.
+PROSE_ELIDED = " [... prose truncated by orchestrator to preserve the audit trail]"
 BRACKET_SUMMARY_RE = re.compile(r"\[Post about", re.IGNORECASE)
 
 
@@ -280,13 +285,73 @@ def score_batch(batch: list[dict], scrape_time: datetime, system_prompt: str) ->
     return result
 
 
+def _fit_with_audit(prose: str, trail: str, cap: int = F4_REASON_CAP) -> str:
+    """Compose a model-authored reason with this orchestrator's override audit
+    trail so that the TRAIL always survives the write boundary.
+
+    THE DEFECT THIS EXISTS FOR, measured 2026-08-13 by the P92 composed
+    write-path test (tests_logic.py, master 560b87f). _verify_scores APPENDED
+    its trail to the end of F1_Reason/F4_Reason; assemble_row TRUNCATES those
+    same fields at F4_REASON_CAP. So a model writing prose at the cap produced
+    a row whose ACTION had been silently corrected with no record that it was
+    -- the correction is at the tail, and the tail is what got cut. Neither
+    half was wrong alone, which is why nothing saw it for as long as it existed.
+
+    WHICH HALF IS SACRIFICED, and why this one. The trail is bounded (five
+    rules, ~100 chars each) and machine-generated -- it is the only record that
+    an override happened, and it is unrecoverable once cut. The prose is
+    unbounded, model-authored, and already summarises reasoning available
+    elsewhere. So the trail is reserved whole and the prose is cut, but ONLY by
+    as much as is needed and ONLY when the field actually overflows: a row
+    under the cap is byte-identical to what it was before this function
+    existed. Chosen over prepending the trail (which sacrifices prose
+    unconditionally) and over a fixed prose budget (an arbitrary number that
+    cuts rows that never needed cutting).
+
+    Do NOT "fix" an overflow by widening F4_REASON_CAP: it is a write-boundary
+    constant shared with F4_Reason, so raising it changes two columns.
+
+    LAST RESORT, stated rather than hidden: a trail alone longer than the cap
+    is itself truncated -- five notes cannot reach 2000 chars, so this branch
+    is unreachable in practice and exists so the function has no undefined
+    case."""
+    if not trail:
+        return prose
+    if len(trail) >= cap:
+        return trail[:cap]
+    if len(prose) + len(trail) <= cap:
+        return prose + trail
+    budget = cap - len(trail) - len(PROSE_ELIDED)
+    if budget <= 0:
+        return trail[:cap]
+    return prose[:budget] + PROSE_ELIDED + trail
+
+
 def _verify_scores(obj: dict) -> None:
-    """Patch 41 (arithmetic), the invalid-Skip invariant, and Patch 30 (ICP
-    downgrade), enforced in code and applied in that order."""
+    """FIVE correction rules, enforced in code and applied in this order:
+    (1) Patch 41 arithmetic, (2) the invalid-Skip invariant, (3) the
+    band-mismatch guard, (4) Patch 46 content-maximal promotion, (5) Patch 30
+    ICP downgrade.
+
+    THE COUNT IS PART OF THE CONTRACT. Until 2026-08-13 this docstring said
+    three and src/core.py said four; the code said five, and the rule both
+    prose surfaces forgot was Patch 46. Two statements of one fact, neither
+    derived, both stale in different directions. If you add a rule here,
+    both counts move with it.
+
+    ORDER IS LOAD-BEARING between (4) and (5) -- see rule 4's own comment --
+    and tests_logic.py pins it, because a reordering changes the outcome for
+    the content-maximal composition while passing every other test.
+
+    Each rule appends to `notes`, keyed by the field it belongs in, rather
+    than writing straight into obj: the composition at the bottom is what
+    keeps the trail inside the write-boundary cap. See _fit_with_audit."""
+    notes: dict[str, list[str]] = {"F1_Reason": [], "F4_Reason": []}
+
     factors = sum(int(obj.get(f"F{i}_Score", 0) or 0) for i in range(1, 6))
     if int(obj.get("Total_Score", 0) or 0) != factors:
         obj["Total_Score"] = factors
-        obj["F1_Reason"] = (obj.get("F1_Reason") or "") + " [Total corrected by orchestrator per Patch 41]"
+        notes["F1_Reason"].append(" [Total corrected by orchestrator per Patch 41]")
 
     # INVALID SKIP. `Skip` is reachable two ways: an auto-skip rule fires (and
     # then Auto_Skip_Reason names it and all factors are zeroed), or the Total
@@ -312,10 +377,9 @@ def _verify_scores(obj: dict) -> None:
             and not (obj.get("Auto_Skip_Reason") or "").strip()):
         corrected = action_tier.plain_tier(total)
         obj["ACTION"] = corrected
-        obj["F1_Reason"] = (
-            (obj.get("F1_Reason") or "")
-            + f" [Invalid Skip corrected by orchestrator: Total {total} with no"
-              f" Auto_Skip_Reason cannot be Skip; set to {corrected}]"
+        notes["F1_Reason"].append(
+            f" [Invalid Skip corrected by orchestrator: Total {total} with no"
+            f" Auto_Skip_Reason cannot be Skip; set to {corrected}]"
         )
 
     # BAND MISMATCH. A non-Skip ACTION that ranks BELOW the tier its Total
@@ -350,10 +414,9 @@ def _verify_scores(obj: dict) -> None:
             and not (obj.get("Auto_Skip_Reason") or "").strip()):
         corrected = action_tier.plain_tier(total)
         obj["ACTION"] = corrected
-        obj["F1_Reason"] = (
-            (obj.get("F1_Reason") or "")
-            + f" [Band mismatch corrected by orchestrator: Total {total} ranks"
-              f" above {action}; set to {corrected}]"
+        notes["F1_Reason"].append(
+            f" [Band mismatch corrected by orchestrator: Total {total} ranks"
+            f" above {action}; set to {corrected}]"
         )
 
     # PATCH 46 CONTENT-MAXIMAL PROMOTION, enforced in code.
@@ -402,15 +465,23 @@ def _verify_scores(obj: dict) -> None:
                     for name, value in action_tier.CONTENT_MAXIMAL_FACTORS.items())
             and not (obj.get("Auto_Skip_Reason") or "").strip()):
         obj["ACTION"] = "Engage"
-        obj["F4_Reason"] = (
-            (obj.get("F4_Reason") or "")
-            + f" [Content-maximal — rounded up per Patch 46 by orchestrator:"
-              f" Total {total}, F2/F3/F4 at maximum; was {promo_action}]"
+        notes["F4_Reason"].append(
+            f" [Content-maximal — rounded up per Patch 46 by orchestrator:"
+            f" Total {total}, F2/F3/F4 at maximum; was {promo_action}]"
         )
 
     if obj.get("ICP_Unverified") == "Yes" and obj.get("ACTION") == "Engage":
         obj["ACTION"] = "Usually Engage"
-        obj["F1_Reason"] = (obj.get("F1_Reason") or "") + " ICP_Unverified — downgraded from Engage"
+        notes["F1_Reason"].append(" ICP_Unverified — downgraded from Engage")
+
+    # THE COMPOSITION. Written once, at the end, so the trail is fitted
+    # against the write-boundary cap as a whole rather than per-rule -- two
+    # rules firing on one row (a content-maximal 62 that is then ICP-
+    # downgraded) must not each get a separate budget. A row with no
+    # corrections is left byte-identical, including a missing key.
+    for field, field_notes in notes.items():
+        if field_notes:
+            obj[field] = _fit_with_audit(obj.get(field) or "", "".join(field_notes))
 
 
 def compute_times(record: dict, scrape_time: datetime) -> tuple[int | None, str | None]:
@@ -651,11 +722,15 @@ def assemble_row(record: dict, scored: dict, scrape_time: datetime) -> dict:
         "Comment_Status": CS_NOT_QUEUED,
         "Suppression_Reason": "",
         # _verify_scores writes its override audit trail into obj["F1_Reason"]
-        # (Patch 41 arithmetic, invalid-Skip, band-mismatch, Patch 30) --
-        # copy it through so write_rows no longer drops it on the floor.
+        # (Patch 41 arithmetic, invalid-Skip, band-mismatch, Patch 30; Patch
+        # 46's note goes to F4_Reason above) -- copy it through so write_rows
+        # no longer drops it on the floor.
         # F2_Reason is reserved for a future factor-2-specific note; nothing
         # writes it yet, so it is always "". Both reuse F4_REASON_CAP: same
         # write-boundary cap, no need for a separate constant per column.
+        # These truncations are now a BACKSTOP for uncorrected rows only:
+        # _fit_with_audit has already fitted any corrected field under the same
+        # cap, so this slice is a no-op on exactly the rows that carry a trail.
         "F1_Reason": (scored.get("F1_Reason") or "")[:F4_REASON_CAP],
         "F2_Reason": (scored.get("F2_Reason") or "")[:F4_REASON_CAP],
         # QUERY comes from the Apify record (map_record already computed it,
