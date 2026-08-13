@@ -48,6 +48,7 @@ from datetime import date, datetime, timedelta
 from . import assignment
 from . import config as config_mod
 from . import ledger
+from . import limits
 from . import run_log
 from . import pacing
 from . import posting_account
@@ -94,6 +95,14 @@ def _todays_cap(cfg: Config, now: datetime, account: PostingAccount) -> int:
 
     Weekend chosen by `now.weekday() >= 5`, unchanged from before Stage 5.
 
+    [2026-08-14] THIN WRAPPER as of stage 7a' (the cap-resolution seam): the
+    actual resolution now lives in `limits.resolve_limits`, which this
+    function delegates to and returns just the `daily_cap` field of. Kept as
+    a wrapper (rather than updating this function's two call sites directly)
+    so nothing else in this module has to change shape yet -- `pacing.decide`
+    still takes a bare `cap` int, and wiring it to consume the rest of
+    `EffectiveLimits` (hourly_cap, max_per_wake) is stage 7c, not this one.
+
     THE EXPOSURE THIS CREATES, STATED PLAINLY: `daily_post_cap` used to be
     one number bounding the whole pipeline's daily output. It is now
     effectively a PER-ACCOUNT DEFAULT -- every enabled account without its
@@ -107,9 +116,7 @@ def _todays_cap(cfg: Config, now: datetime, account: PostingAccount) -> int:
     account to post less than the shared default sets that account's
     `Daily_Cap` / `Weekend_Cap` cell on the Accounts tab; that is the lever
     for a lower per-account number, not a change to the Config default."""
-    if now.weekday() >= 5:
-        return account.weekend_cap if account.weekend_cap is not None else cfg.weekend_post_cap
-    return account.daily_cap if account.daily_cap is not None else cfg.daily_post_cap
+    return limits.resolve_limits(account, cfg, now).daily_cap
 
 
 def _alert_discrepancies(led: ledger.Ledger, now: datetime, summary: dict) -> None:

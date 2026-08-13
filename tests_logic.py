@@ -9240,6 +9240,57 @@ check("_todays_cap: on a weekend, Weekend_Cap is used instead of Daily_Cap "
       _poster._todays_cap(_tc_cfg, _tc_weekend_now, _tc_weekend_override_acct) == 2,
       _poster._todays_cap(_tc_cfg, _tc_weekend_now, _tc_weekend_override_acct))
 
+# --- limits.resolve_limits: cap-resolution seam [2026-08-14] ---------------
+# Stage 7a' (docs/multi_account_priority_plan_2026-08-12.md): the same four
+# cases as _todays_cap above, plus the hourly_cap / max_per_wake fields,
+# proved to be an EXACT parity with _todays_cap and with the pacing module
+# constants -- this stage is inert, no behaviour change anywhere.
+from src import limits as _lim
+
+check("resolve_limits: weekday+override matches _todays_cap exactly",
+      _lim.resolve_limits(_tc_override_acct, _tc_cfg, _tc_weekday_now).daily_cap
+      == _poster._todays_cap(_tc_cfg, _tc_weekday_now, _tc_override_acct) == 5,
+      _lim.resolve_limits(_tc_override_acct, _tc_cfg, _tc_weekday_now))
+
+check("resolve_limits: weekday+fallback matches _todays_cap exactly",
+      _lim.resolve_limits(_tc_blank_acct, _tc_cfg, _tc_weekday_now).daily_cap
+      == _poster._todays_cap(_tc_cfg, _tc_weekday_now, _tc_blank_acct) == _tc_cfg.daily_post_cap,
+      _lim.resolve_limits(_tc_blank_acct, _tc_cfg, _tc_weekday_now))
+
+check("resolve_limits: weekend+override matches _todays_cap exactly",
+      _lim.resolve_limits(_tc_weekend_override_acct, _tc_cfg, _tc_weekend_now).daily_cap
+      == _poster._todays_cap(_tc_cfg, _tc_weekend_now, _tc_weekend_override_acct) == 2,
+      _lim.resolve_limits(_tc_weekend_override_acct, _tc_cfg, _tc_weekend_now))
+
+_lim_weekend_blank_acct = PostingAccount(account_id="acct-d", display_name="",
+                                          public_identifier="", enabled=True,
+                                          daily_cap=None, weekend_cap=None)
+check("resolve_limits: weekend+fallback matches _todays_cap exactly",
+      _lim.resolve_limits(_lim_weekend_blank_acct, _tc_cfg, _tc_weekend_now).daily_cap
+      == _poster._todays_cap(_tc_cfg, _tc_weekend_now, _lim_weekend_blank_acct) == _tc_cfg.weekend_post_cap,
+      _lim.resolve_limits(_lim_weekend_blank_acct, _tc_cfg, _tc_weekend_now))
+
+check("resolve_limits: hourly_cap equals pacing.MAX_POSTS_PER_HOUR (imported, "
+      "not hardcoded)",
+      _lim.resolve_limits(_tc_blank_acct, _tc_cfg, _tc_weekday_now).hourly_cap
+      == pacing.MAX_POSTS_PER_HOUR,
+      _lim.resolve_limits(_tc_blank_acct, _tc_cfg, _tc_weekday_now))
+
+check("resolve_limits: max_per_wake equals pacing.MAX_POSTS_PER_WAKE (imported, "
+      "not hardcoded)",
+      _lim.resolve_limits(_tc_blank_acct, _tc_cfg, _tc_weekday_now).max_per_wake
+      == pacing.MAX_POSTS_PER_WAKE,
+      _lim.resolve_limits(_tc_blank_acct, _tc_cfg, _tc_weekday_now))
+
+_lim_frozen = _lim.resolve_limits(_tc_blank_acct, _tc_cfg, _tc_weekday_now)
+check("EffectiveLimits is frozen -- a mutation attempt raises",
+      _raises(lambda: setattr(_lim_frozen, "daily_cap", 999), FrozenInstanceError))
+
+check("EffectiveLimits carries exactly three fields",
+      set(_lim.EffectiveLimits.__dataclass_fields__.keys())
+      == {"daily_cap", "hourly_cap", "max_per_wake"},
+      set(_lim.EffectiveLimits.__dataclass_fields__.keys()))
+
 # --- run_log.alert: GitHub Issue alerting [2026-08-04] ----------------------
 # Before this, alert() had ZERO tests -- both integration suites monkeypatch it
 # away, so the SMTP body it replaced was never executed by anything. These
