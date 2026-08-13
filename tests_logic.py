@@ -1992,7 +1992,7 @@ try:
               _ap.snapshot_retry_stats()["retries"] == _ap.START_RETRIES,
               str(_ap.snapshot_retry_stats()))
 
-    # 4. run_scrape end to end: start retried once, poll blips twice
+    # 4. _run_scrape end to end: start retried once, poll blips twice
     #    (transport + 502) without dying, then completes.
     _ap.reset_retry_stats()
     _ap.time = _ATime()
@@ -2003,8 +2003,8 @@ try:
                 _AResp(200, {"data": {"id": "r1", "status": "RUNNING"}}),
                 _AResp(200, {"data": {"id": "r1", "status": "SUCCEEDED", "finishedAt": "x", "defaultDatasetId": "d"}})],
         "post": []})
-    _run = _ap.run_scrape(["q"], timeout_s=100000)
-    check("apify: run_scrape survives start timeout + two poll blips",
+    _run = _ap._run_scrape(["q"], timeout_s=100000)
+    check("apify: _run_scrape survives start timeout + two poll blips",
           _run["status"] == "SUCCEEDED", str(_run))
     check("apify: poll blips counted as retries (0s backoff -- cadence is the backoff)",
           _ap.snapshot_retry_stats()["retries"] == 3
@@ -2019,7 +2019,7 @@ try:
         "get": [_rq.ConnectionError(f"b{i}") for i in range(_ap.POLL_FAULT_TOLERANCE + 1)],
         "post": []})
     try:
-        _ap.run_scrape(["q"], timeout_s=100000)
+        _ap._run_scrape(["q"], timeout_s=100000)
         check("apify: poll gives up after consecutive-failure budget", False)
     except RuntimeError as exc:
         check("apify: poll gives up after consecutive-failure budget",
@@ -2030,7 +2030,7 @@ try:
         "request": [_AResp(201, {"data": dict(_run_obj)})],
         "get": [_AResp(404)], "post": []})
     try:
-        _ap.run_scrape(["q"], timeout_s=100000)
+        _ap._run_scrape(["q"], timeout_s=100000)
         check("apify: poll 404 will not heal -> immediate raise", False)
     except _rq.HTTPError:
         check("apify: poll 404 will not heal -> immediate raise", True)
@@ -2045,7 +2045,7 @@ try:
     _fake.post = lambda url, **kw: (_aborts.append(url), _AResp(200))[1]
     _ap.requests = _fake
     try:
-        _ap.run_scrape(["q"], timeout_s=50)
+        _ap._run_scrape(["q"], timeout_s=50)
         check("apify: deadline raises with honest 'still RUNNING' message", False)
     except RuntimeError as exc:
         check("apify: deadline raises with honest 'still RUNNING' message",
@@ -2076,17 +2076,27 @@ finally:
 # normal count in the other. scrape_lane() detects this via the actor's own
 # `query.search` field on the RAW item (before map_record's fallback would
 # mask it) and retries EXACTLY the queries that came back empty, exactly
-# once. These fixtures fake run_scrape/fetch_items directly at module level
+# once. These fixtures fake _run_scrape/fetch_items directly at module level
 # -- same technique as the retry-policy block just above -- so no network
-# and no Apify token is ever touched.
-_o_ap_lane = (_ap.run_scrape, _ap.fetch_items)
+# and no Apify token is ever touched. This is the INTERNAL SEAM: it is
+# private to apify_client's own implementation and these are apify_client's
+# own unit tests, which is exactly what an internal seam is for. The
+# whole-cycle test (tests_main_integration.py) deliberately does NOT
+# substitute here -- it fakes the transport instead, so it cannot drift with
+# this function's control flow the way it did when P85 landed.
+import dataclasses as _dc_lane           # noqa: E402
+_o_ap_lane = (_ap._run_scrape, _ap.fetch_items)
 try:
     def _mk_scrape_stub(calls):
-        """calls: list of (finished_at_str, items), one entry consumed per
-        run_scrape() invocation, in order. Returns (run_scrape_stub,
-        fetch_items_stub, log): log records (queries, overrides) for every
-        run_scrape call, in order -- what proves "exactly one retry,
-        carrying ONLY the missing queries"."""
+        """calls: list of (finished_at_str, items) or (finished_at_str, items,
+        extra), one entry consumed per _run_scrape() invocation, in order.
+        `extra` is merged into the returned run object, which is how a test
+        puts `id`/`usageTotalUsd` on a specific run -- omitted, those keys are
+        ABSENT from the run object, which is the honest default: the actor does
+        not always report them. Returns (run_scrape_stub, fetch_items_stub,
+        log): log records (queries, overrides) for every _run_scrape call, in
+        order -- what proves "exactly one retry, carrying ONLY the missing
+        queries"."""
         state = {"i": 0}
         ds_items = {}
         log = []
@@ -2095,10 +2105,12 @@ try:
             log.append((list(queries), overrides))
             idx = state["i"]
             state["i"] += 1
-            finished_at, items = calls[idx]
+            finished_at, items, *_extra = calls[idx]
             ds = f"ds-{idx}"
             ds_items[ds] = items
-            return {"finishedAt": finished_at, "defaultDatasetId": ds}
+            run = {"finishedAt": finished_at, "defaultDatasetId": ds}
+            run.update(_extra[0] if _extra else {})
+            return run
 
         def _fetch_items(ds):
             return ds_items[ds]
@@ -2112,26 +2124,28 @@ try:
     _rs, _fi, _log = _mk_scrape_stub([
         ("2026-08-11T10:00:00Z", [_item("a"), _item("b")]),
     ])
-    _ap.run_scrape, _ap.fetch_items = _rs, _fi
-    _items, _fin, _diag = _ap.scrape_lane(["a", "b"], overrides={"x": 1})
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _res = _ap.scrape_lane(["a", "b"], overrides={"x": 1})
     check("scrape_lane: no missing queries -> exactly one actor call, no retry",
           len(_log) == 1, str(_log))
-    check("scrape_lane: no missing queries -> diagnostics report nothing missing",
-          _diag["missing"] == [] and _diag["still_missing"] == [], str(_diag))
+    check("scrape_lane: no missing queries -> the result reports nothing missing",
+          _res.missing == () and _res.still_missing == (), str(_res))
     check("scrape_lane: no missing queries -> both items pass through",
-          len(_items) == 2, str(_items))
+          len(_res.items) == 2, str(_res.items))
     check("scrape_lane: first_call_counts records every query seen",
-          _diag["first_call_counts"] == {"a": 1, "b": 1}, str(_diag["first_call_counts"]))
+          _res.first_call_counts == {"a": 1, "b": 1}, str(_res.first_call_counts))
     check("scrape_lane: overrides reach the single call",
           _log[0][1] == {"x": 1}, str(_log))
+    check("scrape_lane: requested echoes back exactly what was asked for",
+          _res.requested == ("a", "b"), str(_res.requested))
 
     # 2. Some queries empty -> exactly one retry, carrying ONLY the missing ones.
     _rs, _fi, _log = _mk_scrape_stub([
         ("2026-08-11T10:00:00Z", [_item("a")]),   # "b" came back empty
         ("2026-08-11T10:05:00Z", [_item("b")]),   # retry recovers it
     ])
-    _ap.run_scrape, _ap.fetch_items = _rs, _fi
-    _items, _fin, _diag = _ap.scrape_lane(["a", "b"], overrides={"x": 1})
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _res = _ap.scrape_lane(["a", "b"], overrides={"x": 1})
     check("scrape_lane: one missing query -> exactly one retry",
           len(_log) == 2, str(_log))
     check("scrape_lane: the retry carries ONLY the missing query",
@@ -2139,24 +2153,24 @@ try:
     check("scrape_lane: the retry carries the SAME overrides as the first call",
           _log[1][1] == {"x": 1}, str(_log))
     check("scrape_lane: missing/recovered reported correctly",
-          _diag["missing"] == ["b"] and _diag["retry_counts"] == {"b": 1}
-          and _diag["still_missing"] == [], str(_diag))
+          _res.missing == ("b",) and _res.retry_counts == {"b": 1}
+          and _res.still_missing == (), str(_res))
     check("scrape_lane: recovered items are merged into the returned list",
-          len(_items) == 2, str(_items))
+          len(_res.items) == 2, str(_res.items))
 
     # 3. A query still empty after retry -> reported, no second retry, no crash.
     _rs, _fi, _log = _mk_scrape_stub([
         ("2026-08-11T10:00:00Z", [_item("a")]),   # "b" empty
         ("2026-08-11T10:05:00Z", []),              # retry ALSO empty
     ])
-    _ap.run_scrape, _ap.fetch_items = _rs, _fi
-    _items, _fin, _diag = _ap.scrape_lane(["a", "b"])
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _res = _ap.scrape_lane(["a", "b"])
     check("scrape_lane: still-empty after retry -> exactly one retry attempted, never loops",
           len(_log) == 2, str(_log))
-    check("scrape_lane: still-empty query is reported in diagnostics",
-          _diag["still_missing"] == ["b"], str(_diag))
+    check("scrape_lane: still-empty query is reported on the result",
+          _res.still_missing == ("b",), str(_res))
     check("scrape_lane: still-empty query does not crash and returns cleanly",
-          len(_items) == 1, str(_items))
+          len(_res.items) == 1, str(_res.items))
 
     # 4. All queries empty -> one retry, carrying every query, still returns
     #    cleanly with no items and no crash.
@@ -2164,14 +2178,14 @@ try:
         ("2026-08-11T10:00:00Z", []),
         ("2026-08-11T10:05:00Z", []),
     ])
-    _ap.run_scrape, _ap.fetch_items = _rs, _fi
-    _items, _fin, _diag = _ap.scrape_lane(["a", "b"])
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _res = _ap.scrape_lane(["a", "b"])
     check("scrape_lane: all queries empty -> exactly one retry, carrying both",
           len(_log) == 2 and _log[1][0] == ["a", "b"], str(_log))
     check("scrape_lane: all queries empty -> returns cleanly with no items",
-          _items == [], str(_items))
+          _res.items == (), str(_res.items))
     check("scrape_lane: all queries empty -> both queries reported still missing",
-          _diag["still_missing"] == ["a", "b"], str(_diag))
+          _res.still_missing == ("a", "b"), str(_res))
 
     # 5. finished_at is the MAX across both calls, including when the retry
     #    finishes EARLIER than the first call -- an understated clock
@@ -2181,19 +2195,19 @@ try:
         ("2026-08-11T18:00:00Z", [_item("a")]),   # "b" empty; first call is LATER
         ("2026-08-11T06:00:00Z", [_item("b")]),   # retry finishes EARLIER
     ])
-    _ap.run_scrape, _ap.fetch_items = _rs, _fi
-    _items, _fin, _diag = _ap.scrape_lane(["a", "b"])
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _res = _ap.scrape_lane(["a", "b"])
     check("scrape_lane: finished_at is the max across calls, not the last call seen",
-          _fin.isoformat() == "2026-08-11T18:00:00+00:00", str(_fin))
+          _res.finished_at.isoformat() == "2026-08-11T18:00:00+00:00", str(_res.finished_at))
     check("scrape_lane: finished_at is timezone-aware",
-          _fin.tzinfo is not None, str(_fin))
+          _res.finished_at.tzinfo is not None, str(_res.finished_at))
 
     # No missing queries at all -> finished_at is simply the single call's time.
     _rs, _fi, _log = _mk_scrape_stub([("2026-08-11T09:30:00Z", [_item("a")])])
-    _ap.run_scrape, _ap.fetch_items = _rs, _fi
-    _items, _fin, _diag = _ap.scrape_lane(["a"])
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _res = _ap.scrape_lane(["a"])
     check("scrape_lane: no retry -> finished_at is the single call's time",
-          _fin.isoformat() == "2026-08-11T09:30:00+00:00", str(_fin))
+          _res.finished_at.isoformat() == "2026-08-11T09:30:00+00:00", str(_res.finished_at))
 
     # 6. B7 invariant: the merged record count can never exceed
     # theoretical_max_records()'s per-lane bound, proven against the REAL,
@@ -2214,8 +2228,9 @@ try:
         + [("2026-08-11T10:05:00Z",                      # retry saturates each
             [_item(q) for q in _bat for _ in range(_cap6)]) for _bat in _b6]
     )
-    _ap.run_scrape, _ap.fetch_items = _rs, _fi
-    _items6, _fin6, _diag6 = _ap.scrape_lane(_q6, overrides=_ov6)
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _res6 = _ap.scrape_lane(_q6, overrides=_ov6)
+    _items6 = _res6.items
     _first6 = [q for c in _log[:len(_b6)] for q in c[0]]
     _retry6 = [q for c in _log[len(_b6):] for q in c[0]]
     check("scrape_lane/P85: the first pass asks every lane query exactly once, "
@@ -2241,8 +2256,8 @@ try:
         ("2026-08-12T10:00:00Z", [_item(q) for q in _many[:10]]),
         ("2026-08-12T10:01:00Z", [_item(q) for q in _many[10:]]),
     ])
-    _ap.run_scrape, _ap.fetch_items = _rs, _fi
-    _items7, _fin7, _diag7 = _ap.scrape_lane(_many, overrides={"x": 1})
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _res7 = _ap.scrape_lane(_many, overrides={"x": 1})
     check("P85: 18 queries -> batched calls, none exceeding SCRAPE_BATCH_SIZE",
           len(_log) == 2 and all(len(c[0]) <= _ap.SCRAPE_BATCH_SIZE for c in _log),
           str(_log))
@@ -2251,14 +2266,14 @@ try:
     check("P85: overrides reach EVERY batch, not just the first",
           all(c[1] == {"x": 1} for c in _log), str(_log))
     check("P85: nothing missing across batches -> no retry",
-          _diag7["missing"] == [] and len(_log) == 2, str(_diag7))
+          _res7.missing == () and len(_log) == 2, str(_res7))
     check("P85: items from every batch are merged into one list",
-          len(_items7) == 18, str(len(_items7)))
+          len(_res7.items) == 18, str(len(_res7.items)))
 
     # A lane exactly AT the ceiling stays one call -- the boundary is <=, not <.
     _rs, _fi, _log = _mk_scrape_stub([
         ("2026-08-12T10:00:00Z", [_item(f"q{i}") for i in range(10)])])
-    _ap.run_scrape, _ap.fetch_items = _rs, _fi
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
     _ap.scrape_lane([f"q{i}" for i in range(10)])
     check("P85: exactly SCRAPE_BATCH_SIZE queries -> still ONE call",
           len(_log) == 1, str(_log))
@@ -2273,8 +2288,8 @@ try:
         ("2026-08-12T10:02:00Z", []),              # retry batch 1
         ("2026-08-12T10:03:00Z", []),              # retry batch 2
     ])
-    _ap.run_scrape, _ap.fetch_items = _rs, _fi
-    _items8, _fin8, _diag8 = _ap.scrape_lane(_many8)
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _res8 = _ap.scrape_lane(_many8)
     _retry8 = [q for c in _log[2:] for q in c[0]]
     check("P85: the retry is batched on the same ceiling",
           all(len(c[0]) <= _ap.SCRAPE_BATCH_SIZE for c in _log[2:]), str(_log[2:]))
@@ -2288,19 +2303,184 @@ try:
         ("2026-08-12T18:00:00Z", [_item(f"q{i}") for i in range(10)]),
         ("2026-08-12T06:00:00Z", [_item(f"q{i}") for i in range(10, 18)]),
     ])
-    _ap.run_scrape, _ap.fetch_items = _rs, _fi
-    _i9, _fin9, _d9 = _ap.scrape_lane([f"q{i}" for i in range(18)])
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _res9 = _ap.scrape_lane([f"q{i}" for i in range(18)])
     check("P85: finished_at is the max across ALL batches, not the last batch",
-          _fin9.isoformat() == "2026-08-12T18:00:00+00:00", str(_fin9))
+          _res9.finished_at.isoformat() == "2026-08-12T18:00:00+00:00",
+          str(_res9.finished_at))
 
     # 10. An EMPTY lane still makes exactly one call, as it did before P85.
     _rs, _fi, _log = _mk_scrape_stub([("2026-08-12T10:00:00Z", [])])
-    _ap.run_scrape, _ap.fetch_items = _rs, _fi
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
     _ap.scrape_lane([])
     check("P85: empty query list still makes exactly one call (pre-P85 behaviour)",
           len(_log) == 1 and _log[0][0] == [], str(_log))
+
+    # --- 11. raw=True: the FIRST PASS ONLY, and it is now an argument -----
+    # Before this seam existed, "un-retried" was not a choice anyone made --
+    # it was what you got by calling one level lower than scrape_lane, which
+    # is what all three measurement harnesses did without deciding to. Every
+    # "measured dead keyword" verdict this project holds was taken that way.
+    # raw=True is that same reading, but reachable only by writing it down.
+    #
+    # Same fixture as case 2 (one query empty, a retry WOULD have recovered
+    # it), so the discriminating fact is the absence of the second call and
+    # not the absence of an answer.
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-11T10:00:00Z", [_item("a")]),   # "b" came back empty
+        ("2026-08-11T10:05:00Z", [_item("b")]),   # a retry WOULD recover it
+    ])
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _res_raw = _ap.scrape_lane(["a", "b"], raw=True)
+    check("scrape_lane(raw=True): exactly ONE actor call -- the retry pass is "
+          "not run at all, even though this fixture's retry would have recovered "
+          "the empty query",
+          len(_log) == 1, str(_log))
+    check("scrape_lane(raw=True): `missing` is STILL reported -- raw suppresses "
+          "the recovery, never the signal (that signal is the whole reason the "
+          "raw reading is worth having)",
+          _res_raw.missing == ("b",), str(_res_raw.missing))
+    check("scrape_lane(raw=True): retry_counts is empty and still_missing is "
+          "empty, because no retry ran -- NOT because nothing stayed empty",
+          _res_raw.retry_counts == {} and _res_raw.still_missing == (),
+          str(_res_raw))
+    check("scrape_lane(raw=True): only the first pass's items come back",
+          len(_res_raw.items) == 1, str(_res_raw.items))
+
+    # --- 12. `retried` is the named absence that makes the above readable --
+    # still_missing == () is AMBIGUOUS on its own: it means "nothing stayed
+    # empty" after a retry and "no retry was attempted" under raw. A caller
+    # that reads still_missing without reading retried can take a raw result
+    # for a clean one -- which is precisely the confusion this refactor
+    # exists to make unreachable. Three-way, because a two-way check cannot
+    # tell a constant True from a correct one.
+    check("scrape_lane: `retried` is False under raw=True even though a query "
+          "was missing (still_missing == () must not be read as 'clean')",
+          _res_raw.retried is False, str(_res_raw.retried))
+
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-11T10:00:00Z", [_item("a")]),
+        ("2026-08-11T10:05:00Z", [_item("b")]),
+    ])
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    check("scrape_lane: `retried` is True when the retry pass actually ran",
+          _ap.scrape_lane(["a", "b"]).retried is True)
+
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-11T10:00:00Z", [_item("a"), _item("b")]),
+    ])
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    check("scrape_lane: `retried` is False on a clean run where nothing was "
+          "missing (the flag reports what HAPPENED, not what was permitted)",
+          _ap.scrape_lane(["a", "b"]).retried is False)
+
+    # --- 13. ScrapeResult is frozen, same register as AuthorProfile --------
+    check("ScrapeResult is a FROZEN dataclass (facts and named absences only, "
+          "same register as AuthorProfile and PostingAccount -- a caller must "
+          "not be able to edit what a scrape reported)",
+          _dc_lane.is_dataclass(_ap.ScrapeResult)
+          and _ap.ScrapeResult.__dataclass_params__.frozen is True)
+    check("ScrapeRun is a FROZEN dataclass",
+          _dc_lane.is_dataclass(_ap.ScrapeRun)
+          and _ap.ScrapeRun.__dataclass_params__.frozen is True)
+    try:
+        _res_raw.retried = True
+        check("ScrapeResult: assigning to a field RAISES rather than silently "
+              "mutating what the scrape reported", False)
+    except _dc_lane.FrozenInstanceError:
+        check("ScrapeResult: assigning to a field RAISES rather than silently "
+              "mutating what the scrape reported", True)
+
+    # --- 14. `runs` carries one entry per ACTOR CALL, batches and retries --
+    # DERIVED from the fixture's own call log, never hardcoded: a change that
+    # adds an actor call without recording it must fail here rather than
+    # under-reporting spend forever. There are N runs per scrape_lane call,
+    # not one, and that is the fact the old 3-tuple could not carry at all.
+    _many14 = [f"q{i}" for i in range(18)]
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-12T10:00:00Z", [_item("q0")]),   # batch 1: only q0 returned
+        ("2026-08-12T10:01:00Z", []),              # batch 2: all empty
+        ("2026-08-12T10:02:00Z", []),              # retry batch 1
+        ("2026-08-12T10:03:00Z", []),              # retry batch 2
+    ])
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _res14 = _ap.scrape_lane(_many14)
+    check("ScrapeResult.runs: exactly one entry per actor call, across every "
+          "first-pass batch AND every retry batch -- derived from the fixture's "
+          "call log, not a hardcoded count",
+          len(_res14.runs) == len(_log), f"{len(_res14.runs)} runs vs {len(_log)} calls")
+    check("ScrapeResult.runs: dataset ids are recorded in call order, so a run "
+          "can still be found after its items have been pooled into .items",
+          [r.dataset_id for r in _res14.runs] == [f"ds-{i}" for i in range(len(_log))],
+          str([r.dataset_id for r in _res14.runs]))
+
+    # --- 15. usage_total_usd: a fact when reported, a NAMED ABSENCE when not
+    # None, never 0.0. 0.0 is a different and false claim -- "this run was
+    # free" -- and a zero-result run is not free: it is $0.00105 on the
+    # vendor's pay-per-event schedule, which is exactly the measurement this
+    # field exists to make readable without reconstructing an Apify bill.
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-12T10:00:00Z", [_item("a")], {"id": "run-1", "usageTotalUsd": 0.00105}),
+        ("2026-08-12T10:01:00Z", [_item("b")]),   # actor reported neither key
+    ])
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _res15 = _ap.scrape_lane(["a", "b"])
+    check("ScrapeRun: usage_total_usd and run_id are lifted off the run object "
+          "when the actor reports them",
+          _res15.runs[0].usage_total_usd == 0.00105
+          and _res15.runs[0].run_id == "run-1", str(_res15.runs[0]))
+    check("ScrapeRun: an unreported usage_total_usd is None -- a named absence, "
+          "NOT 0.0, which would read as 'this run was free' (a zero-result run "
+          "costs $0.00105, so 0.0 is never the truth)",
+          _res15.runs[1].usage_total_usd is None
+          and _res15.runs[1].run_id is None, str(_res15.runs[1]))
+    # BOTH capture sites, because there are two -- the first-pass loop and the
+    # retry loop each build their own ScrapeRun. The check above only reaches
+    # the retry one (case 15's first call DOES report usage), and a mutation
+    # that defaulted the FIRST-pass site to 0.0 survived the whole suite until
+    # this line existed. Case 14's stub reports nothing on any of its four
+    # runs, so it covers both sites at once.
+    check("ScrapeRun: usage_total_usd is None at BOTH capture sites -- the "
+          "first-pass loop and the retry loop build ScrapeRun separately, so "
+          "one of them defaulting to 0.0 must not pass unnoticed",
+          all(r.usage_total_usd is None for r in _res14.runs), str(_res14.runs))
+
+    # --- 16. THE B7 PRECONDITION, WHICH NOTHING ELSE IN THIS SUITE CAN SEE -
+    # scrape_lane's B7 note says a query contributes records from at most one
+    # of the two calls, so the merged count cannot exceed the per-lane bound.
+    # That holds ONLY IF `missing` is computed correctly, and `missing` is an
+    # exact string match against the actor's echoed `query.search`. Every
+    # other fixture in this block pre-tags items with that field, so the
+    # suite is STRUCTURALLY BLIND to what happens when the actor stops
+    # echoing it.
+    #
+    # THIS TEST DOCUMENTS A DEFECT, IT DOES NOT BLESS ONE. What it pins is
+    # today's behaviour: with no attribution, every query reads as missing,
+    # a full retry fires at doubled spend and in silence, and the SAME items
+    # arrive twice -- so the non-overlap B7 depends on does not hold. If you
+    # are here because this test failed, you have changed the detection: work
+    # out whether you fixed the precondition (good -- rewrite this test to
+    # assert the fix) or broke the detection (bad). Do not delete it to make
+    # a build green.
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-12T10:00:00Z", [{"n": 1}, {"n": 2}]),   # NO query.search
+        ("2026-08-12T10:05:00Z", [{"n": 3}, {"n": 4}]),   # retry: same again
+    ])
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _res16 = _ap.scrape_lane(["a", "b"])
+    check("B7 PRECONDITION (unverified, documented): with `query.search` absent "
+          "from every item, EVERY query reads as missing -- the detection is an "
+          "exact string match and nothing checks the field is still echoed",
+          _res16.missing == ("a", "b"), str(_res16.missing))
+    check("B7 PRECONDITION (unverified, documented): that misreading fires a "
+          "FULL retry every cycle, at doubled spend and in silence",
+          len(_log) == 2 and _log[1][0] == ["a", "b"], str(_log))
+    check("B7 PRECONDITION (unverified, documented): unattributed items arrive "
+          "from BOTH calls, so the merged count DOUBLES -- the non-overlap B7's "
+          "bound rests on does not hold in this case",
+          len(_res16.items) == 4, str(len(_res16.items)))
 finally:
-    _ap.run_scrape, _ap.fetch_items = _o_ap_lane
+    _ap._run_scrape, _ap.fetch_items = _o_ap_lane
 
 # --- P56: repair pass + B4 survivor queueing + failure histogram. The regen
 # mechanism's answer to a deterministic, named mechanical failure is now a
@@ -3653,7 +3833,7 @@ check("P64 control: the same verb IN the closer slot still fires",
           check_comment(_P64_SETUP + "Imagine the same meeting in March.").failures),
       str(check_comment(_P64_SETUP + "Imagine the same meeting in March.").failures))
 
-# 6. run_scrape(overrides=...) must never leak into BASE_INPUT.
+# 6. _run_scrape(overrides=...) must never leak into BASE_INPUT.
 # BASE_INPUT is module-level and shared across every call. If an override mutated
 # it, the next call would silently inherit the previous one's settings -- wrong
 # industry code, wrong maxPosts -- with nothing in the diff to show for it. This
@@ -3762,14 +3942,20 @@ check("A2: every cached arm carries a recorded raw count to guard against",
       all(isinstance(m["raw"], int) and m["raw"] > 0 for m in _CA.values()),
       str({a: m["raw"] for a, m in _CA.items()}))
 
-# recompute() must be $0 BY CONSTRUCTION. run_scrape is the only paid call in
+# recompute() must be $0 BY CONSTRUCTION. scrape_lane is the only paid call in
 # this file, so make it explode: if the recompute path ever grows a live scrape,
 # this test is what catches it before a workflow spends real credit.
-_o_sp = (_sp.apify_client.run_scrape, _sp.apify_client.fetch_items,
+#
+# THE REBINDING HAD TO MOVE WITH THE SEAM. This used to bind run_scrape, which
+# scrape_probe no longer calls -- left as it was, the guard would have gone on
+# passing while guarding a name the code under test never reaches, which is a
+# test that can no longer fail. fetch_items stays bound because recompute
+# legitimately GETs already-paid-for datasets; that is the $0 path, not a leak.
+_o_sp = (_sp.apify_client.scrape_lane, _sp.apify_client.fetch_items,
          _sp.scoring.read_existing_urls, _sp.print_cached_dataset_ids)
 
 def _no_scrape(*a, **kw):
-    raise AssertionError("recompute() called run_scrape -- that costs money")
+    raise AssertionError("recompute() called scrape_lane -- that costs money")
 
 def _fake_items(dataset_id, _n=None):
     """One record per recorded raw row, unique URLs, so the guard passes."""
@@ -3780,7 +3966,7 @@ def _fake_items(dataset_id, _n=None):
              "headline": "Superintendent"}, "query": {"search": "q"}} for i in range(n)]
 
 try:
-    _sp.apify_client.run_scrape = _no_scrape
+    _sp.apify_client.scrape_lane = _no_scrape
     _sp.apify_client.fetch_items = _fake_items
     # Baseline sized exactly as the pinned value, with keys that cannot collide
     # with the fake items' URLs, so every fake post stays novel.
@@ -3791,7 +3977,7 @@ try:
     _buf = _io.StringIO()
     with _ctx.redirect_stdout(_buf):
         _rc = _recompute([])
-    check("A2: recompute completes without ever calling run_scrape ($0 by construction)",
+    check("A2: recompute completes without ever calling scrape_lane ($0 by construction)",
           _rc == 0, f"exit={_rc}")
     check("A2: recompute reports every cached arm",
           all(f"=== ARM {a} " in _buf.getvalue() for a in _CA), _buf.getvalue()[-400:])
@@ -3820,7 +4006,7 @@ try:
     check("A2: baseline abort publishes NO arm numbers",
           "=== ARM " not in _buf.getvalue(), _buf.getvalue()[-300:])
 finally:
-    (_sp.apify_client.run_scrape, _sp.apify_client.fetch_items,
+    (_sp.apify_client.scrape_lane, _sp.apify_client.fetch_items,
      _sp.scoring.read_existing_urls, _sp.print_cached_dataset_ids) = _o_sp
 
 # 9. Lane config (2026-07-27): one lane on code 67 with the combined 22-query set.
@@ -3928,8 +4114,8 @@ finally:
 check("B7: lane list restored after the liveness probe", len(_ap.LANES[0][1]) == 31,
       str(len(_ap.LANES[0][1])))
 
-# maxPosts is an OVERRIDABLE key and run_scrape applies each lane's overrides to
-# the payload, so the bound must follow the same precedence run_scrape does. A
+# maxPosts is an OVERRIDABLE key and _run_scrape applies each lane's overrides
+# to the payload, so the bound must follow the same precedence _run_scrape does. A
 # global BASE_INPUT read computed 440 for a 22-query lane at maxPosts 50 whose
 # true bound is 1100, arming B7 at 595 on a legitimate config -- the exact trap
 # the derivation exists to remove. Caught on review, not by the suite, which is
@@ -3954,7 +4140,7 @@ check("B7: shipped bound is unchanged by the override cases",
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
 # The lane's overrides must reach the ACTOR PAYLOAD, and must not touch
-# BASE_INPUT. Driven through the REAL run_scrape with the fake-requests harness,
+# BASE_INPUT. Driven through the REAL _run_scrape with the fake-requests harness,
 # rather than re-implementing the override loop in the test -- production passes
 # lane overrides now, so this is the live path, not a probe-only one.
 _captured: dict = {}
@@ -3983,7 +4169,7 @@ try:
                                       "defaultDatasetId": "d"}})],
         "post": []})
     _bi_before = dict(_ap.BASE_INPUT)
-    _ap.run_scrape(_lane_q, timeout_s=100000, overrides=_lane_ov)
+    _ap._run_scrape(_lane_q, timeout_s=100000, overrides=_lane_ov)
     _pl = _captured.get("payload", {})
     check("lane payload: industry code 67 reaches the actor",
           _pl.get("authorsIndustryId") == ["67"], str(_pl.get("authorsIndustryId")))
@@ -6163,8 +6349,18 @@ try:
           str(_g_nobind))
 
     # A binding that does not hold is a problem, and the message says which way.
+    #
+    # THE EXAMPLE HAD TO MOVE, AND THAT IS THE RATCHET WORKING. This used to
+    # name src.apify_client.ScrapeResult, which was the perfect "does not
+    # exist" example right up to the day the scrape-seam refactor built it.
+    # Both this check and the negated one below then failed -- deliberately,
+    # by design -- and correcting them is the price of building something the
+    # glossary had recorded as designed-but-absent. The replacement is
+    # obviously fictional so it cannot be built out from under this test by
+    # accident; if it ever resolves, someone has named a real type after a
+    # placeholder and this failing is the right outcome.
     _g_false = check_domain_glossary(
-        "**Bogus** — x.\n<!-- binds: dataclass:src.apify_client.ScrapeResult -->\n")
+        "**Bogus** — x.\n<!-- binds: dataclass:src.apify_client.NoSuchScrapeThing -->\n")
     check("surface_preflight domain_glossary: non-resolving dataclass binding is reported",
           len(_g_false) == 1 and "false of the code today" in _g_false[0],
           str(_g_false))
@@ -6195,8 +6391,8 @@ try:
 
     # --- the `!` inversion: what lets a designed-not-built concept be named ---
     _g_neg_ok = check_domain_glossary(
-        "**Scrape Result** — designed, not built.\n"
-        "<!-- binds: dataclass:!src.apify_client.ScrapeResult -->\n")
+        "**Placeholder Concept** — designed, not built.\n"
+        "<!-- binds: dataclass:!src.apify_client.NoSuchScrapeThing -->\n")
     check("surface_preflight domain_glossary: negated binding passes while the name is absent",
           _g_neg_ok == [], str(_g_neg_ok))
 
@@ -8784,9 +8980,18 @@ check("rescore_sample.py: no sheet-write call anywhere in source "
       f"(scanned for {_SHEET_WRITE_HELPERS})",
       _rs_write_calls == [], str(_rs_write_calls))
 
-check("rescore_sample.py: never calls run_scrape (reading an existing "
-      "dataset must stay free -- no actor run)",
-      "run_scrape(" not in _rs_src, _rs_src.count("run_scrape("))
+# EVERY name that starts a scrape, not just one. Before the seam refactor
+# there was a single entry point and scanning for `run_scrape(` was the whole
+# story; now `scrape_lane(` is the public one and `_run_scrape(` the private,
+# so a scan for either alone is a check that a rename walks straight past.
+# One list, scanned by both this block and score_roster_sample.py's below.
+_SCRAPE_ENTRY_POINTS = ("run_scrape(", "scrape_lane(")
+
+_rs_scrape_calls = [t for t in _SCRAPE_ENTRY_POINTS if t in _rs_src]
+check("rescore_sample.py: never starts a scrape by ANY entry point -- "
+      f"scanned for {_SCRAPE_ENTRY_POINTS} (reading an existing dataset must "
+      "stay free -- no actor run)",
+      _rs_scrape_calls == [], str(_rs_scrape_calls))
 
 check("rescore_sample.py: references RESCORE_CONFIRM (the spend gate exists "
       "and nothing runs billed work without it)",
@@ -8806,9 +9011,11 @@ check("score_roster_sample.py: no sheet-write call anywhere in source "
       f"(scanned for {_SHEET_WRITE_HELPERS})",
       _ros_write_calls == [], str(_ros_write_calls))
 
-check("score_roster_sample.py: never calls run_scrape (reading an existing "
-      "dataset must stay free -- no actor run)",
-      "run_scrape(" not in _ros_src, _ros_src.count("run_scrape("))
+_ros_scrape_calls = [t for t in _SCRAPE_ENTRY_POINTS if t in _ros_src]
+check("score_roster_sample.py: never starts a scrape by ANY entry point -- "
+      f"scanned for {_SCRAPE_ENTRY_POINTS} (reading an existing dataset must "
+      "stay free -- no actor run)",
+      _ros_scrape_calls == [], str(_ros_scrape_calls))
 
 check("score_roster_sample.py: references ROSTER_CONFIRM (the spend gate "
       "exists and nothing runs billed work without it)",
@@ -8927,6 +9134,20 @@ check("spend gates: gate names are DISJOINT across all 7 billed harnesses, "
 import inspect as _gate_inspect          # noqa: E402
 import importlib as _gate_importlib      # noqa: E402
 
+# THE COLLAPSE HAPPENED, so the invariant above is no longer belt-and-braces
+# -- it is the only thing standing between one script's confirmation and the
+# other script's spend. measure_keyword_candidates.run_pass IS
+# keyword_yield.run_pass, the same function object, not a copy: identity, not
+# equality, because a re-pasted body would satisfy any weaker check while
+# reintroducing exactly the drift the collapse removed. If this fails, someone
+# has given measure_keyword_candidates its own run_pass again, and the
+# environment scan below is now only checking one of the two.
+check("run_pass: measure_keyword_candidates.run_pass IS keyword_yield.run_pass "
+      "(one shared body, bound not copied -- a re-pasted copy fails here rather "
+      "than drifting silently)",
+      _gate_importlib.import_module("measure_keyword_candidates").run_pass
+      is _gate_importlib.import_module("keyword_yield").run_pass)
+
 for _gate_mod_name in ("keyword_yield", "measure_keyword_candidates"):
     _gate_mod = _gate_importlib.import_module(_gate_mod_name)
     _rp_src = _gate_inspect.getsource(_gate_mod.run_pass)
@@ -8942,15 +9163,22 @@ for _gate_mod_name in ("keyword_yield", "measure_keyword_candidates"):
 # main() with the confirmation unset and prove nothing billable is reached --
 # and that the refusal happens before ANY network call, including budget_ok's
 # unbilled one, so an unconfirmed run cannot even leak the token.
+#
+# THE REBINDING MOVED WITH THE SEAM. This block used to bind run_scrape.
+# scrape_probe now spends through scrape_lane, so binding the old name would
+# have left three assertions that pass while watching a function the code
+# under test never calls -- a gate test that cannot fail is worse than none,
+# because it reads as coverage. The recorded token below is the name of the
+# call actually guarded.
 import os as _os_p89                      # noqa: E402
 import scrape_probe as _sp89              # noqa: E402
 
 _sp89_calls: list[str] = []
-_sp89_orig = (_sp89.apify_client.run_scrape, _sp89.budget_ok, _sp89.read_baseline)
+_sp89_orig = (_sp89.apify_client.scrape_lane, _sp89.budget_ok, _sp89.read_baseline)
 _sp89_env = {k: _os_p89.environ.get(k) for k in
              ("SCRAPE_PROBE_CONFIRM", "PROBE_MODE", "PROBE_ARMS")}
 try:
-    _sp89.apify_client.run_scrape = lambda *a, **k: _sp89_calls.append("run_scrape")
+    _sp89.apify_client.scrape_lane = lambda *a, **k: _sp89_calls.append("scrape_lane")
     _sp89.budget_ok = lambda *a, **k: _sp89_calls.append("budget_ok") or True
     _sp89.read_baseline = lambda *a, **k: _sp89_calls.append("read_baseline") or (set(), set(), True)
 
@@ -8961,26 +9189,26 @@ try:
     check("scrape_probe.main(): with SCRAPE_PROBE_CONFIRM unset it refuses and "
           "returns 2 (live is the DEFAULT mode -- before P89 a bare run spent)",
           _sp89_rc == 2, f"returned {_sp89_rc}")
-    check("scrape_probe.main(): an unconfirmed run calls run_scrape ZERO times "
+    check("scrape_probe.main(): an unconfirmed run calls scrape_lane ZERO times "
           "-- the gate is executed, not merely present in the source",
-          "run_scrape" not in _sp89_calls, f"calls: {_sp89_calls}")
+          "scrape_lane" not in _sp89_calls, f"calls: {_sp89_calls}")
     check("scrape_probe.main(): the gate fires BEFORE budget_ok() and "
           "read_baseline(), so an unconfirmed run makes no network call at all",
           _sp89_calls == [], f"calls: {_sp89_calls}")
 
     # The $0 path must stay ungated: recompute returns before the gate and
-    # never calls run_scrape, so requiring a spend confirmation for it would
+    # never calls scrape_lane, so requiring a spend confirmation for it would
     # be a false cost signal.
     _os_p89.environ["PROBE_MODE"] = "recompute"
     _os_p89.environ["PROBE_ARMS"] = "__none__"
     _sp89_calls.clear()
     _sp89_rc2 = _sp89.main()
     check("scrape_probe.main(): PROBE_MODE=recompute is NOT gated (it is the $0 "
-          "path -- it returns before the gate and never calls run_scrape)",
-          _sp89_rc2 == 2 and "run_scrape" not in _sp89_calls,
+          "path -- it returns before the gate and never calls scrape_lane)",
+          _sp89_rc2 == 2 and "scrape_lane" not in _sp89_calls,
           f"returned {_sp89_rc2}, calls: {_sp89_calls}")
 finally:
-    (_sp89.apify_client.run_scrape, _sp89.budget_ok, _sp89.read_baseline) = _sp89_orig
+    (_sp89.apify_client.scrape_lane, _sp89.budget_ok, _sp89.read_baseline) = _sp89_orig
     for _k, _v in _sp89_env.items():
         if _v is None:
             _os_p89.environ.pop(_k, None)

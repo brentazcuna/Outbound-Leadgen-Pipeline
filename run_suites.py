@@ -160,7 +160,24 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1392), # 1372 -> 1392: +20 for Patches 56/57 (geography
+    ("tests_logic.py", 1412), # 1392 -> 1412: +20 for the SCRAPE-SEAM REFACTOR.
+                              # scrape_lane is now the one seam and returns a
+                              # frozen ScrapeResult; run_scrape went private.
+                              # New coverage: raw=True makes no retry call,
+                              # `retried` as a named absence (three-way, so a
+                              # constant True cannot pass), ScrapeResult/ScrapeRun
+                              # frozen + assignment raises, `runs` carries one
+                              # entry per actor call DERIVED from the fixture's
+                              # own call log, usage_total_usd None-not-0.0 at
+                              # BOTH capture sites, the B7 `query.search`
+                              # precondition the suite was structurally blind to,
+                              # and run_pass identity across the two harnesses.
+                              # Seven mutations run, all killed by a named check
+                              # -- including one that SURVIVED first pass and
+                              # bought the "both capture sites" assertion.
+                              # RECOUNTED from `grep -c '^PASS'`, not added.
+                              # [2026-08-13]
+                              # 1372 -> 1392: +20 for Patches 56/57 (geography
                               # widened to US/CA/GB/AU, private-school
                               # auto-skip removed) and their three preflight
                               # guards. RECOUNTED from `grep -c '^PASS'`
@@ -1022,7 +1039,19 @@ SUITES = [
                               # below reads 905 -> 914 (author_profile wired)
                               # -> 926 (stratify quota fix + candidate-key
                               # guard) -> 937 (this).
-    ("tests_main_integration.py", 74),
+    ("tests_main_integration.py", 78),  # 74 -> 78: +4 for the scrape-seam
+                              # refactor. The fake moved from the seam to the
+                              # TRANSPORT -- it no longer simulates
+                              # scrape_lane's control flow (`_lane_ptr`,
+                              # `_retry_expected` are gone), which is what made
+                              # it need updating when P85 landed. Batching,
+                              # retry and empty-return detection are now the
+                              # real code running for real. The +4 pins the
+                              # Run_Log empty-return note BYTE FOR BYTE: it is
+                              # the live instrument for P85's and P86's reads,
+                              # and ScrapeResult's tuples would have rendered
+                              # ('q',) where the old lists rendered ['q'].
+                              # RECOUNTED from `grep -c '^PASS'`. [2026-08-13]
     ("tests_run_stage3_5.py", 25),  # 22 -> 25: p36/family/vp notes pinned to stdout
                                     # (generation.run returned them; this script dropped them).
                                     # 11 -> 22: --limit parse (6 reject cases) + forwarding

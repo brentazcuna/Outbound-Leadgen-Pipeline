@@ -45,7 +45,8 @@ Before P89 this script had NO confirmation gate -- the only guard was
 budget_ok(), which refuses solely when the account is ALREADY at its billing
 cap and which fails OPEN by design, so a bare `python scrape_probe.py` started
 an actor run per arm and spent. PROBE_MODE=recompute is unaffected: it is the
-$0 path, returns before the gate, and never calls run_scrape().
+$0 path, returns before the gate, and never calls scrape_lane() (nor any
+scrape function at all -- see recompute()'s own docstring).
 
 TWO MODES (PROBE_MODE, default "live"):
 
@@ -53,7 +54,8 @@ TWO MODES (PROBE_MODE, default "live"):
              Gated on SCRAPE_PROBE_CONFIRM=yes.
   recompute  re-report arms whose datasets are already cached, by GETting the
              dataset instead of starting a run. Costs $0 -- the dataset was
-             paid for when the arm ran -- and NEVER calls run_scrape().
+             paid for when the arm ran -- and NEVER calls scrape_lane() (nor
+             any scrape function at all).
 
 Recompute exists because arms A and B were reported before the Layer 1
 cross-query dedup fix (2026-07-27), and because arm D's widely-quoted figures
@@ -630,13 +632,15 @@ def main() -> int:
     # --- SPEND GATE [P89] ------------------------------------------------
     # At the CALL SITE, and before budget_ok(), so an unconfirmed run makes no
     # network call at all. Reached only in live mode: recompute returned above,
-    # and it is the $0 path by construction (it never calls run_scrape).
+    # and it is the $0 path by construction (it never calls scrape_lane, nor
+    # any scrape function at all).
     #
     # Worst case, not expected case: each arm can return len(queries) *
     # maxPosts posts, so that product is what an operator has to be willing to
     # spend. Arms that return less cost less; none can cost more.
-    # Same override precedence run_scrape applies, and the same expression
-    # apify_client.theoretical_max_records uses -- `.get(key, default)`, never
+    # Same override precedence scrape_lane (and the _run_scrape it wraps)
+    # applies, and the same expression apify_client.theoretical_max_records
+    # uses -- `.get(key, default)`, never
     # `or`, which would silently treat an explicit maxPosts=0 as "unset".
     # That function itself is not reusable here: it is scoped to LANES and
     # takes no arguments, while this sums over the SELECTED ARMS.
@@ -679,8 +683,30 @@ def main() -> int:
     for arm, label, queries, overrides in arms:
         print(f"--- running arm {arm} ({len(queries)} queries, overrides={overrides}) ---")
         try:
-            run = apify_client.run_scrape(queries, overrides=overrides)
-            items = apify_client.fetch_items(run["defaultDatasetId"])
+            # This module keeps its OWN loop over scrape_lane deliberately --
+            # it is a genuine second adapter (per-arm overrides with
+            # None-deletion, its own budget gate above, arm-E raw-item
+            # industry discovery below, tier proxy instead of scoring), not a
+            # candidate for the shared keyword_yield.run_pass body. That
+            # body is for the two near-identical per-keyword harnesses;
+            # this is a per-arm, multi-query probe with its own reporting.
+            #
+            # CONSEQUENCE OF THE COLLAPSE, WRITTEN DOWN HERE SO IT IS NOT
+            # MISREAD AS A FINDING LATER: arms now go through scrape_lane,
+            # which BATCHES (<= SCRAPE_BATCH_SIZE) AND RETRIES a zero-row
+            # query once, where previously each arm was exactly one
+            # un-retried apify_client._run_scrape() call. Arms A/B/D/F/G/H
+            # were all measured on the old, un-batched, un-retried path (see
+            # the module docstring above). Re-running an arm now is NOT
+            # directly comparable to its recorded figure: it should return
+            # the same or more (retry can only add rows, never drop them),
+            # and it costs one extra actor start per extra batch plus one
+            # more per retried query. This is intended -- a retried arm is
+            # the production-truthful number -- but do not compare an old
+            # arm figure to a new one and call the difference a finding;
+            # some of the delta is this seam, not the ICP or the queries.
+            result = apify_client.scrape_lane(queries, overrides=overrides)
+            items = list(result.items)
         except Exception as exc:  # noqa: BLE001 -- one arm failing must not kill the probe
             print(f"  ARM {arm} FAILED ({type(exc).__name__}: {exc}) -- skipping")
             continue

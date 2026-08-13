@@ -13,7 +13,9 @@ No network, no sheets, no credits: the only "Sheets calls" are mock requests
 driven through the real sheets._execute.
 Run: python3 tests_main_integration.py
 """
+import os
 import sys
+import types
 sys.path.insert(0, ".")
 import httplib2
 from googleapiclient.errors import HttpError
@@ -92,65 +94,104 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
     # whatever we put here, so a 1-query lane at maxPosts 20 gives a ceiling of
     # int(20 * 1.35) = 27 -- small enough to cross deliberately in a test.
     main.apify_client.LANES = [(lb, q, ov) for lb, q, ov, _, _ in lanes]
-    items_by_ds, ds_lane_idx, seen_overrides = {}, {}, []
-    # main.py now runs each lane through the REAL apify_client.scrape_lane
-    # (P82), which can call run_scrape up to TWICE per lane: once, and then
-    # once more IF the fake items below don't carry a `query.search` that
-    # matches every one of the lane's queries (production's per-query empty-
-    # return detection). `_lane_ptr` tracks which lane in `lanes` the NEXT
-    # fresh (non-retry) call belongs to; `_retry_expected` is set the moment
-    # a lane's first call comes back with zero items (every query in that
-    # lane genuinely reads as missing) and is what routes the very next call
-    # back to the SAME lane's slot instead of walking off the end of `lanes`.
-    _lane_ptr = [0]
-    _retry_expected = [False]
+    # --- THE SCRAPE FAKE LIVES AT THE TRANSPORT, NOT AT THE SEAM -----------
+    # This harness used to substitute apify_client.run_scrape/fetch_items and
+    # SIMULATE scrape_lane's control flow to decide what each call should
+    # return -- it carried a `_lane_ptr` and a `_retry_expected` flag that
+    # encoded "a lane whose first call is empty will be retried next". That is
+    # a copy of the function under test, living in the test, and it behaved
+    # exactly as a copy does: when P85 added batching, this fake HAD TO BE
+    # UPDATED to keep the whole-cycle test passing. A fake that must change
+    # when the real function changes is pinning nothing; it drifts along with
+    # it.
+    #
+    # So it now fakes the HTTP transport instead -- `requests`, one level
+    # below anything apify_client does -- and answers each call from the URL
+    # it was given. Batching, retry, the finished_at max and the per-query
+    # empty-return detection are all the REAL code, running for real, and a
+    # future change to any of them needs no edit here. tests_logic.py keeps
+    # its internal-seam fixtures for apify_client's own unit tests; that is
+    # what an internal seam is for, and this is what a whole-cycle test is
+    # for.
+    # What each lane's overrides looked like ON THE WIRE. The old fake
+    # recorded the `overrides` ARGUMENT handed to run_scrape, which proved the
+    # argument was passed and nothing about whether it survived the merge into
+    # BASE_INPUT. Reading it back off the actual payload proves both.
+    seen_overrides = []
 
-    def fake_run_scrape(queries, overrides=None, timeout_s=1800):
-        seen_overrides.append(overrides)
-        if _retry_expected[0]:
-            _retry_expected[0] = False
-            idx = _lane_ptr[0]
-            _lane_ptr[0] += 1
-            ds = f"ds-{idx}-retry"
-            # This fake never "recovers" a retry -- scenarios that care about
-            # recovery live in tests_logic.py's offline scrape_lane fixtures,
-            # which drive the real function directly instead of through this
-            # whole-cycle harness.
-            items_by_ds[ds] = 0
-            ds_lane_idx[ds] = idx
-            return {"finishedAt": lanes[idx][3], "defaultDatasetId": ds}
-        # Keyed on the lane pointer, which advances once per LANE (not once
-        # per run_scrape call): two lanes sharing a query list would silently
-        # both resolve to the first lane's dataset and timestamp, and a
-        # scenario built that way would pass while testing nothing.
-        idx = _lane_ptr[0]
-        ds = f"ds-{idx}"
-        n = lanes[idx][4]
-        items_by_ds[ds] = n
-        ds_lane_idx[ds] = idx
-        if n == 0:
-            # Every item this lane will ever produce is 0, so the fake
-            # fetch_items below cannot attribute anything to any of this
-            # lane's queries -- scrape_lane will see them all as missing and
-            # retry exactly once, matching production's own policy.
-            _retry_expected[0] = True
-        else:
-            _lane_ptr[0] += 1
-        return {"finishedAt": lanes[idx][3], "defaultDatasetId": ds}
+    # A lane is identified by its FIRST query, because that is what the
+    # payload carries and there is no lane label on the wire. Two lanes
+    # sharing a query list would therefore be genuinely ambiguous -- the old
+    # fake resolved that silently to the first lane and any scenario built
+    # that way passed while testing nothing, so refuse it out loud instead.
+    _first_queries = [q[0] if q else "" for _lb, q, *_r in lanes]
+    assert len(set(_first_queries)) == len(_first_queries), (
+        "scenario lanes must have distinct first queries -- the transport fake "
+        f"routes on them; got {_first_queries}")
 
-    def fake_fetch_items(ds):
-        n = items_by_ds.get(ds, 0)
-        idx = ds_lane_idx.get(ds, 0)
-        # Tag every item with the lane's OWN first query as query.search, the
-        # same field production's scrape_lane reads via _dig -- so a lane
-        # that actually returned rows is never mistaken for one whose query
-        # came back empty. Scenarios here only ever configure single-query
-        # lanes, so "first query" is unambiguous.
-        q = lanes[idx][1][0] if lanes[idx][1] else "q"
-        return [{"n": k, "query": {"search": q}} for k in range(n)]
+    def _lane_of(queries):
+        for i, first in enumerate(_first_queries):
+            if first in queries:
+                return i
+        return 0
 
-    main.apify_client.run_scrape = fake_run_scrape
-    main.apify_client.fetch_items = fake_fetch_items
+    class _Resp:
+        def __init__(self, payload, status=200):
+            self.status_code, self._payload = status, payload
+        def json(self):
+            return self._payload
+        def raise_for_status(self):
+            pass
+
+    _runs = {}   # run id -> (lane index, dataset id)
+
+    def _fake_request(method, url, **kw):
+        if method == "POST" and "/runs" in url:
+            payload = kw.get("json") or {}
+            idx = _lane_of(payload.get("searchQueries") or [])
+            seen_overrides.append({k: payload.get(k) for k in (lanes[idx][2] or {})})
+            rid = f"run-{len(_runs)}"
+            _runs[rid] = (idx, f"ds-{len(_runs)}")
+            return _Resp({"data": {"id": rid, "status": "READY"}}, 201)
+        if method == "GET" and "/datasets/" in url:
+            ds = url.split("/datasets/")[1].split("/")[0]
+            idx = next((i for i, d in _runs.values() if d == ds), 0)
+            # Only the FIRST run for a lane returns rows. A retry returns
+            # nothing, so a lane configured with 0 items reads as an empty
+            # return on both attempts -- scenarios that care about RECOVERY
+            # live in tests_logic.py's offline fixtures, driving the real
+            # function directly rather than through a whole cycle.
+            first_ds_for_lane = next(d for i, d in _runs.values() if i == idx)
+            n = lanes[idx][4] if ds == first_ds_for_lane else 0
+            if kw.get("params", {}).get("offset"):
+                return _Resp([])
+            # Tag every item with the lane's OWN first query as query.search,
+            # the field production's scrape_lane reads via _dig -- so a lane
+            # that actually returned rows is never mistaken for one whose
+            # query came back empty.
+            q = lanes[idx][1][0] if lanes[idx][1] else "q"
+            return _Resp([{"n": k, "query": {"search": q}} for k in range(n)])
+        raise AssertionError(f"unexpected Apify request: {method} {url}")
+
+    def _fake_get(url, **kw):
+        rid = url.rstrip("/").split("/")[-1]
+        idx, ds = _runs[rid]
+        return _Resp({"data": {"id": rid, "status": "SUCCEEDED",
+                               "finishedAt": lanes[idx][3],
+                               "defaultDatasetId": ds}})
+
+    class _NoSleep:
+        @staticmethod
+        def time():
+            return 0.0
+        @staticmethod
+        def sleep(_s):
+            return None
+
+    main.apify_client.requests = types.SimpleNamespace(
+        request=_fake_request, get=_fake_get)
+    main.apify_client.time = _NoSleep
+    os.environ.setdefault("APIFY_TOKEN", "test-token")
     # main.py now calls map_record(i, query_fallback) with a lane-derived
     # fallback string (P80) -- accept the extra arg without using it, since
     # no scenario here asserts on the fallback value itself.
@@ -535,6 +576,45 @@ check("K undecided: non-zero undecided count is reported in notes",
 appended, alerts, exit_code = run_daily_capturing(inject=None, undecided=0)
 check("K undecided: zero undecided is NOT reported (reported only when non-zero)",
       "queue undecided" not in appended.get("notes", ""), appended.get("notes", ""))
+
+# --- Scenario L: THE EMPTY-RETURN NOTE IS A LIVE INSTRUMENT. PIN ITS SHAPE. --
+#     main.py builds this string out of what scrape_lane reports, and it is
+#     the PRIMARY READ for two open measurements: it is how P85's batching
+#     hypothesis was falsified (first-pass zeros 8-of-18 unbatched vs 11-of-18
+#     batched, same 7 still empty) and how P86's three-cycle candidate-keyword
+#     read is being taken. Nothing else in this repo records per-query
+#     outcomes for a production cycle -- the alternative is reconstructing
+#     them from an Apify bill days later, which has been done once and is not
+#     a thing to rely on.
+#
+#     So the shape is pinned here, not just the fact that a note appears.
+#     The scrape-seam refactor moved every one of these values from a
+#     diagnostics dict onto a frozen ScrapeResult whose sequence fields are
+#     TUPLES -- and a tuple interpolates as ('q',) where the list it replaced
+#     interpolated as ['q']. That one-character difference would have silently
+#     rewritten the instrument mid-measurement, with every other test still
+#     green. This is the check that would have caught it.
+_lane_empty = [("A: code 67, literacy + mandate", ["q"], {"authorsIndustryId": ["67"]},
+                "2026-07-20T12:00:00Z", 0)]
+appended, alerts, exit_code = run_daily_capturing(inject=None, lanes=_lane_empty)
+_notes = appended.get("notes", "")
+check("L empty-return note: the exact string main.py has always written, "
+      "rendered from the REAL scrape_lane through the REAL transport",
+      "apify lane 'A': 1 query returned 0 on the first call ['q'], retried once"
+      "; still empty after retry: ['q']" in _notes, _notes)
+check("L empty-return note: query lists render as LISTS, not tuples -- "
+      "ScrapeResult carries them as tuples and ('q',) is not ['q']",
+      "('q',)" not in _notes, _notes)
+check("L empty-return note: singular 'query' for one, not 'queries'",
+      "1 query returned" in _notes and "1 queries" not in _notes, _notes)
+
+# A lane that returns rows writes NO note at all -- silence is the common case
+# and a note on every clean cycle would bury the one that matters.
+appended, alerts, exit_code = run_daily_capturing(inject=None, lanes=_lane_under)
+check("L empty-return note: a lane that returned rows writes no note "
+      "(silent when nothing was missing -- the common case)",
+      "returned 0 on the first call" not in appended.get("notes", ""),
+      appended.get("notes", ""))
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

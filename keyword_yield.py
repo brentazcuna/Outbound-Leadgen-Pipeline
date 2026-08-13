@@ -222,18 +222,64 @@ def _returned_join_key(post_url: str) -> str | None:
     return extract_activity_id(post_url) or normalize_url(post_url)
 
 
-def run_pass(keyword: str, max_posts: int, posted_limit: str) -> tuple[list[dict], Exception | None]:
-    """One keyword, one Apify run. Returns (mapped records, error-or-None).
-    Never raises -- a failed keyword must not cost the other 21."""
+def run_pass(keyword: str, max_posts: int, posted_limit: str,
+             raw: bool = False) -> tuple[list[dict], Exception | None,
+                                         apify_client.ScrapeResult | None]:
+    """One keyword, one apify_client.scrape_lane() call. Returns (mapped
+    records, error-or-None, ScrapeResult-or-None).
+
+    THE SHARED BODY. This is now the ONE run_pass, used by both
+    keyword_yield.py and measure_keyword_candidates.py. The two used to be
+    separate, near-identical functions -- measure_keyword_candidates'
+    docstring said it "mirrors keyword_yield.run_pass exactly ... with one
+    addition", and that addition was its own run-metadata dict. ScrapeResult
+    now carries that metadata (usage, dataset/run ids, retry counts) for
+    free, so the two functions were not merely similar, they were identical
+    modulo a field this dataclass already reports. Collapsing them removes a
+    place the two could quietly drift apart.
+
+    GOES THROUGH scrape_lane, NOT THE RAW ACTOR CALL, AND THAT IS A BEHAVIOUR
+    CHANGE FOR BOTH HARNESSES. Before this refactor both scripts called the
+    un-retried path directly (what is now apify_client._run_scrape), so a
+    pass here used to mean exactly one actor call per keyword with no
+    recovery from the actor's intermittent per-query zero-row bug (see
+    scrape_lane's docstring). scrape_lane retries a zero-row query once by
+    default, so passes made by THIS function are now RETRIED. Concretely:
+    every previously-recorded per-keyword zero these two scripts ever
+    produced was taken on the un-retried path, and none of those numbers are
+    comparable to what this function returns now -- including
+    docs/step1_serial_baseline_2026-08-12.md's 30.0% zero rate, which is a
+    raw-path figure and stays one.
+
+    raw=True asks the OTHER question -- "how unreliable is the actor" --
+    by skipping the retry (see scrape_lane's `raw` argument). It is the
+    wrong default for "is this keyword alive": the trigger case is
+    "elementary reading teacher", which read zero in two separate paid raw
+    studies and then scored 71 (Engage) in production hours later. Default
+    False so a caller has to opt into the reading that produced that miss.
+
+    Batching (SCRAPE_BATCH_SIZE, apify_client.py) is a no-op here -- this
+    always passes scrape_lane a list of exactly one query, so there is only
+    ever one first-pass batch.
+
+    Never raises -- a failed keyword must not cost the others. Reads NO
+    environment: every spend-relevant input (max_posts, posted_limit) arrives
+    as a parameter, and neither the confirm nor the deep-pass gate name may
+    ever appear in this function's source -- see tests_logic.py's
+    "SPEND GATES ARE PER-SCRIPT" block. A gate read inside this now-shared
+    body would let one script's confirmation authorise the other script's
+    spend, silently -- nothing would fail, the wrong script would simply
+    run."""
     try:
-        run = apify_client.run_scrape(
-            [keyword], overrides={"maxPosts": max_posts, "postedLimit": posted_limit}
+        result = apify_client.scrape_lane(
+            [keyword], overrides={"maxPosts": max_posts, "postedLimit": posted_limit},
+            raw=raw,
         )
-        items = apify_client.fetch_items(run["defaultDatasetId"])
     except Exception as exc:  # noqa: BLE001 -- isolate one keyword's failure
-        return [], exc
-    records = [apify_client.map_record(item, query_fallback=keyword) for item in items]
-    return records, None
+        return [], exc, None
+    records = [apify_client.map_record(item, query_fallback=keyword)
+               for item in result.items]
+    return records, None, result
 
 
 def build_lookup() -> dict[str, dict]:
@@ -525,7 +571,7 @@ def main() -> int:
     errors: dict[str, str] = {}
     for keyword in all_queries:
         print(f"\n--- keyword {keyword!r} ---")
-        records, err = run_pass(keyword, max_posts, posted_limit)
+        records, err, _ = run_pass(keyword, max_posts, posted_limit)
         if err is not None:
             print(f"  FAILED ({type(err).__name__}: {err})")
             errors[keyword] = f"{type(err).__name__}: {err}"
@@ -571,7 +617,7 @@ def main() -> int:
         print("=" * 78)
         for keyword in saturating_keywords:
             print(f"\n--- deep re-scrape {keyword!r} ---")
-            records, err = run_pass(keyword, deep_max_posts, posted_limit)
+            records, err, _ = run_pass(keyword, deep_max_posts, posted_limit)
             if err is not None:
                 print(f"  FAILED ({type(err).__name__}: {err}) -- keeping pass-1 data "
                       f"for this keyword, still treated as a lower bound")
