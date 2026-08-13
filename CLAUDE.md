@@ -342,17 +342,49 @@ throughput falls to whatever generation delivers.
     - **THE PACING CODE IS CORRECT. DO NOT PATCH IT.** `_queue_rows()` reads the
       whole tab, `posts_this_wake` covers within-wake, one account, no duplicate
       queue_ids, no race. A working gate was fed an overwritten count.
-    - **THE WRITER OF THAT STRING EXISTS NOWHERE IN THIS REPOSITORY.** Repo-wide
-      search for `already engaged by` and `Skipped: superseded` returns **zero**
-      hits across `.py`, `.gs`, `.js` and workflows. There is no
-      `PS_SKIPPED_SUPERSEDED` constant — `src/core.py` defines only
-      `PS_SKIPPED_EXPIRED`. P78's real author weekly cap lives in
-      `src/scoring.py`, runs at scoring time *before writing*, against Scored
-      Posts, and never touches queue `Posted_Status`.
-    - **SECOND SIGHTING. THE FIRST WAS LOST.** `docs/handoff_2026-08-04.md:55`
-      records 26 rows reading `Skipped: superseded (P60 frame reset)` —
-      *"Origin unknown; not in any doc."* Same string shape, different patch
-      name, five days earlier, never chased. **Do not let it drop a third time.**
+    - **THE WRITER IS IDENTIFIED, 2026-08-13: IT WAS A PRIOR SESSION OF THIS
+      ASSISTANT, AND IT LOGGED ITSELF.** Two `Cycle_Status = TRIAGE` rows dated
+      2026-08-08 in the **Run_Log tab** record a manual author-cap backlog
+      sweep and name the rows individually: *"QID 279 (row 280, wk 07-27, by
+      289); QID 310 (row 311, wk 07-27, by 314+285); QID 322 (row 323, wk
+      07-27, by 257)"*, with QID 313 (row 314) in the preceding row. The
+      engaging QIDs in that log match the `Posted_Status` text on the live
+      rows exactly. It even records the method: *"Edits made via API/MCP
+      (onEdit does not fire on that path)."*
+      - **The repo search was CORRECT and USELESS.** `already engaged by` and
+        `Skipped: superseded` really do return zero hits across `.py`, `.gs`,
+        `.js` and workflows; there is no `PS_SKIPPED_SUPERSEDED` constant, and
+        P78's real cap in `src/scoring.py` really does run at scoring time and
+        never touch queue `Posted_Status`. **All true, and it pointed away
+        from the answer**: the string was typed by an agent following the
+        `breaker-triage` skill, so no amount of grepping the repo could find
+        it. **When a repo-wide search comes back empty, the next question is
+        who writes WITHOUT committing code** — a session, a human in the UI, a
+        script run once — not "therefore it is external".
+      - **AND THE SWEEP'S OWN VERIFICATION MISSED IT.** That log says the
+        eleven cells were *"all blank BEFORE, all read back after"*. For these
+        three that is false: they carry `Posted_At` of 17:31, 19:23 and 19:59
+        ET on 2026-08-08 with real `Posted_Comment_ID`s, so they read `Posted`,
+        not blank. The sweep suppressed rows it believed were pending
+        candidates and overwrote three that had already gone out — most likely
+        acting on a snapshot read before those wakes posted. **A read-back that
+        confirms your own write is not a read-back.** Check the before-value at
+        the moment of writing, not from an earlier fetch.
+      - **WHERE TO LOOK NEXT TIME: the Run_Log TRIAGE rows.** They are the
+        record of every hand edit, they were written correctly and in detail,
+        and for five days nobody read them while this file said the answer
+        needed Sheets version history. Version history would have worked too —
+        it was just the more expensive of two available answers.
+    - **THE 2026-08-04 SIGHTING IS STILL UNEXPLAINED, and it is now the only
+      unexplained part.** `docs/handoff_2026-08-04.md:55` records 26 rows
+      reading `Skipped: superseded (P60 frame reset)` — *"Origin unknown; not
+      in any doc."* Same string shape, different patch name. **Checked
+      2026-08-13: there is NO `TRIAGE` row on 2026-08-04** (Run_Log rows 28-36
+      are all `OK`), so that batch was not logged the way the 08-08 sweep was.
+      Same author, unlogged? A different session? Unknown. The shape strongly
+      suggests the same mechanism — an agent hand-editing `Posted_Status` —
+      and if so the lesson is that the 08-08 sweep logging itself was the
+      exception, not the rule.
     - **Do NOT write a guard against "the supersede writer" — there is nothing
       in the repo to guard.** That fix was proposed before the search was run
       and is withdrawn. **Identify the writer first** (Apps Script trigger vs. a
@@ -360,14 +392,15 @@ throughput falls to whatever generation delivers.
       completely between those. **NEEDS A HUMAN:** Sheets **version history** on
       `Comment_Review_Queue` for QIDs 279, 310, 322 names the editing account
       and timestamp in one look.
-      - **STILL TRUE AND STILL OPEN 2026-08-13.** The Ledger does not guard
-        against the writer and was not built to: it counts evidence the writer
-        leaves alone, which bounds the damage without needing to know who it
-        is. **The identification is untouched and it is still the only open
-        half of this incident.** A fourth candidate row exists — **QID 313,
-        which was never posted** (measured 2026-08-12), so the writer sweeps
-        candidates generally rather than targeting posted rows; version
-        history on any ONE of the four answers it.
+      - **RESOLVED 2026-08-13 — see the identification bullet above.** The
+        Ledger still does not guard against the writer and was never built to:
+        it counts evidence the writer leaves alone, which bounded the damage
+        without needing to know who it was. That turned out to be the right
+        call for a second reason — **the writer was one of our own triage
+        sessions, so a guard against "an external writer" would have been
+        aimed at the wrong thing entirely.** QID 313 (never posted) is
+        explained by the same log: the sweep targeted *candidates*, and three
+        of them had already posted.
       - **What DID change: the next occurrence announces itself.** The poster
         opens a GitHub issue naming the Queue_IDs whose status and evidence
         disagree, and the text written over them. It runs before the cap gate
