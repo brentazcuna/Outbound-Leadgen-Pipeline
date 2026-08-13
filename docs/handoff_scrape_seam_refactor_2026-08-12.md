@@ -383,9 +383,56 @@ are not lost:
      coverage check existed**.
 
 7. **A measurement is restated in seven files and nothing compares the copies.**
-   *Worth exploring.* **NEW 2026-08-13 — raised by the Standards axis of the
-   fresh-eyes review on PR #137, not by the original architecture review.**
-   Noted rather than built: it is a separate patch, and P96 was already large.
+   **BUILT — P97. Like every other candidate here, its premise was wrong in
+   ways that changed the patch.** Raised by the Standards axis of the
+   fresh-eyes review on PR #137, not by the original architecture review.
+   - **Eight files, not seven.** The list below omitted `src/apify_client.py`
+     — *the very file P96 patched.*
+   - **`72` and `73` occur once each**, in the owner's own table. They have no
+     drift surface at all; only the denominator and the disagreement count are
+     multiplied. The candidate overstated the numeric scope.
+   - **Its proposed fix was rejected.** "Make six cite the ADR instead of
+     restating it" would strip the number from `src/scoring.py`, where it sits
+     at the guard it describes and a reader needs it in front of them. What
+     shipped instead: **restatement is allowed; UNCITED restatement is not.**
+   - **The real defect was narrower and sharper than stated.** Every doc and
+     test copy already cited `docs/adr/0001`. The only two that did not were
+     the two **production source** files. The check found exactly those two and
+     nothing else — predicted from the manual count before it was run.
+   - **`check_measurement_claims` SCANS rather than naming a fixed surface
+     tuple**, unlike P94: here "copies proliferate" *is* the failure mode, so a
+     hand-maintained list needs the same manual step that already failed. The
+     anchor is the phrase `post-guard`, never the number — `tests_logic.py`
+     carries four unrelated `346`s (a lane A fresh count).
+   - **Enumerating the covered files, rather than trusting a green result, is
+     what found the normalization gaps** — a check reporting CLEAN tells you
+     nothing about what it never looked at.
+     **CORRECTED IN REVIEW, and the correction is the lesson:** the first
+     telling said the check "reported CLEAN while never seeing the candidate-2
+     doc." That was inflated. At `origin/master` that file did not carry the
+     anchor phrase at all — *this patch* reworded it to bring it under the
+     check, wrapped it across a `>` blockquote line while doing so, and then
+     reported the resulting gap as a discovery. **A gap you created is not a
+     find.** The shape *class* is genuinely pre-existing exposure; the
+     provenance was not.
+   - **Review then found four more furniture shapes**, none self-inflicted:
+     bullets, table pipes, emphasis around the digits, and the hyphen itself
+     landing on the wrap — in docs that are bullet- and table-heavy, and where
+     the ADR's own Evidence section is a table. Also: the citation half was
+     **file-wide**, so a copy pasted anywhere into an already-citing file
+     passed clean; an unguarded `read_text` let one undecodable file take down
+     *every* check; and the docstring restated the number it polices, making
+     the check a copy of its own subject. All fixed; 12 mutants, all killed.
+   - Only the **denominator** is bound; the disagreement count is phrased too
+     many ways to parse. Stated as a proxy, per the house rule.
+   - **The precedent the note asked to weigh first was answered on the record**
+     (it was skipped in the first draft): CLAUDE.md's *"not a place to restate
+     a rule; link to where it lives"* governs **rules** on **model-facing**
+     surfaces. None of these is model-facing and a measurement is not a rule —
+     so it does not forbid the copies, but its reasoning is why they need an
+     owner. See `docs/adr/0001`.
+   - *The original note follows unchanged — its counter-argument is what kept
+     this from becoming reflexive machinery.*
    - **The finding, in the reviewer's words:** P96 fixes *"one prose surface
      asserted a rival definition and nothing compared the two"* by creating a
      citation-checked region — then writes the *findings* out longhand in

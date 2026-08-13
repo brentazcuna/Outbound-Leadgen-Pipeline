@@ -1,7 +1,8 @@
 # Candidate 2 — "eligible" is defined two incompatible ways. **DECIDED, P96.**
 
 > **RESOLVED 2026-08-13, same day.** The deferral below was lifted once the
-> disagreement rate was actually measured: **1 row in 346**, inside the stated
+> disagreement rate was actually measured: **1 disagreement across 346
+> post-guard rows**, inside the stated
 > error bar, so neither choice re-based the in-flight P86 read. Decision and
 > evidence: `docs/adr/0001-eligibility-stays-in-action-tier.md`.
 >

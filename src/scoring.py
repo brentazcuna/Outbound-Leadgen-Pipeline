@@ -401,7 +401,11 @@ def _verify_scores(obj: dict) -> None:
     # definition of "eligible" that no harness implemented (P96). Corrected
     # here rather than only downstream, because this was the seed.
     #
-    # THE GUARD WORKED, RE-MEASURED 2026-08-13: across 346 post-guard rows
+    # THE GUARD WORKED, RE-MEASURED 2026-08-13. The measurement is OWNED by
+    # docs/adr/0001-eligibility-stays-in-action-tier.md -- restated here because
+    # a reader at this guard needs the number in front of them, and held in
+    # agreement with the owner by check_measurement_claims [P97].
+    # Across 346 post-guard rows
     # (2026-08-06 -> 08-12) ZERO were Total >= 45 while ACTION-ineligible. The
     # eleven-row defect above is closed. One row disagreed the other way -- a
     # 43 labelled Usually Engage, inside the zone this guard deliberately

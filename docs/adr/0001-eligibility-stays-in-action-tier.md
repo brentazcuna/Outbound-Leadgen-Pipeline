@@ -46,6 +46,30 @@ earns; it is consumed inside `plain_tier` and read by no gate.
 
 ## Evidence
 
+**THIS SECTION OWNS THIS MEASUREMENT [P97].** Several other surfaces restate
+it. `surface_preflight.check_measurement_claims` holds every one of them to the
+denominator stated below and requires each to cite this file, so **re-measuring
+means editing here and letting the check find the copies** — run it, and it
+names them. *No list of those files appears here on purpose:* a hand-maintained
+list is the unchecked prose this patch exists to stop, and it would go stale the
+first time someone added a copy.
+
+Restating the number elsewhere is allowed and sometimes right — `scoring.py`
+does it at the guard it describes, where a reader needs it in front of them.
+Restating it with **no pointer back here** is what the check refuses.
+
+**On CLAUDE.md's *"this file is not a place to restate a rule; link to where it
+lives"*** — the precedent the candidate asked to be weighed first. That rule
+governs **rules** on the four **model-facing** surfaces, where a restatement is
+a second enforcement locus that can drift into contradicting the first. None of
+these surfaces is model-facing, and a measurement is not a rule: restating it
+enforces nothing, it can only misinform. So the precedent does not forbid these
+copies — but its *reasoning* is exactly why they need an owner, and this check
+is that rule's mechanism here rather than an exception to it.
+
+Only the denominator is bound; the disagreement count is phrased too many ways
+to parse, so if that changes, change it here and grep.
+
 Measured 2026-08-13, Scored Posts columns I/J, **346 post-guard rows**
 (2026-08-06 → 08-12 — the band-mismatch guard shipped 08-06):
 
