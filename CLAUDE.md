@@ -69,10 +69,12 @@ tests `start <= now <= end` with no midnight wrap, so an end of `00:00` sorts
 day — the poster would exit every wake out-of-window, silently, green, with no
 alert. Do not "tidy" it.
 
-**FORTY-THREE comments have posted, not eight.** Counted 2026-08-06 14:46 UTC,
-three independent ways that agree exactly: the poster run summaries across 60
-wakes, `Comment_Review_Queue` column U, and the `Engagement Log` row count
-(48 rows − 5 pre-automation manual entries = 43).
+**ONE HUNDRED AND EIGHTY comments have posted, not 43.** Counted by
+whole-queue census — `discrepancy-census.yml`, run `31730660959`, **2026-08-13
+18:40 UTC**. A confirming run 37 minutes earlier (`31728790387`, 18:03 UTC)
+returned the same 180, either side of the QID 279/310/322 repair below, which
+is the correct invariant: repairing a *status* cell must not move a count that
+already reads the *evidence*.
 
 | Date (ET) | Posted | Queue_IDs |
 |---|---|---|
@@ -81,28 +83,47 @@ wakes, `Comment_Review_Queue` column U, and the `Engagement Log` row count
 | 2026-08-03 | 4 | 176, 178, 179, 180 |
 | **2026-08-04** | **19** | mostly 182-215, plus 267, 280, 286 |
 | **2026-08-05** | **15** | 205-299, interleaved |
-| 2026-08-06 | 1 by 14:46 UTC | 344 |
+| **2026-08-06** | **9** | **said "1 by 14:46 UTC" until 2026-08-13 — see below** |
 | **2026-08-07** | **25** | 203-364, interleaved — **first day the cap bound, and it bound exactly** |
-| **2026-08-08** | **28** | **OVER the cap of 25 — see the overshoot bullet below. 3 of the 28 (QIDs 279, 310, 322) no longer read `Posted`** |
-| 2026-08-09 | 25 | 323-384, interleaved — cap bound, all 25 verified `Posted` |
-| 2026-08-10 | 25 | 339-390, interleaved — cap bound, all 25 verified `Posted` |
+| **2026-08-08** | **28** | **OVER the cap of 25 — see the overshoot bullet below** |
+| 2026-08-09 | 25 | 323-384, interleaved — cap bound |
+| 2026-08-10 | 25 | 339-390, interleaved — cap bound |
+| 2026-08-11 | 10 | census count only; per-row IDs not enumerated |
+| 2026-08-12 | 9 | census count only |
+| 2026-08-13 | 7 | by 18:40 UTC — **a partial day, do not read it as a total** |
 
-**The last three rows were measured 2026-08-11 02:10 UTC** by enumerating every
-poster run since ET 08-08 and cross-referencing each queue_id against the sheet.
-**Method matters here: extract the counts programmatically and bucket by ET.**
-The 08-07 row was wrong for a day because it was tallied by eye from run
-summaries.
+**The table sums to exactly 180 — it IS the total, with no undated residual.**
+The census reports rows whose `Posted_At` is missing or non-ISO separately; on
+this read there were none.
 
-**The 43 is a 2026-08-06 figure and the RUNNING TOTAL IS STILL NOT RE-DERIVED.**
-The daily rows above are complete and independently verified; the lifetime total
-is not. Adding the daily rows to 43 would be wrong — 08-06 was still in progress
-when its row was written. **Count it, do not add it.** A real total needs a
-`Posted_At` census across the whole queue — **and that is no longer blocked.**
-`dump_rows` gained the posting columns on 2026-08-12 (PR #119), so the census
-is one dispatch away. This line read "which nothing in this repo can run" from
-2026-08-06 until 2026-08-13; the tool changed underneath it and the running
-total went uncounted for a week longer than it needed to. **Whoever wants the
-lifetime number next: run it, do not re-derive it.**
+**THIS NUMBER HAS NOW BEEN WRONG FOUR TIMES AND ALWAYS TOO LOW: two, then
+eight, then 43, now 180.** Every wrong version was produced the same way — a
+count taken once and written down as a standing fact. The 43 was a 2026-08-06
+figure that stayed in this file for a week while 137 more comments posted.
+
+**The 08-06 row is the mechanism in miniature, and it is worth more than the
+total.** It read `1 by 14:46 UTC`. The real figure is **9**. A point-in-time
+read was recorded as a day's count, in a table of day counts, in the same file
+that warns against exactly that — and it sat wrong for a week. The hedge "by
+14:46 UTC" was *present and correct* and still did not save it, because a
+qualified number in a column of unqualified ones gets read as the column.
+**Do not put a partial day in this table without marking it partial in the
+Posted cell itself** — which is why the 08-13 row above says so twice.
+
+**THE LIFETIME TOTAL IS NOW A ONE-DISPATCH MEASUREMENT. RUN IT, DO NOT
+RE-DERIVE IT:**
+
+```
+gh workflow run discrepancy-census.yml --ref master
+```
+
+`census_discrepancies.py` reads the whole queue, counts through
+`ledger.counts_as_posted` (so a row counts if EITHER its status or its
+posting evidence says it posted) and buckets by ET day. Read-only: the
+workflow carries `GOOGLE_SERVICE_ACCOUNT_JSON` and nothing else, so no billed
+call and no post are possible by construction. **Adding the daily rows is not
+a substitute** — that is how 43 survived, and the arithmetic agreeing is a
+check on a recount, never a replacement for one.
 
 **The 08-07 row said 24 until 2026-08-08 20:45 UTC**, tallied from poster run
 summaries. Recounting off `Posted_At` — the column the cap's own counter reads
@@ -321,17 +342,49 @@ throughput falls to whatever generation delivers.
     - **THE PACING CODE IS CORRECT. DO NOT PATCH IT.** `_queue_rows()` reads the
       whole tab, `posts_this_wake` covers within-wake, one account, no duplicate
       queue_ids, no race. A working gate was fed an overwritten count.
-    - **THE WRITER OF THAT STRING EXISTS NOWHERE IN THIS REPOSITORY.** Repo-wide
-      search for `already engaged by` and `Skipped: superseded` returns **zero**
-      hits across `.py`, `.gs`, `.js` and workflows. There is no
-      `PS_SKIPPED_SUPERSEDED` constant — `src/core.py` defines only
-      `PS_SKIPPED_EXPIRED`. P78's real author weekly cap lives in
-      `src/scoring.py`, runs at scoring time *before writing*, against Scored
-      Posts, and never touches queue `Posted_Status`.
-    - **SECOND SIGHTING. THE FIRST WAS LOST.** `docs/handoff_2026-08-04.md:55`
-      records 26 rows reading `Skipped: superseded (P60 frame reset)` —
-      *"Origin unknown; not in any doc."* Same string shape, different patch
-      name, five days earlier, never chased. **Do not let it drop a third time.**
+    - **THE WRITER IS IDENTIFIED, 2026-08-13: IT WAS A PRIOR SESSION OF THIS
+      ASSISTANT, AND IT LOGGED ITSELF.** Two `Cycle_Status = TRIAGE` rows dated
+      2026-08-08 in the **Run_Log tab** record a manual author-cap backlog
+      sweep and name the rows individually: *"QID 279 (row 280, wk 07-27, by
+      289); QID 310 (row 311, wk 07-27, by 314+285); QID 322 (row 323, wk
+      07-27, by 257)"*, with QID 313 (row 314) in the preceding row. The
+      engaging QIDs in that log match the `Posted_Status` text on the live
+      rows exactly. It even records the method: *"Edits made via API/MCP
+      (onEdit does not fire on that path)."*
+      - **The repo search was CORRECT and USELESS.** `already engaged by` and
+        `Skipped: superseded` really do return zero hits across `.py`, `.gs`,
+        `.js` and workflows; there is no `PS_SKIPPED_SUPERSEDED` constant, and
+        P78's real cap in `src/scoring.py` really does run at scoring time and
+        never touch queue `Posted_Status`. **All true, and it pointed away
+        from the answer**: the string was typed by an agent following the
+        `breaker-triage` skill, so no amount of grepping the repo could find
+        it. **When a repo-wide search comes back empty, the next question is
+        who writes WITHOUT committing code** — a session, a human in the UI, a
+        script run once — not "therefore it is external".
+      - **AND THE SWEEP'S OWN VERIFICATION MISSED IT.** That log says the
+        eleven cells were *"all blank BEFORE, all read back after"*. For these
+        three that is false: they carry `Posted_At` of 17:31, 19:23 and 19:59
+        ET on 2026-08-08 with real `Posted_Comment_ID`s, so they read `Posted`,
+        not blank. The sweep suppressed rows it believed were pending
+        candidates and overwrote three that had already gone out — most likely
+        acting on a snapshot read before those wakes posted. **A read-back that
+        confirms your own write is not a read-back.** Check the before-value at
+        the moment of writing, not from an earlier fetch.
+      - **WHERE TO LOOK NEXT TIME: the Run_Log TRIAGE rows.** They are the
+        record of every hand edit, they were written correctly and in detail,
+        and for five days nobody read them while this file said the answer
+        needed Sheets version history. Version history would have worked too —
+        it was just the more expensive of two available answers.
+    - **THE 2026-08-04 SIGHTING IS STILL UNEXPLAINED, and it is now the only
+      unexplained part.** `docs/handoff_2026-08-04.md:55` records 26 rows
+      reading `Skipped: superseded (P60 frame reset)` — *"Origin unknown; not
+      in any doc."* Same string shape, different patch name. **Checked
+      2026-08-13: there is NO `TRIAGE` row on 2026-08-04** (Run_Log rows 28-36
+      are all `OK`), so that batch was not logged the way the 08-08 sweep was.
+      Same author, unlogged? A different session? Unknown. The shape strongly
+      suggests the same mechanism — an agent hand-editing `Posted_Status` —
+      and if so the lesson is that the 08-08 sweep logging itself was the
+      exception, not the rule.
     - **Do NOT write a guard against "the supersede writer" — there is nothing
       in the repo to guard.** That fix was proposed before the search was run
       and is withdrawn. **Identify the writer first** (Apps Script trigger vs. a
@@ -339,14 +392,15 @@ throughput falls to whatever generation delivers.
       completely between those. **NEEDS A HUMAN:** Sheets **version history** on
       `Comment_Review_Queue` for QIDs 279, 310, 322 names the editing account
       and timestamp in one look.
-      - **STILL TRUE AND STILL OPEN 2026-08-13.** The Ledger does not guard
-        against the writer and was not built to: it counts evidence the writer
-        leaves alone, which bounds the damage without needing to know who it
-        is. **The identification is untouched and it is still the only open
-        half of this incident.** A fourth candidate row exists — **QID 313,
-        which was never posted** (measured 2026-08-12), so the writer sweeps
-        candidates generally rather than targeting posted rows; version
-        history on any ONE of the four answers it.
+      - **RESOLVED 2026-08-13 — see the identification bullet above.** The
+        Ledger still does not guard against the writer and was never built to:
+        it counts evidence the writer leaves alone, which bounded the damage
+        without needing to know who it was. That turned out to be the right
+        call for a second reason — **the writer was one of our own triage
+        sessions, so a guard against "an external writer" would have been
+        aimed at the wrong thing entirely.** QID 313 (never posted) is
+        explained by the same log: the sweep targeted *candidates*, and three
+        of them had already posted.
       - **What DID change: the next occurrence announces itself.** The poster
         opens a GitHub issue naming the Queue_IDs whose status and evidence
         disagree, and the text written over them. It runs before the cap gate
@@ -354,12 +408,16 @@ throughput falls to whatever generation delivers.
         but **NOT before the breaker latch**, so a latched breaker silences it
         until a human clears the latch. **Two sightings have been lost to
         nobody looking; the third will not be.** Watch the repo.
-      - **EXPECT THIS ISSUE TO KEEP COMMENTING UNTIL THE THREE ROWS ARE
-        REPAIRED.** QIDs 279/310/322 still read evidence-without-status, which
-        is never benign, so it is reported every wake by design rather than
-        aged out. **The way to silence it is to repair the rows** (a hand edit
-        via `breaker-triage`), not to widen the filter. If it is ever quiet
-        while those rows are still broken, the alarm is broken.
+      - **THE THREE ROWS ARE REPAIRED, 2026-08-13.** `Posted_Status` on
+        sheet rows 280/311/323 (QIDs 279/310/322) restored to `Posted` by
+        hand, with an audit line in `Human_Review_Notes` naming the overwrite
+        and pointing at version history. **Verified by census run
+        `31730660959`: 0 disagreeing rows, both kinds zero** — so the alarm
+        ships silent and its first fire will be a real event.
+        The standing rule if it ever fires again: **repair the rows, do not
+        widen the filter.** Evidence-without-status is never benign, so it is
+        reported every wake by design rather than aged out. If the alarm is
+        ever quiet while such a row exists, the alarm is broken.
     - **P78 prevented nothing here.** All three rows had already posted, so the
       author genuinely *was* over-engaged; superseding afterwards removed the
       evidence, not the exposure.
@@ -369,11 +427,12 @@ throughput falls to whatever generation delivers.
       sheet is authoritative for what the *cap counts*, but on 08-08 the run
       summaries were the truer record of what actually shipped. **Neither
       artifact is authoritative alone. Reconcile them.**
-      - **The reconciliation is now performed by the code, every wake**
-        (2026-08-13) — but only between the two columns of the SHEET, and the
-        three 08-08 rows are still not repaired. **The sheet still
-        under-records what is public**, and fixing those rows is still a hand
-        edit through the `breaker-triage` skill.
+      - **CLOSED 2026-08-13.** The reconciliation is performed by the code
+        every wake, and the three rows were repaired by hand the same day, so
+        **the sheet no longer under-records what is public** — census
+        `31730660959` reads 0 disagreements across all 418 queue rows. The
+        rule this incident produced still stands: when two artifacts disagree
+        about what posted, reconcile them; do not pick one by policy.
     - Bounded on Brent's testing account. **Not bounded if `unipile_account_id`
       moves to Derek** — same pairing already flagged as the highest-consequence
       cell in the sheet.
