@@ -1553,7 +1553,9 @@ MEASUREMENT_OWNER = "docs/adr/0001-eligibility-stays-in-action-tier.md"
 # renaming the ADR's title does not silently un-cite eight surfaces; the number
 # is the stable part of an ADR path by convention.
 _OWNER_CITATION = "docs/adr/0001"
-_POST_GUARD_RE = re.compile(r"(\d+)\s+post-guard\s+rows?", re.IGNORECASE)
+# `post-\s*guard` tolerates the hyphen being the wrap point ("<N> post-" /
+# "guard rows"), which flattens to "<N> post- guard rows". Found in review.
+_POST_GUARD_RE = re.compile(r"(\d+)\s+post-\s*guard\s+rows?", re.IGNORECASE)
 
 
 # Line-leading furniture: Python comment hashes AND markdown blockquote marks.
@@ -1570,17 +1572,55 @@ _POST_GUARD_RE = re.compile(r"(\d+)\s+post-guard\s+rows?", re.IGNORECASE)
 #
 # Anchored at line start, so mid-line `>` is untouched: prose legitimately
 # writes breadcrumbs like "CONTEXT.md > Eligibility".
-_MEASUREMENT_PREFIX_RE = re.compile(r"^[ \t]*[#>]*[ \t]*", re.M)
+#
+# WIDENED IN REVIEW, 2026-08-13, and the widening is the substance of the
+# review. The first version stripped `#` and `>` only; a reviewer enumerated
+# four MORE shapes that each produced a false CLEAN, every one live-plausible
+# in files this scans -- the docs it polices are bullet- and table-heavy:
+# (Shapes written with <N> for the row count, never a literal: this file is
+# inside its own scan, and a worked example spelling out a number would BE a
+# claim -- it fired on exactly that while being written. Same hazard P61 names
+# for model-facing surfaces, met here in a comment.)
+#     <N> / "- post-guard rows"       bullet continuation
+#     "| <N> | post-guard rows |"     table row (the ADR's own Evidence
+#                                     section is a table)
+#     "**<N>** post-guard rows"       emphasis on the digits alone
+#     "<N> post-" / "guard rows"      the HYPHEN itself split by the wrap
+# List markers are stripped as line prefixes; emphasis, pipes and backticks
+# are stripped ANYWHERE, because they sit between the number and the phrase
+# rather than in front of the line.
+_MEASUREMENT_PREFIX_RE = re.compile(
+    r"^(?:[ \t]*(?:[#>*+-]+|\d+\.))*[ \t]*", re.M)
+# Inline furniture. Aggressive on purpose, and the trade is the one
+# _ELIG_THRESHOLD_RE already makes: a false positive costs one reworded
+# sentence, a false negative costs the whole check.
+_MEASUREMENT_NOISE_RE = re.compile(r"[*_|`]+")
+
+# How near the citation must sit to the claim, in flattened characters.
+# FILE-WIDE WAS TOO WEAK, found in review: six of the eight surfaces already
+# cited the ADR somewhere, so a ninth uncited copy pasted into any of them
+# would have passed clean -- precisely the drift this patch exists to stop.
+# A PROXY for "in the same discussion", and stated as one. Calibrated against
+# the live surfaces: the worst real claim-to-citation gap is 749 characters
+# (CONTEXT.md, whose citation trails a paragraph of explanation), so 1200
+# clears every honest copy with margin while still catching a paste into a
+# distant part of an already-citing file. If a legitimate copy ever exceeds
+# it, the remedy is a citation beside the claim -- which is the thing being
+# asked for anyway.
+_CITATION_WINDOW = 1200
 
 
 def _flatten(text: str) -> str:
-    """Strip line-leading comment/blockquote furniture and collapse whitespace.
+    """Strip comment, blockquote, list and emphasis furniture; collapse space.
 
     Required, not cosmetic: run_suites.py wraps its copy mid-phrase as
     `346 post-guard` / `# rows` and the candidate-2 doc as `346` /
-    `> post-guard rows`, so the furniture sits INSIDE the claim. See
+    `> post-guard rows`, so the furniture sits INSIDE the claim. Four further
+    shapes were found in review -- see _MEASUREMENT_PREFIX_RE above and
     check_measurement_claims' docstring."""
-    return " ".join(_MEASUREMENT_PREFIX_RE.sub(" ", text).split())
+    return " ".join(
+        _MEASUREMENT_NOISE_RE.sub(
+            " ", _MEASUREMENT_PREFIX_RE.sub(" ", text)).split())
 
 
 def _measurement_scan_paths() -> list[Path]:
@@ -1601,8 +1641,15 @@ def check_measurement_claims(sources: dict[str, str] | None = None) -> list[str]
     THE TRIGGERING CASE, and it is one level up from the defect that produced
     it. P96 fixed "one prose surface asserted a rival definition of eligible
     and nothing compared the two" -- and then wrote the FINDING out longhand in
-    eight files. `346 post-guard rows`, `1 disagreement`. Nothing compared
-    those copies either, which is the same mechanism wearing the face of a fix.
+    eight files: the row count, and the number of disagreements in it. Nothing
+    compared those copies either, which is the same mechanism wearing the face
+    of a fix.
+
+    THIS DOCSTRING DELIBERATELY DOES NOT STATE THE NUMBER. An earlier version
+    did, which made the check a copy of the thing it polices: re-measuring
+    would have meant editing this docstring or the check would fail on itself.
+    Raised in review as circularity, and it was right. The number lives in the
+    owner; this file cites it and states none of its own.
 
     WHAT VERIFYING THE CANDIDATE CHANGED, recorded because it changed the
     patch. The candidate note said seven files and named the numbers
@@ -1626,8 +1673,8 @@ def check_measurement_claims(sources: dict[str, str] | None = None) -> list[str]
 
     WHY AN OWNER DOC AND NOT A DERIVED COUNT. P94's device resolves a marked
     number by calling the code that computes it. Nothing can recompute a
-    MEASUREMENT -- it is a historical fact about 346 sheet rows on a date that
-    has passed. So the owner is a document, `docs/adr/0001`, and the check
+    MEASUREMENT -- it is a historical fact about a fixed set of sheet rows on a
+    date that has passed. So the owner is a document, `docs/adr/0001`, and it
     proves the copies agree with it rather than with reality. That is a
     genuinely weaker guarantee and it is the right one available: the risk this
     addresses is someone re-measuring and updating four of eight, not the sheet
@@ -1638,34 +1685,75 @@ def check_measurement_claims(sources: dict[str, str] | None = None) -> list[str]
     claim elsewhere is unguarded. Here that blind spot IS the defect -- copies
     proliferating is the whole failure mode -- and a hand-maintained list needs
     exactly the manual step that already failed twice. So this scans. It can
-    afford to: `post-guard` is a distinctive phrase, verified to occur in seven
-    files and to collide with nothing. `tests_logic.py` contains four
-    UNRELATED `346`s (a lane A fresh-post count), which is precisely why the
-    anchor is the phrase and not the number.
+    afford to: `post-guard` is a distinctive phrase, occurring in seven files
+    at the time this was written and colliding with nothing. (Seven carry the
+    PHRASE; eight state the measurement -- the eighth phrased it differently
+    and was reworded to bring it under the anchor.) `tests_logic.py` contains
+    four UNRELATED instances of the row count (a lane A fresh-post count),
+    which is precisely why the anchor is the phrase and not the number.
 
-    NORMALIZATION IS LOAD-BEARING, not tidiness. `run_suites.py` wraps its copy
-    as `346 post-guard` / `# rows`, so the comment furniture sits INSIDE the
-    phrase. Matching raw text finds seven of eight sites and misses that one.
-    This is the same defect a fresh-eyes review found in P96's first guard, and
-    the fixture below pins the wrapped shape specifically -- an unwrapped
-    fixture would pass against a check with the normalization deleted.
+    THE PRECEDENT THE CANDIDATE ASKED TO BE CHECKED FIRST, answered on the
+    record because it asked and the first draft skipped it. CLAUDE.md says
+    "this file is not a place to restate a rule; link to where it lives", under
+    "Do not add a fifth surface". That rule governs RULES on the four
+    MODEL-FACING surfaces, where a restatement is a second enforcement locus
+    that can drift into contradicting the first. None of the eight surfaces
+    here is model-facing and a measurement is not a rule: a restated
+    measurement enforces nothing, it only misinforms. So the precedent does not
+    forbid these copies -- but its reasoning is exactly why they need an owner,
+    and this check is that rule's mechanism rather than an exception to it.
 
-    WHAT IT DOES NOT CHECK, stated as a proxy per the house rule. Only the
-    DENOMINATOR is bound. The disagreement count is written eight different
-    ways ("ONE row", "1 disagreement", "**1**", "disagree on ONE row") and
-    binding it would need prose parsing fragile enough to be worse than
-    nothing. A copy that keeps `346` and corrupts the `1` passes clean. The
-    scan is also bounded to root `*.py`/`*.md`, `src/*.py` and `docs/**/*.md`;
-    a copy in `prompts/` or `rubrics/` would not be seen, and none belongs
-    there. As in P96, a citation split across a line wrap flattens with a space
-    inserted and will NOT be recognised -- keep the path on one line."""
+    NORMALIZATION IS LOAD-BEARING, not tidiness -- and the honest provenance
+    matters, because the first telling of it was inflated. `run_suites.py`
+    genuinely wraps its copy mid-phrase as `... post-guard` / `# rows`, so the
+    comment furniture sits INSIDE the claim; that one is pre-existing. The
+    BLOCKQUOTE case was NOT a discovered survivor: this patch reworded the
+    candidate-2 doc to bring it under the anchor, wrapped it across a `>` line
+    while doing so, and the check then failed to see it. A gap this patch had
+    just created, reported as a find. Review caught the framing.
+    What IS pre-existing exposure, and what review added, is the shape CLASS:
+    bullets, table pipes, emphasis around the digits, and the hyphen itself
+    landing on the wrap all produced a false CLEAN, in files that are
+    bullet- and table-heavy. See _MEASUREMENT_PREFIX_RE.
+
+    WHAT IT DOES NOT CHECK, stated as a proxy per the house rule, and longer
+    than the first version because review found three of these:
+      * Only the DENOMINATOR is bound. The disagreement count is written many
+        ways ("ONE row", "1 disagreement", "**1**") and binding it would need
+        prose parsing fragile enough to be worse than nothing. A copy that
+        keeps the row count and corrupts the disagreement count passes clean.
+      * The citation is checked within `_CITATION_WINDOW` characters of the
+        claim, which approximates "in the same discussion" and is not proof
+        the citation is ABOUT that claim.
+      * A file can exempt itself by splitting the anchor across a string
+        concatenation -- `"post-" + "guard"`. `tests_logic.py` does exactly
+        this so its fixtures do not read as real claims. It is a deliberate
+        escape hatch, and therefore also a hole; nothing detects its use.
+      * The scan is bounded to root `*.py`/`*.md`, `src/*.py` and
+        `docs/**/*.md`; a copy in `prompts/` or `rubrics/` would not be seen,
+        and none belongs there.
+      * As in P96, a citation split across a line wrap flattens with a space
+        inserted and will NOT be recognised -- keep the path on one line."""
+    problems: list[str] = []
+
     if sources is None:
         sources = {}
         for path in _measurement_scan_paths():
-            sources[path.relative_to(REPO_ROOT).as_posix()] = path.read_text(
-                encoding="utf-8")
+            label = path.relative_to(REPO_ROOT).as_posix()
+            # A file this cannot decode is REPORTED, not raised past. Found in
+            # review: an unguarded read_text lets one unrelated non-UTF-8 file
+            # take down every check in check_surfaces(), not just this one.
+            # Reported rather than skipped, because a file that cannot be read
+            # is a file whose claims cannot be checked -- exceptions default
+            # closed, per the house rule.
+            try:
+                sources[label] = path.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError) as exc:
+                problems.append(
+                    f"measurement claims: {label} could not be read "
+                    f"({type(exc).__name__}) -- its claims cannot be checked"
+                )
 
-    problems: list[str] = []
     owner_text = sources.get(MEASUREMENT_OWNER)
     if owner_text is None:
         return [
@@ -1684,19 +1772,26 @@ def check_measurement_claims(sources: dict[str, str] | None = None) -> list[str]
 
     for label in sorted(sources):
         flat = _flatten(sources[label])
-        stated = _POST_GUARD_RE.findall(flat)
-        if not stated:
+        claims = list(_POST_GUARD_RE.finditer(flat))
+        if not claims:
             continue
-        for value in sorted(set(stated)):
+        for value in sorted({m.group(1) for m in claims}):
             if value != owner_value:
                 problems.append(
                     f"measurement claims: {label} states {value} post-guard "
                     f"rows but {MEASUREMENT_OWNER} owns {owner_value}"
                 )
-        if label != MEASUREMENT_OWNER and _OWNER_CITATION not in flat:
+        if label == MEASUREMENT_OWNER:
+            continue
+        cites = [m.start() for m in
+                 re.finditer(re.escape(_OWNER_CITATION), flat)]
+        if any(not cites or
+               min(abs(m.start() - c) for c in cites) > _CITATION_WINDOW
+               for m in claims):
             problems.append(
                 f"measurement claims: {label} restates the eligibility "
-                f"measurement without citing {_OWNER_CITATION} -- restating it "
+                f"measurement without citing {_OWNER_CITATION} within "
+                f"{_CITATION_WINDOW} characters of the claim -- restating it "
                 "is fine, restating it with no pointer home is how the copies "
                 "drift apart"
             )

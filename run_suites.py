@@ -160,22 +160,35 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1509), # 1490 -> 1509 (RECOUNTED from grep -c '^PASS'):
+    ("tests_logic.py", 1516), # 1509 -> 1516 (RECOUNTED from grep -c '^PASS'):
+                              # P97 REVIEW FIXES. Fresh eyes found the check
+                              # missed four MORE furniture shapes (bullets,
+                              # table pipes, emphasis around the digits, and
+                              # the hyphen landing on the wrap) in docs that
+                              # are bullet- and table-heavy; that its citation
+                              # half was FILE-wide, so a copy pasted into any
+                              # already-citing file passed clean; that an
+                              # unguarded read_text let one undecodable file
+                              # take down every check; and that the docstring
+                              # restated the number it polices, so the check
+                              # was a copy of its own subject.
+                              # AND IT CORRECTED THE STORY: the blockquote
+                              # case was NOT a survivor this check found. The
+                              # patch reworded the candidate-2 doc to bring it
+                              # under the anchor, wrapped it across a `>` line
+                              # doing so, and then "discovered" the gap it had
+                              # just made. The shape CLASS is real; the
+                              # provenance was inflated.
+                              # 1490 -> 1509 (RECOUNTED from grep -c '^PASS'):
                               # P97, candidate 7. check_measurement_claims --
                               # P96 fixed "one prose surface asserted a rival
                               # definition and nothing compared the two", then
-                              # wrote the FINDING out longhand in eight files
-                              # with nothing comparing THOSE. Verifying the
-                              # candidate moved it again: it said seven files
-                              # and named 346/1/72/73; there are eight (it
-                              # omitted src/apify_client.py, the file P96
-                              # patched), 72 and 73 occur once each with no
-                              # drift surface, and the only surfaces missing a
-                              # pointer home were the two PRODUCTION source
-                              # files. So the candidate's own fix -- "make six
-                              # cite the ADR instead of restating" -- was
-                              # rejected: scoring.py's copy sits at the guard
-                              # it describes and belongs there. Restatement is
+                              # wrote the FINDING out longhand with nothing
+                              # comparing THOSE copies. Verifying the candidate
+                              # moved it again, as it did for every candidate
+                              # in this review; the reasoning lives in
+                              # check_measurement_claims' docstring rather than
+                              # a fourth copy of it here. Restatement is
                               # allowed; UNCITED restatement is not.
                               # 1479 -> 1490 (RECOUNTED from grep -c '^PASS'):
                               # P96 REVIEW FIXES. A fresh-eyes pass found the

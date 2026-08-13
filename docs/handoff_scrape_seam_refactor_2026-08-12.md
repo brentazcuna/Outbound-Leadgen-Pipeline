@@ -404,14 +404,33 @@ are not lost:
      hand-maintained list needs the same manual step that already failed. The
      anchor is the phrase `post-guard`, never the number — `tests_logic.py`
      carries four unrelated `346`s (a lane A fresh count).
-   - **The bug worth carrying forward: the first version reported CLEAN while
-     never seeing the candidate-2 doc at all.** That file restates the
-     measurement inside a blockquote, so `>` sat inside the wrapped phrase
-     exactly as `#` does in `run_suites.py`. **Enumerating the covered files is
-     what exposed it — the green result did not.** Third time in two patches
-     that line-wrapped furniture has defeated a claims check.
+   - **Enumerating the covered files, rather than trusting a green result, is
+     what found the normalization gaps** — a check reporting CLEAN tells you
+     nothing about what it never looked at.
+     **CORRECTED IN REVIEW, and the correction is the lesson:** the first
+     telling said the check "reported CLEAN while never seeing the candidate-2
+     doc." That was inflated. At `origin/master` that file did not carry the
+     anchor phrase at all — *this patch* reworded it to bring it under the
+     check, wrapped it across a `>` blockquote line while doing so, and then
+     reported the resulting gap as a discovery. **A gap you created is not a
+     find.** The shape *class* is genuinely pre-existing exposure; the
+     provenance was not.
+   - **Review then found four more furniture shapes**, none self-inflicted:
+     bullets, table pipes, emphasis around the digits, and the hyphen itself
+     landing on the wrap — in docs that are bullet- and table-heavy, and where
+     the ADR's own Evidence section is a table. Also: the citation half was
+     **file-wide**, so a copy pasted anywhere into an already-citing file
+     passed clean; an unguarded `read_text` let one undecodable file take down
+     *every* check; and the docstring restated the number it polices, making
+     the check a copy of its own subject. All fixed; 12 mutants, all killed.
    - Only the **denominator** is bound; the disagreement count is phrased too
      many ways to parse. Stated as a proxy, per the house rule.
+   - **The precedent the note asked to weigh first was answered on the record**
+     (it was skipped in the first draft): CLAUDE.md's *"not a place to restate
+     a rule; link to where it lives"* governs **rules** on **model-facing**
+     surfaces. None of these is model-facing and a measurement is not a rule —
+     so it does not forbid the copies, but its reasoning is why they need an
+     owner. See `docs/adr/0001`.
    - *The original note follows unchanged — its counter-argument is what kept
      this from becoming reflexive machinery.*
    - **The finding, in the reviewer's words:** P96 fixes *"one prose surface

@@ -7076,9 +7076,12 @@ try:
     _mc_seen = {p.relative_to(_REPO_ROOT_P97).as_posix()
                 for p in _measurement_scan_paths()
                 if _POST_GUARD_RE.search(_flatten(p.read_text(encoding="utf-8")))}
+    # src/surface_preflight.py is deliberately NOT here: it states no number of
+    # its own, so the check is not a copy of the thing it polices. Raised in
+    # review as circularity -- re-measuring would otherwise have meant editing
+    # the check's docstring or the check would fail on itself.
     for _mc_f in ("CONTEXT.md", MEASUREMENT_OWNER, "run_suites.py",
                   "tests_logic.py", "src/apify_client.py", "src/scoring.py",
-                  "src/surface_preflight.py",
                   "docs/handoff_scrape_seam_refactor_2026-08-12.md",
                   "docs/candidate_2_eligibility_contradiction_2026-08-13.md"):
         check(f"surface_preflight measurement_claims: {_mc_f} is actually SEEN "
@@ -7096,15 +7099,33 @@ try:
           "denominator than the owner is reported",
           len(_mc_dis) == 1 and "owns 346" in _mc_dis[0], str(_mc_dis))
 
-    # THE FURNITURE CASES. Both are the live shapes, and a check without the
-    # normalisation passes an unwrapped fixture while missing both of these.
+    # THE FURNITURE CASES. Six shapes, every one of which produced a FALSE
+    # CLEAN against some version of this check. An unwrapped fixture passes
+    # against a check with the normalisation deleted, so these are the tests
+    # that make the normalisation real.
+    #
+    # PROVENANCE, because the first telling of it was inflated and review
+    # caught that: the `#` wrap is pre-existing (run_suites.py really wraps
+    # mid-phrase). The `>` wrap is NOT a discovered survivor -- this patch
+    # reworded the candidate-2 doc to bring it under the anchor and wrapped it
+    # across a `>` line while doing so. The last four came from review and are
+    # genuine pre-existing exposure for any future copy: the docs this scans
+    # are bullet- and table-heavy, and the ADR's Evidence section IS a table.
     for _mc_label, _mc_body in (
             ("# comment wrap (run_suites.py's real shape)",
              f"# ONE row in 402 {_PG}\n"
              f"                # rows. See {MEASUREMENT_OWNER}\n"),
-            ("> blockquote wrap (the candidate-2 doc's real shape)",
+            ("> blockquote wrap (the candidate-2 doc's shape)",
              "> measured: 402\n"
-             f"> {_PG} rows. See {MEASUREMENT_OWNER}\n")):
+             f"> {_PG} rows. See {MEASUREMENT_OWNER}\n"),
+            ("- bullet continuation",
+             f"402\n- {_PG} rows. See {MEASUREMENT_OWNER}\n"),
+            ("| table row | (the ADR's Evidence section is a table)",
+             f"| 402 | {_PG} rows | See {MEASUREMENT_OWNER}\n"),
+            ("**emphasis** around the digits alone",
+             f"**402** {_PG} rows. See {MEASUREMENT_OWNER}\n"),
+            ("hyphen landing exactly on the wrap",
+             f"402 post-\nguard rows. See {MEASUREMENT_OWNER}\n")):
         _mc_w = check_measurement_claims({MEASUREMENT_OWNER: _mc_owner,
                                           "docs/x.md": _mc_body})
         check(f"surface_preflight measurement_claims: catches a claim split by a "
@@ -7120,6 +7141,24 @@ try:
           "citation is still reported -- agreement today is not a pointer home",
           len(_mc_nocite) == 1 and "without citing" in _mc_nocite[0],
           str(_mc_nocite))
+
+    # THE CITATION MUST BE NEAR THE CLAIM, not merely somewhere in the file.
+    # File-wide scope was the weaker half found in review: six of the eight
+    # surfaces already cited the ADR, so a ninth uncited copy pasted anywhere
+    # into one of them would have passed clean -- the exact drift this exists
+    # to stop. Calibrated with margin: the worst honest gap in the live tree is
+    # 749 characters, well inside the window.
+    _mc_far = check_measurement_claims({
+        MEASUREMENT_OWNER: _mc_owner,
+        "docs/x.md": (f"See {MEASUREMENT_OWNER}\n" + ("filler. " * 400)
+                      + f"346 {_PG} rows.\n")})
+    check("surface_preflight measurement_claims: a citation far from the claim "
+          "does NOT count -- a copy pasted into an already-citing file is caught",
+          len(_mc_far) == 1 and "within" in _mc_far[0], str(_mc_far))
+    check("surface_preflight measurement_claims: a citation NEAR the claim counts",
+          check_measurement_claims({
+              MEASUREMENT_OWNER: _mc_owner,
+              "docs/x.md": f"346 {_PG} rows -- see {MEASUREMENT_OWNER}\n"}) == [])
 
     # The owner is not required to cite itself, and a file that does not
     # restate the measurement is not required to mention it at all.
@@ -7138,6 +7177,29 @@ try:
     check("surface_preflight measurement_claims: an owner stating TWO values is a "
           "problem -- the owner cannot be ambiguous about the number it owns",
           len(_mc_amb) == 1 and "exactly one" in _mc_amb[0], str(_mc_amb))
+
+    # AN UNREADABLE FILE IS REPORTED, NOT RAISED PAST. Found in review: an
+    # unguarded read_text lets ONE unrelated non-UTF-8 file take down every
+    # check in check_surfaces(), not just this one. Reported rather than
+    # skipped -- a file whose text cannot be read is a file whose claims cannot
+    # be checked, and exceptions default closed.
+    import tempfile as _mc_tf, os as _mc_os
+    _mc_fd, _mc_bad = _mc_tf.mkstemp(suffix=".md",
+                                     dir=str(_REPO_ROOT_P97 / "docs"))
+    try:
+        with _mc_os.fdopen(_mc_fd, "wb") as _fh:
+            _fh.write(b"\xff\xfe\x00 not utf-8 \xc3\x28\n")
+        _mc_bin = check_measurement_claims()
+        check("surface_preflight measurement_claims: a file that cannot be "
+              "decoded is REPORTED, not raised past -- one bad file must not "
+              "take down every other check",
+              len(_mc_bin) == 1 and "could not be read" in _mc_bin[0],
+              str(_mc_bin))
+    finally:
+        _mc_os.unlink(_mc_bad)
+    check("surface_preflight measurement_claims: clean again once the "
+          "undecodable file is gone (the probe left no residue)",
+          check_measurement_claims() == [], str(check_measurement_claims()))
 
     # THE ANCHOR IS THE PHRASE, NOT THE NUMBER, and this pins why: tests_logic.py
     # carries four unrelated 346s (a lane A fresh-post count). A numeric anchor
