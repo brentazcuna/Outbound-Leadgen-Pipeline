@@ -28,6 +28,7 @@ trusts what the sheet says about itself.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 
 from .core import ACCOUNTS, ACCOUNTS_COLUMNS
 from . import sheets
@@ -38,13 +39,30 @@ class PostingAccount:
     """One row of the Accounts tab, typed. `daily_cap` / `weekend_cap` are
     `None` when the sheet cell is blank, meaning "no override, fall back to
     the Config value" -- see `parse_roster` for why that is never collapsed
-    to 0."""
+    to 0.
+
+    The four fields below are stage 7b [2026-08-14]: parsed here, but not
+    yet consumed anywhere in the pipeline (that wiring is stages 7c/7d/7f --
+    see docs/multi_account_priority_plan_2026-08-12.md). Each defaults to
+    `None` so the many existing positional `PostingAccount(...)` call sites
+    keep compiling unchanged, and `None` is also each field's correct
+    "no override" meaning:
+      - priority: `None` == "fills last" (lowest Priority is filled first)
+      - hourly_cap: `None` == inherit `default_hourly_cap`
+      - max_per_wake: `None` == inherit `default_max_per_wake`
+      - ramp_start_date: `None` == "no ramp" -- the account posts at its
+        full cap immediately
+    """
     account_id: str
     display_name: str
     public_identifier: str
     enabled: bool
     daily_cap: int | None
     weekend_cap: int | None
+    priority: int | None = None
+    hourly_cap: int | None = None
+    max_per_wake: int | None = None
+    ramp_start_date: date | None = None
 
 
 def _parse_enabled(raw: str) -> bool:
@@ -87,6 +105,33 @@ def _parse_cap(raw: str) -> int | None:
     try:
         return int(float(raw))
     except (ValueError, TypeError):
+        return None
+
+
+def _parse_date(raw: str) -> date | None:
+    """Blank/missing -> None ("no ramp -- the account posts at its full cap
+    immediately", see PostingAccount.ramp_start_date). Same fallback
+    rationale as `_parse_cap`: a malformed cell should not take down roster
+    parsing for every other account row, so anything that is not a clean
+    ISO `YYYY-MM-DD` string -- garbage text, or a ValueError out of
+    date.fromisoformat -- also becomes None rather than raising.
+
+    DEFERRED DECISION for stage 7f (which will actually CONSUME this
+    field): falling back to None here means a malformed/absent
+    Ramp_Start_Date is indistinguishable from a deliberate "no ramp", and
+    "no ramp" is the FULL-CAP branch -- the permissive one. CLAUDE.md's
+    "exceptions default closed" principle would argue a ramp exception
+    should default to the SAFE (ramped/restricted) branch on ambiguous
+    input, not the permissive one. This function does not make that call;
+    it only parses the cell. 7f must decide how to treat a malformed cell
+    distinctly from a genuinely blank one, if that distinction turns out to
+    matter."""
+    raw = raw.strip()
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
         return None
 
 
@@ -136,6 +181,10 @@ def parse_roster(values: list[list[str]]) -> list[PostingAccount]:
             enabled=_parse_enabled(record["Enabled"]),
             daily_cap=_parse_cap(record["Daily_Cap"]),
             weekend_cap=_parse_cap(record["Weekend_Cap"]),
+            priority=_parse_cap(record["Priority"]),
+            hourly_cap=_parse_cap(record["Hourly_Cap"]),
+            max_per_wake=_parse_cap(record["Max_Per_Wake"]),
+            ramp_start_date=_parse_date(record["Ramp_Start_Date"]),
         ))
     return accounts
 

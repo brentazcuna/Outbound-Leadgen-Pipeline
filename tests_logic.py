@@ -30,6 +30,7 @@ from src.posting_account import (
     load_roster,
     resolve as pa_resolve,
     enabled_accounts as pa_enabled_accounts,
+    _parse_date as pa_parse_date,
 )
 from dataclasses import FrozenInstanceError
 
@@ -10876,9 +10877,12 @@ check("rescore_sample.extended_refusal: does NOT refuse when extra_keys is "
 # call load_roster() or touch a sheet. ----
 
 check("ACCOUNTS schema: tab name is 'Accounts'", ACCOUNTS_TAB == "Accounts")
-check("ACCOUNTS schema: 7 columns in the documented order",
+check("ACCOUNTS schema: 11 columns in the documented order (stage 7b, "
+      "2026-08-14: widened 7 -> 11)",
       ACCOUNTS_COLUMNS == ["Account_ID", "Display_Name", "Public_Identifier",
-                            "Enabled", "Daily_Cap", "Weekend_Cap", "Notes"],
+                            "Enabled", "Daily_Cap", "Weekend_Cap", "Notes",
+                            "Priority", "Hourly_Cap", "Max_Per_Wake",
+                            "Ramp_Start_Date"],
       str(ACCOUNTS_COLUMNS))
 check("ACCOUNTS schema: Schema instance built from ACCOUNTS_COLUMNS",
       ACCOUNTS.columns == tuple(ACCOUNTS_COLUMNS))
@@ -10976,6 +10980,75 @@ check("parse_roster: short row -- missing trailing cells default correctly "
       _pa_short[0].public_identifier == "" and _pa_short[0].enabled is False
       and _pa_short[0].daily_cap is None and _pa_short[0].weekend_cap is None,
       str(_pa_short[0]))
+
+# Stage 7b [2026-08-14]: PostingAccount grew four fields -- Priority,
+# Hourly_Cap, Max_Per_Wake, Ramp_Start_Date -- each defaulting to None so
+# every positional PostingAccount(...) construction above (and the many
+# more below) keeps compiling unchanged.
+check("PostingAccount: 6-positional-arg construction still works and the "
+      "four new fields default to None",
+      PostingAccount("acct-1", "Derek Luebbe", "derek-luebbe", True, 25, 25)
+      == PostingAccount("acct-1", "Derek Luebbe", "derek-luebbe", True, 25, 25,
+                         None, None, None, None))
+
+# parse_roster: a full 11-column row populates all four new fields.
+_pa_full = parse_roster([
+    ["acct-1", "Derek Luebbe", "derek-luebbe", "TRUE", "25", "25", "primary",
+     "1", "2", "3", "2026-08-20"],
+])
+check("parse_roster: full row -- priority/hourly_cap/max_per_wake/"
+      "ramp_start_date all populated",
+      _pa_full[0].priority == 1 and _pa_full[0].hourly_cap == 2
+      and _pa_full[0].max_per_wake == 3
+      and _pa_full[0].ramp_start_date == date(2026, 8, 20),
+      str(_pa_full[0]))
+
+# parse_roster: blank H-K columns -> all four new fields None.
+_pa_blank_new = parse_roster([
+    ["acct-1", "Derek Luebbe", "derek-luebbe", "TRUE", "25", "25", "primary",
+     "", "", "", ""],
+])
+check("parse_roster: blank Priority/Hourly_Cap/Max_Per_Wake/Ramp_Start_Date "
+      "-> all None",
+      _pa_blank_new[0].priority is None and _pa_blank_new[0].hourly_cap is None
+      and _pa_blank_new[0].max_per_wake is None
+      and _pa_blank_new[0].ramp_start_date is None,
+      str(_pa_blank_new[0]))
+
+# parse_roster: a short row (only 7 cells, matching the OLD width) still
+# pads correctly and leaves the four new fields None -- backward
+# compatibility with rows written before the widen.
+_pa_old_width = parse_roster([
+    ["acct-1", "Derek Luebbe", "derek-luebbe", "TRUE", "25", "25", "primary"],
+])
+check("parse_roster: old 7-cell-wide row -- new fields pad to None",
+      _pa_old_width[0].priority is None and _pa_old_width[0].hourly_cap is None
+      and _pa_old_width[0].max_per_wake is None
+      and _pa_old_width[0].ramp_start_date is None,
+      str(_pa_old_width[0]))
+
+# parse_roster: malformed int cells in the new columns fall back to None via
+# the existing _parse_cap, same as Daily_Cap/Weekend_Cap already do.
+_pa_new_garbage = parse_roster([
+    ["acct-1", "", "", "TRUE", "", "", "",
+     "abc", "xyz", "nope", ""],
+])
+check("parse_roster: malformed Priority/Hourly_Cap/Max_Per_Wake -> None, "
+      "no raise (via _parse_cap)",
+      _pa_new_garbage[0].priority is None and _pa_new_garbage[0].hourly_cap is None
+      and _pa_new_garbage[0].max_per_wake is None,
+      str(_pa_new_garbage[0]))
+
+# _parse_date: valid ISO date, blank, and malformed cases.
+check("_parse_date: valid ISO 'YYYY-MM-DD' parses to a date",
+      pa_parse_date("2026-08-20") == date(2026, 8, 20))
+check("_parse_date: blank -> None", pa_parse_date("") is None)
+check("_parse_date: whitespace-only -> None", pa_parse_date("   ") is None)
+check("_parse_date: malformed ('not-a-date') -> None, no raise",
+      pa_parse_date("not-a-date") is None)
+check("_parse_date: malformed ('2026-13-40', invalid month/day) -> None, "
+      "no raise",
+      pa_parse_date("2026-13-40") is None)
 
 # resolve: hit and miss.
 _pa_roster = [
