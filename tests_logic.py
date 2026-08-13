@@ -11382,6 +11382,68 @@ check("ISD: the NO SIGNAL flag text hardcodes no n (it went stale at n=2)",
 check("ISD: RATES records the run id it was remeasured by",
       "31404184535" in _sp_src)
 
+# --- census_discrepancies.py: the read-only audit tool [2026-08-13] --------
+# Three SAFETY properties, testable on this ref. The behavioural tests (what
+# it counts) need src/ledger.py and live on the branch that introduces it --
+# this script is on master only so GitHub exposes its workflow for dispatch,
+# since workflow_dispatch is offered only for workflows on the default branch.
+import subprocess as _cd_sub
+import pathlib as _cd_path
+
+_CD_SRC = _cd_path.Path("census_discrepancies.py").read_text(encoding="utf-8")
+_CD_WF = _cd_path.Path(".github/workflows/discrepancy-census.yml").read_text(encoding="utf-8")
+
+# 1. READ-ONLY AT THE CODE LEVEL, not just by which credentials are present.
+#    dump-rows.yml makes the same claim about dump_rows.py; this pins it for
+#    the new script rather than trusting the comment.
+_CD_WRITERS = ("update_values", "batch_update_values", "append_rows", "set_value",
+               "trip_breaker", "clear_values")
+check("census: imports/calls no write function -- read-only is enforced in the "
+      "code, not only by the workflow's secrets",
+      not [w for w in _CD_WRITERS if w in _CD_SRC],
+      str([w for w in _CD_WRITERS if w in _CD_SRC]))
+
+# 2. THE WORKFLOW CANNOT SPEND. No ANTHROPIC_API_KEY and no APIFY_TOKEN in the
+#    env means a billed model call and a scrape are impossible by
+#    construction, which is the property dump-rows.yml relies on too.
+#    CODE LINES ONLY. The first version of this check searched the whole
+#    file and FAILED -- because the header comment explains that those two
+#    secrets are deliberately absent, so the prose describing the safety
+#    property tripped the check meant to enforce it. Strip comments first:
+#    a check a comment can satisfy (or break) is testing the wrong text.
+_CD_WF_CODE = "\n".join(
+    l for l in _CD_WF.splitlines() if not l.lstrip().startswith("#"))
+check("census workflow: passes GOOGLE_SERVICE_ACCOUNT_JSON and nothing else, "
+      "so no billed call is possible by construction",
+      "GOOGLE_SERVICE_ACCOUNT_JSON" in _CD_WF_CODE
+      and "ANTHROPIC_API_KEY" not in _CD_WF_CODE
+      and "APIFY_TOKEN" not in _CD_WF_CODE,
+      _CD_WF_CODE[-200:])
+check("census workflow: the comment DOES still name the two absent secrets -- "
+      "stripping comments must not become an excuse to stop documenting why",
+      "ANTHROPIC_API_KEY" in _CD_WF and "APIFY_TOKEN" in _CD_WF)
+
+# 3. THE GUARD GIVES AN INSTRUCTION, NOT A TRACEBACK. On a ref without the
+#    Ledger this script cannot run, and that is the normal case on master --
+#    so the failure has to tell the operator what to do instead of dumping an
+#    ImportError. Run as a subprocess: importing it in-process would either
+#    succeed or raise SystemExit here.
+_cd_run = _cd_sub.run([sys.executable, "census_discrepancies.py"],
+                      capture_output=True, text=True, timeout=120)
+_cd_has_ledger = _cd_path.Path("src/ledger.py").exists()
+if not _cd_has_ledger:
+    check("census: on a ref WITHOUT the Ledger it exits 2 with an instruction, "
+          "not a traceback",
+          _cd_run.returncode == 2 and "Traceback" not in _cd_run.stderr,
+          f"rc={_cd_run.returncode} stderr={_cd_run.stderr[:160]}")
+    check("census: ...and the instruction names the dispatch that actually "
+          "works, so the operator is not left guessing",
+          "--ref" in _cd_run.stderr and "workflow run" in _cd_run.stderr,
+          _cd_run.stderr[:200])
+else:
+    check("census: this ref HAS the Ledger, so the guard is not the path under "
+          "test here (behavioural tests live with the module)", True)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

@@ -160,7 +160,31 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1516), # 1509 -> 1516 (RECOUNTED from grep -c '^PASS'):
+    ("tests_logic.py", 1521), # 1516 -> 1521 (RECOUNTED from grep -c '^PASS'):
+                              # +5 for census_discrepancies.py, a read-only
+                              # whole-queue audit. SAFETY properties only --
+                              # what it COUNTS is tested on the branch that
+                              # carries src/ledger.py, which this script
+                              # imports and which is not on master yet.
+                              # Read-only is pinned at the CODE level (no
+                              # write function appears in the script), not
+                              # only by the workflow's secrets, and the
+                              # workflow is pinned to carry
+                              # GOOGLE_SERVICE_ACCOUNT_JSON and nothing else
+                              # so a billed call is impossible by
+                              # construction -- the same guarantee
+                              # dump-rows.yml makes.
+                              # THE ENV CHECK READS CODE LINES ONLY, and the
+                              # first version did not: it searched the whole
+                              # file and FAILED, because the header comment
+                              # explains that ANTHROPIC_API_KEY and
+                              # APIFY_TOKEN are deliberately absent -- the
+                              # prose describing the safety property tripped
+                              # the check meant to enforce it. A paired check
+                              # keeps that comment present, so stripping
+                              # comments cannot become an excuse to stop
+                              # documenting why.
+                              # 1509 -> 1516 (RECOUNTED from grep -c '^PASS'):
                               # P97 REVIEW FIXES. Fresh eyes found the check
                               # missed four MORE furniture shapes (bullets,
                               # table pipes, emphasis around the digits, and
