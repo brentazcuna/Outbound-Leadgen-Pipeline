@@ -69,6 +69,8 @@ FIELD_MAP_PATH = Path(__file__).parent.parent / "rubrics" / "field_map.md"
 # keys "missing from field_map" that were never supposed to be there.
 SYNTHESIZED_SCORING_FIELDS = frozenset({"POST_NUMBER", "SCRAPE_TIME"})
 
+REPO_ROOT = Path(__file__).parent.parent
+
 CONTEXT_PATH = Path(__file__).parent.parent / "CONTEXT.md"
 SCRAPE_GUIDE_PATH = Path(__file__).parent.parent / "docs" / "scrape_stage_guide.md"
 APIFY_CLIENT_PATH = Path(__file__).parent.parent / "src" / "apify_client.py"
@@ -1542,6 +1544,165 @@ def check_eligibility_guidance(client_text: str | None = None) -> list[str]:
     return problems
 
 
+# The eligibility disagreement measurement [P97]. `post-guard` is the anchor
+# rather than the number: `346` also occurs four times in tests_logic.py as a
+# lane A fresh-post count, and a numeric anchor would bind two unrelated facts
+# together. Verified 2026-08-13 -- the phrase collides with nothing.
+MEASUREMENT_OWNER = "docs/adr/0001-eligibility-stays-in-action-tier.md"
+# The citation each copy must carry. The stem, not the full filename, so
+# renaming the ADR's title does not silently un-cite eight surfaces; the number
+# is the stable part of an ADR path by convention.
+_OWNER_CITATION = "docs/adr/0001"
+_POST_GUARD_RE = re.compile(r"(\d+)\s+post-guard\s+rows?", re.IGNORECASE)
+
+
+# Line-leading furniture: Python comment hashes AND markdown blockquote marks.
+# Deliberately NOT reusing check_eligibility_guidance's regex -- that one
+# polices a Python region, is pinned by its own tests, and widening it to `>`
+# for this check's benefit would perturb a guard that a review already had to
+# repair once. Two checks, two scopes.
+#
+# `>` earns its place the hard way: the candidate-2 doc restates the
+# measurement inside a blockquote, wrapped as `346` / `> post-guard rows`, and
+# the first version of this check silently failed to see that file at all. It
+# reported CLEAN. Only enumerating the covered sites and finding 8 where the
+# manual count said 9 exposed it -- a green check is not coverage.
+#
+# Anchored at line start, so mid-line `>` is untouched: prose legitimately
+# writes breadcrumbs like "CONTEXT.md > Eligibility".
+_MEASUREMENT_PREFIX_RE = re.compile(r"^[ \t]*[#>]*[ \t]*", re.M)
+
+
+def _flatten(text: str) -> str:
+    """Strip line-leading comment/blockquote furniture and collapse whitespace.
+
+    Required, not cosmetic: run_suites.py wraps its copy mid-phrase as
+    `346 post-guard` / `# rows` and the candidate-2 doc as `346` /
+    `> post-guard rows`, so the furniture sits INSIDE the claim. See
+    check_measurement_claims' docstring."""
+    return " ".join(_MEASUREMENT_PREFIX_RE.sub(" ", text).split())
+
+
+def _measurement_scan_paths() -> list[Path]:
+    """Every file the measurement could legitimately be restated in, sorted for
+    stable output. Includes this module: a check that polices claims is not
+    exempt from the rule it enforces."""
+    paths: list[Path] = []
+    for pattern in ("*.py", "*.md", "src/*.py", "docs/**/*.md"):
+        paths.extend(REPO_ROOT.glob(pattern))
+    return sorted(set(paths))
+
+
+def check_measurement_claims(sources: dict[str, str] | None = None) -> list[str]:
+    """Every surface restating the eligibility disagreement measurement must
+    agree with its owner and cite it. [P97, candidate 7 of the 2026-08-13
+    architecture review.]
+
+    THE TRIGGERING CASE, and it is one level up from the defect that produced
+    it. P96 fixed "one prose surface asserted a rival definition of eligible
+    and nothing compared the two" -- and then wrote the FINDING out longhand in
+    eight files. `346 post-guard rows`, `1 disagreement`. Nothing compared
+    those copies either, which is the same mechanism wearing the face of a fix.
+
+    WHAT VERIFYING THE CANDIDATE CHANGED, recorded because it changed the
+    patch. The candidate note said seven files and named the numbers
+    `346 / 1 / 72 / 73`. Counted 2026-08-13:
+
+      * EIGHT files restate it, not seven. The omitted one was
+        `src/apify_client.py` -- the very file P96 patched.
+      * `72` and `73` appear in ONE file each (the owner's table). They have no
+        drift surface at all; only the denominator and the disagreement count
+        are multiplied.
+      * The two surfaces that did NOT cite the owner were exactly the two
+        PRODUCTION SOURCE files, `src/apify_client.py` and `src/scoring.py`.
+        Every doc and test copy already cited it. The defect was never
+        "restatement"; it was restatement with no pointer home.
+
+    So the candidate's own proposed fix -- "make six cite the ADR instead of
+    restating it" -- was rejected. `scoring.py`'s copy sits at the guard it
+    describes, where a reader needs the number in front of them; deleting it
+    would trade a drift risk for a locality loss. RESTATEMENT IS ALLOWED HERE.
+    Uncited restatement, and restatement that disagrees, are not.
+
+    WHY AN OWNER DOC AND NOT A DERIVED COUNT. P94's device resolves a marked
+    number by calling the code that computes it. Nothing can recompute a
+    MEASUREMENT -- it is a historical fact about 346 sheet rows on a date that
+    has passed. So the owner is a document, `docs/adr/0001`, and the check
+    proves the copies agree with it rather than with reality. That is a
+    genuinely weaker guarantee and it is the right one available: the risk this
+    addresses is someone re-measuring and updating four of eight, not the sheet
+    changing underneath.
+
+    WHY DISCOVERY AND NOT A FIXED SURFACE LIST. `check_query_count_claims`
+    names its surfaces in a tuple and states the resulting blind spot: a new
+    claim elsewhere is unguarded. Here that blind spot IS the defect -- copies
+    proliferating is the whole failure mode -- and a hand-maintained list needs
+    exactly the manual step that already failed twice. So this scans. It can
+    afford to: `post-guard` is a distinctive phrase, verified to occur in seven
+    files and to collide with nothing. `tests_logic.py` contains four
+    UNRELATED `346`s (a lane A fresh-post count), which is precisely why the
+    anchor is the phrase and not the number.
+
+    NORMALIZATION IS LOAD-BEARING, not tidiness. `run_suites.py` wraps its copy
+    as `346 post-guard` / `# rows`, so the comment furniture sits INSIDE the
+    phrase. Matching raw text finds seven of eight sites and misses that one.
+    This is the same defect a fresh-eyes review found in P96's first guard, and
+    the fixture below pins the wrapped shape specifically -- an unwrapped
+    fixture would pass against a check with the normalization deleted.
+
+    WHAT IT DOES NOT CHECK, stated as a proxy per the house rule. Only the
+    DENOMINATOR is bound. The disagreement count is written eight different
+    ways ("ONE row", "1 disagreement", "**1**", "disagree on ONE row") and
+    binding it would need prose parsing fragile enough to be worse than
+    nothing. A copy that keeps `346` and corrupts the `1` passes clean. The
+    scan is also bounded to root `*.py`/`*.md`, `src/*.py` and `docs/**/*.md`;
+    a copy in `prompts/` or `rubrics/` would not be seen, and none belongs
+    there. As in P96, a citation split across a line wrap flattens with a space
+    inserted and will NOT be recognised -- keep the path on one line."""
+    if sources is None:
+        sources = {}
+        for path in _measurement_scan_paths():
+            sources[path.relative_to(REPO_ROOT).as_posix()] = path.read_text(
+                encoding="utf-8")
+
+    problems: list[str] = []
+    owner_text = sources.get(MEASUREMENT_OWNER)
+    if owner_text is None:
+        return [
+            f"measurement claims: the owner {MEASUREMENT_OWNER} is missing -- "
+            "the value every other surface is checked against cannot be read"
+        ]
+
+    owner_values = sorted(set(_POST_GUARD_RE.findall(_flatten(owner_text))))
+    if len(owner_values) != 1:
+        return [
+            f"measurement claims: {MEASUREMENT_OWNER} must state exactly one "
+            f"`N post-guard rows` value, found {owner_values or 'none'} -- the "
+            "owner cannot be ambiguous about the number it owns"
+        ]
+    owner_value = owner_values[0]
+
+    for label in sorted(sources):
+        flat = _flatten(sources[label])
+        stated = _POST_GUARD_RE.findall(flat)
+        if not stated:
+            continue
+        for value in sorted(set(stated)):
+            if value != owner_value:
+                problems.append(
+                    f"measurement claims: {label} states {value} post-guard "
+                    f"rows but {MEASUREMENT_OWNER} owns {owner_value}"
+                )
+        if label != MEASUREMENT_OWNER and _OWNER_CITATION not in flat:
+            problems.append(
+                f"measurement claims: {label} restates the eligibility "
+                f"measurement without citing {_OWNER_CITATION} -- restating it "
+                "is fine, restating it with no pointer home is how the copies "
+                "drift apart"
+            )
+    return problems
+
+
 def check_surfaces() -> list[str]:
     """Run every surface-integrity check against the real repo files
     and concatenate their findings. CI-only: never called from the runtime
@@ -1570,4 +1731,5 @@ def check_surfaces() -> list[str]:
     problems += check_domain_glossary()
     problems += check_query_count_claims()
     problems += check_eligibility_guidance()
+    problems += check_measurement_claims()
     return problems

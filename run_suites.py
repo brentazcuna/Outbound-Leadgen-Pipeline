@@ -160,7 +160,24 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1490), # 1479 -> 1490 (RECOUNTED from grep -c '^PASS'):
+    ("tests_logic.py", 1509), # 1490 -> 1509 (RECOUNTED from grep -c '^PASS'):
+                              # P97, candidate 7. check_measurement_claims --
+                              # P96 fixed "one prose surface asserted a rival
+                              # definition and nothing compared the two", then
+                              # wrote the FINDING out longhand in eight files
+                              # with nothing comparing THOSE. Verifying the
+                              # candidate moved it again: it said seven files
+                              # and named 346/1/72/73; there are eight (it
+                              # omitted src/apify_client.py, the file P96
+                              # patched), 72 and 73 occur once each with no
+                              # drift surface, and the only surfaces missing a
+                              # pointer home were the two PRODUCTION source
+                              # files. So the candidate's own fix -- "make six
+                              # cite the ADR instead of restating" -- was
+                              # rejected: scoring.py's copy sits at the guard
+                              # it describes and belongs there. Restatement is
+                              # allowed; UNCITED restatement is not.
+                              # 1479 -> 1490 (RECOUNTED from grep -c '^PASS'):
                               # P96 REVIEW FIXES. A fresh-eyes pass found the
                               # negative half of check_eligibility_guidance did
                               # not catch a threshold WRAPPED across comment

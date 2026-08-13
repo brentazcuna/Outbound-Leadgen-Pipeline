@@ -46,6 +46,18 @@ earns; it is consumed inside `plain_tier` and read by no gate.
 
 ## Evidence
 
+**THIS SECTION OWNS THIS MEASUREMENT [P97].** Eight other surfaces restate it —
+`CONTEXT.md`, `src/scoring.py`, `src/apify_client.py`, `run_suites.py`,
+`tests_logic.py`, the candidate-2 write-up, the handoff, and
+`src/surface_preflight.py` itself. `check_measurement_claims` holds every one
+of them to the denominator stated below and requires each to cite this file, so
+**re-measuring means editing here and letting the check find the copies.**
+Restating the number elsewhere is allowed and sometimes right — `scoring.py`
+does it at the guard it describes, where a reader needs it in front of them.
+Restating it with no pointer back here is what the check refuses. Only the
+denominator is bound; the disagreement count is phrased too many ways to parse,
+so if that changes, change it here and grep.
+
 Measured 2026-08-13, Scored Posts columns I/J, **346 post-guard rows**
 (2026-08-06 → 08-12 — the band-mismatch guard shipped 08-06):
 

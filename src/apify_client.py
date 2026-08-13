@@ -453,7 +453,10 @@ BASE_INPUT = {
 #     variance is", which undercuts its own stability argument.
 # MEASURED 2026-08-13 before choosing: the two definitions disagree on ONE row
 # in 346 post-guard rows. Neither was wrong enough to notice, which is why this
-# survived.
+# survived. That measurement is OWNED by
+# docs/adr/0001-eligibility-stays-in-action-tier.md; the number above is a
+# restatement, held in agreement with the owner by check_measurement_claims
+# [P97].
 #
 # THE ERROR BAR IS ~1 ELIGIBLE POST. Per-string counts run 0-3 per cycle and
 # scoring flips ACTION on ~16.7% of rows at identical input, with the 45 floor
