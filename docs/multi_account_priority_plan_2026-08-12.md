@@ -31,8 +31,11 @@ Still unbuilt and waiting on a go-ahead, in the order they should land:
 1. ~~**The Posting Ledger**~~ (`docs/overshoot_prevention_plan_2026-08-12.md`)
    — **SHIPPED 2026-08-13, stages 1-4** (branch `ledger-stage-1`, `79ce271` →
    `a38cbf4`). `src/ledger.py` answers "what has this account done" for all
-   five former call sites; counts take the max across status and evidence, so
-   no single source can lower one. The prerequisite for 7d is met.
+   five former call sites; a row counts if EITHER its status or its posting
+   evidence says it posted — a UNION — so no single source can lower a count.
+   **NOT a max of two counts**: that was the first implementation and a cold
+   review caught it as a live overshoot, because `max(|A|,|B|)` equals the
+   union only when one set contains the other. The prerequisite for 7d is met.
 2. **Cap resolution as a seam** — `(PostingAccount, Config, now) →
    EffectiveLimits`. **Before 7b, not after** (see below).
 3. **Priority waterfall, stages 7a–7f** (this document) — sheet widening first,
@@ -40,7 +43,7 @@ Still unbuilt and waiting on a go-ahead, in the order they should land:
    changes behaviour at one account.
 
 **Why 1 first.** The dependency is not stylistic: every waterfall step gates on
-`posted_today`, and until that count cannot be lowered by an external writer, a
+`posted_today`, and until that count cannot be lowered by a stray writer, a
 waterfall on a real identity converts an undercount from a 3-comment overshoot
 on a test account into silent concentration on Derek.
 
@@ -301,9 +304,23 @@ measurable.
     it is item 1 of the build order above. **A FOURTH row exists, QID 313, which
     was never posted**, so the writer sweeps candidates generally rather than
     targeting posted rows.
-  - Identifying it still needs a human on Sheets version history (QID 279, 310,
-    322 or 313). **That is no longer a blocker for 7d** — item 1 bounds the
-    damage whoever the writer turns out to be.
+  - **IDENTIFIED 2026-08-13, and it was NOT external: a prior triage session
+    of this assistant.** Two `Cycle_Status = TRIAGE` rows dated 2026-08-08 in
+    the **Run_Log tab** record a manual author-cap backlog sweep and name the
+    rows individually — QID 279 (row 280, by 289), 310 (row 311, by 314+285),
+    322 (row 323, by 257), with 313 (row 314) in the preceding row. The
+    engaging QIDs match the live `Posted_Status` text exactly, and the log
+    records the method: *"Edits made via API/MCP (onEdit does not fire on that
+    path)."* Sheets version history was never needed.
+  - **The lesson for 7d, which is the reason this bullet still matters:** the
+    repo-wide search proving no code writes that string was CORRECT and
+    pointed away from the answer. An agent following the `breaker-triage`
+    skill writes without committing code. **When a repo search comes back
+    empty, ask who writes WITHOUT committing code** — and check the Run_Log
+    TRIAGE rows first, which is where this was recorded the whole time.
+  - The three rows were repaired 2026-08-13 and a whole-queue census
+    (`census_discrepancies.py`, runs `31728790387` / `31730660959`) reads 0
+    disagreements across 418 rows.
 - **Derek's account is not enabled today, and enabling it is a separate
   decision.** `unipile_account_id` reads `rQIliTedRbOpg93c7373TA` — Brent's
   testing account — verified on the Config tab 2026-08-12 06:47 UTC. CLAUDE.md
