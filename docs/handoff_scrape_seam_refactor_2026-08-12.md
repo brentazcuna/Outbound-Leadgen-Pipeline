@@ -382,6 +382,37 @@ are not lost:
      the ids-too-short vacuity mutant that **survived until the population
      coverage check existed**.
 
+7. **A measurement is restated in seven files and nothing compares the copies.**
+   *Worth exploring.* **NEW 2026-08-13 — raised by the Standards axis of the
+   fresh-eyes review on PR #137, not by the original architecture review.**
+   Noted rather than built: it is a separate patch, and P96 was already large.
+   - **The finding, in the reviewer's words:** P96 fixes *"one prose surface
+     asserted a rival definition and nothing compared the two"* by creating a
+     citation-checked region — then writes the *findings* out longhand in
+     several uncompared places. **This is the same drift mechanism the patch
+     names, one level up.**
+   - **Verified 2026-08-13 by counting.** The string `346` appears in **seven**
+     files: `CONTEXT.md`, `docs/adr/0001`, `docs/candidate_2_…md`,
+     `src/scoring.py`, `tests_logic.py`, `run_suites.py`, and this file. The
+     numbers 346 / 1 / 72 / 73 **have no owner and no parity check** — exactly
+     the condition that produced candidates 2, 3 and 5.
+   - **The obvious tool already exists: P94's `count:` marker device**
+     (`surface_preflight.check_query_count_claims`). It resolves a marked
+     number against a value the code derives. The work would be finding the
+     right owner for a *measurement* — unlike a query count, nothing in the
+     code can recompute it, so the owner is probably a single constant or a
+     small data file the ADR and the comments both cite.
+   - **The counter-argument, stated so it is not lost.** A measurement is a
+     historical fact, not a live property: it does not drift the way a query
+     count does, because nothing changes it. The real risk is not that the
+     copies diverge from the code — it is that they diverge from **each other**
+     when someone re-measures and updates four of seven. **Weigh that before
+     building machinery**; the honest cheap fix may be to make six of the seven
+     cite the ADR instead of restating it, with no new check at all.
+   - **Precedent to check first:** CLAUDE.md's *"this file is not a place to
+     restate a rule; link to where it lives"* already governs this. If that
+     rule is sufficient, this is a documentation edit, not a patch.
+
 ---
 
 ## What changed underneath this plan after it was written (2026-08-13)
