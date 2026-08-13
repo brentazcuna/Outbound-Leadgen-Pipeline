@@ -275,6 +275,13 @@ TIER2_QUERIES = [
 # **8 mandate + 5 TIER1 + 5 TIER2 = 18**, and P86 adds 13 CANDIDATE
 # strings on trial, so the shipped lane is now **31**. The candidates are a
 # SEPARATE list precisely so this arithmetic stays readable when they are cut.
+# This arithmetic was CORRECT when P94 checked it and nothing was binding it;
+# the same block's B7 illustration below had already drifted. Marked now:
+# count: mandate_queries = 8
+# count: tier1_queries = 5
+# count: tier2_queries = 5
+# count: candidate_queries = 13
+# count: live_queries = 31
 # `cell phone policy school district` is still excluded and is now one of FOUR
 # mandate topics that are not queried -- it was excluded on measurement before
 # ever shipping, the other three on measurement after. It was FIVE until P84
@@ -493,10 +500,20 @@ LANES = [
 ]
 
 # B7 (volume anomaly) ceiling, DERIVED from the configuration it bounds rather
-# than written down. A literal just moves the trap: 22 queries x 20 maxPosts is
-# 440, so the old literal 400 would trip on the first run of this lane, and a
-# literal 600 would trip again the moment someone adds eight queries -- and
-# whoever adds them will not be thinking about B7.
+# than written down. A literal just moves the trap: 31 queries x 20 maxPosts is
+# 620, so a literal 400 would trip on the first run of this lane, and a
+# literal 600 would trip again the moment someone adds one more query -- and
+# whoever adds it will not be thinking about B7.
+#
+# THIS BLOCK USED TO SAY "22 queries ... is 440" IN THREE PLACES, and by
+# 2026-08-13 the lane was 31 and the function returned 620. The argument was
+# right and its own illustration had gone stale -- a literal moved the trap
+# exactly as predicted, four lines under the sentence predicting it. The
+# `count:` markers below are what P94 checks; see
+# surface_preflight.check_query_count_claims.
+# count: live_queries = 31
+# count: max_posts = 20
+# count: theoretical_max_records = 620
 #
 # Derived, B7 is structurally untrippable by any legitimate config change, while
 # still catching exactly what it was built for: the actor returning far more than
@@ -514,14 +531,14 @@ B7_HEADROOM = 1.35   # judgment margin for benign over-delivery, not a measureme
 
 def theoretical_max_records() -> int:
     """The most records one cycle can legitimately return: every query in every
-    lane saturating that LANE'S maxPosts cap. 22 queries x 20 = 440 today.
+    lane saturating that LANE'S maxPosts cap. 31 queries x 20 = 620 today.
 
     Per-lane, not BASE_INPUT-wide, because maxPosts is an overridable key and
     _run_scrape applies each lane's overrides to the payload (scrape_probe's arm A
     already raises it to 50 through the same mechanism). Reading the global would
-    understate the bound for any lane that raised it -- a lane of 22 queries at
-    maxPosts 50 has a true bound of 1100, and a global read computes 440 and arms
-    B7 at 595 on a perfectly legitimate configuration. That is the exact trap
+    understate the bound for any lane that raised it -- a lane of 31 queries at
+    maxPosts 50 has a true bound of 1550, and a global read computes 620 and arms
+    B7 at 837 on a perfectly legitimate configuration. That is the exact trap
     deriving the ceiling exists to remove, so the derivation has to follow the
     same override precedence _run_scrape does."""
     return sum(len(queries) * (overrides or {}).get("maxPosts", BASE_INPUT["maxPosts"])

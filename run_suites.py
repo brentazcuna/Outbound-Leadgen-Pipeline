@@ -160,7 +160,16 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1450), # 1446 -> 1450 (RECOUNTED from grep -c '^PASS',
+    ("tests_logic.py", 1462), # 1450 -> 1462 (RECOUNTED from grep -c '^PASS'):
+                              # P94, candidate 5. check_query_count_claims --
+                              # prose stating a DERIVED query count must agree
+                              # with what the code derives. Four claims had
+                              # already drifted, including
+                              # theoretical_max_records' own docstring saying
+                              # "22 queries x 20 = 440" four lines under the
+                              # argument that a literal just moves the trap --
+                              # the function returned 620.
+                              # 1446 -> 1450 (RECOUNTED from grep -c '^PASS',
                               # not added as a delta): candidate 3 fixes the
                               # truncation defect the entry below pinned. The
                               # pinned KNOWN-DEFECT check was REWRITTEN to

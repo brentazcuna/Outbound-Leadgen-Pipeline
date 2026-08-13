@@ -70,6 +70,16 @@ FIELD_MAP_PATH = Path(__file__).parent.parent / "rubrics" / "field_map.md"
 SYNTHESIZED_SCORING_FIELDS = frozenset({"POST_NUMBER", "SCRAPE_TIME"})
 
 CONTEXT_PATH = Path(__file__).parent.parent / "CONTEXT.md"
+SCRAPE_GUIDE_PATH = Path(__file__).parent.parent / "docs" / "scrape_stage_guide.md"
+APIFY_CLIENT_PATH = Path(__file__).parent.parent / "src" / "apify_client.py"
+
+# A COUNT CLAIM: prose asserting a number that the code already derives.
+# Deliberately one regex for two syntaxes -- `# count: live_queries = 31` in a
+# Python comment and `<!-- count: live_queries=31 -->` in markdown -- because
+# the claim is the same fact either way and a second pattern is a second thing
+# to drift. Whitespace around `=` is optional; the name is the key into
+# _derived_counts() below. See check_query_count_claims [P94].
+_COUNT_CLAIM_RE = re.compile(r"count:\s*([a-z0-9_]+)\s*=\s*(-?\d+)")
 
 # A glossary ENTRY, as CONTEXT.md writes them: a bold term at the start of a
 # line, followed by an em dash. `**Author Profile** — everything known ...`.
@@ -1286,6 +1296,117 @@ def check_domain_glossary(context_text: str | None = None) -> list[str]:
     return problems
 
 
+def _derived_counts() -> dict[str, int]:
+    """The query-configuration quantities prose is allowed to state, each
+    COMPUTED by calling the code rather than read from a constant.
+
+    Calling matters. `theoretical_max_records()` is a function precisely so its
+    derivation is live (see its own comment: "a constant computed at import
+    cannot be shown to track the config"), and a checker that mirrored the
+    arithmetic here would be a second statement of it -- the exact defect this
+    check exists to catch, one level up. Everything here either indexes the
+    real lists or calls the real function."""
+    from . import apify_client as ac
+    return {
+        "tier1_queries": len(ac.TIER1_QUERIES),
+        "tier2_queries": len(ac.TIER2_QUERIES),
+        "mandate_queries": len(ac.MANDATE_QUERIES),
+        "candidate_queries": len(ac.CANDIDATE_QUERIES),
+        "live_queries": sum(len(queries) for _, queries, _ in ac.LANES),
+        "lanes": len(ac.LANES),
+        "max_posts": ac.BASE_INPUT["maxPosts"],
+        "theoretical_max_records": ac.theoretical_max_records(),
+        "b7_ceiling": ac.b7_ceiling(),
+    }
+
+
+# Surfaces that state query-configuration counts in prose. Each must carry at
+# least one claim, so DELETING the markers is itself caught -- otherwise the
+# cheapest way to silence this check would be to remove the thing it reads.
+_COUNT_CLAIM_SURFACES = (
+    ("src/apify_client.py", APIFY_CLIENT_PATH),
+    ("docs/scrape_stage_guide.md", SCRAPE_GUIDE_PATH),
+)
+
+
+def check_query_count_claims(sources: dict[str, str] | None = None) -> list[str]:
+    """Prose that states a query-configuration count must agree with the count
+    the code derives. [P94, candidate 5 of the 2026-08-13 architecture review.]
+
+    THE TRIGGERING CASE, and it is the sharpest one this repo has produced.
+    `theoretical_max_records`' own block argues that B7's ceiling must be
+    DERIVED rather than written down, because "a literal just moves the trap:
+    22 queries x 20 maxPosts is 440, so the old literal 400 would trip on the
+    first run". The code obeys that completely. The docstring explaining it
+    then wrote the literal `22 queries x 20 = 440 today` -- and P83, P84 and
+    P86 took the lane to 31, so the function returned 620 while the sentence
+    above it said 440. The lesson and its violation were four lines apart, and
+    nothing noticed for a week.
+
+    Three more had drifted the same way when this was built (2026-08-13):
+    two further "22 queries" mentions in the same block, and
+    docs/scrape_stage_guide.md's "Live set: 18 queries" -- a standing claim in
+    the file CLAUDE.md and the memory index both say to read FIRST before any
+    scrape work, understating the live set by 42%.
+
+    WHY THIS SHAPE AND NOT A GREP. Matching known sentences would break on
+    every rewording and would silently pass once someone rephrased. Instead a
+    claim carries a machine-readable marker naming the DERIVED quantity it is
+    stating, the same device P88 gave CONTEXT.md:
+
+        # 8 mandate + 5 TIER1 + 5 TIER2 + 13 candidates
+        # count: live_queries = 31
+
+        **Live set: 31 queries** <!-- count: live_queries=31 -->
+
+    The number in the prose and the number in the marker are maintained
+    together by whoever writes the sentence; the marker is what the machine
+    reads. That is a deliberate trade -- this check proves the MARKER tracks
+    the code, not that the marker matches the English beside it. It is a
+    tripwire on the fact most likely to move underneath the words, exactly as
+    check_domain_glossary's docstring says of its own bindings.
+
+    EXCEPTIONS DEFAULT CLOSED. An unknown quantity name is a problem, not a
+    skipped claim -- a typo must not read as a pass. A surface carrying NO
+    claims at all is a problem, so deleting the markers cannot silence this.
+
+    WHAT IT DOES NOT CHECK, stated because a check's blind spots are how the
+    next drift gets in: it cannot see a count stated in prose with no marker
+    beside it. Adding a new sentence with a number in it is still unguarded.
+    This raises the floor on claims someone chose to mark; it does not make
+    the surface exhaustively honest."""
+    problems: list[str] = []
+    derived = _derived_counts()
+
+    if sources is None:
+        sources = {}
+        for label, path in _COUNT_CLAIM_SURFACES:
+            sources[label] = path.read_text(encoding="utf-8")
+
+    for label, text in sources.items():
+        claims = _COUNT_CLAIM_RE.findall(text)
+        if not claims:
+            problems.append(
+                f"query count claims: {label} carries no `count:` marker -- "
+                "every surface stating query-configuration counts must mark at "
+                "least one, so removing them is caught rather than silent"
+            )
+            continue
+        for name, stated in claims:
+            if name not in derived:
+                problems.append(
+                    f"query count claims: {label} names an unknown quantity "
+                    f"'{name}' -- known: {', '.join(sorted(derived))}"
+                )
+                continue
+            if int(stated) != derived[name]:
+                problems.append(
+                    f"query count claims: {label} states {name}={stated} but "
+                    f"the code derives {derived[name]}"
+                )
+    return problems
+
+
 def check_surfaces() -> list[str]:
     """Run every surface-integrity check against the real repo files
     and concatenate their findings. CI-only: never called from the runtime
@@ -1294,7 +1415,9 @@ def check_surfaces() -> list[str]:
     [P72], check_scoring_input_contract on the scoring prompt's field set (it
     calls _post_block rather than reading its source), and
     check_domain_glossary, which resolves every CONTEXT.md term by importing or
-    calling the thing it names [P88]."""
+    calling the thing it names [P88], and check_query_count_claims, which
+    recomputes every marked query-configuration count by calling the code that
+    derives it [P94]."""
     problems: list[str] = []
     problems += check_rubric_substitution()
     problems += check_version_pins()
@@ -1309,4 +1432,5 @@ def check_surfaces() -> list[str]:
     problems += check_rubric_embed_integrity()
     problems += check_scoring_input_contract()
     problems += check_domain_glossary()
+    problems += check_query_count_claims()
     return problems

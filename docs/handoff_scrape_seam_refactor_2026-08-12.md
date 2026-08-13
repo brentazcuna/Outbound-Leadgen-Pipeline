@@ -256,6 +256,49 @@ are not lost:
      candidate 3.
 5. Scrape config: 356 comment lines around 24 lines of query strings. *Worth
    exploring.*
+   - **BUILT 2026-08-13 as P94 — but the premise above is the WRONG
+     DIAGNOSIS, and that is the finding.** The ratio measured essentially as
+     claimed (**339 comment lines to 49 code lines**, ~7:1). Those comments
+     are not the defect: they carry per-keyword yields that cost real money to
+     measure, rejected alternatives, and superseded reasoning kept **on
+     purpose** — `apify_client.py` retains a wrong paragraph because *"its
+     ERROR is the most expensive one in this file's history."* Thinning that
+     region would destroy exactly what CLAUDE.md protects. **Comment volume was
+     the metric, not the problem.**
+   - **The real defect: the region states DERIVED counts in prose, and nothing
+     checked them. FOUR had already drifted.**
+
+     | Claim | Said | Actually | Where |
+     |---|---|---|---|
+     | `theoretical_max_records` docstring | 22 queries × 20 = **440** | **620** | `apify_client.py` |
+     | same block, ×2 more | "a lane of 22 queries" | 31 | same |
+     | scrape guide, "Live set" | **18 queries** | **31** since P86 | `scrape_stage_guide.md` |
+     | scrape guide, state table | `daily-cycle` **DISABLED** | **active** | same |
+
+   - **THE TRIGGERING CASE IS THE SHARPEST THIS REPO HAS PRODUCED.** That
+     block's entire argument is that B7's ceiling must be **derived** because
+     *"a literal just moves the trap: 22 queries x 20 maxPosts is 440, so the
+     old literal 400 would trip on the first run."* The code obeys it
+     completely. **The docstring explaining it then wrote the literal, and the
+     literal went stale** — the lesson and its violation four lines apart,
+     unnoticed for a week. The guide's one mattered more operationally: it is
+     the file CLAUDE.md and the memory index both name as read-first before any
+     scrape work, and it understated the live query set by 42%.
+   - **FIXED by `surface_preflight.check_query_count_claims`**, the 14th
+     preflight check, built on P88's device rather than a new one: a claim
+     carries a machine-readable marker naming the derived quantity it states
+     (`# count: live_queries = 31`, `<!-- count: live_queries=31 -->` — one
+     regex, both syntaxes), and the check recomputes it by **calling** the code.
+     Exceptions default closed: an unknown quantity is a problem, and a surface
+     carrying **no** markers is a problem, so deleting them cannot silence it.
+   - **Stated blind spot:** it proves the MARKER tracks the code, not that the
+     marker matches the English beside it, and it cannot see an unmarked number
+     in new prose. It raises the floor on claims someone chose to mark; it does
+     not make the surface exhaustively honest.
+   - Mutation-verified, five mutants, each killed by a named `FAIL`: comparison
+     disabled, empty-surface guard removed, unknown-quantity skipped, and
+     **reverting each of the two real historical drifts** (guide → 18,
+     `theoretical_max_records` → 440), both of which the check names exactly.
 6. `dedup` returns three ints and six facts you must already know — mutates
    caller dicts in place, positional survivorship. *Speculative: one production
    caller, so the seam is hypothetical.*
