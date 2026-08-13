@@ -111,10 +111,19 @@ becomes one call.
 ## What the Ledger counts: evidence, not status
 
 **A post that happened cannot un-happen.** The count must be monotonic within a
-day, and no single source may be able to lower it — so the Ledger takes the
-**maximum** across independent sources, never one and never the minimum.
-Undercounting is what causes overshoot, so a corrupted source can be outvoted,
-never obeyed.
+day, and no single source may be able to lower it — so a row counts if **ANY**
+source says it posted. Undercounting is what causes overshoot, so a corrupted
+source can be outvoted, never obeyed.
+
+**THIS IS A UNION, NOT A MAXIMUM OF TWO COUNTS, and the distinction shipped as
+a live defect.** This section said "the maximum" and the first implementation
+took one. `max(|A|,|B|)` equals `|A ∪ B|` only when one set contains the
+other; a day holding BOTH an evidence-only row and a status-only row comes up
+short by `min(|A\B|, |B\A|)`. Measured on a 25-post day with 3 swept rows and
+1 status-only row: `|A|=22`, `|B|=24`, `max=24`, truth 25 — the cap does not
+bind and a 26th comment posts. Caught by a cold review of the branch, after
+the module's own test had pinned the wrong answer. **The word "max" is the
+error; do not reintroduce it.**
 
 This is the reconciliation rule CLAUDE.md already reached the hard way after
 08-08 — *"neither artifact is authoritative alone"* — turned from a note a human
@@ -198,8 +207,8 @@ consequence of putting the predicate in one place instead of five.
 
 ## Detection is the more valuable half
 
-Taking the max prevents the overshoot. **Disagreement between the sources is the
-alarm** — and a much better alarm than exists today, because it fires within
+Counting the union prevents the overshoot. **Disagreement between the sources
+is the alarm** — and a much better alarm than exists today, because it fires within
 minutes rather than three days.
 
 `Ledger.discrepancies()` returns the rows where the sources disagree; the poster
@@ -210,11 +219,18 @@ alerts on a non-empty result:
 - The alert names **the specific queue_ids that disagree**, and their current
   `Posted_Status` text.
 
-**That is what makes the writer findable.** The 08-08 incident needed a human on
-Sheets version history and went unread for three days; the 08-04 sighting was
-never chased at all and its note says *"origin unknown; not in any doc."* **Two
-sightings, both lost.** A same-day alert naming the rows makes version history a
-fresh, one-look answer instead of an archaeology problem.
+**That is what makes the writer findable.** The 08-08 incident went unread for
+three days; the 08-04 sighting was never chased at all and its note says
+*"origin unknown; not in any doc."* **Two sightings, both lost.** A same-day
+alert naming the rows turns the question into a fresh, one-look answer.
+
+**POSTSCRIPT, 2026-08-13: the 08-08 writer was identified, and not by this
+alarm.** It was a prior triage session of this assistant, which had logged
+itself in the Run_Log's `TRIAGE` rows all along, naming every row it edited.
+Nobody read them for five days. **The alarm is still worth having** — it makes
+the next occurrence loud on the day rather than requiring anyone to think of
+reading a log — but note what the delay actually cost: not a missing record, a
+record nobody opened.
 
 **Log the discrepancy even when it does not change the decision.** A wake where
 B exceeds A by one, with the cap nowhere near binding, is still evidence about
@@ -240,12 +256,23 @@ matters as a stated direction, not as a live branch.
 
 ## What this does not fix
 
-- **It does not identify the writer.** It bounds the damage and makes the next
-  occurrence visible the same day. Finding it still needs a human on Sheets
-  version history — but now with fresh timestamps and named rows.
-- **It does not repair the three overwritten rows.** Three comments are live on
-  LinkedIn with no `Posted` row; the sheet under-records what is public. Any
-  repair is a hand edit and goes through the `breaker-triage` skill.
+- ~~**It does not identify the writer.**~~ **RESOLVED 2026-08-13 by reading
+  the Run_Log, not by this module.** A prior triage session of this assistant
+  wrote those cells and logged itself; see the postscript above. The module's
+  contribution stands as designed — it bounds the damage without needing to
+  know who it was, which turned out to matter for a second reason: a guard
+  written against "an external writer" would have been aimed at the wrong
+  thing entirely.
+- ~~**It does not repair the three overwritten rows.**~~ **REPAIRED
+  2026-08-13** by hand via `breaker-triage`, with an audit line in
+  `Human_Review_Notes`; census runs `31728790387` / `31730660959` read 0
+  disagreements across 418 queue rows, so the sheet no longer under-records
+  what is public.
+- **STILL OPEN: the 2026-08-04 sighting.** 26 rows reading `Skipped:
+  superseded (P60 frame reset)` have **no `TRIAGE` row** (Run_Log rows 28-36
+  are all `OK`). If that was also a session, the 08-08 sweep logging itself
+  was the exception rather than the rule — which means the Run_Log is not a
+  complete record of hand edits.
 - **It does not unify the WRITE side.** The Ledger defines what "posted" means
   when *reading*; the eight statements that commit a post
   (`src/poster.py:643-681`) still define it independently when *writing*, in
