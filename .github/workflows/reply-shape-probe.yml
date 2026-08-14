@@ -1,0 +1,44 @@
+name: Reply-shape probe (Stage-6 gate, read-only Unipile)
+# Wayfinder #160: confirm the Unipile reply-read SHAPE against ONE live post we
+# have already commented on, before the inbound-detection stage is built. This
+# is the Stage-6 confirmation src/unipile.py's docstring requires.
+#
+# READ-ONLY: probe_reply_shape.py makes GET-only Unipile calls (resolve_post +
+# GET .../comments) and never posts, never touches the sheet. Like
+# account-health.yml, ANTHROPIC_API_KEY and APIFY_TOKEN are deliberately absent
+# from the env, and GOOGLE_SERVICE_ACCOUNT_JSON is too -- so a post, a billed
+# model call, a scrape AND any sheet write are all impossible by construction.
+# The only side effect is a billed Unipile READ against the target account.
+on:
+  workflow_dispatch:
+    inputs:
+      account_id:
+        description: "Unipile account_id that posted the comment"
+        required: false
+        default: "rQIliTedRbOpg93c7373TA"
+      post_url:
+        description: "Post_URL of a Posted row (default: QID 391 Keisha Averett)"
+        required: false
+        default: "https://www.linkedin.com/posts/keisha-averett-a2270146_federal-science-of-reading-bill-advances-activity-7492565205286137856-duRs"
+      comment_id:
+        description: "Our Posted_Comment_ID for that row"
+        required: false
+        default: "7492928129771077632"
+jobs:
+  reply-shape-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Probe reply shape (read-only Unipile GETs; no Anthropic/Apify/Sheets key in env)
+        run: python probe_reply_shape.py
+        env:
+          UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
+          UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
+          PROBE_ACCOUNT_ID: ${{ inputs.account_id }}
+          PROBE_POST_URL: ${{ inputs.post_url }}
+          PROBE_COMMENT_ID: ${{ inputs.comment_id }}
