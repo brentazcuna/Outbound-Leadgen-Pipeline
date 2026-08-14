@@ -46,6 +46,14 @@ from src.core import (CONFIG_TAB, QUEUE_COLUMNS, QUEUE_TAB, RUBRIC_VERSION,
 FORBIDDEN_CONFIG_KEYS = frozenset({
     "pipeline_enabled", "generation_enabled", "verifier_enabled",
     "daily_post_cap", "weekend_post_cap",
+    # [stage 7c, 2026-08-14] default_hourly_cap / default_max_per_wake /
+    # default_ramp_days: the per-account defaults a blank Accounts
+    # Hourly_Cap / Max_Per_Wake / Ramp_Start_Date cell inherits (see
+    # src/config.py, docs/multi_account_priority_plan_2026-08-12.md). Same
+    # reason as the caps above -- they decide how fast a real LinkedIn
+    # identity is allowed to post / ramp up, so they must not be one
+    # dispatch click away from flipping.
+    "default_hourly_cap", "default_max_per_wake", "default_ramp_days",
 })
 
 # Config keys this script is allowed to write, and the value each should hold.

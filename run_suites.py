@@ -160,7 +160,32 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1655), # 1645 -> 1655: +10 for posting_account's
+    ("tests_logic.py", 1674), # 1655 -> 1674: +19 for stage 7c (pacing reads
+                              # per-account hourly_cap/max_per_wake instead
+                              # of module constants, 2026-08-14) -- decide()'s
+                              # 6 gate-isolation calls plus the ledger-union
+                              # and double-count-trap calls updated to the
+                              # new signature (no new PASS from those, same
+                              # assertions); NEW: 4 max_per_wake/hourly_cap
+                              # param-drives-the-gate discriminators, 6
+                              # Config.default_hourly_cap/default_max_per_wake
+                              # parity+override checks, 1
+                              # FORBIDDEN_CONFIG_KEYS-contains-the-3-new-keys
+                              # check, 4 resolve_limits account-override-vs-
+                              # Config-default cases (hourly_cap x2,
+                              # max_per_wake x2), 3 N=1 inert-parity checks
+                              # (hourly_cap==3, max_per_wake==3, decide still
+                              # blocks at 3 exactly as the pre-stage-7c module
+                              # constant did), and 1 mutation-verify
+                              # discriminator on poster.run's own decide()
+                              # call site (an hourly_cap/max_per_wake param
+                              # swap there is caught only by a test whose
+                              # account has genuinely different values for
+                              # the two -- confirmed to fail under that exact
+                              # mutation, then reverted). RECOUNTED via
+                              # `python tests_logic.py | grep -c '^PASS'`, not
+                              # computed by addition.
+                              # 1645 -> 1655: +10 for posting_account's
                               # stage 7b (parsing Priority/Hourly_Cap/
                               # Max_Per_Wake/Ramp_Start_Date, 2026-08-14) --
                               # the widened 11-column ACCOUNTS_COLUMNS
