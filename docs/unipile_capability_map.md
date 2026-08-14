@@ -12,9 +12,12 @@ Everything below is read from the **OpenAPI spec** served by the Unipile MCP
 server (`list-endpoints`, `get-endpoint`). That is a primary source for the
 *contract*, but:
 
-- **No call in this document has been executed against the live API.** Response
-  shapes are as specified, not as observed. The spec and the provider have
-  disagreed before in this project.
+- **No call in this document has been executed against the live API** — with
+  one exception, **§1a (2026-08-14), which is LIVE-VERIFIED** against one real
+  post and now governs where it disagrees with the spec. Everywhere else,
+  response shapes are as specified, not as observed. The spec and the provider
+  have disagreed before in this project — and §1a found one such disagreement
+  (`network_distance` values).
 - Where the spec marks a field optional, it is recorded as optional here. Do not
   design a metric on a field that is not `required` without checking it is
   actually populated on a real LinkedIn comment first.
@@ -43,7 +46,7 @@ correctly: `unipile.UnipileClient.resolve_post()` resolves it fresh from
 | `reaction_counter` | **yes** | likes on our comment |
 | `reply_counter` | **yes** | replies to our comment |
 | `impressions_counter` | **no** | reach denominator — **may be absent** |
-| `author_details.network_distance` | yes | `FIRST_DEGREE`/`SECOND_DEGREE`/`THIRD_DEGREE`/`OUT_OF_NETWORK` |
+| `author_details.network_distance` | yes | **observed value is `DISTANCE_3`, NOT the spec's `THIRD_DEGREE` (see §1a) — the spec enum names are wrong** |
 | `id`, `post_id`, `post_urn`, `author`, `date`, `text` | yes | identity, attribution |
 | `thread_id`, `picture_url`, `user_reacted` | no | |
 
@@ -69,6 +72,70 @@ the reply thread, each reply carrying its own author and `network_distance`.
 
 So the original binary is available as a sub-case of a richer call, not as a
 separate mechanism.
+
+---
+
+## 1a. LIVE-VERIFIED reply shape (2026-08-14) — the Stage-6 gate
+
+**Read-only probe run `31772370701`** (`reply-shape-probe.yml` /
+`probe_reply_shape.py`), against **QID 391, Keisha Averett's post**
+(`activity:7492565205286137856`), account `rQIliTedRbOpg93c7373TA` (Brent's
+testing account). Wayfinder [#160]. This is the confirmation
+`src/unipile.py`'s docstring requires before `list_comments` is built. Two
+GET calls, no post, no sheet write.
+
+`resolve_post` → `social_id = "urn:li:activity:7492565205286137856"` (full URN
+form; URL-encoded into the comments path and accepted), `comment_counter = 2`.
+
+**Both calls returned `{ "object": "CommentList", "items": [...], "cursor",
+"total_items", "paging": {start, page_count, total_count} }`.** On the
+`comment_id`-filtered call `total_items` and `paging.total_count` are **`null`**
+— only the unfiltered top-level call populates the counts.
+
+**The four open questions (see §5), now RESOLVED:**
+
+1. **Q1 — id equality: YES.** The top-level list returned our comment with
+   `id == "7492928129771077632"`, byte-for-byte our `Posted_Comment_ID`. **The
+   clean join key works; the fragile author+text fallback is not needed.**
+2. **Q2 — `comment_id` filter returns replies-UNDER-ours: YES.**
+   `?comment_id=<ours>` returned exactly one row — Keisha's reply
+   (`id 7493699111410626561`), **not** our own comment and **not** the post's
+   other top-level comments. Independent confirmation: **each reply carries
+   `thread_id == our comment id`** (`"7492928129771077632"`), a second usable
+   join key.
+3. **Q3 — which `anyOf` shape: the LinkedIn-flavored one.** Keys observed:
+   `object, id, post_id, post_urn, date, author, author_details{ id,
+   is_company, headline, profile_url, network_distance, profile_picture_url },
+   text, reaction_counter, reply_counter`. **`date` is ISO-8601 with ms + `Z`;
+   there is NO `created_at` and NO `parent_comment_id`** — replies link upward
+   via `thread_id`, not the Instagram-flavored `parent_comment_id`.
+4. **Q4 — optional fields, populated selectively:**
+   - `impressions_counter` — **present on our own top-level comment (value 4),
+     ABSENT on the reply.** Do not assume it on a replier's comment.
+   - `thread_id` — **absent on top-level, present on the reply** (= parent
+     comment id). It only appears on replies.
+   - `network_distance` — **present, but the observed value is `DISTANCE_3`,
+     NOT the spec's `THIRD_DEGREE`/`OUT_OF_NETWORK`.** The spec enum names are
+     wrong; the real form is `DISTANCE_1|2|3` (out-of-network form unobserved).
+     **Any connection/DM gate keyed on `FIRST_DEGREE` etc. (incl. wayfinder
+     #156's research) must switch to `DISTANCE_1`.** Caveat: our OWN comment's
+     `author_details.network_distance` also read `DISTANCE_3`, which is
+     nonsensical as a self-distance — so the field's *meaning* on a
+     self-authored row needs interpretation before it gates anything; on the
+     *replier's* row it is the value we want.
+
+**Bonus finding for the DM/connection path (wayfinder #156, and the
+"recipient resolution" fog):** the replier's `author_details.id`
+(`"ACoAAAm3AHoB082k80H97HnWSxTyw48UQgFAoQA"`) **is the LinkedIn `provider_id`**
+that `POST /chats` and `POST /users/invite` need — returned **inline on the
+reply object**. So provider_id comes free with the reply; a separate
+`GET /users/{identifier}` is only needed for the fields the reply does NOT
+carry (`is_relationship`, `can_send_inmail`, `invitation`).
+
+**Still unverified** (this post had one reply from one 3rd-degree replier):
+the out-of-network `network_distance` form, the batch path (§3 /
+open-Q2), impressions on a *reply*, and any multi-reply / paging behaviour
+(`cursor` was `null` here).
 
 ---
 
@@ -139,13 +206,13 @@ queue has **no outcome column of any kind** — it ends at `Posted_Comment_ID`,
 
 ## 5. Open questions for the architecture review
 
-1. **Is the `comment_id` returned by `POST` the same identifier the comments
-   list returns as `id`?** Unverified, and load-bearing. If they differ, our
-   comment has to be located by author + text match, which is fragile against
-   the repair pass and against LinkedIn truncation.
+1. **~~Is the `comment_id` returned by `POST` the same identifier the comments
+   list returns as `id`?~~ RESOLVED 2026-08-14 (§1a): YES, byte-for-byte.** The
+   clean join key works; the author+text fallback is not needed.
 2. **Per-post polling or batch?** ~25 calls/day versus ~1. Depends entirely on
    whether `GET /api/v1/users/{identifier}/comments` returns the counters.
-   Verify before designing.
+   Verify before designing. **(Still open — §1a verified only the per-post
+   path; the batch path is untouched.)**
 3. **When is the counter sampled?** Counters keep rising. A reading at 48h and
    one at 7d are *different metrics*. Pick one sampling age and freeze it, or
    cross-version comparison is meaningless. This is a measurement-design
