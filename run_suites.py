@@ -160,7 +160,33 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1687), # 1678 -> 1687: +9 for stage 7e (poster.py's
+    ("tests_logic.py", 1704), # 1687 -> 1704: +17 for stage 7f (the warm-up
+                              # ramp, docs/multi_account_priority_plan_
+                              # 2026-08-12.md "Warm-up ramp"). New
+                              # `limits._ramp_allowance` pure helper plus its
+                              # application inside `resolve_limits` (an outer
+                              # `min()` against the cap already computed) and
+                              # `Config.default_ramp_days` (blocked in
+                              # sheet_maintenance.FORBIDDEN_CONFIG_KEYS since
+                              # stage 7c). 11 checks on `_ramp_allowance`
+                              # itself (inert-on-None, day-0, future-start,
+                              # midpoint, ramp-complete, only-ever-lowers x2,
+                              # cap=0 across all three branches x3), 3
+                              # end-to-end through `resolve_limits` (mid-ramp
+                              # lowers daily_cap, hourly_cap/max_per_wake
+                              # untouched by the ramp x2), 1 proving the
+                              # blank-Ramp_Start_Date inert guarantee through
+                              # the full seam, 2 for `Config.default_ramp_days`
+                              # (absent -> 14, sheet wins), 1 re-asserting
+                              # FORBIDDEN_CONFIG_KEYS membership (the SET
+                              # already carried default_ramp_days as of stage
+                              # 7c; this is a fresh discriminating check on
+                              # it, not a duplicate of the stage-7c one, which
+                              # asserts the same membership by subset
+                              # comparison of all three defaults together) --
+                              # 17 new checks total.
+                              # RECOUNTED from `grep -c '^PASS'`. [2026-08-14]
+                              # 1678 -> 1687: +9 for stage 7e (poster.py's
                               # _select_fresh_target: two-tier candidate
                               # ordering -- urgent tier (eb <= today +
                               # urgency_days) most-urgent-first with absolute

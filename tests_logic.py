@@ -8052,6 +8052,10 @@ class _PostCfg3:
     # not just the tests that reach a real post.
     default_hourly_cap = 3
     default_max_per_wake = 3
+    # default_ramp_days [stage 7f, 2026-08-14]: resolve_limits reads this
+    # unconditionally too (the ramp is applied inside the same call), same
+    # reason as the two attributes above.
+    default_ramp_days = 14
     urgency_days = 7  # stage 7e, 2026-08-14: _select_fresh_target now takes it
     next_post_not_before = None
     spacing_minutes = (35, 60)
@@ -8475,6 +8479,9 @@ class _PWCfg:
     # limits.resolve_limits -- the N=1 parity this stage promises.
     default_hourly_cap = 3
     default_max_per_wake = 3
+    # default_ramp_days [stage 7f, 2026-08-14]: same reason as the two
+    # attributes above -- resolve_limits reads it unconditionally.
+    default_ramp_days = 14
     urgency_days = 7  # stage 7e, 2026-08-14: _select_fresh_target now takes it
     next_post_not_before = None
     spacing_minutes = (20, 40)
@@ -9628,6 +9635,93 @@ check("poster.run: hourly_cap/max_per_wake reach decide() in the correct "
       _mv7c_sum.get("skipped_reason") == "rolling hourly cap 1 reached"
       and not _mv7c_sum.get("posted"),
       str(_mv7c_sum))
+
+# --- limits._ramp_allowance / resolve_limits ramp [stage 7f, 2026-08-14] ---
+# docs/multi_account_priority_plan_2026-08-12.md "Warm-up ramp". Every
+# existing account has a blank Ramp_Start_Date (None) -- the FIRST check
+# below is the inert guarantee this whole stage promises.
+_ra = _lim._ramp_allowance
+
+check("_ramp_allowance: None (blank OR malformed) -> NO ramp, full "
+      "configured cap -- the inert guarantee for every existing account",
+      _ra(None, date(2026, 8, 14), 25, 14) == 25,
+      _ra(None, date(2026, 8, 14), 25, 14))
+
+check("_ramp_allowance: start == today (day 0) -> minimum allowance 1",
+      _ra(date(2026, 8, 14), date(2026, 8, 14), 25, 14) == 1,
+      _ra(date(2026, 8, 14), date(2026, 8, 14), 25, 14))
+
+check("_ramp_allowance: start in the FUTURE -> still the minimum allowance "
+      "1, not the full cap -- exceptions default closed",
+      _ra(date(2026, 8, 20), date(2026, 8, 14), 25, 14) == 1,
+      _ra(date(2026, 8, 20), date(2026, 8, 14), 25, 14))
+
+check("_ramp_allowance: midpoint -- start=today-7, ramp_days=14, cap=25 -> "
+      "1 + 24*7/14 = 13",
+      _ra(date(2026, 8, 7), date(2026, 8, 14), 25, 14) == 13,
+      _ra(date(2026, 8, 7), date(2026, 8, 14), 25, 14))
+
+check("_ramp_allowance: days_elapsed >= default_ramp_days -> ramp complete, "
+      "full cap",
+      _ra(date(2026, 7, 31), date(2026, 8, 14), 25, 14) == 25,
+      _ra(date(2026, 7, 31), date(2026, 8, 14), 25, 14))
+
+check("_ramp_allowance: only ever LOWERS -- a completed ramp returns "
+      "exactly the cap, never above it",
+      _ra(date(2026, 6, 1), date(2026, 8, 14), 25, 14) == 25,
+      _ra(date(2026, 6, 1), date(2026, 8, 14), 25, 14))
+check("_ramp_allowance: only ever LOWERS -- a mid-ramp value is strictly "
+      "below the configured cap",
+      _ra(date(2026, 8, 7), date(2026, 8, 14), 25, 14) < 25,
+      _ra(date(2026, 8, 7), date(2026, 8, 14), 25, 14))
+
+check("_ramp_allowance: cap=0 stays 0 at day 0 (min(1,0) branch)",
+      _ra(date(2026, 8, 14), date(2026, 8, 14), 0, 14) == 0,
+      _ra(date(2026, 8, 14), date(2026, 8, 14), 0, 14))
+check("_ramp_allowance: cap=0 stays 0 mid-ramp (floor branch)",
+      _ra(date(2026, 8, 7), date(2026, 8, 14), 0, 14) == 0,
+      _ra(date(2026, 8, 7), date(2026, 8, 14), 0, 14))
+check("_ramp_allowance: cap=0 stays 0 once complete",
+      _ra(date(2026, 7, 1), date(2026, 8, 14), 0, 14) == 0,
+      _ra(date(2026, 7, 1), date(2026, 8, 14), 0, 14))
+
+# --- resolve_limits end-to-end: the ramp lowers daily_cap only -------------
+_ramp_cfg = _SmConfig(raw={"daily_post_cap": "25", "default_ramp_days": "14"})
+_ramp_acct = PostingAccount(account_id="acct-ramp", display_name="",
+                             public_identifier="", enabled=True,
+                             daily_cap=None, weekend_cap=None,
+                             ramp_start_date=date(2026, 8, 7))
+_ramp_now = datetime(2026, 8, 14, 15, 0, 0)  # a Friday -- weekday branch
+_ramp_lim = _lim.resolve_limits(_ramp_acct, _ramp_cfg, _ramp_now)
+check("resolve_limits: a mid-ramp Ramp_Start_Date lowers daily_cap to the "
+      "ramp allowance (13), not the configured 25",
+      _ramp_lim.daily_cap == 13, _ramp_lim)
+check("resolve_limits: the ramp does NOT touch hourly_cap",
+      _ramp_lim.hourly_cap == pacing.MAX_POSTS_PER_HOUR, _ramp_lim)
+check("resolve_limits: the ramp does NOT touch max_per_wake",
+      _ramp_lim.max_per_wake == pacing.MAX_POSTS_PER_WAKE, _ramp_lim)
+
+_noramp_acct = PostingAccount(account_id="acct-noramp", display_name="",
+                               public_identifier="", enabled=True,
+                               daily_cap=None, weekend_cap=None,
+                               ramp_start_date=None)
+_noramp_lim = _lim.resolve_limits(_noramp_acct, _ramp_cfg, _ramp_now)
+check("resolve_limits: a blank Ramp_Start_Date leaves daily_cap unchanged "
+      "at the configured cap -- the inert guarantee, exercised through the "
+      "full resolve_limits seam rather than the helper alone",
+      _noramp_lim.daily_cap == 25, _noramp_lim)
+
+# --- Config.default_ramp_days [stage 7f] ------------------------------------
+check("Config.default_ramp_days: absent -> code default 14",
+      _SmConfig(raw={}).default_ramp_days == 14, _SmConfig(raw={}).default_ramp_days)
+check("Config.default_ramp_days: the sheet wins over the code default",
+      _SmConfig(raw={"default_ramp_days": "21"}).default_ramp_days == 21,
+      _SmConfig(raw={"default_ramp_days": "21"}).default_ramp_days)
+
+check("sheet_maintenance.FORBIDDEN_CONFIG_KEYS: default_ramp_days is "
+      "BLOCKED [stage 7f]",
+      "default_ramp_days" in _sm.FORBIDDEN_CONFIG_KEYS,
+      _sm.FORBIDDEN_CONFIG_KEYS)
 
 # --- run_log.alert: GitHub Issue alerting [2026-08-04] ----------------------
 # Before this, alert() had ZERO tests -- both integration suites monkeypatch it
