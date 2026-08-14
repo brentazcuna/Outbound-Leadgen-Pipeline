@@ -160,7 +160,26 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1678), # 1674 -> 1678: +4 for stage 7d (assignment.py's
+    ("tests_logic.py", 1687), # 1678 -> 1687: +9 for stage 7e (poster.py's
+                              # _select_fresh_target: two-tier candidate
+                              # ordering -- urgent tier (eb <= today +
+                              # urgency_days) most-urgent-first with absolute
+                              # precedence, slack tier by Total descending,
+                              # ties on Queue_ID; new cfg.urgency_days, code
+                              # default 7, docs/multi_account_priority_plan_
+                              # 2026-08-12.md). The plan's explicit 7e trap
+                              # (tier precedence beats a bare Total sort) plus
+                              # within-urgent, within-slack (incl. a Total
+                              # tie), the inclusive urgency_days boundary on
+                              # both sides, the QID 209 sweep-all-expired
+                              # invariant preserved under the split, and
+                              # _total_of blank/malformed -> sorts last --
+                              # 9 new checks, all discriminating (verified by
+                              # breaking the group split, the sign on Total,
+                              # the boundary operator, and the sweep-vs-fresh
+                              # grouping in turn and reading the failure).
+                              # RECOUNTED from `grep -c '^PASS'`. [2026-08-14]
+                              # 1674 -> 1678: +4 for stage 7d (assignment.py's
                               # rule 2 replaced: least-recently-posted ->
                               # priority waterfall, 2026-08-14). The 7
                               # existing pick_account(...) call sites dropped
