@@ -82,6 +82,30 @@ class Config:
         return int(float(self.raw.get("weekend_post_cap", "0")))
 
     @property
+    def default_hourly_cap(self) -> int:
+        """The per-account default a blank Accounts `Hourly_Cap` cell
+        inherits (stage 7c, docs/multi_account_priority_plan_2026-08-12.md).
+
+        The `"3"` literal MUST equal `pacing.MAX_POSTS_PER_HOUR` -- it is not
+        imported from there (importing `pacing` here would risk a
+        config<->pacing import cycle) so the two are pinned equal by a
+        parity test in tests_logic.py instead. This is a BLOCKED Config key
+        (sheet_maintenance.FORBIDDEN_CONFIG_KEYS): like the caps, it decides
+        how fast a real LinkedIn identity is allowed to post."""
+        return int(float(self.raw.get("default_hourly_cap", "3")))
+
+    @property
+    def default_max_per_wake(self) -> int:
+        """The per-account default a blank Accounts `Max_Per_Wake` cell
+        inherits (stage 7c, docs/multi_account_priority_plan_2026-08-12.md).
+
+        The `"3"` literal MUST equal `pacing.MAX_POSTS_PER_WAKE` -- not
+        imported, for the same import-cycle reason as `default_hourly_cap`
+        above, and pinned equal by the same parity test. Also a BLOCKED
+        Config key."""
+        return int(float(self.raw.get("default_max_per_wake", "3")))
+
+    @property
     def posting_window(self) -> tuple[str, str]:
         # Catch-up throughput [2026-08-03], operator's explicit request:
         # 08:00-20:00 (was 08:30-17:30) widens the window to 720 minutes so a

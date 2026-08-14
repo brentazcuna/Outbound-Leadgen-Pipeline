@@ -678,10 +678,18 @@ def run(cfg: Config) -> dict:
         available: list[PostingAccount] = []
         first_blocked_reason: str | None = None
         for _account in accounts:
-            _cap = _todays_cap(cfg, now, _account)
+            # _lim [stage 7c]: resolves ALL THREE per-account limits in one
+            # call -- daily_cap (was the standalone _todays_cap() call this
+            # replaced), hourly_cap and max_per_wake (were bare
+            # pacing.MAX_POSTS_PER_HOUR / MAX_POSTS_PER_WAKE reads). See
+            # src/limits.py's docstring for the override-wins-else-Config-
+            # default resolution each field uses.
+            _lim = limits.resolve_limits(_account, cfg, now)
             _decision = pacing.decide(
                 ledger=led.for_account(_account.account_id),
-                cap=_cap,
+                cap=_lim.daily_cap,
+                hourly_cap=_lim.hourly_cap,
+                max_per_wake=_lim.max_per_wake,
                 now=now,
                 npnb=npnb_by_account.get(_account.account_id),
             )
@@ -708,6 +716,17 @@ def run(cfg: Config) -> dict:
         # ceiling has already emptied `available` on the branch above (both
         # counts are identical then), so this branch is inert for today's
         # single-account case and exists for N>1.
+        #
+        # DELIBERATELY STILL THE BARE MODULE CONSTANT, not a per-account
+        # `_lim.max_per_wake` [stage 7c]. This bound is about the WAKE as a
+        # whole (how many posts may N accounts together emit in one wake
+        # burst), not about any one account's own ceiling -- per-account
+        # `max_per_wake` is what pacing.decide() already enforced above, per
+        # account, inside the loop. Making this one per-account would let it
+        # drift with whichever account's limits happened to be resolved
+        # last, which is not what "global" means. See stage 7c's plan
+        # (docs/multi_account_priority_plan_2026-08-12.md) -- do not change
+        # this to a per-account value.
         if led.posts_this_wake_total() >= pacing.MAX_POSTS_PER_WAKE:
             break
 

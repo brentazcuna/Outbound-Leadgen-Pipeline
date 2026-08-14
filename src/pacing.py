@@ -149,6 +149,8 @@ def decide(
     *,
     ledger: AccountLedger,
     cap: int,
+    hourly_cap: int,
+    max_per_wake: int,
     now: datetime,
     npnb: datetime | None,
 ) -> Allowed | Blocked:
@@ -156,13 +158,24 @@ def decide(
     inline `if ...: break` checks that used to open poster.run()'s while
     loop. [2026-08-06; takes an AccountLedger since 2026-08-13]
 
+    `hourly_cap` / `max_per_wake` [stage 7c, 2026-08-14]: passed in by the
+    caller, which resolves them per-account via `limits.resolve_limits` (an
+    Accounts-tab override, else the Config `default_hourly_cap` /
+    `default_max_per_wake`). NO DEFAULTS HERE ON PURPOSE -- every caller must
+    say explicitly what it means, rather than silently inheriting the module
+    constants below by omission. Those module constants remain the CANONICAL
+    CODE DEFAULT (pinned equal to `Config.default_hourly_cap` /
+    `default_max_per_wake` by a parity test) and are still read directly by
+    the global cross-account bound in poster.run -- see that call site's
+    comment for why that one stays a bare module constant.
+
     Checks in EXACTLY this order, returning the FIRST that blocks -- this
     order matches poster.run()'s former inline loop order exactly and must
     not be reordered:
-    1. per-wake ceiling (MAX_POSTS_PER_WAKE)
+    1. per-wake ceiling (`max_per_wake`)
     2. daily cap
     3. spacing (npnb > now)
-    4. rolling hourly cap (MAX_POSTS_PER_HOUR) -- re-evaluated fresh before
+    4. rolling hourly cap (`hourly_cap`) -- re-evaluated fresh before
        EVERY post, not just once at wake start, because it changes as this
        wake posts (the Ledger's recorded stamps grow each time this wake
        succeeds).
@@ -181,12 +194,12 @@ def decide(
     against a cap of 25. The gate below was correct then and is unchanged now
     -- see src/ledger.py for why the fix belongs in the input.
     """
-    if ledger.posts_this_wake() >= MAX_POSTS_PER_WAKE:
-        return Blocked(f"per-wake ceiling {MAX_POSTS_PER_WAKE} reached")
+    if ledger.posts_this_wake() >= max_per_wake:
+        return Blocked(f"per-wake ceiling {max_per_wake} reached")
     if ledger.posted_today(now) >= cap:
         return Blocked(f"daily cap {cap} reached")
     if npnb is not None and npnb > now:
         return Blocked(f"spacing: next post not before {npnb.isoformat()}")
-    if ledger.posted_since(now - timedelta(minutes=60)) >= MAX_POSTS_PER_HOUR:
-        return Blocked(f"rolling hourly cap {MAX_POSTS_PER_HOUR} reached")
+    if ledger.posted_since(now - timedelta(minutes=60)) >= hourly_cap:
+        return Blocked(f"rolling hourly cap {hourly_cap} reached")
     return Allowed()

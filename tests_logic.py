@@ -5133,7 +5133,12 @@ try:
     # GUARD 1: the keys that decide whether comments post to a real person's
     # LinkedIn must be unwritable in every mode.
     _BLOCKED_MUST_INCLUDE = {"pipeline_enabled", "generation_enabled",
-                             "verifier_enabled", "daily_post_cap", "weekend_post_cap"}
+                             "verifier_enabled", "daily_post_cap", "weekend_post_cap",
+                             # [stage 7c, 2026-08-14] these decide how fast a
+                             # real LinkedIn identity may post/ramp, same
+                             # reason as the caps above.
+                             "default_hourly_cap", "default_max_per_wake",
+                             "default_ramp_days"}
     check("sheet_maintenance: every posting-decision key is blocked",
           _BLOCKED_MUST_INCLUDE <= _sm.FORBIDDEN_CONFIG_KEYS,
           str(sorted(_BLOCKED_MUST_INCLUDE - _sm.FORBIDDEN_CONFIG_KEYS)))
@@ -7264,7 +7269,12 @@ try:
     # GUARD 1: the keys that decide whether comments post to a real person's
     # LinkedIn must be unwritable in every mode.
     _BLOCKED_MUST_INCLUDE = {"pipeline_enabled", "generation_enabled",
-                             "verifier_enabled", "daily_post_cap", "weekend_post_cap"}
+                             "verifier_enabled", "daily_post_cap", "weekend_post_cap",
+                             # [stage 7c, 2026-08-14] these decide how fast a
+                             # real LinkedIn identity may post/ramp, same
+                             # reason as the caps above.
+                             "default_hourly_cap", "default_max_per_wake",
+                             "default_ramp_days"}
     check("sheet_maintenance: every posting-decision key is blocked",
           _BLOCKED_MUST_INCLUDE <= _sm.FORBIDDEN_CONFIG_KEYS,
           str(sorted(_BLOCKED_MUST_INCLUDE - _sm.FORBIDDEN_CONFIG_KEYS)))
@@ -7936,6 +7946,14 @@ class _PostCfg3:
     unipile_account_id = "acct"
     daily_post_cap = 3
     weekend_post_cap = 3
+    # default_hourly_cap / default_max_per_wake [stage 7c, 2026-08-14]: the
+    # per-account loop inside poster.run's while-loop calls
+    # limits.resolve_limits(account, cfg, now) UNCONDITIONALLY, before it
+    # even looks at candidate rows -- so every _post3.run(_PostCfg3())
+    # call above (including the empty-queue ones) needs these attributes,
+    # not just the tests that reach a real post.
+    default_hourly_cap = 3
+    default_max_per_wake = 3
     next_post_not_before = None
     spacing_minutes = (35, 60)
     posting_window = ("08:00", "20:00")  # needed by the catch-up anchor clamp
@@ -8351,6 +8369,13 @@ class _PWCfg:
     unipile_account_id = "acct"
     daily_post_cap = 25
     weekend_post_cap = 25   # sidesteps the weekday branch of _todays_cap
+    # default_hourly_cap / default_max_per_wake [stage 7c, 2026-08-14]: match
+    # pacing's module constants so every _pw_run / _pw_run_multi test (whose
+    # PostingAccount fixtures leave hourly_cap/max_per_wake at their None
+    # default) keeps resolving to exactly today's numbers via
+    # limits.resolve_limits -- the N=1 parity this stage promises.
+    default_hourly_cap = 3
+    default_max_per_wake = 3
     next_post_not_before = None
     spacing_minutes = (20, 40)
     posting_window = ("08:00", "20:00")
@@ -8857,7 +8882,8 @@ for _i in range(pacing.MAX_POSTS_PER_WAKE):
     _pd_wake_full.record("acct-a", _PD_NOW)
 _pd_d1 = pacing.decide(
     ledger=_pd_wake_full.for_account("acct-a"),
-    cap=999, now=_PD_NOW, npnb=None,
+    cap=999, hourly_cap=pacing.MAX_POSTS_PER_HOUR,
+    max_per_wake=pacing.MAX_POSTS_PER_WAKE, now=_PD_NOW, npnb=None,
 )
 check("decide: per-wake ceiling blocks in isolation",
       isinstance(_pd_d1, pacing.Blocked) and "per-wake ceiling" in _pd_d1.reason,
@@ -8867,7 +8893,8 @@ check("decide: per-wake ceiling blocks in isolation",
 #    per-wake ceiling; no npnb; no recent posts).
 _pd_d2 = pacing.decide(
     ledger=_lg.Ledger.from_rows(_pd_no_rows, "acct-a").for_account("acct-a"),
-    cap=0, now=_PD_NOW, npnb=None,
+    cap=0, hourly_cap=pacing.MAX_POSTS_PER_HOUR,
+    max_per_wake=pacing.MAX_POSTS_PER_WAKE, now=_PD_NOW, npnb=None,
 )
 check("decide: daily cap blocks in isolation",
       isinstance(_pd_d2, pacing.Blocked) and "daily cap" in _pd_d2.reason,
@@ -8877,7 +8904,9 @@ check("decide: daily cap blocks in isolation",
 #    reached, no recent posts).
 _pd_d3 = pacing.decide(
     ledger=_lg.Ledger.from_rows(_pd_no_rows, "acct-a").for_account("acct-a"),
-    cap=999, now=_PD_NOW, npnb=_PD_NOW + timedelta(minutes=5),
+    cap=999, hourly_cap=pacing.MAX_POSTS_PER_HOUR,
+    max_per_wake=pacing.MAX_POSTS_PER_WAKE, now=_PD_NOW,
+    npnb=_PD_NOW + timedelta(minutes=5),
 )
 check("decide: spacing (npnb in the future) blocks in isolation",
       isinstance(_pd_d3, pacing.Blocked) and "spacing" in _pd_d3.reason,
@@ -8893,7 +8922,8 @@ _pd_hour_full = [
 ]
 _pd_d4 = pacing.decide(
     ledger=_lg.Ledger.from_rows(_pd_hour_full, "acct-a").for_account("acct-a"),
-    cap=999, now=_PD_NOW, npnb=None,
+    cap=999, hourly_cap=pacing.MAX_POSTS_PER_HOUR,
+    max_per_wake=pacing.MAX_POSTS_PER_WAKE, now=_PD_NOW, npnb=None,
 )
 check("decide: rolling hourly cap blocks in isolation",
       isinstance(_pd_d4, pacing.Blocked) and "rolling hourly cap" in _pd_d4.reason,
@@ -8904,7 +8934,9 @@ check("decide: rolling hourly cap blocks in isolation",
 #    never spacing.
 _pd_d5 = pacing.decide(
     ledger=_lg.Ledger.from_rows(_pd_no_rows, "acct-a").for_account("acct-a"),
-    cap=0, now=_PD_NOW, npnb=_PD_NOW + timedelta(minutes=5),
+    cap=0, hourly_cap=pacing.MAX_POSTS_PER_HOUR,
+    max_per_wake=pacing.MAX_POSTS_PER_WAKE, now=_PD_NOW,
+    npnb=_PD_NOW + timedelta(minutes=5),
 )
 check("decide: precedence -- cap AND spacing both block, but the reported "
       "reason is the CAP one (cap is checked before spacing)",
@@ -8914,10 +8946,55 @@ check("decide: precedence -- cap AND spacing both block, but the reported "
 # 6. Allowed(): nothing blocks.
 _pd_d6 = pacing.decide(
     ledger=_lg.Ledger.from_rows(_pd_no_rows, "acct-a").for_account("acct-a"),
-    cap=999, now=_PD_NOW, npnb=None,
+    cap=999, hourly_cap=pacing.MAX_POSTS_PER_HOUR,
+    max_per_wake=pacing.MAX_POSTS_PER_WAKE, now=_PD_NOW, npnb=None,
 )
 check("decide: Allowed() when nothing blocks",
       isinstance(_pd_d6, pacing.Allowed), str(_pd_d6))
+
+# --- decide(): max_per_wake / hourly_cap are now PARAMETERS, not module
+# constants -- stage 7c. Discriminate by proving the PARAM, not the module
+# constant, drives the gate: raising the param past a ledger state that a
+# lower value blocks must flip Blocked -> Allowed at the SAME ledger state.
+_pd_wake3 = _lg.Ledger.from_rows(_pd_no_rows, "acct-a")
+for _i in range(3):
+    _pd_wake3.record("acct-a", _PD_NOW)
+_pd_d7_low = pacing.decide(
+    ledger=_pd_wake3.for_account("acct-a"),
+    cap=999, hourly_cap=999, max_per_wake=3, now=_PD_NOW, npnb=None,
+)
+_pd_d7_high = pacing.decide(
+    ledger=_pd_wake3.for_account("acct-a"),
+    cap=999, hourly_cap=999, max_per_wake=5, now=_PD_NOW, npnb=None,
+)
+check("decide: max_per_wake=3 blocks a ledger with 3 posts this wake",
+      isinstance(_pd_d7_low, pacing.Blocked) and "per-wake ceiling" in _pd_d7_low.reason,
+      str(_pd_d7_low))
+check("decide: ...and max_per_wake=5 ALLOWS the identical ledger state -- "
+      "the per-account param drives the gate, not a hardcoded constant",
+      isinstance(_pd_d7_high, pacing.Allowed), str(_pd_d7_high))
+
+_pd_hour3_rows = [
+    _pd_row(60 + i, posted_status=_PS_POSTED2,
+            posted_at=(_PD_NOW - timedelta(minutes=5)).isoformat(timespec="seconds"),
+            posted_by_account="acct-a")
+    for i in range(3)
+]
+_pd_hour3_led = _lg.Ledger.from_rows(_pd_hour3_rows, "acct-a").for_account("acct-a")
+_pd_d8_low = pacing.decide(
+    ledger=_pd_hour3_led, cap=999, hourly_cap=3, max_per_wake=999,
+    now=_PD_NOW, npnb=None,
+)
+_pd_d8_high = pacing.decide(
+    ledger=_pd_hour3_led, cap=999, hourly_cap=5, max_per_wake=999,
+    now=_PD_NOW, npnb=None,
+)
+check("decide: hourly_cap=3 blocks a ledger with 3 posts in the trailing hour",
+      isinstance(_pd_d8_low, pacing.Blocked) and "rolling hourly cap" in _pd_d8_low.reason,
+      str(_pd_d8_low))
+check("decide: ...and hourly_cap=5 ALLOWS the identical ledger state -- "
+      "the per-account param drives the gate, not a hardcoded constant",
+      isinstance(_pd_d8_high, pacing.Allowed), str(_pd_d8_high))
 
 # --- src/assignment.py: Stage 5 -- WHICH available account posts a row
 # [2026-08-06] ----------------------------------------------------------
@@ -9291,6 +9368,116 @@ check("EffectiveLimits carries exactly three fields",
       set(_lim.EffectiveLimits.__dataclass_fields__.keys())
       == {"daily_cap", "hourly_cap", "max_per_wake"},
       set(_lim.EffectiveLimits.__dataclass_fields__.keys()))
+
+# --- Config.default_hourly_cap / default_max_per_wake [stage 7c, 2026-08-14]
+# The per-account default a blank Accounts Hourly_Cap/Max_Per_Wake cell
+# inherits. THE PARITY PIN: the "3" code default must equal pacing's module
+# constants, and it is not imported (import-cycle risk) -- so this test IS
+# the thing that would catch the two drifting.
+check("Config.default_hourly_cap: absent -> code default 3",
+      _SmConfig(raw={}).default_hourly_cap == 3, _SmConfig(raw={}).default_hourly_cap)
+check("Config.default_hourly_cap: PARITY -- the code default equals "
+      "pacing.MAX_POSTS_PER_HOUR, the constant it is not imported from",
+      _SmConfig(raw={}).default_hourly_cap == pacing.MAX_POSTS_PER_HOUR,
+      (_SmConfig(raw={}).default_hourly_cap, pacing.MAX_POSTS_PER_HOUR))
+check("Config.default_hourly_cap: the sheet wins over the code default",
+      _SmConfig(raw={"default_hourly_cap": "7"}).default_hourly_cap == 7,
+      _SmConfig(raw={"default_hourly_cap": "7"}).default_hourly_cap)
+
+check("Config.default_max_per_wake: absent -> code default 3",
+      _SmConfig(raw={}).default_max_per_wake == 3, _SmConfig(raw={}).default_max_per_wake)
+check("Config.default_max_per_wake: PARITY -- the code default equals "
+      "pacing.MAX_POSTS_PER_WAKE, the constant it is not imported from",
+      _SmConfig(raw={}).default_max_per_wake == pacing.MAX_POSTS_PER_WAKE,
+      (_SmConfig(raw={}).default_max_per_wake, pacing.MAX_POSTS_PER_WAKE))
+check("Config.default_max_per_wake: the sheet wins over the code default",
+      _SmConfig(raw={"default_max_per_wake": "9"}).default_max_per_wake == 9,
+      _SmConfig(raw={"default_max_per_wake": "9"}).default_max_per_wake)
+
+check("sheet_maintenance.FORBIDDEN_CONFIG_KEYS: contains all three new "
+      "stage-7c defaults",
+      {"default_hourly_cap", "default_max_per_wake", "default_ramp_days"}
+      <= _sm.FORBIDDEN_CONFIG_KEYS,
+      str(sorted({"default_hourly_cap", "default_max_per_wake", "default_ramp_days"}
+                 - _sm.FORBIDDEN_CONFIG_KEYS)))
+
+# --- resolve_limits: hourly_cap / max_per_wake now follow account-override-
+# else-Config-default, the SAME shape daily_cap already had [stage 7c] -----
+_rl_cfg = _SmConfig(raw={"default_hourly_cap": "5", "default_max_per_wake": "6"})
+_rl_override_acct = PostingAccount(account_id="acct-x", display_name="",
+                                    public_identifier="", enabled=True,
+                                    daily_cap=None, weekend_cap=None,
+                                    hourly_cap=2, max_per_wake=4)
+_rl_blank_acct = PostingAccount(account_id="acct-y", display_name="",
+                                 public_identifier="", enabled=True,
+                                 daily_cap=None, weekend_cap=None)
+check("resolve_limits: an Accounts-row Hourly_Cap overrides cfg.default_hourly_cap",
+      _lim.resolve_limits(_rl_override_acct, _rl_cfg, _tc_weekday_now).hourly_cap == 2,
+      _lim.resolve_limits(_rl_override_acct, _rl_cfg, _tc_weekday_now))
+check("resolve_limits: a blank Hourly_Cap falls back to cfg.default_hourly_cap",
+      _lim.resolve_limits(_rl_blank_acct, _rl_cfg, _tc_weekday_now).hourly_cap == 5,
+      _lim.resolve_limits(_rl_blank_acct, _rl_cfg, _tc_weekday_now))
+check("resolve_limits: an Accounts-row Max_Per_Wake overrides cfg.default_max_per_wake",
+      _lim.resolve_limits(_rl_override_acct, _rl_cfg, _tc_weekday_now).max_per_wake == 4,
+      _lim.resolve_limits(_rl_override_acct, _rl_cfg, _tc_weekday_now))
+check("resolve_limits: a blank Max_Per_Wake falls back to cfg.default_max_per_wake",
+      _lim.resolve_limits(_rl_blank_acct, _rl_cfg, _tc_weekday_now).max_per_wake == 6,
+      _lim.resolve_limits(_rl_blank_acct, _rl_cfg, _tc_weekday_now))
+
+# --- N=1 INERT PARITY, the acceptance bar for this whole stage -------------
+# A blank account against Config defaults (no sheet overrides at all) must
+# resolve to exactly today's 3/3, and decide() must return exactly what it
+# did before stage 7c for the per-wake and hourly gates -- proving nothing
+# changed for the single-account case this pipeline runs today.
+_n1_cfg = _SmConfig(raw={})
+_n1_acct = PostingAccount(account_id="acct-n1", display_name="",
+                           public_identifier="", enabled=True,
+                           daily_cap=None, weekend_cap=None)
+_n1_lim = _lim.resolve_limits(_n1_acct, _n1_cfg, _tc_weekday_now)
+check("N=1 parity: a blank account against blank Config resolves hourly_cap "
+      "to 3, unchanged from pre-stage-7c",
+      _n1_lim.hourly_cap == 3 == pacing.MAX_POSTS_PER_HOUR, _n1_lim)
+check("N=1 parity: ...and max_per_wake to 3, unchanged",
+      _n1_lim.max_per_wake == 3 == pacing.MAX_POSTS_PER_WAKE, _n1_lim)
+
+_n1_wake_full = _lg.Ledger.from_rows([], "acct-n1")
+for _i in range(3):
+    _n1_wake_full.record("acct-n1", _PD_NOW)
+_n1_decision = pacing.decide(
+    ledger=_n1_wake_full.for_account("acct-n1"), cap=999,
+    hourly_cap=_n1_lim.hourly_cap, max_per_wake=_n1_lim.max_per_wake,
+    now=_PD_NOW, npnb=None)
+check("N=1 parity: decide() with the resolved 3/3 blocks a 3-posts-this-wake "
+      "ledger on the per-wake gate, exactly as pacing.MAX_POSTS_PER_WAKE=3 "
+      "did before this stage",
+      isinstance(_n1_decision, pacing.Blocked)
+      and "per-wake ceiling" in _n1_decision.reason, str(_n1_decision))
+
+# --- poster.run's ONE call site: hourly_cap and max_per_wake must reach "
+# decide() in the RIGHT slots, not swapped [stage 7c mutation-verify] -------
+# An account whose two per-account ceilings genuinely differ (hourly_cap=1,
+# max_per_wake=5) discriminates a swap at the call site: hourly_cap=1 is
+# already met by one post in the trailing hour, so the CORRECT wiring blocks
+# the wake before it ever posts. A swap hands decide() max_per_wake=1 /
+# hourly_cap=5, under which neither gate blocks and the wake wrongly posts.
+_mv7c_acct = PostingAccount(account_id="acct-a", display_name="", public_identifier="",
+                             enabled=True, daily_cap=None, weekend_cap=None,
+                             hourly_cap=1, max_per_wake=5)
+_mv7c_cfg = _PWCfg()
+_mv7c_cfg.unipile_account_id = "acct-a"
+_mv7c_cfg.next_post_not_before = None
+_mv7c_posted_row = _pw_row(1, 2, posted_status=_PS_POSTED2,
+                            posted_at=(_PW_NOW - timedelta(minutes=5)).isoformat(timespec="seconds"))
+_mv7c_posted_row["Posted_By_Account"] = "acct-a"
+_mv7c_posted_row["Posted_Comment_ID"] = "cid-mv7c-1"
+_mv7c_fresh_row = _pw_row(2, 3)
+_mv7c_sum, *_ = _pw_run_multi(_mv7c_cfg, [_mv7c_posted_row, _mv7c_fresh_row], [_mv7c_acct], gap=30)
+check("poster.run: hourly_cap/max_per_wake reach decide() in the correct "
+      "slots -- the wake is blocked on the rolling hourly cap (already met "
+      "at 1), not allowed to post via a swapped max_per_wake of 5",
+      _mv7c_sum.get("skipped_reason") == "rolling hourly cap 1 reached"
+      and not _mv7c_sum.get("posted"),
+      str(_mv7c_sum))
 
 # --- run_log.alert: GitHub Issue alerting [2026-08-04] ----------------------
 # Before this, alert() had ZERO tests -- both integration suites monkeypatch it
@@ -11733,9 +11920,15 @@ check("ledger union: 25 real posts (21 both / 3 evidence-only / 1 status-only) "
       _lg_union_led.posted_today(_LG_NOW) == 25,
       str(_lg_union_led.posted_today(_LG_NOW)))
 check("ledger union: ...and the cap therefore BINDS, which is the whole point",
-      isinstance(pacing.decide(ledger=_lg_union_led, cap=25, now=_LG_NOW, npnb=None),
+      isinstance(pacing.decide(ledger=_lg_union_led, cap=25,
+                               hourly_cap=pacing.MAX_POSTS_PER_HOUR,
+                               max_per_wake=pacing.MAX_POSTS_PER_WAKE,
+                               now=_LG_NOW, npnb=None),
                  pacing.Blocked),
-      str(pacing.decide(ledger=_lg_union_led, cap=25, now=_LG_NOW, npnb=None)))
+      str(pacing.decide(ledger=_lg_union_led, cap=25,
+                        hourly_cap=pacing.MAX_POSTS_PER_HOUR,
+                        max_per_wake=pacing.MAX_POSTS_PER_WAKE,
+                        now=_LG_NOW, npnb=None)))
 
 # --- record(): the within-wake merge -------------------------------------
 # Replaces posted_stamps_by_account / posts_this_wake_by_account and the
@@ -11901,7 +12094,9 @@ _lg_dc = _lg.Ledger.from_rows(
 _lg_dc.record(_LG_FALLBACK, _LG_NOW)
 _lg_dc.record(_LG_FALLBACK, _LG_NOW)
 _lg_dc_decision = pacing.decide(
-    ledger=_lg_dc.for_account(_LG_FALLBACK), cap=4, now=_LG_NOW, npnb=None)
+    ledger=_lg_dc.for_account(_LG_FALLBACK), cap=4,
+    hourly_cap=pacing.MAX_POSTS_PER_HOUR, max_per_wake=pacing.MAX_POSTS_PER_WAKE,
+    now=_LG_NOW, npnb=None)
 check("ledger stage 2: decide() does NOT re-add posts_this_wake to the daily "
       "cap -- 1 posted + 2 this wake against a cap of 4 is Allowed (5 >= 4 "
       "would be the double-count)",
@@ -11910,7 +12105,9 @@ check("ledger stage 2: ...and the fixture discriminates -- posted_today really "
       "is 3, so a cap of 3 blocks it",
       _lg_dc.for_account(_LG_FALLBACK).posted_today(_LG_NOW) == 3
       and isinstance(pacing.decide(ledger=_lg_dc.for_account(_LG_FALLBACK),
-                                   cap=3, now=_LG_NOW, npnb=None), pacing.Blocked))
+                                   cap=3, hourly_cap=pacing.MAX_POSTS_PER_HOUR,
+                                   max_per_wake=pacing.MAX_POSTS_PER_WAKE,
+                                   now=_LG_NOW, npnb=None), pacing.Blocked))
 
 
 def _lg_pw_row(qid, sheet_row, posted_status="", posted_at="", by=""):
