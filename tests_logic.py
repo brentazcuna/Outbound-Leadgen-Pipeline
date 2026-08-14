@@ -3604,8 +3604,8 @@ check("UnipileClient.resolve_post: URL names /api/v1/posts/{activity_id}",
       _ut4.calls[0]["url"] == "https://x/api/v1/posts/7123456789012345678", _ut4.calls[0]["url"])
 check("UnipileClient.resolve_post: account_id passed in params",
       _ut4.calls[0]["params"] == {"account_id": "acct-77"}, _ut4.calls[0]["params"])
-check("UnipileClient.resolve_post: returns (social_id, comment_counter) from the body",
-      _ur4_result == ("urn:li:activity:123", 5), _ur4_result)
+check("UnipileClient.resolve_post: returns (social_id, comment_counter, author_provider_id) from the body",
+      _ur4_result == ("urn:li:activity:123", 5, ""), _ur4_result)
 
 # A post URL with no extractable activity id raises, message names the URL.
 try:
@@ -3629,7 +3629,30 @@ _ur5_result = _uc("acct-x", transport=_uft([_ur(200, {"social_id": "sid-1"}, "")
                    base="https://x", api_key="k").resolve_post(
     "https://www.linkedin.com/feed/update/urn:li:activity:7123456789012345672/")
 check("UnipileClient.resolve_post: missing comment_counter defaults to 0",
-      _ur5_result == ("sid-1", 0), _ur5_result)
+      _ur5_result == ("sid-1", 0, ""), _ur5_result)
+
+# Author extraction, best-effort across a few known-shaped paths -- (i) author_details.id.
+_ur6_result = _uc("acct-x", transport=_uft([_ur(200, {"social_id": "sid-a", "comment_counter": 1,
+                   "author_details": {"id": "prov-123"}}, "")]),
+                   base="https://x", api_key="k").resolve_post(
+    "https://www.linkedin.com/feed/update/urn:li:activity:7123456789012345673/")
+check("UnipileClient.resolve_post: author extraction from author_details.id",
+      _ur6_result == ("sid-a", 1, "prov-123"), _ur6_result)
+
+# (ii) top-level author dict with provider_id.
+_ur7_result = _uc("acct-x", transport=_uft([_ur(200, {"social_id": "sid-b", "comment_counter": 0,
+                   "author": {"provider_id": "prov-xyz"}}, "")]),
+                   base="https://x", api_key="k").resolve_post(
+    "https://www.linkedin.com/feed/update/urn:li:activity:7123456789012345674/")
+check("UnipileClient.resolve_post: author extraction from author.provider_id",
+      _ur7_result[2] == "prov-xyz", _ur7_result)
+
+# (iii) no author field at all -> empty string, not a crash.
+_ur8_result = _uc("acct-x", transport=_uft([_ur(200, {"social_id": "sid-c", "comment_counter": 2}, "")]),
+                   base="https://x", api_key="k").resolve_post(
+    "https://www.linkedin.com/feed/update/urn:li:activity:7123456789012345675/")
+check("UnipileClient.resolve_post: no author field -> empty string author_provider_id",
+      _ur8_result == ("sid-c", 2, ""), _ur8_result)
 
 # post_comment URL-encodes social_id into the path.
 _ut6 = _uft([_ur(201, {"object": "CommentSent", "comment_id": "abc"}, "")])
@@ -7579,9 +7602,65 @@ check("Schema: ENGAGEMENT_LOG_COLUMNS full order is exactly the live header row"
           "Initial_Engagement_Date", "Comment_Draft", "Comment_Final",
           "Derek_Feedback", "Connection_Sent_Date", "Connected_Date", "Reply_Date",
           "Current_Status", "SOC_Handoff_Date", "Notes", "Posted_By",
+          "Posted_By_Account", "Author_Provider_ID", "Author_Reply_ID",
+          "Author_Reply_Text", "Author_Reply_Date", "Author_Network_Distance",
+          "Strategy_Note", "Reply_Draft", "Reply_Status", "Reply_Sent_Date",
+          "Connection_Draft", "Connection_Status", "Connection_Request_Sent_Date",
+          "Connection_Accepted_Date", "DM_Draft", "DM_Status", "DM_Sent_Date",
       ], _ELC)
-check("2026-08-05: ENGAGEMENT_LOG_COLUMNS gained Posted_By last (column O)",
-      _ELC[-1] == "Posted_By" and len(_ELC) == 15, f"{_ELC[-1]} len={len(_ELC)}")
+check("2026-08-05: ENGAGEMENT_LOG_COLUMNS gained Posted_By last of the frozen 15 (column O)",
+      _ELC[14] == "Posted_By", _ELC[14])
+# Inbound Stage 2 schema scaffold (wayfinder #164/#165, 2026-08-14): 17 new
+# columns appended at positions 16-32. The first 15 are FROZEN and must not
+# reorder; only two of the 17 new ones (Posted_By_Account, Author_Provider_ID)
+# are wired to a writer yet -- see _append_engagement_log in src/poster.py.
+check("Inbound Stage 2: ENGAGEMENT_LOG_COLUMNS widened to 32 columns",
+      len(_ELC) == 32, len(_ELC))
+check("Inbound Stage 2: frozen first 15 columns unchanged",
+      _ELC[:15] == [
+          "Lead_ID", "Author_Name", "Author_LI_URL", "Post_URL",
+          "Initial_Engagement_Date", "Comment_Draft", "Comment_Final",
+          "Derek_Feedback", "Connection_Sent_Date", "Connected_Date", "Reply_Date",
+          "Current_Status", "SOC_Handoff_Date", "Notes", "Posted_By",
+      ], _ELC[:15])
+check("Inbound Stage 2: positions 16-17 are Posted_By_Account, Author_Provider_ID",
+      _ELC[15] == "Posted_By_Account" and _ELC[16] == "Author_Provider_ID",
+      (_ELC[15], _ELC[16]))
+check("Inbound Stage 2: position 32 is DM_Sent_Date",
+      _ELC[31] == "DM_Sent_Date", _ELC[31])
+
+# _append_engagement_log writes the two new post-time cells (Posted_By_Account,
+# Author_Provider_ID) at their real positions and leaves the rest of the
+# inbound block blank. Follows the same direct-stub pattern as the write_rows
+# written==0 test above: stub sheets.get_values/append_rows, call the real
+# function, inspect the row it built.
+_o_gv3, _o_ar3 = sheets.get_values, sheets.append_rows
+_ael_written: list = []
+try:
+    sheets.get_values = lambda rng: []
+    sheets.append_rows = lambda tab, rows, expected_width: (
+        _ael_written.append((tab, rows, expected_width)), 1)[1]
+    _poster._append_engagement_log(
+        {"Author_Name": "A. Uthor", "Post_URL": "https://example.com/post/1",
+         "Generated_Comment": "nice post"},
+        datetime(2026, 8, 14, 12, 0, 0),
+        "Display Name",
+        "acct-9",
+        "prov-9",
+    )
+    _ael_tab, _ael_rows, _ael_width = _ael_written[0]
+    _ael_row = _ael_rows[0]
+    check("Inbound Stage 2: _append_engagement_log writes Posted_By_Account at its position",
+          _ael_row[_ELC.index("Posted_By_Account")] == "acct-9", _ael_row)
+    check("Inbound Stage 2: _append_engagement_log writes Author_Provider_ID at its position",
+          _ael_row[_ELC.index("Author_Provider_ID")] == "prov-9", _ael_row)
+    check("Inbound Stage 2: _append_engagement_log leaves the remaining inbound columns blank",
+          all(_ael_row[_ELC.index(c)] == "" for c in _ELC[17:]), _ael_row)
+    check("Inbound Stage 2: _append_engagement_log appends the full 32-wide row",
+          _ael_width == 32 and len(_ael_row) == 32, (_ael_width, len(_ael_row)))
+finally:
+    sheets.get_values, sheets.append_rows = _o_gv3, _o_ar3
+
 # _index uses list.index(), which returns the FIRST match -- a duplicate name
 # would resolve silently to the wrong column rather than raising. Nothing
 # catches that but the list staying duplicate-free, so assert it directly.
@@ -8385,7 +8464,7 @@ def _cah_run_main(status=200, body=_CAH_DEFAULT, env_missing=None):
             def get_account(self):
                 return _CahResp(status, body, "body-text-here")
             def resolve_post(self, url):
-                return ("sid-cah", 1)
+                return ("sid-cah", 1, "")
 
         _cah.config_mod = _cah_types.SimpleNamespace(
             load=lambda: _cah_types.SimpleNamespace(unipile_account_id="acct-1"))
@@ -8551,7 +8630,7 @@ def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW,
         _poster.config_mod.set_value = _set_value_stub
         _poster.config_mod.trip_breaker = lambda bid, detail: breaker_calls.append((bid, detail))
         _poster._set_actioned = lambda url: None
-        _poster._append_engagement_log = lambda row, now, account_id: None
+        _poster._append_engagement_log = lambda row, now, posted_by, posted_by_account, author_provider_id: None
 
         def _resolve_stub(url):
             # Monotonically increasing counter across ALL resolve_post
@@ -8559,7 +8638,7 @@ def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW,
             # count_after > count_before for every post, however many happen
             # in this wake, without needing per-post bookkeeping here.
             post_calls.append(url)
-            return ("sid", len(post_calls))
+            return ("sid", len(post_calls), "")
 
         def _post_stub(sid, text):
             # A dedicated counter of POST attempts (not resolve calls), so
@@ -8864,12 +8943,12 @@ try:
     _poster.config_mod.set_value = lambda k, v, note="": None
     _poster.config_mod.trip_breaker = lambda bid, detail: None
     _poster._set_actioned = lambda url: None
-    _poster._append_engagement_log = lambda row, now, account_id: None
+    _poster._append_engagement_log = lambda row, now, posted_by, posted_by_account, author_provider_id: None
     _pdt_resolve_calls: list = []
 
     def _pdt_resolve(url):
         _pdt_resolve_calls.append(url)
-        return ("sid", len(_pdt_resolve_calls))
+        return ("sid", len(_pdt_resolve_calls), "")
 
     class _PdtFakeClient:
         # Same seam as _pw_run's _FakeClient: poster.run() now builds
@@ -9307,12 +9386,12 @@ def _pw_run_multi(cfg, rows, accounts, fail_on_post_n=None, gap=30, wake_now=_PW
         _poster.config_mod.set_value = lambda k, v, note="": set_calls.append((k, v))
         _poster.config_mod.trip_breaker = lambda bid, detail: breaker_calls.append((bid, detail))
         _poster._set_actioned = lambda url: None
-        _poster._append_engagement_log = lambda row, now, posted_by: None
+        _poster._append_engagement_log = lambda row, now, posted_by, posted_by_account, author_provider_id: None
         _poster._resolve_accounts = lambda fallback_account_id: accounts
 
         def _resolve_stub(url):
             post_calls.append(url)
-            return ("sid", len(post_calls))
+            return ("sid", len(post_calls), "")
 
         def _post_stub(sid, text):
             _post_stub.calls += 1

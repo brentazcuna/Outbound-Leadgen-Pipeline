@@ -285,7 +285,7 @@ def main() -> int:
             skip(name, "queue has no usable Post_URL -- an empty queue is the pipeline's normal paused state")
         else:
             try:
-                social_id, comment_count = unipile.UnipileClient(account_id).resolve_post(url)
+                social_id, comment_count, _author_provider_id = unipile.UnipileClient(account_id).resolve_post(url)
                 check(name, bool(social_id), f"url={url} social_id={social_id!r} comment_count={comment_count}")
             except Exception as exc:  # noqa: BLE001
                 check(name, False, f"{type(exc).__name__}: {exc}")

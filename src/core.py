@@ -293,11 +293,31 @@ QUEUE_COLUMNS = [
 # the id because it is what code joins on. Appended, never inserted, for the
 # same reason as every list above: _append_engagement_log writes this tab BY
 # POSITION.
+#
+# Positions 16-32 (17 cols) are the INBOUND-LOOP columns, appended for the
+# reply/DM subsystem (wayfinder #164/#165, 2026-08-14). APPENDED, NOT
+# INSERTED -- same rule as the frozen 15 above; _append_engagement_log
+# writes this tab BY POSITION. Only Posted_By_Account and
+# Author_Provider_ID are written at post time; the rest fill during later
+# detection/generation stages.
+#
+# JUDGMENT CALL: the spec for this block named its connection-sent column
+# "Connection_Sent_Date", which COLLIDES with the frozen column 9 of the
+# SAME name -- a duplicate _index() resolves by silently taking the first
+# match, so the new inbound-loop writer would read/write the OLD manual/SOC
+# cell instead of its own. Renamed to "Connection_Request_Sent_Date" here to
+# keep the invariant real (see the "no duplicate names" check below) while
+# preserving position, order and total column count exactly as specified.
 ENGAGEMENT_LOG_COLUMNS = [
     "Lead_ID", "Author_Name", "Author_LI_URL", "Post_URL",
     "Initial_Engagement_Date", "Comment_Draft", "Comment_Final",
     "Derek_Feedback", "Connection_Sent_Date", "Connected_Date", "Reply_Date",
     "Current_Status", "SOC_Handoff_Date", "Notes", "Posted_By",
+    "Posted_By_Account", "Author_Provider_ID", "Author_Reply_ID",
+    "Author_Reply_Text", "Author_Reply_Date", "Author_Network_Distance",
+    "Strategy_Note", "Reply_Draft", "Reply_Status", "Reply_Sent_Date",
+    "Connection_Draft", "Connection_Status", "Connection_Request_Sent_Date",
+    "Connection_Accepted_Date", "DM_Draft", "DM_Status", "DM_Sent_Date",
 ]
 
 # Accounts: the roster of posting accounts for multi-account support

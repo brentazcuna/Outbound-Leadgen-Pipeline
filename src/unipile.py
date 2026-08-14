@@ -179,12 +179,22 @@ class UnipileClient:
             timeout=60,
         )
 
-    def resolve_post(self, post_url: str) -> tuple[str, int]:
-        """Returns (social_id, current comment count). Fresh resolve every
-        time -- moved verbatim from poster.py's old `resolve_social_id`, only
-        the transport underneath changed. `social_id` is read FRESH off this
-        response and never derived from the URL (urn:li:ugcPost:... and
-        urn:li:activity:... have both been observed live)."""
+    def resolve_post(self, post_url: str) -> tuple[str, int, str]:
+        """Returns (social_id, current comment count, author_provider_id).
+        Fresh resolve every time -- moved verbatim from poster.py's old
+        `resolve_social_id`, only the transport underneath changed.
+        `social_id` is read FRESH off this response and never derived from
+        the URL (urn:li:ugcPost:... and urn:li:activity:... have both been
+        observed live).
+
+        The tuple widened (Inbound Stage 2, wayfinder #165) to also surface
+        the POST AUTHOR's provider_id, read from this same response -- no
+        extra request. The exact field the provider uses for this is
+        UNCONFIRMED against the live API, so extraction is best-effort and
+        defensive: it tries a few known-shaped paths and falls back to an
+        empty string when none match. An empty string means "absent, fall
+        back to name-match downstream" -- this never raises on a missing
+        author."""
         activity_id = extract_activity_id(post_url)
         if not activity_id:
             raise RuntimeError(f"No activity id extractable from {post_url}")
@@ -208,7 +218,25 @@ class UnipileClient:
         social_id = data.get("social_id")
         if not social_id:
             raise RuntimeError(f"Resolve returned no social_id for {post_url}")
-        return social_id, int(data.get("comment_counter", 0) or 0)
+        author_provider_id = ""
+        author_details = data.get("author_details")
+        if isinstance(author_details, dict):
+            candidate = author_details.get("id") or author_details.get("provider_id")
+            if candidate:
+                author_provider_id = str(candidate)
+        if not author_provider_id:
+            author = data.get("author")
+            if isinstance(author, dict):
+                candidate = author.get("id") or author.get("provider_id")
+                if candidate:
+                    author_provider_id = str(candidate)
+            elif isinstance(author, str) and author:
+                author_provider_id = author
+        if not author_provider_id:
+            candidate = data.get("author_provider_id")
+            if candidate:
+                author_provider_id = str(candidate)
+        return social_id, int(data.get("comment_counter", 0) or 0), author_provider_id
 
     def post_comment(self, social_id: str, text: str) -> str:
         """POST the comment. multipart/form-data, social_id URL-encoded in
