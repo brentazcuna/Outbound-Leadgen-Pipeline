@@ -106,6 +106,18 @@ class Config:
         return int(float(self.raw.get("default_max_per_wake", "3")))
 
     @property
+    def default_ramp_days(self) -> int:
+        """How many days a ramping account takes to climb from the minimum
+        allowance to its full configured cap (stage 7f,
+        docs/multi_account_priority_plan_2026-08-12.md). Only ever consulted
+        for an account whose `Ramp_Start_Date` is set -- see
+        `limits._ramp_allowance`. Already a BLOCKED Config key
+        (sheet_maintenance.FORBIDDEN_CONFIG_KEYS, added at stage 7c): like
+        the caps, it decides how fast a real LinkedIn identity is allowed to
+        ramp up."""
+        return int(float(self.raw.get("default_ramp_days", "14")))
+
+    @property
     def posting_window(self) -> tuple[str, str]:
         # Catch-up throughput [2026-08-03], operator's explicit request:
         # 08:00-20:00 (was 08:30-17:30) widens the window to 720 minutes so a
