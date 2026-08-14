@@ -3306,10 +3306,10 @@ from src.core import PS_SKIPPED_EXPIRED as _PS_SKIP
 from src.core import PS_POSTED as _PS_POSTED
 from datetime import date as _date2
 
-def _qrow(qid, url, sheet_row, posted=""):
+def _qrow(qid, url, sheet_row, posted="", total=""):
     return {"Queue_ID": qid, "Post_URL": url, "_sheet_row": sheet_row,
             "Posted_Status": posted, "Posted_At": "", "Reviewer_Decision": "Approve",
-            "Sync_Status": "Synced"}
+            "Sync_Status": "Synced", "Total": total}
 
 _TODAY_G = _date2(2026, 7, 22)
 # [2026-07-26] index entries are now (Engage_Before, Scored Posts sheet row) --
@@ -3321,7 +3321,7 @@ _ebx = {"https://x/old": (_date2(2026, 7, 1), 50),      # long expired
 # 1. Oldest candidate expired -> marked on BOTH tabs; first FRESH one is target.
 _t, _marks = _poster._select_fresh_target(
     [_qrow(1, "https://x/old", 2), _qrow(9, "https://x/fresh", 10), _qrow(12, "https://x/fresh2", 13)],
-    _ebx, _TODAY_G)
+    _ebx, _TODAY_G, 7)
 check("guard: expired oldest is skipped-marked, oldest FRESH is the target",
       _t["Queue_ID"] == 9 and len(_marks) == 2 and "U2" in _marks[0]["range"]
       and _marks[0]["values"] == [[_PS_SKIP]], str((_t["Queue_ID"], _marks)))
@@ -3336,7 +3336,7 @@ check("guard: expiry sweep ALSO marks the Scored Posts row Expired",
 #    Queue mark only: with no Scored Posts row resolved there is nothing to mark
 #    there, and ending candidacy is the safety-critical half.
 _t, _marks = _poster._select_fresh_target(
-    [_qrow(3, "https://x/unknown-url", 4), _qrow(7, "https://x/fresh", 8)], _ebx, _TODAY_G)
+    [_qrow(3, "https://x/unknown-url", 4), _qrow(7, "https://x/fresh", 8)], _ebx, _TODAY_G, 7)
 check("guard: unresolvable Engage_Before is skipped, not posted",
       _t["Queue_ID"] == 7 and len(_marks) == 1, str((_t, _marks)))
 check("guard: unresolvable row gets the queue mark only (no phantom scored write)",
@@ -3344,7 +3344,7 @@ check("guard: unresolvable row gets the queue mark only (no phantom scored write
 
 # 3. Everything expired -> no target, ALL marked on both tabs (drains durably).
 _t, _marks = _poster._select_fresh_target(
-    [_qrow(1, "https://x/old", 2), _qrow(2, "https://x/old", 3)], _ebx, _TODAY_G)
+    [_qrow(1, "https://x/old", 2), _qrow(2, "https://x/old", 3)], _ebx, _TODAY_G, 7)
 check("guard: all-expired pool -> no target, every row marked on both tabs",
       _t is None and len(_marks) == 4, str(_marks))
 
@@ -3361,7 +3361,7 @@ _u_today = _date2(2026, 7, 26)
 _t, _marks = _poster._select_fresh_target(
     [_qrow(175, "https://x/u175", 2), _qrow(176, "https://x/u176", 3),
      _qrow(177, "https://x/u177", 4)],
-    _ebx_u, _u_today)
+    _ebx_u, _u_today, 7)
 check("urgency: posts the SOONEST-EXPIRING fresh row, not the lowest Queue_ID "
       "(QID 177 has 1 day left; 175/176 have 16 and 19)",
       _t is not None and int(_t["Queue_ID"]) == 177, str(_t and _t["Queue_ID"]))
@@ -3373,7 +3373,7 @@ _ebx_tie = {"https://x/tiea": (_date2(2026, 8, 1), 70),
             "https://x/tieb": (_date2(2026, 8, 1), 71)}
 _t, _ = _poster._select_fresh_target(
     [_qrow(9, "https://x/tieb", 3), _qrow(4, "https://x/tiea", 2)],
-    _ebx_tie, _u_today)
+    _ebx_tie, _u_today, 7)
 check("urgency: equal Engage_Before falls back to lowest Queue_ID (total order)",
       int(_t["Queue_ID"]) == 4, str(_t["Queue_ID"]))
 
@@ -3386,11 +3386,109 @@ _ebx_tail = {"https://x/fresha": (_date2(2026, 8, 10), 80),
              "https://x/deadz": (_date2(2026, 7, 1), 81)}
 _t, _marks = _poster._select_fresh_target(
     [_qrow(1, "https://x/fresha", 2), _qrow(99, "https://x/deadz", 3)],
-    _ebx_tail, _u_today)
+    _ebx_tail, _u_today, 7)
 check("urgency: an expired row with a HIGHER Queue_ID than a fresh row is still "
       "swept in the same pass (the QID 209 staleness bug)",
       int(_t["Queue_ID"]) == 1 and any(m["range"].endswith("U3") for m in _marks),
       str((_t["Queue_ID"], [m["range"] for m in _marks])))
+
+# 3c. TWO-TIER ORDERING [stage 7e, 2026-08-14,
+#     docs/multi_account_priority_plan_2026-08-12.md]. `_u_today` = 2026-07-26,
+#     urgency_days=7 -> cutoff = 2026-08-02. All timedelta below is relative to
+#     `_u_today`.
+
+# Tier precedence: a low-Total URGENT row must beat a high-Total SLACK row --
+# the plan's explicit 7e trap. Without the group split a pure-Total sort would
+# hand this to the slack row instead.
+_ebx_tier = {"https://x/urg": (_date2(2026, 7, 28), 90),    # +2d -- urgent
+             "https://x/slk": (_date2(2026, 8, 10), 91)}    # +15d -- slack
+_t, _marks = _poster._select_fresh_target(
+    [_qrow(1, "https://x/urg", 2, total=45), _qrow(2, "https://x/slk", 3, total=95)],
+    _ebx_tier, _u_today, 7)
+check("7e: urgent tier beats slack tier regardless of Total "
+      "(urgent Total=45 beats slack Total=95)",
+      _t is not None and int(_t["Queue_ID"]) == 1 and _marks == [],
+      str((_t and _t["Queue_ID"], _marks)))
+
+# Within-urgent: most-urgent-first still wins regardless of Total.
+_ebx_wu = {"https://x/wu1": (_date2(2026, 7, 27), 92),   # +1d
+           "https://x/wu2": (_date2(2026, 7, 31), 93)}   # +5d
+_t, _ = _poster._select_fresh_target(
+    [_qrow(1, "https://x/wu1", 2, total=40), _qrow(2, "https://x/wu2", 3, total=90)],
+    _ebx_wu, _u_today, 7)
+check("7e: within the urgent tier, soonest-expiring wins even at a lower Total "
+      "(+1d/Total=40 beats +5d/Total=90)",
+      int(_t["Queue_ID"]) == 1, str(_t["Queue_ID"]))
+
+# Within-slack: higher Total wins; ties on Queue_ID.
+_ebx_ws = {"https://x/ws1": (_date2(2026, 8, 15), 94),   # +20d
+           "https://x/ws2": (_date2(2026, 8, 13), 95)}   # +18d
+_t, _ = _poster._select_fresh_target(
+    [_qrow(5, "https://x/ws1", 2, total=80), _qrow(6, "https://x/ws2", 3, total=50)],
+    _ebx_ws, _u_today, 7)
+check("7e: within the slack tier, higher Total wins regardless of urgency "
+      "(+20d/Total=80 beats +18d/Total=50)",
+      int(_t["Queue_ID"]) == 5, str(_t["Queue_ID"]))
+_ebx_ws_tie = {"https://x/wst1": (_date2(2026, 8, 15), 96),
+               "https://x/wst2": (_date2(2026, 8, 13), 97)}
+_t, _ = _poster._select_fresh_target(
+    [_qrow(9, "https://x/wst1", 2, total=70), _qrow(4, "https://x/wst2", 3, total=70)],
+    _ebx_ws_tie, _u_today, 7)
+check("7e: within the slack tier, equal Total falls back to lowest Queue_ID",
+      int(_t["Queue_ID"]) == 4, str(_t["Queue_ID"]))
+
+# Boundary: eb == today + urgency_days is URGENT (<=); eb == +1 day beyond
+# that is SLACK. Modelled by pitting each boundary row, alone, against a
+# clearly-slack competitor and reading which tier it landed in via the
+# returned target when Total is stacked against the boundary row.
+_ebx_bound = {"https://x/atbound": (_date2(2026, 8, 2), 98),     # exactly +7d
+              "https://x/pastbound": (_date2(2026, 8, 3), 99),   # +8d
+              "https://x/farslack": (_date2(2026, 9, 1), 100)}   # deep slack
+_t, _ = _poster._select_fresh_target(
+    [_qrow(1, "https://x/atbound", 2, total=10), _qrow(2, "https://x/farslack", 3, total=99)],
+    _ebx_bound, _u_today, 7)
+check("7e: eb == today+urgency_days is URGENT (inclusive) -- beats a "
+      "high-Total slack row",
+      int(_t["Queue_ID"]) == 1, str(_t["Queue_ID"]))
+_t, _ = _poster._select_fresh_target(
+    [_qrow(1, "https://x/pastbound", 2, total=10), _qrow(2, "https://x/farslack", 3, total=99)],
+    _ebx_bound, _u_today, 7)
+check("7e: eb == today+urgency_days+1 is SLACK -- loses to a higher-Total "
+      "slack row instead of taking urgent precedence",
+      int(_t["Queue_ID"]) == 2, str(_t["Queue_ID"]))
+
+# INVARIANT PRESERVED: an expired row AND an unresolvable row are BOTH still
+# swept in the same pass even when a fresh high-Total SLACK row is present --
+# the QID 209 guard must not regress under the two-tier split.
+_ebx_inv = {"https://x/invdead": (_date2(2026, 7, 1), 101),   # expired
+            "https://x/invslack": (_date2(2026, 9, 1), 102)}  # deep slack
+_t, _marks = _poster._select_fresh_target(
+    [_qrow(1, "https://x/invdead", 2), _qrow(2, "https://x/invunknown-url", 3),
+     _qrow(3, "https://x/invslack", 4, total=99)],
+    _ebx_inv, _u_today, 7)
+_inv_swept_rows = {m["range"] for m in _marks if "!U" in m["range"]}
+check("7e: invariant -- an expired row AND an unresolvable row are both swept "
+      "in one pass alongside a fresh high-Total slack candidate",
+      _t is not None and int(_t["Queue_ID"]) == 3
+      and any(r.endswith("U2") for r in _inv_swept_rows)
+      and any(r.endswith("U3") for r in _inv_swept_rows),
+      str((_t["Queue_ID"], _inv_swept_rows)))
+
+# _total_of: blank/malformed Total sorts LAST within the slack tier -- a real
+# score must never lose to an unreadable one.
+_ebx_blank = {"https://x/hasreal": (_date2(2026, 9, 1), 103),
+              "https://x/hasblank": (_date2(2026, 9, 1), 104),
+              "https://x/hasjunk": (_date2(2026, 9, 1), 105)}
+_t, _ = _poster._select_fresh_target(
+    [_qrow(1, "https://x/hasblank", 2, total=""), _qrow(2, "https://x/hasreal", 3, total=5)],
+    _ebx_blank, _u_today, 7)
+check("_total_of: a blank Total sorts LAST -- a real (even low) score wins",
+      int(_t["Queue_ID"]) == 2, str(_t["Queue_ID"]))
+_t, _ = _poster._select_fresh_target(
+    [_qrow(1, "https://x/hasjunk", 2, total="not-a-number"), _qrow(2, "https://x/hasreal", 3, total=5)],
+    _ebx_blank, _u_today, 7)
+check("_total_of: a malformed Total sorts LAST, same as blank",
+      int(_t["Queue_ID"]) == 2, str(_t["Queue_ID"]))
 
 # 4. Skipped rows never count toward B2 (only "Failed:" does).
 _b2rows = [_qrow(1, "u", 2, posted=_PS_SKIP), _qrow(2, "u", 3, posted="Failed: x"),
@@ -7954,6 +8052,7 @@ class _PostCfg3:
     # not just the tests that reach a real post.
     default_hourly_cap = 3
     default_max_per_wake = 3
+    urgency_days = 7  # stage 7e, 2026-08-14: _select_fresh_target now takes it
     next_post_not_before = None
     spacing_minutes = (35, 60)
     posting_window = ("08:00", "20:00")  # needed by the catch-up anchor clamp
@@ -8376,6 +8475,7 @@ class _PWCfg:
     # limits.resolve_limits -- the N=1 parity this stage promises.
     default_hourly_cap = 3
     default_max_per_wake = 3
+    urgency_days = 7  # stage 7e, 2026-08-14: _select_fresh_target now takes it
     next_post_not_before = None
     spacing_minutes = (20, 40)
     posting_window = ("08:00", "20:00")

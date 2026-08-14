@@ -158,6 +158,26 @@ class Config:
         return int(float(self.raw.get("regen_max_cycles", "2")))
 
     @property
+    def urgency_days(self) -> int:
+        """The tier boundary `poster._select_fresh_target` uses to split fresh
+        candidates into an urgent tier (most-urgent-first, absolute
+        precedence) and a slack tier (Total descending) -- stage 7e,
+        docs/multi_account_priority_plan_2026-08-12.md.
+
+        STATED AS A PROXY, per CLAUDE.md's writing rule. This number
+        approximates "this row will expire before the backlog drains." It
+        knowingly does NOT model arrival rate or per-account caps -- it is a
+        fixed threshold standing in for a dynamic one that would need both. A
+        future session that wants to move it should re-measure drain rate
+        against the deadline distribution, not argue with the number itself.
+
+        NOT a BLOCKED Config key -- unlike daily_post_cap or the default_*
+        caps, this decides ORDER, not how much a real identity posts, so it
+        is not in sheet_maintenance.FORBIDDEN_CONFIG_KEYS. It runs on the
+        code default (7) unless an operator adds the Config row by hand."""
+        return int(float(self.raw.get("urgency_days", "7")))
+
+    @property
     def scoring_batch_size(self) -> int:
         return int(float(self.raw.get("scoring_batch_size", "12")))
 
