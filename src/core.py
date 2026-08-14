@@ -309,12 +309,16 @@ ENGAGEMENT_LOG_COLUMNS = [
 # use to pick which credential set posts a given comment; Public_Identifier
 # is the LinkedIn handle Unipile resolves against, kept distinct from
 # Display_Name because the two are allowed to disagree (a display name is
-# free text, a public identifier is the URL slug). Enabled, Daily_Cap and
-# Weekend_Cap are read and interpreted by src/posting_account.py, not here --
-# this list only fixes the column order and names.
+# free text, a public identifier is the URL slug). Enabled, Daily_Cap,
+# Weekend_Cap, Priority, Hourly_Cap, Max_Per_Wake and Ramp_Start_Date are
+# read and interpreted by src/posting_account.py, not here -- this list only
+# fixes the column order and names. The last four (added stage 7b,
+# 2026-08-14, widening 7->11 columns) are PARSED but not yet CONSUMED by
+# anything -- that wiring is stages 7c/7d/7f.
 ACCOUNTS_COLUMNS = [
     "Account_ID", "Display_Name", "Public_Identifier", "Enabled",
     "Daily_Cap", "Weekend_Cap", "Notes",
+    "Priority", "Hourly_Cap", "Max_Per_Wake", "Ramp_Start_Date",
 ]
 
 SCORED     = Schema(SCORED_POSTS_TAB, tuple(SCORED_POSTS_COLUMNS))

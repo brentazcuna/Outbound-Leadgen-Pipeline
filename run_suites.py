@@ -160,7 +160,20 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1645), # 1637 -> 1645: +8 for limits.resolve_limits
+    ("tests_logic.py", 1655), # 1645 -> 1655: +10 for posting_account's
+                              # stage 7b (parsing Priority/Hourly_Cap/
+                              # Max_Per_Wake/Ramp_Start_Date, 2026-08-14) --
+                              # the widened 11-column ACCOUNTS_COLUMNS
+                              # check, the new-fields-default-None
+                              # construction check, a full 11-col
+                              # parse_roster row, blank H-K -> all None, an
+                              # old 7-cell-wide row still padding correctly,
+                              # malformed new-column ints via _parse_cap,
+                              # and five _parse_date cases (valid/blank/
+                              # whitespace/two malformed shapes). RECOUNTED
+                              # via `python tests_logic.py | grep -c
+                              # '^PASS'`, not computed by addition.
+                              # 1637 -> 1645: +8 for limits.resolve_limits
                               # (stage 7a', the cap-resolution seam,
                               # 2026-08-14) -- four daily_cap parity cases
                               # against _todays_cap, hourly_cap/max_per_wake
