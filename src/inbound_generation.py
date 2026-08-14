@@ -1,14 +1,22 @@
 """Inbound Stage 3: reply-time generation surface + writeback (wayfinder #168).
+Also Inbound Stage 6: DM-generation surface + writeback (wayfinder #179),
+added alongside the reply path in this same module -- see `run_dm` below.
 
 DRAFTS ONLY. This module must never post, never call Unipile, and never
 touch the frozen legacy 15 columns of the Engagement Log or any
-Comment_Review_Queue posting cell. It writes exactly 3 cells per row, BY
-POSITION: Strategy_Note (22), Reply_Draft (23), Connection_Draft (26). Every
-draft is human-gated downstream; nothing this module writes sends on its own.
+Comment_Review_Queue posting cell. The reply path writes exactly 3 cells per
+row, BY POSITION: Strategy_Note (22), Reply_Draft (23), Connection_Draft
+(26). The DM path writes exactly 1 cell per row, BY POSITION: DM_Draft (30).
+Every draft is human-gated downstream; nothing this module writes sends on
+its own.
 
-SCOPE, DECIDED, DO NOT WIDEN: reply + connection-request DRAFTING only. DM
-generation is a separate, later ticket and has no code here (#166's
-REUSE-vs-SIBLING design put the DM surface on its own prompt entirely).
+SCOPE, DECIDED, DO NOT WIDEN: the reply path is reply + connection-request
+DRAFTING only, unchanged since #168. The DM path is DM DRAFTING only, gated
+on a connection-acceptance signal (#177's `run_acceptance_watch`) rather than
+a reply capture -- it never posts, never sends, and never writes any column
+but DM_Draft. #166's REUSE-vs-SIBLING design put the DM surface on its own
+prompt (`prompts/inbound_dm_system.md`) precisely so this stage's strategy
+could live in one place without disturbing the reply prompt.
 
 Shape: mirror generation.py's REUSE-surface pattern (same rubric embed, same
 byte-identical system prompt across the whole batch so the cache hits) and
@@ -50,7 +58,28 @@ FAIL-SOFT PER ROW, same contract as detection.py: a single row's API call
 raising is caught, recorded in summary["errors"], and the loop continues. A
 TOP-LEVEL failure (schema drift, a Sheets outage on the bulk reads, a missing
 ANTHROPIC_API_KEY) is NOT caught here and propagates -- see main.py's
-generate_replies() docstring for why that one case stays loud."""
+generate_replies() docstring for why that one case stays loud.
+
+WHAT run_dm DOES, per wake -- the same shape as `run` above, one signal and
+one output column narrower:
+  1. Read the Engagement Log once (the SAME read `run` performs; `generate_
+     replies()` in main.py calls both passes in one wake) and derive
+     `dm_eligible_rows`: a captured connection acceptance (#177's `run_
+     acceptance_watch`) with DM_Draft still blank -- the row-state gate that
+     makes this IDEMPOTENT the same way the reply gate is.
+  2. Reuse the SAME two context indexes `run` builds (Scored Posts, the
+     queue) -- the DM needs the identical author/post/our-comment context
+     the reply does, so `_scored_context_index`, `_queue_comment_index` and
+     `_row_context` are shared, not duplicated.
+  3. Build the DM system prompt ONCE, from the SAME rubric embed, substituted
+     into `prompts/inbound_dm_system.md` instead of the reply prompt.
+  4. Per eligible row with resolvable context, one `complete_json` call
+     returning `{dm_draft}`. Same skip/error accounting as `run`.
+  5. Same NO-DASH DETECT-AND-FLAG rule, applied to `dm_draft`.
+  6. One batched write of exactly ONE cell per row (DM_Draft, 30) -- never
+     DM_Status or DM_Sent_Date, which are downstream-of-send columns this
+     drafting stage has no business touching. One alert if any row errored,
+     same fail-soft contract as `run`."""
 from __future__ import annotations
 
 import re
@@ -70,6 +99,7 @@ from .core import (
 from .generation import RUBRIC_PATH, _rubric_for_model
 
 REPLY_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "inbound_reply_system.md"
+DM_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "inbound_dm_system.md"
 
 # En dash / em dash only -- the plain hyphen is untouched, deliberately. This
 # is a NEW inbound-only "read as hand-typed" rule (#166, Brent 2026-08-14),
@@ -305,6 +335,143 @@ def run(cfg) -> dict:
         detail = "\n".join(f"Engagement Log row {r}: {e}" for r, e in summary["errors"])
         run_log.alert(
             f"Reply generation: {len(summary['errors'])} row error(s)",
+            detail,
+        )
+
+    return summary
+
+
+def dm_eligible_rows(eng_rows: list[dict]) -> list[dict]:
+    """PURE. Engagement Log rows Stage 6 should draft a DM for, each carrying
+    its 1-based sheet row as `_sheet_row` (same convention as `eligible_rows`
+    above and generation.read_eligible).
+
+    Three gates, all must hold:
+      - Lead_ID non-blank -- a real row, not a blank tail inside the read
+        range (same guard `eligible_rows` and detection.run apply).
+      - Connection_Accepted_Date non-blank -- #177's `run_acceptance_watch`
+        captured an accepted connection; that capture IS this stage's input
+        signal, the DM equivalent of the reply path's Author_Reply_ID gate.
+        A row whose connection was never accepted (or never sent) has no
+        signal to draft a DM against.
+      - DM_Draft blank -- the row-state gate. IDEMPOTENT, first-generation-
+        only: a row already drafted (even if a human has since started
+        editing it) is never regenerated and never silently overwritten.
+        Unlike the reply gate (which checks two cells), the DM path writes
+        only one cell, so one check is the honest equivalent."""
+    out: list[dict] = []
+    for i, row in enumerate(eng_rows):
+        sheet_row = i + 2
+        if not str(row.get("Lead_ID", "")).strip():
+            continue
+        if not str(row.get("Connection_Accepted_Date", "")).strip():
+            continue
+        if str(row.get("DM_Draft", "")).strip():
+            continue  # already drafted -- idempotent, first generation only
+        out.append(dict(row, _sheet_row=sheet_row))
+    return out
+
+
+def _build_dm_user_message(row: dict, ctx: dict) -> str:
+    """PURE: the per-row user message for the DM pass. Same context fields
+    as `_build_user_message` above (the DM needs the identical author/post/
+    our-comment/their-reply context the reply draft does); system stays
+    constant across the whole batch (cache hit)."""
+    return (
+        "Draft a DM to this author, now a first-degree connection, per the "
+        'rubric. Return JSON: {"dm_draft": "..."}\n\n'
+        f"Author_Name: {row.get('Author_Name', '')}\n"
+        f"Author_Headline: {ctx['author_headline']}\n"
+        f"Author_Network_Distance: {row.get('Author_Network_Distance', '')}\n"
+        f"Original Post_Text: {ctx['post_text']}\n"
+        f"Our_Comment: {ctx['our_comment']}\n"
+        f"Author_Reply_Text: {row.get('Author_Reply_Text', '')}\n"
+    )
+
+
+def _parse_dm_result(result) -> str:
+    """PURE: defensive parse of the model's JSON into a single dm_draft str,
+    coerced and stripped, missing/non-str/non-dict -> "". Mirrors
+    `_parse_reply_result`'s defensiveness, narrowed to the DM path's one
+    field: a malformed reply must degrade to a blank cell, never crash the
+    row."""
+    if not isinstance(result, dict):
+        return ""
+    v = result.get("dm_draft")
+    return v.strip() if isinstance(v, str) else ""
+
+
+def _plan_dm_writes(entries: list[dict]) -> list[dict]:
+    """PURE: batch_update_values payload writing EXACTLY the one DM_Draft
+    cell per entry, BY POSITION, and nothing else -- never DM_Status,
+    DM_Sent_Date, or any other Engagement Log column. Unlike `_plan_writes`
+    above (three fields across two writes, one a two-column span), the DM
+    path drafts a single field, so one single-cell write per entry is the
+    whole payload."""
+    writes: list[dict] = []
+    for e in entries:
+        sheet_row = e["row"]["_sheet_row"]
+        writes.append({
+            "range": ENGAGEMENT.cell("DM_Draft", sheet_row),
+            "values": [[e["dm_draft"]]],
+        })
+    return writes
+
+
+def run_dm(cfg) -> dict:
+    """I/O orchestrator for Inbound Stage 6 (#179). `cfg` is accepted for
+    signature parity with `run`/generation.run/detection.run -- unused today,
+    same reasoning `run` gives for its own unused cfg: no Config gate exists
+    for this stage yet."""
+    sheets.verify_schemas(ENGAGEMENT, SCORED, QUEUE)
+
+    eng_values = sheets.get_values(ENGAGEMENT.all())
+    eng_rows = rows_to_dicts(eng_values, ENGAGEMENT_LOG_COLUMNS)
+    rows = dm_eligible_rows(eng_rows)
+
+    summary = {
+        "eligible": len(rows), "generated": 0, "skipped_no_context": 0,
+        "dash_flags": [], "errors": [], "embed_note": "",
+    }
+    if not rows:
+        return summary
+
+    scored_index = _scored_context_index()
+    queue_index = _queue_comment_index()
+
+    rubric_text, embed_note = _rubric_for_model(RUBRIC_PATH.read_text(encoding="utf-8"))
+    summary["embed_note"] = embed_note
+    system = DM_SYSTEM_PATH.read_text(encoding="utf-8").replace("{{RUBRIC}}", rubric_text)
+
+    entries: list[dict] = []
+    for row in rows:
+        ctx = _row_context(row, scored_index, queue_index)
+        if ctx is None:
+            summary["skipped_no_context"] += 1
+            continue
+        user = _build_dm_user_message(row, ctx)
+        try:
+            # 2000 matches `run`'s own budget -- one field, but the same
+            # truncation-must-error-not-truncate reasoning applies: a tight
+            # cap would surface as spurious per-row failures rather than a
+            # deliberate limit.
+            result = complete_json(system, user, max_tokens=2000)
+        except Exception as exc:  # noqa: BLE001 - fail-soft per row, must never halt the batch
+            summary["errors"].append((row["_sheet_row"], f"{type(exc).__name__}: {exc}"))
+            continue
+        dm_draft = _parse_dm_result(result)
+        if _has_banned_dash(dm_draft):
+            summary["dash_flags"].append(row["_sheet_row"])
+        entries.append({"row": row, "dm_draft": dm_draft})
+
+    if entries:
+        sheets.batch_update_values(_plan_dm_writes(entries))
+    summary["generated"] = len(entries)
+
+    if summary["errors"]:
+        detail = "\n".join(f"Engagement Log row {r}: {e}" for r, e in summary["errors"])
+        run_log.alert(
+            f"DM generation: {len(summary['errors'])} row error(s)",
             detail,
         )
 

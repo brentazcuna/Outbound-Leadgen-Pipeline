@@ -55,6 +55,7 @@ from .scoring import _post_block
 
 VERIFIER_PROMPT_PATH = Path(__file__).parent.parent / "prompts" / "verifier_system.md"
 INBOUND_REPLY_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "inbound_reply_system.md"
+INBOUND_DM_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "inbound_dm_system.md"
 SCORING_PROMPT_PATH = (
     Path(__file__).parent.parent / "rubrics"
     / "HuddleUp_Claude_Scoring_Prompt_v7_patched57.md"
@@ -1077,6 +1078,124 @@ def check_inbound_reply_no_restatement(reply_text: str | None = None,
     return problems
 
 
+def check_inbound_dm_substitution(dm_text: str | None = None,
+                                   rubric_text: str | None = None) -> list[str]:
+    """[wayfinder #179] Same shape as check_inbound_reply_substitution, aimed
+    at the THIRD `{{RUBRIC}}` placeholder this pipeline now has:
+    prompts/inbound_dm_system.md embeds the same rubric generation.py and the
+    reply prompt do, substituted the same way
+    (src/inbound_generation.py's `DM_SYSTEM_PATH.read_text(...).replace(
+    "{{RUBRIC}}", rubric_text)`). That substitution has exactly the same
+    silent-no-op failure mode check_rubric_substitution and
+    check_inbound_reply_substitution guard against: a renamed, retyped, or
+    duplicated placeholder in this file ships a DM prompt with no rubric in
+    it, or with only one of two copies filled, and the DM-generation cycle
+    completes normally with drafts unmoored from the rubric.
+
+    Deliberately a SEPARATE check from both check_rubric_substitution and
+    check_inbound_reply_substitution rather than a parameterized reuse of
+    either: three different FILES, three different consequences (comment
+    generation vs. reply generation vs. DM generation), and
+    check_rubric_embed_integrity's own MODEL-SKIP-region check already covers
+    the ONE rubric text all three surfaces embed -- this check's job is only
+    the DM prompt's own placeholder wiring, not the rubric text itself."""
+    problems: list[str] = []
+    if dm_text is None:
+        dm_text = INBOUND_DM_SYSTEM_PATH.read_text(encoding="utf-8")
+    if rubric_text is None:
+        rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")  # RAW-RUBRIC-OK: parity is a property of the FILE; check_rubric_embed_integrity is the one that inspects the embed
+
+    occurrences = dm_text.count("{{RUBRIC}}")
+    if occurrences != 1:
+        problems.append(
+            f"inbound DM substitution: expected exactly one '{{{{RUBRIC}}}}' "
+            f"placeholder in inbound_dm_system.md, found {occurrences}"
+        )
+        return problems
+
+    substituted = dm_text.replace("{{RUBRIC}}", rubric_text)
+    if "{{RUBRIC}}" in substituted:
+        problems.append(
+            "inbound DM substitution: '{{RUBRIC}}' still present after substitution"
+        )
+    if len(substituted) <= len(dm_text):
+        problems.append(
+            "inbound DM substitution: substituted DM prompt is not longer "
+            "than the unsubstituted template -- the rubric did not get inserted"
+        )
+    return problems
+
+
+def check_inbound_dm_no_restatement(dm_text: str | None = None,
+                                     rubric_text: str | None = None) -> list[str]:
+    """[wayfinder #179] INVERTED check, same shape as
+    check_inbound_reply_no_restatement: assert the canonical
+    construction-rule blocks are ABSENT from the DM prompt's own inbound
+    layer (everything before its `{{RUBRIC}}` placeholder). Those rules are
+    INHERITED by embedding the rubric below the placeholder -- restating any
+    of them here would be another copy that check_surfaces() never compares
+    (the QID 116 drift mechanism this whole module exists to catch), and P61
+    is separately why a comment rubric's rule blocks specifically must not be
+    duplicated in prose: they are exactly the material that becomes a
+    worked-template risk when copied.
+
+    Same three blocks as the reply leg, checked absent from the DM prompt's
+    inbound layer: the banned-vocabulary table header, the closer-family
+    enumeration (both the numbered-list extractor and a plain-prose substring
+    check against each canonical name), and the value-proposition
+    enumeration (the heading and any `VPn.` marker)."""
+    problems: list[str] = []
+    if dm_text is None:
+        dm_text = INBOUND_DM_SYSTEM_PATH.read_text(encoding="utf-8")
+    if rubric_text is None:
+        rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")  # RAW-RUBRIC-OK: parity is a property of the FILE; check_rubric_embed_integrity is the one that inspects the embed
+
+    inbound_layer = dm_text.split("{{RUBRIC}}")[0]
+
+    if _BANNED_TABLE_HEADER in inbound_layer:
+        problems.append(
+            "inbound DM no-restatement: the banned-vocabulary table header "
+            f"{_BANNED_TABLE_HEADER!r} is present in the inbound layer -- "
+            "reference the rubric ('per the rubric below'), never restate its table"
+        )
+
+    reintroduced_families = _extract_generation_closer_families(inbound_layer)
+    if reintroduced_families:
+        problems.append(
+            f"inbound DM no-restatement: the inbound layer enumerates "
+            f"{len(reintroduced_families)} closer famil"
+            f"{'y' if len(reintroduced_families) == 1 else 'ies'} as a numbered "
+            "list -- the rubric embed already carries this; reference it, don't "
+            "restate it"
+        )
+
+    rubric_families = _extract_rubric_closer_families(rubric_text)
+    inbound_lower = inbound_layer.lower()
+    for num in sorted(rubric_families):
+        name = _normalize_closer_family_name(rubric_families[num])
+        if name and name in inbound_lower:
+            problems.append(
+                f"inbound DM no-restatement: closer-family {num}'s canonical "
+                f"name ('{name}') appears in the inbound layer -- even in plain "
+                "prose, this is a copy of a rule the rubric already states"
+            )
+
+    if "THE TWELVE VALUE PROPOSITIONS" in inbound_layer:
+        problems.append(
+            "inbound DM no-restatement: 'THE TWELVE VALUE PROPOSITIONS' "
+            "heading is present in the inbound layer -- the rubric embed "
+            "already carries the enumeration"
+        )
+    if re.search(r"\bVP(?:1[0-2]|[1-9])\.", inbound_layer):
+        problems.append(
+            "inbound DM no-restatement: a 'VPn.' value-proposition marker "
+            "is present in the inbound layer -- the rubric embed already "
+            "carries the enumeration"
+        )
+
+    return problems
+
+
 def check_rubric_embed_integrity(rubric_text: str | None = None) -> list[str]:
     """[P72] The rubric is embedded verbatim into the generation prompt, minus
     one MODEL-SKIP region that carries the patch log. This checks the thing
@@ -1963,4 +2082,6 @@ def check_surfaces() -> list[str]:
     problems += check_measurement_claims()
     problems += check_inbound_reply_substitution()
     problems += check_inbound_reply_no_restatement()
+    problems += check_inbound_dm_substitution()
+    problems += check_inbound_dm_no_restatement()
     return problems
