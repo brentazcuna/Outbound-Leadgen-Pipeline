@@ -213,6 +213,24 @@ def main() -> int:
         print("ALL PASS" if not fails else f"FAILURES: {fails}")
         return 1 if fails else 0
 
+    # Optional override: HEALTH_ACCOUNT_ID (the workflow's `account_id` input)
+    # points checks 3 and 7 at an ARBITRARY Unipile account instead of the live
+    # Config one -- so an operator can verify a new account read-only (does this
+    # id resolve? is it a LINKEDIN account? whose identity does it post as?)
+    # BEFORE it is ever written into Config or enabled on the Accounts roster.
+    # Blank/absent => check the live Config account, byte-for-byte as before.
+    # The override changes only WHICH id is read; it never writes anything, and
+    # it still needs Config readable above because check 7 walks the live queue.
+    # account_id is a Unipile-internal id, not a secret (it already sits in the
+    # Accounts tab), so unlike the env credentials it is safe to print here.
+    override = os.environ.get("HEALTH_ACCOUNT_ID", "").strip()
+    if override and override != account_id:
+        print(f"INFO  ACCOUNT UNDER TEST  {override}  "
+              f"[OVERRIDE via HEALTH_ACCOUNT_ID -- NOT the live Config account {account_id}]")
+        account_id = override
+    else:
+        print(f"INFO  ACCOUNT UNDER TEST  {account_id}  [live Config unipile_account_id]")
+
     # 3. Account retrievable: GET {base}/api/v1/accounts/{account_id}.
     # [2026-08-06] Goes through unipile.UnipileClient(account_id).get_account()
     # now -- the base-URL derivation (the scheme-prepend logic) and the header
