@@ -12,6 +12,13 @@
                                  posted comments for an author reply and
                                  captures it. No ET-window gate, no cap, no
                                  breaker -- see src/detection.py.
+  python -m src.main generate-replies -> Inbound Stage 3 wake (wayfinder
+                                 #168). DRAFTS ONLY: writes Strategy_Note,
+                                 Reply_Draft and Connection_Draft for rows
+                                 detection captured a reply on. Never posts,
+                                 never calls Unipile, no ET-window gate, no
+                                 cap, no breaker -- see
+                                 src/inbound_generation.py.
 
 Stage order in `daily` deliberately runs QUEUE SYNC twice: once BEFORE
 generation (so yesterday's decisions gate today's eligibility, per the v1.7
@@ -22,7 +29,7 @@ from __future__ import annotations
 import sys
 from datetime import datetime
 
-from . import apify_client, claude_api, config as config_mod, detection, generation, poster, queue_sync, run_log, scoring, sheets, verifier
+from . import apify_client, claude_api, config as config_mod, detection, generation, inbound_generation, poster, queue_sync, run_log, scoring, sheets, verifier
 
 
 def preflight(cfg) -> None:
@@ -395,6 +402,26 @@ def detect() -> None:
     print(summary)
 
 
+def generate_replies() -> None:
+    """Inbound Stage 3 wake (wayfinder #168): DRAFTS ONLY, wrt posting. Same
+    wrapper shape as detect() -- inbound_generation.run() already alerts and
+    fail-softs its OWN per-row errors (a bad completion or malformed JSON on
+    one row never aborts the batch), so the only exception that can reach
+    here is a top-level one: schema drift (verify_schemas), a Sheets outage
+    on the bulk reads, or a missing ANTHROPIC_API_KEY. That case alerts (a
+    distinct subject, so it never dedupes into the per-row alert) and
+    re-raises -- a top-level failure should be loud, not swallowed into
+    "0 eligible, 0 generated"."""
+    cfg = config_mod.load()
+    try:
+        summary = inbound_generation.run(cfg)
+    except Exception as exc:  # noqa: BLE001 - alert, then fail the run loudly
+        run_log.alert("Reply generation ABORTED", f"{type(exc).__name__}: {exc}")
+        raise
+    print(summary)
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "daily"
-    {"daily": daily, "post": post, "detect": detect}[mode]()
+    {"daily": daily, "post": post, "detect": detect,
+     "generate-replies": generate_replies}[mode]()

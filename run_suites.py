@@ -160,7 +160,44 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1752), # 1715 -> 1752: +37 for inbound Stage 4 reply
+    ("tests_logic.py", 1799), # 1752 -> 1799: +47 for inbound Stage 3 reply-time
+                              # generation (wayfinder #168, src/inbound_generation.py
+                              # + prompts/inbound_reply_system.md + two new
+                              # surface_preflight checks). Covers eligible_rows'
+                              # three gates (blank Lead_ID, no captured reply,
+                              # already-drafted on EITHER draft cell, 6),
+                              # _row_context's join incl. the Comment_Final
+                              # fallback and the no-Post_Text skip signal (4),
+                              # _has_banned_dash em/en vs plain-hyphen
+                              # discrimination (4), _parse_reply_result's
+                              # defensive coercion (4), _plan_writes hitting
+                              # EXACTLY cols V/W/Z and none of the frozen-15 or
+                              # Reply_Status/Reply_Sent_Date/Connection_Status/
+                              # Connection_Request_Sent_Date/Connection_Accepted_
+                              # Date columns (9), a full run() integration
+                              # fixture through stubbed sheets + complete_json
+                              # (skipped_no_context, the one write, its exact
+                              # range, 8) and its per-row-error twin (alerts
+                              # once, never writes, generated 0, 4), plus the
+                              # two new surface_preflight checks: clean on the
+                              # real prompt (2) and four mutations -- a renamed
+                              # {{RUBRIC}} placeholder, an injected banned-vocab
+                              # table header, a canonical closer-family name
+                              # written in PLAIN PROSE (proving the substring
+                              # check catches what the numbered-list regex
+                              # would miss), and a VPn. marker (4), plus the
+                              # wiring-into-check_surfaces() pair (2).
+                              # A first draft of the reply prompt's own
+                              # STRATEGY_NOTE section accidentally tripped
+                              # check_inbound_reply_no_restatement itself: item
+                              # 3 read "...where this exchange sits -- first
+                              # reply..." and the " -- " made
+                              # _extract_generation_closer_families misread it as
+                              # a numbered closer-family line. Caught by running
+                              # the check against the file it polices, not by
+                              # inspection; reworded to drop the dash separator.
+                              # RECOUNTED from `grep -c '^PASS'`. [2026-08-14]
+                              # 1715 -> 1752: +37 for inbound Stage 4 reply
                               # detection (wayfinder #170, src/detection.py +
                               # UnipileClient.list_comment_replies). Covers
                               # list_comment_replies (URL/params/items/non-2xx/
