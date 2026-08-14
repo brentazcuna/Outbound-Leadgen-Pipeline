@@ -7,11 +7,12 @@
                                  comments per wake, bounded to
                                  MAX_POSTS_PER_HOUR posts/hour overall
                                  regardless of wake cadence (see poster.py).
-  python -m src.main detect   -> Inbound Stage 4 wake (wayfinder #170).
-                                 Read-only wrt posting: watches already-
-                                 posted comments for an author reply and
-                                 captures it. No ET-window gate, no cap, no
-                                 breaker -- see src/detection.py.
+  python -m src.main detect   -> Inbound Stage 4 + 5 wake (wayfinder #170,
+                                 #177). Read-only wrt posting: watches
+                                 already-posted comments for an author reply
+                                 and captures it, AND watches sent connection
+                                 requests for acceptance. No ET-window gate,
+                                 no cap, no breaker -- see src/detection.py.
   python -m src.main generate-replies -> Inbound Stage 3 wake (wayfinder
                                  #168). DRAFTS ONLY: writes Strategy_Note,
                                  Reply_Draft and Connection_Draft for rows
@@ -384,22 +385,29 @@ def post() -> None:
 
 
 def detect() -> None:
-    """Inbound Stage 4 wake (wayfinder #170): read-only wrt posting. Wrapped
-    the same shape as post() -- detection.run() already alerts and
-    fail-softs its OWN per-row errors (never raising for a single bad
-    Unipile call), so the only exception that can reach here is a top-level
-    one: schema drift (verify_schemas) or a Sheets outage on the two bulk
-    reads. That case alerts (a distinct subject from the per-row alert, so
-    the two never dedupe into one misleading issue) and re-raises, exactly
-    like post()'s own abort path -- a top-level failure should be loud, not
-    swallowed into "0 watched, 0 captured"."""
+    """Inbound Stage 4 + 5 wake (wayfinder #170, #177): runs BOTH
+    reply-detection AND the connection-acceptance-watch, read-only wrt
+    posting. Wrapped the same shape as post() -- detection.run() and
+    detection.run_acceptance_watch() each already alert and fail-soft their
+    OWN per-row errors (never raising for a single bad Unipile call), so the
+    only exception that can reach here is a top-level one from either pass:
+    schema drift (verify_schemas) or a Sheets outage on their bulk reads.
+    That case alerts (a distinct subject from either pass's own per-row
+    alert, so nothing dedupes into one misleading issue) and re-raises,
+    exactly like post()'s own abort path -- a top-level failure should be
+    loud, not swallowed into an empty summary. Both passes run inside the
+    SAME try so one wake covers both; a top-level failure in either aborts
+    the wake (the second pass then simply does not run this wake, same as
+    any other top-level abort here)."""
     cfg = config_mod.load()
     try:
         summary = detection.run(cfg)
+        accept_summary = detection.run_acceptance_watch(cfg)
     except Exception as exc:  # noqa: BLE001 - alert, then fail the run loudly
         run_log.alert("Reply detection ABORTED", f"{type(exc).__name__}: {exc}")
         raise
     print(summary)
+    print(accept_summary)
 
 
 def generate_replies() -> None:

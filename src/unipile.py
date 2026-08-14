@@ -283,6 +283,30 @@ class UnipileClient:
             return body["items"]
         return []
 
+    def get_user(self, identifier: str) -> dict:
+        """GET /api/v1/users/{identifier} -- the connection/relationship read
+        live-verified in wayfinder #174 (docs/unipile_capability_map.md §1b).
+        Read-only. `identifier` is the person's provider_id. Returns the
+        parsed user body dict; a non-2xx raises RuntimeError (same idiom as
+        resolve_post/list_comment_replies -- NOT requests.HTTPError, keeping
+        this logic layer free of a requests import). A body that is not a
+        dict returns {} defensively rather than crashing an
+        acceptance-watch wake over a shape surprise."""
+        encoded = urllib.parse.quote(identifier, safe="")
+        resp = self._transport.request(
+            "GET",
+            f"{self._resolved_base()}/api/v1/users/{encoded}",
+            headers=self._headers(),
+            params={"account_id": self.account_id},
+            timeout=60,
+        )
+        if not (200 <= resp.status < 300):
+            raise RuntimeError(
+                f"Unipile returned {resp.status} reading user {identifier} "
+                f"on account {self.account_id}: {resp.text[:300]}"
+            )
+        return resp.body if isinstance(resp.body, dict) else {}
+
     def post_comment(self, social_id: str, text: str) -> str:
         """POST the comment. multipart/form-data, social_id URL-encoded in
         path. Returns Unipile comment_id. Moved verbatim from poster.py's old
