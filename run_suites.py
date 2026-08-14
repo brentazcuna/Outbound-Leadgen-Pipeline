@@ -160,7 +160,12 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1799), # 1752 -> 1799: +47 for inbound Stage 3 reply-time
+    ("tests_logic.py", 1834), # 1799 -> 1834: +35 for inbound Stage 5
+                              # connection-acceptance-watch (wayfinder #177,
+                              # src/detection.run_acceptance_watch +
+                              # src/unipile.get_user). RECOUNTED from
+                              # `python tests_logic.py | grep -c '^PASS'`.
+                              # Prior history: 1752 -> 1799: +47 for inbound Stage 3 reply-time
                               # generation (wayfinder #168, src/inbound_generation.py
                               # + prompts/inbound_reply_system.md + two new
                               # surface_preflight checks). Covers eligible_rows'

@@ -5,11 +5,13 @@ posting, never touch the frozen legacy 15 columns of the Engagement Log or
 any Comment_Review_Queue posting cell. It runs on its own schedule
 (detect_replies.yml), independent of the poster wake.
 
-SCOPE, DECIDED, DO NOT WIDEN: reply detection only. The connection-
-acceptance-watch (`Connection_Accepted_Date`) read is DEFERRED -- its
-endpoint is unverified against the live provider (open fog per wayfinder
-#170's scope decision). `Connection_Accepted_Date` stays blank/human-filled;
-nothing here calls an acceptance/invitation endpoint.
+SCOPE: reply detection (below) plus, as of Inbound Stage 5 (wayfinder #177),
+a sibling connection-acceptance-watch (`run_acceptance_watch`). The
+acceptance-watch was DEFERRED here through Stage 4 because its endpoint
+(`GET /users/{identifier}`) was unverified against the live provider; #174's
+probe (`probe_connection_shape.py`, `docs/unipile_capability_map.md` §1b)
+confirmed the shape -- `is_relationship` is the one solid boolean, so the
+watch builds on that alone and nothing else the probe left uncertain.
 
 Shape: mirror poster.run's split of PURE helpers (unit-testable, no I/O)
 from an I/O orchestrator, same discipline as pacing/ledger/limits.
@@ -57,10 +59,15 @@ from .core import (
 )
 
 HORIZON_DAYS = 14
+ACCEPT_HORIZON_DAYS = 28
 
 
-def is_expired(posted_at: str, now: datetime) -> bool:
-    """PURE. True when `now` is more than HORIZON_DAYS after `posted_at`.
+def is_expired(posted_at: str, now: datetime, horizon_days: int = HORIZON_DAYS) -> bool:
+    """PURE. True when `now` is more than `horizon_days` after `posted_at`
+    (default HORIZON_DAYS, the reply-watch horizon -- every existing caller
+    keeps its behavior unchanged). The acceptance-watch (below) passes
+    `horizon_days=ACCEPT_HORIZON_DAYS` to reuse the exact same parse/boundary
+    logic against its own, wider window.
 
     `posted_at` is whatever text sits in the queue's Posted_At cell -- in
     practice a full ISO-8601 datetime with an offset (poster.py writes
@@ -72,9 +79,9 @@ def is_expired(posted_at: str, now: datetime) -> bool:
     rather than watch forever, and the caller (run()) treats it as an
     ordinary watch-gate skip, not an error -- it is never alerted per-row.
 
-    BOUNDARY, documented per the spec's requirement: exactly HORIZON_DAYS
+    BOUNDARY, documented per the spec's requirement: exactly `horizon_days`
     after `posted_at` is NOT yet expired (the gate is `now > posted_at +
-    HORIZON_DAYS`, strictly greater) -- the horizon is inclusive of its own
+    horizon_days`, strictly greater) -- the horizon is inclusive of its own
     last day, matching how QUEUE.py's own freshness language ("within N
     days") reads elsewhere in this codebase.
 
@@ -96,7 +103,7 @@ def is_expired(posted_at: str, now: datetime) -> bool:
             return True
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=ET)
-    return now > dt + timedelta(days=HORIZON_DAYS)
+    return now > dt + timedelta(days=horizon_days)
 
 
 def match_author_reply(replies: list[dict], author_provider_id: str, author_name: str) -> dict | None:
@@ -258,6 +265,131 @@ def run(cfg) -> dict:
         detail = "\n".join(f"Engagement Log row {r}: {e}" for r, e in summary["errors"])
         run_log.alert(
             f"Reply detection: {len(summary['errors'])} row error(s)",
+            detail,
+        )
+
+    return summary
+
+
+def is_accepted(user_body: dict) -> bool:
+    """PURE. True only when `user_body` is a dict and its `is_relationship`
+    field reads exactly `True`. STRICT `is True`, not a truthy check -- #174's
+    probe confirmed `is_relationship` as a real boolean field on the live
+    provider, but nothing else about this endpoint's shape is confirmed, so
+    this stays defensive: any non-boolean-True value (missing, `False`, `1`,
+    a string) reads as "not yet accepted" rather than being coerced."""
+    return isinstance(user_body, dict) and user_body.get("is_relationship") is True
+
+
+def accepted_date(user_body: dict, now: datetime) -> str:
+    """PURE. The value to write into `Connection_Accepted_Date` once
+    `is_accepted` is True. Per #174's residual (the field's exact live
+    behavior is inferred, not spec-confirmed): prefer the provider's own
+    `connected_at` when it is a non-blank string, else fall back to stamping
+    this run's own clock (`now`, already tz-aware ET -- see `now_et()`) so
+    the row still records SOMETHING rather than staying blank on a positive
+    match. `now.isoformat(timespec="seconds")` matches the format every other
+    timestamp in this pipeline is written in (poster.py's own convention)."""
+    if isinstance(user_body, dict):
+        candidate = user_body.get("connected_at")
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()
+    return now.isoformat(timespec="seconds")
+
+
+def run_acceptance_watch(cfg) -> dict:
+    """I/O orchestrator, sibling to `run()` above (Inbound Stage 5, wayfinder
+    #177). READ + a NARROW SHEET WRITE, same discipline as `run()`: never
+    posts, never halts posting, never touches the frozen legacy 15 columns or
+    any Comment_Review_Queue posting cell, no latch, no breaker. `cfg` is
+    accepted for signature parity with `run()`/poster.run/generation.run --
+    unused today, same reasoning as `run()`'s own docstring.
+
+    Needs only the Engagement Log -- unlike `run()`, no queue join, because
+    the owning account (`Posted_By_Account`) and the row's own
+    `Connection_Request_Sent_Date` already live on the Log row itself.
+
+    WATCH-GATE, in order, every failure a silent skip (never raised):
+      1. blank Lead_ID -> blank row inside the read range, skip.
+      2. blank Posted_By_Account -> skipped_no_account (fail-closed: the API
+         call needs an account_id, and there is no owning account to read as).
+      3. Connection_Accepted_Date already non-blank -> dedup, skip (already
+         recorded, never re-checked).
+      4. blank Connection_Request_Sent_Date -> skipped_not_sent (nothing sent
+         yet, so nothing to watch for).
+      5. blank Author_Provider_ID -> skipped_no_provider (GET /users needs
+         the id; this endpoint has no name-match fallback the way reply
+         detection does).
+      6. `is_expired(..., horizon_days=ACCEPT_HORIZON_DAYS)` on
+         Connection_Request_Sent_Date -> past the acceptance-watch window,
+         skip (read-only, safe to give up watching).
+
+    For each row that clears the gate: one UnipileClient.get_user call,
+    wrapped in its own try/except -- a single bad call (404, malformed body,
+    a transient Unipile error) is caught, recorded, and the loop continues,
+    exactly like `run()`'s per-row failure handling. On `is_accepted`, write
+    exactly the single `Connection_Accepted_Date` cell and nothing else.
+    Errors accumulated this way are reported in ONE alert naming the count,
+    same shape as `run()`; a top-level failure (schema drift via
+    verify_schemas, a Sheets outage on the one bulk read) is NOT caught here
+    and propagates -- see main.detect's docstring for why that case stays
+    loud."""
+    now = now_et()
+    sheets.verify_schemas(ENGAGEMENT)
+
+    eng_values = sheets.get_values(ENGAGEMENT.all())
+    eng_rows = rows_to_dicts(eng_values, ENGAGEMENT_LOG_COLUMNS)
+
+    summary = {
+        "watched": 0, "accepted": 0,
+        "skipped_no_account": 0, "skipped_no_provider": 0, "skipped_not_sent": 0,
+        "errors": [],
+    }
+
+    for i, row in enumerate(eng_rows):
+        sheet_row = i + 2
+        if not str(row.get("Lead_ID", "")).strip():
+            continue  # blank row inside the read range; nothing to watch
+
+        posted_by_account = str(row.get("Posted_By_Account", "")).strip()
+        if not posted_by_account:
+            summary["skipped_no_account"] += 1
+            continue
+
+        if str(row.get("Connection_Accepted_Date", "")).strip():
+            continue  # already accepted -- dedup, done
+
+        sent_at = str(row.get("Connection_Request_Sent_Date", "")).strip()
+        if not sent_at:
+            summary["skipped_not_sent"] += 1
+            continue
+
+        author_provider_id = str(row.get("Author_Provider_ID", "")).strip()
+        if not author_provider_id:
+            summary["skipped_no_provider"] += 1
+            continue
+
+        if is_expired(sent_at, now, horizon_days=ACCEPT_HORIZON_DAYS):
+            continue  # past the acceptance-watch horizon; read-only, safe to skip
+
+        summary["watched"] += 1
+        try:
+            client = unipile.UnipileClient(posted_by_account)
+            user = client.get_user(author_provider_id)
+            if not is_accepted(user):
+                continue  # watched, not yet accepted
+            sheets.update_values(
+                ENGAGEMENT.cell("Connection_Accepted_Date", sheet_row),
+                [[accepted_date(user, now)]],
+            )
+            summary["accepted"] += 1
+        except Exception as exc:  # noqa: BLE001 - fail-soft per row, must never halt posting
+            summary["errors"].append((sheet_row, f"{type(exc).__name__}: {exc}"))
+
+    if summary["errors"]:
+        detail = "\n".join(f"Engagement Log row {r}: {e}" for r, e in summary["errors"])
+        run_log.alert(
+            f"Connection-acceptance watch: {len(summary['errors'])} row error(s)",
             detail,
         )
 

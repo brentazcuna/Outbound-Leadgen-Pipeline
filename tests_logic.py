@@ -13472,6 +13472,240 @@ check("detection.run: a per-row error alerts exactly once, naming the count",
 check("detection.run: a per-row error never writes to the sheet",
       _dt_writes_err == [], _dt_writes_err)
 
+# === Inbound Stage 5: connection-acceptance watch (wayfinder #177) ==========
+
+# --- unipile.UnipileClient.get_user ------------------------------------------
+_acp_ut1 = _uft([_ur(200, {"is_relationship": True, "connected_at": "2026-08-01T00:00:00Z"}, "")])
+_acp_ut1_result = _uc("acct-e", transport=_acp_ut1, base="https://x", api_key="k").get_user(
+    "ACoAAA-some-id")
+check("get_user: URL is .../api/v1/users/<encoded identifier>",
+      _acp_ut1.calls[0]["url"] == "https://x/api/v1/users/ACoAAA-some-id", _acp_ut1.calls[0]["url"])
+check("get_user: params carry exactly account_id",
+      _acp_ut1.calls[0]["params"] == {"account_id": "acct-e"}, _acp_ut1.calls[0]["params"])
+check("get_user: returns the parsed body dict",
+      _acp_ut1_result == {"is_relationship": True, "connected_at": "2026-08-01T00:00:00Z"},
+      _acp_ut1_result)
+
+_acp_ut2 = _uft([_ur(200, {"is_relationship": True}, "")])
+_uc("acct-e", transport=_acp_ut2, base="https://x", api_key="k").get_user("id with spaces/slash")
+check("get_user: identifier is URL-encoded (spaces/slash escaped)",
+      "id%20with%20spaces%2Fslash" in _acp_ut2.calls[0]["url"], _acp_ut2.calls[0]["url"])
+
+try:
+    _uc("acct-x", transport=_uft([_ur(404, None, "not found")]), base="https://x", api_key="k"
+        ).get_user("nobody")
+    check("get_user: non-2xx raises", False, "did not raise")
+except RuntimeError as exc:
+    check("get_user: non-2xx raises, message names the status",
+          "404" in str(exc), str(exc))
+
+_acp_ut3_result = _uc("acct-x", transport=_uft([_ur(200, None, "not json")]),
+                       base="https://x", api_key="k").get_user("someone")
+check("get_user: non-dict body -> {} (defensive)", _acp_ut3_result == {}, _acp_ut3_result)
+
+# --- detection.is_accepted ----------------------------------------------------
+check("is_accepted: is_relationship True -> True",
+      _det.is_accepted({"is_relationship": True}) is True)
+check("is_accepted: is_relationship False -> False",
+      _det.is_accepted({"is_relationship": False}) is False)
+check("is_accepted: is_relationship absent -> False",
+      _det.is_accepted({}) is False)
+check("is_accepted: non-dict body -> False, no crash",
+      _det.is_accepted("x") is False)
+check("is_accepted: is_relationship truthy-but-not-True (1) -> False (STRICT `is True`)",
+      _det.is_accepted({"is_relationship": 1}) is False)
+
+# --- detection.accepted_date ---------------------------------------------------
+_acp_now = datetime(2026, 8, 20, 12, 0, 0, tzinfo=timezone.utc)
+check("accepted_date: connected_at present, non-blank -> returns it (stripped)",
+      _det.accepted_date({"connected_at": "  2026-08-15T09:00:00Z  "}, _acp_now)
+      == "2026-08-15T09:00:00Z")
+check("accepted_date: connected_at absent -> returns now.isoformat(timespec='seconds')",
+      _det.accepted_date({}, _acp_now) == _acp_now.isoformat(timespec="seconds"))
+check("accepted_date: connected_at blank string -> returns run time, not the blank",
+      _det.accepted_date({"connected_at": "   "}, _acp_now) == _acp_now.isoformat(timespec="seconds"))
+check("accepted_date: non-dict body -> returns run time, no crash",
+      _det.accepted_date("x", _acp_now) == _acp_now.isoformat(timespec="seconds"))
+
+# --- detection.is_expired at horizon_days=ACCEPT_HORIZON_DAYS (28) -----------
+check("is_expired: horizon_days=28, within 28d -> False",
+      _det.is_expired((_dt_now - timedelta(days=27)).isoformat(), _dt_now,
+                       horizon_days=_det.ACCEPT_HORIZON_DAYS) is False)
+check("is_expired: horizon_days=28, past 28d -> True",
+      _det.is_expired((_dt_now - timedelta(days=29)).isoformat(), _dt_now,
+                       horizon_days=_det.ACCEPT_HORIZON_DAYS) is True)
+check("is_expired: horizon_days=28, exactly 28d boundary -> NOT expired "
+      "(strictly-greater, same boundary rule as the 14d default)",
+      _det.is_expired((_dt_now - timedelta(days=28)).isoformat(), _dt_now,
+                       horizon_days=_det.ACCEPT_HORIZON_DAYS) is False)
+check("is_expired: default arg (no horizon_days) still behaves at 14d "
+      "(backward-compat: existing callers are unaffected by the new parameter)",
+      _det.is_expired((_dt_now - timedelta(days=15)).isoformat(), _dt_now) is True)
+
+# --- detection.run_acceptance_watch: full watch-gate + write-back -----------
+_acp_fresh_now = _det.now_et()
+_acp_fresh_sent = (_acp_fresh_now - timedelta(days=1)).isoformat(timespec="seconds")
+_acp_expired_sent = (_acp_fresh_now - timedelta(days=30)).isoformat(timespec="seconds")
+
+_acp_eng_rows = [
+    _dt_row(Lead_ID="L-2001", Posted_By_Account=""),  # row 2: no account
+    _dt_row(Lead_ID="L-2002", Posted_By_Account="acct-1",
+            Connection_Accepted_Date="already-set",
+            Connection_Request_Sent_Date=_acp_fresh_sent,
+            Author_Provider_ID="prov-should-not-be-called"),  # row 3: already
+            # accepted, dedup -- sent_at and provider_id both deliberately
+            # SET (not blank) so the ONLY thing skipping this row is the
+            # Connection_Accepted_Date gate itself, not an earlier one.
+    _dt_row(Lead_ID="L-2003", Posted_By_Account="acct-1",
+            Connection_Request_Sent_Date=""),  # row 4: not sent
+    _dt_row(Lead_ID="L-2004", Posted_By_Account="acct-1",
+            Connection_Request_Sent_Date=_acp_fresh_sent,
+            Author_Provider_ID=""),  # row 5: no provider id
+    _dt_row(Lead_ID="L-2005", Posted_By_Account="acct-1",
+            Connection_Request_Sent_Date=_acp_expired_sent,
+            Author_Provider_ID="prov-expired"),  # row 6: expired -- excluded from watched
+    _dt_row(Lead_ID="L-2006", Posted_By_Account="acct-1",
+            Connection_Request_Sent_Date=_acp_fresh_sent,
+            Author_Provider_ID="prov-accept"),  # row 7: watched, accepted
+    _dt_row(Lead_ID="L-2007", Posted_By_Account="acct-1",
+            Connection_Request_Sent_Date=_acp_fresh_sent,
+            Author_Provider_ID="prov-noaccept"),  # row 8: watched, not accepted
+]
+
+
+class _AcpFakeClient:
+    instances = []
+
+    def __init__(self, account_id):
+        self.account_id = account_id
+        _AcpFakeClient.instances.append(account_id)
+
+    def get_user(self, identifier):
+        if identifier == "prov-accept":
+            return {"is_relationship": True, "connected_at": "2026-08-10T12:00:00Z"}
+        if identifier == "prov-noaccept":
+            return {"is_relationship": False}
+        raise AssertionError(f"unexpected get_user identifier {identifier!r}")
+
+
+def _acp_get_values(rng):
+    if rng == "'Engagement Log'!1:1":
+        return [_ELC32]
+    if rng == _det_ENG.all():
+        return _acp_eng_rows
+    raise AssertionError(f"run_acceptance_watch: unexpected get_values range {rng!r}")
+
+
+_acp_writes = []
+
+
+def _acp_update_values(rng, values, raw=True):
+    _acp_writes.append((rng, values))
+
+
+_o_gv_acp, _o_uv_acp = sheets.get_values, sheets.update_values
+_o_uc_acp = _det.unipile.UnipileClient
+_o_alert_acp = _det.run_log.alert
+_acp_alerts = []
+try:
+    sheets.get_values = _acp_get_values
+    sheets.update_values = _acp_update_values
+    _det.unipile.UnipileClient = _AcpFakeClient
+    _det.run_log.alert = lambda subject, body: _acp_alerts.append((subject, body))
+    _acp_summary = _det.run_acceptance_watch(cfg=None)
+finally:
+    sheets.get_values, sheets.update_values = _o_gv_acp, _o_uv_acp
+    _det.unipile.UnipileClient = _o_uc_acp
+    _det.run_log.alert = _o_alert_acp
+
+check("run_acceptance_watch: watch-gate -- blank Posted_By_Account -> "
+      "skipped_no_account (row 2)",
+      _acp_summary["skipped_no_account"] == 1, _acp_summary)
+check("run_acceptance_watch: watch-gate -- already-accepted row dedups, no call, "
+      "no error (row 3)",
+      _acp_summary["errors"] == [], _acp_summary)
+check("run_acceptance_watch: watch-gate -- blank Connection_Request_Sent_Date -> "
+      "skipped_not_sent (row 4)",
+      _acp_summary["skipped_not_sent"] == 1, _acp_summary)
+check("run_acceptance_watch: watch-gate -- blank Author_Provider_ID -> "
+      "skipped_no_provider (row 5)",
+      _acp_summary["skipped_no_provider"] == 1, _acp_summary)
+check("run_acceptance_watch: watch-gate -- expired request (row 6) is skipped, "
+      "not counted watched",
+      _acp_summary["watched"] == 2, _acp_summary)  # only rows 7 and 8
+check("run_acceptance_watch: exactly 2 UnipileClients were ever constructed "
+      "(rows 7 and 8) -- rows 2-6 (no account, already accepted, not sent, "
+      "no provider, expired) never reach a Unipile call at all",
+      _AcpFakeClient.instances == ["acct-1", "acct-1"], _AcpFakeClient.instances)
+check("run_acceptance_watch: accepted counts exactly the row with "
+      "is_relationship True (row 7)",
+      _acp_summary["accepted"] == 1, _acp_summary)
+check("run_acceptance_watch: no per-row errors on this clean fixture",
+      _acp_summary["errors"] == [], _acp_summary)
+check("run_acceptance_watch: no alert fires when there are no errors",
+      _acp_alerts == [], _acp_alerts)
+check("run_acceptance_watch: exactly one sheet write happened (only row 7 accepted)",
+      len(_acp_writes) == 1, _acp_writes)
+if _acp_writes:
+    _acp_w_range, _acp_w_values = _acp_writes[0]
+    check("run_acceptance_watch: the write hits EXACTLY the single "
+          "Connection_Accepted_Date cell, row 7's own sheet row",
+          _acp_w_range == _det_ENG.cell("Connection_Accepted_Date", 7), _acp_w_range)
+    check("run_acceptance_watch: the write carries exactly the accepted_date "
+          "value (provider's connected_at, since it was present)",
+          _acp_w_values == [["2026-08-10T12:00:00Z"]], _acp_w_values)
+    check("run_acceptance_watch: the write range does NOT touch the frozen "
+          "legacy Connected_Date column (J) -- that column is a different "
+          "cell entirely",
+          "J7" not in _acp_w_range, _acp_w_range)
+
+# --- errors alert once, per-row failure does not abort the wake -------------
+_acp_eng_rows_err = [
+    _dt_row(Lead_ID="L-3001", Posted_By_Account="acct-1",
+            Connection_Request_Sent_Date=_acp_fresh_sent,
+            Author_Provider_ID="prov-boom"),
+]
+
+
+class _AcpBoomClient:
+    def __init__(self, account_id):
+        self.account_id = account_id
+
+    def get_user(self, identifier):
+        raise RuntimeError("Unipile returned 500: server exploded")
+
+
+def _acp_get_values_err(rng):
+    if rng == "'Engagement Log'!1:1":
+        return [_ELC32]
+    if rng == _det_ENG.all():
+        return _acp_eng_rows_err
+    raise AssertionError(f"unexpected get_values range {rng!r}")
+
+
+_acp_alerts_err = []
+_acp_writes_err = []
+try:
+    sheets.get_values = _acp_get_values_err
+    sheets.update_values = lambda rng, values, raw=True: _acp_writes_err.append((rng, values))
+    _det.unipile.UnipileClient = _AcpBoomClient
+    _det.run_log.alert = lambda subject, body: _acp_alerts_err.append((subject, body))
+    _acp_summary_err = _det.run_acceptance_watch(cfg=None)
+finally:
+    sheets.get_values, sheets.update_values = _o_gv_acp, _o_uv_acp
+    _det.unipile.UnipileClient = _o_uc_acp
+    _det.run_log.alert = _o_alert_acp
+
+check("run_acceptance_watch: a per-row Unipile failure is caught, not raised -- "
+      "run_acceptance_watch() returns normally",
+      _acp_summary_err["errors"] != [] and len(_acp_summary_err["errors"]) == 1,
+      _acp_summary_err)
+check("run_acceptance_watch: a per-row error alerts exactly once, naming the count",
+      len(_acp_alerts_err) == 1 and "1 row error" in _acp_alerts_err[0][0],
+      _acp_alerts_err)
+check("run_acceptance_watch: a per-row error never writes to the sheet",
+      _acp_writes_err == [], _acp_writes_err)
+
 # === Inbound Stage 3: reply-time generation surface + writeback (#168) ======
 from src import inbound_generation as _ig
 from src.core import SCORED as _ig_SCORED, QUEUE as _ig_QUEUE
