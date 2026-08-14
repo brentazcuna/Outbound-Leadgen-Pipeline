@@ -9006,54 +9006,98 @@ _AS_ACCT_A = PostingAccount(account_id="acct-a", display_name="", public_identif
 _AS_ACCT_B = PostingAccount(account_id="acct-b", display_name="", public_identifier="",
                              enabled=True, daily_cap=None, weekend_cap=None)
 
-# pick_account: least-recently-posted wins ---------------------------------
+# pick_account: priority waterfall [stage 7d, 2026-08-14] -------------------
+# Rule 2 was least-recently-posted; it is now lowest-Priority-wins, and the
+# tests below assert the NEW policy directly rather than merely dropping the
+# old `last_posts=` kwarg -- an old ordering test converted in place would
+# still be testing removed behaviour if it kept comparing on history.
 _as_unpinned_row = {"Assigned_Account": ""}
 
-_as_never_vs_real = assignment.pick_account(
-    _as_unpinned_row, [_AS_ACCT_A, _AS_ACCT_B],
-    last_posts={"acct-a": _PD_NOW - timedelta(hours=1), "acct-b": None},
-)
-check("pick_account: a never-posted account (last_posts=None) sorts BEFORE "
-      "an account with any real last-post timestamp",
-      _as_never_vs_real.account_id == "acct-b", str(_as_never_vs_real))
+_AS_ACCT_A_P5 = PostingAccount(account_id="acct-a", display_name="", public_identifier="",
+                                enabled=True, daily_cap=None, weekend_cap=None, priority=5)
+_AS_ACCT_B_P1 = PostingAccount(account_id="acct-b", display_name="", public_identifier="",
+                                enabled=True, daily_cap=None, weekend_cap=None, priority=1)
 
-_as_oldest_wins = assignment.pick_account(
-    _as_unpinned_row, [_AS_ACCT_A, _AS_ACCT_B],
-    last_posts={"acct-a": _PD_NOW - timedelta(hours=1), "acct-b": _PD_NOW - timedelta(minutes=5)},
+# The plan's explicit 7d discriminator: acct-a is FIRST in the list but has
+# the HIGHER (worse) priority number. A `pick_account` that ignored Priority
+# and just returned accounts[0] would return acct-a here -- this is what
+# catches that mutant.
+_as_priority_not_first = assignment.pick_account(
+    _as_unpinned_row, [_AS_ACCT_A_P5, _AS_ACCT_B_P1],
 )
-check("pick_account: among accounts that have posted, the OLDEST Posted_At "
-      "goes first",
-      _as_oldest_wins.account_id == "acct-a", str(_as_oldest_wins))
+check("pick_account: lowest Priority wins even when it is NOT first in the "
+      "accounts list (acct-b, priority=1, over acct-a, priority=5, listed "
+      "first)",
+      _as_priority_not_first.account_id == "acct-b", str(_as_priority_not_first))
 
-_as_tie_never = assignment.pick_account(
-    _as_unpinned_row, [_AS_ACCT_B, _AS_ACCT_A],  # order reversed on purpose
-    last_posts={"acct-a": None, "acct-b": None},
-)
-check("pick_account: two never-posted accounts tie-break on account_id "
-      "(acct-a before acct-b), independent of list order",
-      _as_tie_never.account_id == "acct-a", str(_as_tie_never))
+_AS_ACCT_A_BLANK = PostingAccount(account_id="acct-a", display_name="", public_identifier="",
+                                   enabled=True, daily_cap=None, weekend_cap=None, priority=None)
+_AS_ACCT_B_P2 = PostingAccount(account_id="acct-b", display_name="", public_identifier="",
+                                enabled=True, daily_cap=None, weekend_cap=None, priority=2)
 
-_as_tie_same_ts = assignment.pick_account(
-    _as_unpinned_row, [_AS_ACCT_B, _AS_ACCT_A],
-    last_posts={"acct-a": _PD_NOW, "acct-b": _PD_NOW},
+_as_blank_sorts_last = assignment.pick_account(
+    _as_unpinned_row, [_AS_ACCT_A_BLANK, _AS_ACCT_B_P2],
 )
-check("pick_account: two accounts with the SAME real timestamp also "
-      "tie-break on account_id",
-      _as_tie_same_ts.account_id == "acct-a", str(_as_tie_same_ts))
+check("pick_account: a blank Priority (None) sorts LAST, behind any real "
+      "integer priority",
+      _as_blank_sorts_last.account_id == "acct-b", str(_as_blank_sorts_last))
+
+_AS_ACCT_A_P3 = PostingAccount(account_id="acct-a", display_name="", public_identifier="",
+                                enabled=True, daily_cap=None, weekend_cap=None, priority=3)
+_AS_ACCT_B_P3 = PostingAccount(account_id="acct-b", display_name="", public_identifier="",
+                                enabled=True, daily_cap=None, weekend_cap=None, priority=3)
+
+_as_tie_equal_priority = assignment.pick_account(
+    _as_unpinned_row, [_AS_ACCT_B_P3, _AS_ACCT_A_P3],  # order reversed on purpose
+)
+check("pick_account: two accounts with the SAME priority tie-break on "
+      "account_id (acct-a before acct-b), independent of list order",
+      _as_tie_equal_priority.account_id == "acct-a", str(_as_tie_equal_priority))
+
+_as_tie_both_blank = assignment.pick_account(
+    _as_unpinned_row, [_AS_ACCT_B, _AS_ACCT_A],  # both default priority=None
+)
+check("pick_account: two BLANK-priority accounts also tie-break on "
+      "account_id",
+      _as_tie_both_blank.account_id == "acct-a", str(_as_tie_both_blank))
+
+# pick_account: N=1 is inert -- a single account wins whatever its Priority,
+# including a blank one, since this stage does not touch the single-account
+# case at all.
+_as_single_account_priority = assignment.pick_account(
+    _as_unpinned_row, [_AS_ACCT_A_P5],
+)
+check("pick_account: a single available account is returned regardless of "
+      "its Priority value",
+      _as_single_account_priority.account_id == "acct-a", str(_as_single_account_priority))
+
+_as_single_account_blank = assignment.pick_account(
+    _as_unpinned_row, [_AS_ACCT_A_BLANK],
+)
+check("pick_account: a single available account is returned even with a "
+      "blank Priority (N=1 is inert)",
+      _as_single_account_blank.account_id == "acct-a", str(_as_single_account_blank))
 
 # pick_account: a pin is absolute -- honored if available, WAITS if not ----
 _as_pinned_row = {"Assigned_Account": "acct-b"}
 _as_pin_hit = assignment.pick_account(
     _as_pinned_row, [_AS_ACCT_A, _AS_ACCT_B],
-    last_posts={"acct-a": None, "acct-b": _PD_NOW},  # LRP would pick acct-a
 )
-check("pick_account: a pinned row returns its assigned account even though "
-      "least-recently-posted would have picked the OTHER one",
+check("pick_account: a pinned row returns its assigned account",
       _as_pin_hit.account_id == "acct-b", str(_as_pin_hit))
+
+_AS_ACCT_A_P1 = PostingAccount(account_id="acct-a", display_name="", public_identifier="",
+                                enabled=True, daily_cap=None, weekend_cap=None, priority=1)
+
+_as_pin_hit_beats_priority = assignment.pick_account(
+    _as_pinned_row, [_AS_ACCT_A_P1, _AS_ACCT_B_P2],
+)
+check("pick_account: a pin wins even when the pinned account's Priority is "
+      "worse (higher) than another available account's",
+      _as_pin_hit_beats_priority.account_id == "acct-b", str(_as_pin_hit_beats_priority))
 
 _as_pin_miss = assignment.pick_account(
     _as_pinned_row, [_AS_ACCT_A],  # acct-b is NOT in the available list
-    last_posts={"acct-a": None},
 )
 check("pick_account: a pinned row whose account is not available returns "
       "Unavailable",
@@ -9068,7 +9112,7 @@ check("pick_account: a pinned row's unavailable account is NEVER silently "
       not isinstance(_as_pin_miss, PostingAccount), str(_as_pin_miss))
 
 # pick_account: no accounts at all -----------------------------------------
-_as_empty = assignment.pick_account({"Assigned_Account": ""}, [], last_posts={})
+_as_empty = assignment.pick_account({"Assigned_Account": ""}, [])
 check("pick_account: an empty accounts list -> Unavailable",
       isinstance(_as_empty, assignment.Unavailable)
       and "no account is available" in _as_empty.reason, str(_as_empty))
@@ -9191,9 +9235,14 @@ def _pw_run_multi(cfg, rows, accounts, fail_on_post_n=None, gap=30, wake_now=_PW
          _poster._resolve_accounts) = orig
 
 
-# Two-account wake: both never posted -> tie-break gives acct-a the first
-# post; acct-a's own npnb then blocks it for the second, so acct-b -- still
-# never posted -- takes the second. Two candidates, two accounts, one wake.
+# Two-account wake: both accounts carry a blank Priority (a waterfall tie)
+# -> tie-break on account_id gives acct-a the first post; acct-a's own npnb
+# then blocks it for the second, so acct-b takes the second. Two candidates,
+# two accounts, one wake. [stage 7d, 2026-08-14: the OUTCOME here is
+# unchanged from the old least-recently-posted rule -- both accounts had
+# never posted either way, and both policies tie-break on account_id -- but
+# the MECHANISM producing it changed, so the label below is updated rather
+# than left describing removed behaviour.]
 _pwm_acct_a = PostingAccount(account_id="acct-a", display_name="Acct A",
                               public_identifier="", enabled=True,
                               daily_cap=None, weekend_cap=None)
@@ -9217,9 +9266,10 @@ _pwm_accounts_used = [w[1][0][0] for w in _pwm_ac_writes]
 check("poster.run multi-account: the two posts write Posted_By_Account for "
       "TWO DIFFERENT accounts, not the same one twice",
       len(set(_pwm_accounts_used)) == 2, str(_pwm_accounts_used))
-check("poster.run multi-account: least-recently-posted alternation -- "
-      "acct-a (tie-break winner, both never posted) posts first, acct-b "
-      "(still never posted once acct-a's own spacing blocks it) posts second",
+check("poster.run multi-account: priority-waterfall tiebreak alternation -- "
+      "acct-a (tie-break winner, both blank Priority) posts first, acct-b "
+      "(the only remaining available account once acct-a's own spacing "
+      "blocks it) posts second",
       _pwm_accounts_used == ["acct-a", "acct-b"], str(_pwm_accounts_used))
 
 # --- _resolve_accounts: fail-OPEN on a broken/empty roster [2026-08-06] ----
@@ -12247,9 +12297,15 @@ check("ledger stage 2: the wake-start daily-cap gate returns BEFORE B2, so a "
       _lg_m5_breakers == [] and _lg_m5_sum["skipped_reason"] == "daily cap 1 reached",
       str((_lg_m5_breakers, _lg_m5_sum)))
 
-# 7. last_posts must reflect real history, or least-recently-posted degrades
-#    into "whoever sorts first by account_id". acct-a posted 50 minutes ago,
-#    acct-b never has, so acct-b takes the row.
+# 7. [stage 7d, 2026-08-14] Assignment no longer reads posting history at
+#    all -- it reads Priority. acct-a posted 50 minutes ago and acct-b never
+#    has; under the OLD least-recently-posted rule that would have sent this
+#    row to acct-b (see the superseded assertion this replaces, in git
+#    history). Under the priority waterfall, with both accounts left at a
+#    blank Priority, they tie and the tiebreak is account_id -- acct-a wins,
+#    regardless of either account's posting history. This is the
+#    discriminator that would catch a stray reintroduction of
+#    last_post_at/last_posts into assignment.
 _lg_m7_rows = [
     _lg_pw_row(9, 20, posted_status=_PS_POSTED,
                posted_at=(_PW_NOW - timedelta(minutes=50)).isoformat(timespec="seconds"),
@@ -12258,11 +12314,28 @@ _lg_m7_rows = [
 ]
 _lg_m7_sum, _lg_m7_writes, *_ = _pw_run_multi(
     _lg_multi_cfg(), _lg_m7_rows, [_LG_PW_ACCT_A, _LG_PW_ACCT_B], gap=30)
-check("ledger stage 2: last_post_at comes from the Ledger, so the account that "
-      "posted 50 minutes ago loses to the one that never has (an all-None "
-      "last_posts would pick acct-a on the account_id tiebreak)",
-      _lg_posted_by_accounts(_lg_m7_writes) == ["acct-b"],
+check("ledger stage 2: assignment ignores posting history now -- both "
+      "accounts carry a blank Priority so they tie, and the tiebreak "
+      "(account_id) sends the row to acct-a even though it posted 50 "
+      "minutes ago and acct-b never has",
+      _lg_posted_by_accounts(_lg_m7_writes) == ["acct-a"],
       str((_lg_m7_sum, _lg_posted_by_accounts(_lg_m7_writes))))
+
+# 7b. And when Priority actually differs, it wins over both history and list
+#     order -- acct-b is given priority=1 here (lower fills first) while
+#     acct-a keeps its blank (fills last), so acct-b takes the row even
+#     though it is listed second and looks idle next to acct-a's ledger
+#     history.
+_LG_PW_ACCT_B_P1 = PostingAccount(account_id="acct-b", display_name="",
+                                   public_identifier="", enabled=True,
+                                   daily_cap=None, weekend_cap=None, priority=1)
+_lg_m7b_sum, _lg_m7b_writes, *_ = _pw_run_multi(
+    _lg_multi_cfg(), _lg_m7_rows, [_LG_PW_ACCT_A, _LG_PW_ACCT_B_P1], gap=30)
+check("ledger stage 2: a real Priority difference sends the row to the "
+      "lower-priority account, overriding both list order and posting "
+      "history",
+      _lg_posted_by_accounts(_lg_m7b_writes) == ["acct-b"],
+      str((_lg_m7b_sum, _lg_posted_by_accounts(_lg_m7b_writes))))
 
 # --- STAGE 4: the alarm -------------------------------------------------
 # Taking the max PREVENTS the overshoot; this is what makes the writer
