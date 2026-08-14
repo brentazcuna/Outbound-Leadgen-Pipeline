@@ -46,7 +46,7 @@ correctly: `unipile.UnipileClient.resolve_post()` resolves it fresh from
 | `reaction_counter` | **yes** | likes on our comment |
 | `reply_counter` | **yes** | replies to our comment |
 | `impressions_counter` | **no** | reach denominator — **may be absent** |
-| `author_details.network_distance` | yes | **observed value is `DISTANCE_3`, NOT the spec's `THIRD_DEGREE` (see §1a) — the spec enum names are wrong** |
+| `author_details.network_distance` | yes | **on `/comments` the observed value is `DISTANCE_3`, NOT the spec's `THIRD_DEGREE` (see §1a). ⚠️ ENDPOINT-SPECIFIC: `GET /users` returns `THIRD_DEGREE` for the same person (§1b) — prefer `/users`' boolean `is_relationship` to gate** |
 | `id`, `post_id`, `post_urn`, `author`, `date`, `text` | yes | identity, attribution |
 | `thread_id`, `picture_url`, `user_reacted` | no | |
 
@@ -114,11 +114,14 @@ form; URL-encoded into the comments path and accepted), `comment_counter = 2`.
      ABSENT on the reply.** Do not assume it on a replier's comment.
    - `thread_id` — **absent on top-level, present on the reply** (= parent
      comment id). It only appears on replies.
-   - `network_distance` — **present, but the observed value is `DISTANCE_3`,
-     NOT the spec's `THIRD_DEGREE`/`OUT_OF_NETWORK`.** The spec enum names are
-     wrong; the real form is `DISTANCE_1|2|3` (out-of-network form unobserved).
-     **Any connection/DM gate keyed on `FIRST_DEGREE` etc. (incl. wayfinder
-     #156's research) must switch to `DISTANCE_1`.** Caveat: our OWN comment's
+   - `network_distance` — **present, but on THIS endpoint (`/comments`) the
+     observed value is `DISTANCE_3`, NOT the spec's `THIRD_DEGREE`.** ⚠️ **The
+     spelling is ENDPOINT-SPECIFIC — see §1b: the SAME replier read
+     `THIRD_DEGREE` on `GET /users`.** So a gate keyed on `network_distance`
+     must know which endpoint produced the value; on `/comments` use the
+     `DISTANCE_1|2|3` form, on `/users` use the spec `FIRST_/SECOND_/THIRD_DEGREE`
+     form. **Better: gate on `GET /users`'s boolean `is_relationship` instead
+     (§1b), which sidesteps the enum entirely.** Caveat: our OWN comment's
      `author_details.network_distance` also read `DISTANCE_3`, which is
      nonsensical as a self-distance — so the field's *meaning* on a
      self-authored row needs interpretation before it gates anything; on the
@@ -136,6 +139,50 @@ carry (`is_relationship`, `can_send_inmail`, `invitation`).
 the out-of-network `network_distance` form, the batch path (§3 /
 open-Q2), impressions on a *reply*, and any multi-reply / paging behaviour
 (`cursor` was `null` here).
+
+---
+
+## 1b. LIVE-VERIFIED connection/relationship shape (2026-08-15) — the connection/InMail gate
+
+**Read-only probe run `31833477913`** (`connection-shape-probe.yml` /
+`probe_connection_shape.py`, wayfinder #174), `GET /api/v1/users/{identifier}`
+for the **same DISTANCE_3 replier** §1a observed (Keisha Averett,
+`provider_id ACoAAAm3AHoB082k80H97HnWSxTyw48UQgFAoQA`), account
+`rQIliTedRbOpg93c7373TA`, `notify` unset (no viewee notification). One GET, no
+post/invite/DM/sheet-write. HTTP 200. Authorized by Brent 2026-08-15.
+
+**The four connection/InMail gate fields are ALL spec-optional; here is what a
+NOT-connected (DISTANCE_3, no-invite) profile actually returns:**
+
+| Field | Present? | Value | Use |
+|---|---|---|---|
+| `is_relationship` | **yes** | `false` | **THE gate.** Boolean, always present. `false` = not connected → connection request is the bridge; `true` = 1st-degree → DM unblocked. Gate on THIS, not `network_distance`. |
+| `network_distance` | yes | **`THIRD_DEGREE`** | ⚠️ **spec spelling here — DIFFERENT from `/comments`'s `DISTANCE_3` for the SAME person.** The enum is endpoint-specific; do not carry §1a's `DISTANCE_*` spelling to this endpoint. |
+| `invitation` | **NO** (absent) | — | **Absent at baseline.** Per the spec it is `{type: SENT/RECEIVED, status: PENDING/IGNORED/WITHDRAWN}` — so it materializes only once an invite exists. This is how the **acceptance-watch** reads state: send invite → `invitation` appears (`SENT`/`PENDING`) → on acceptance it clears and `is_relationship` flips `true`. |
+| `can_send_inmail` | **NO** (absent) | — | **Not returned on the free test account.** InMail bypass (#156) is NOT gateable here; treat InMail as unavailable until a paid seat returns this field. |
+
+Also: `connected_at` **absent** (present only once connected — the acceptance
+timestamp source), `is_self` = **`false`** (the clean self-discriminator §1a
+lacked — resolves the "our own comment read DISTANCE_3" caveat). 21 top-level
+keys total; the rest are profile basics (name, headline, location, counts),
+deliberately not gate-relevant.
+
+**Decisions this settles (wayfinder #174):**
+1. **Gate the connection-request + DM on `GET /users` → `is_relationship`**, not
+   on the reply's `network_distance`. One extra GET per candidate, but it is the
+   only source of the connection state, is a clean boolean, and dodges the
+   cross-endpoint enum trap.
+2. **The connection-acceptance-watch CAN be built on this endpoint** — #170
+   deferred it because the acceptance read-call was "unverified against the live
+   provider"; it is now verified (HTTP 200, interpretable fields).
+
+**Still unverified — the ONE residual (needs a real accepted connection the test
+account does not have):** the exact ACCEPTED-state values. We have inferred the
+transition (`is_relationship: true`, `invitation` cleared, `connected_at`
+populated) from the baseline + spec, but never OBSERVED it, because all repliers
+are DISTANCE_3 and no invite has been sent. Confirming it is a HITL setup (send
++ accept one invite on the test account, then re-probe) — the same spec-vs-
+observed discipline that produced this section.
 
 ---
 
