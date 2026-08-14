@@ -27,12 +27,22 @@ in this stage's test plan, which is the whole point: a live-service-adjacent
 module should be importable (by tests, by tooling) without the secrets it
 needs only once it actually talks to Unipile.
 
-NOT INCLUDED: `list_comments`. The multi-account plan lists it for Stage 6 --
-its response shape comes only from Unipile's OpenAPI spec and has never been
-executed against the live provider, and this project has already been burned
-once by spec-vs-provider disagreement (see docs/unipile_capability_map.md).
-Stage 6 adds it once it has confirmed the real shape against one live post,
-not before.
+NOT INCLUDED: a general `list_comments`. The multi-account plan listed one for
+Stage 6 -- its response shape came only from Unipile's OpenAPI spec and had
+never been executed against the live provider, and this project has already
+been burned once by spec-vs-provider disagreement (see
+docs/unipile_capability_map.md). Stage 6 deferred it for exactly that reason.
+
+`list_comment_replies` NOW EXISTS (built Inbound Stage 4, wayfinder #170),
+because #160's read-only probe (`docs/unipile_capability_map.md` §1a)
+LIVE-CONFIRMED the shape first: `GET
+/api/v1/posts/{social_id}/comments?account_id=<acct>&comment_id=<our
+Posted_Comment_ID>` returns `{"object":"CommentList","items":[...]}`, replier
+identity readable off `author_details.id`. This is still not the general
+`list_comments` the plan sketched -- it is the narrow, already-verified read
+of replies threaded under OUR OWN posted comment, and it exists only because
+the shape was confirmed live before this method was written, not from the
+spec alone.
 """
 from __future__ import annotations
 
@@ -237,6 +247,41 @@ class UnipileClient:
             if candidate:
                 author_provider_id = str(candidate)
         return social_id, int(data.get("comment_counter", 0) or 0), author_provider_id
+
+    def list_comment_replies(self, social_id: str, comment_id: str) -> list[dict]:
+        """GET the replies threaded under OUR OWN posted comment (Inbound
+        Stage 4, wayfinder #170). `social_id` is the same resolve_post value
+        every other method here uses (fresh off the resolve response, never
+        derived from the URL); `comment_id` is OUR `Posted_Comment_ID` from
+        the queue, not the replier's.
+
+        Read-only: no state changes, nothing latches on a bad response. A
+        non-2xx raises RuntimeError (same idiom as resolve_post -- not
+        requests.HTTPError, so this logic layer stays free of a `requests`
+        import). The live shape (#160, docs/unipile_capability_map.md §1a) is
+        `{"object":"CommentList","items":[...]}`; a body that is not a dict,
+        or has no `items` list, returns `[]` defensively rather than
+        crashing a detection wake over a shape surprise -- detection must
+        never halt posting, and a malformed body here is exactly the kind of
+        surprise that should degrade to "no replies seen this wake", not an
+        exception."""
+        encoded = urllib.parse.quote(social_id, safe="")
+        resp = self._transport.request(
+            "GET",
+            f"{self._resolved_base()}/api/v1/posts/{encoded}/comments",
+            headers=self._headers(),
+            params={"account_id": self.account_id, "comment_id": comment_id},
+            timeout=60,
+        )
+        if not (200 <= resp.status < 300):
+            raise RuntimeError(
+                f"Unipile returned {resp.status} listing replies for comment "
+                f"{comment_id} on {social_id}: {resp.text[:300]}"
+            )
+        body = resp.body
+        if isinstance(body, dict) and isinstance(body.get("items"), list):
+            return body["items"]
+        return []
 
     def post_comment(self, social_id: str, text: str) -> str:
         """POST the comment. multipart/form-data, social_id URL-encoded in

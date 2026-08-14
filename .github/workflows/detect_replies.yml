@@ -1,0 +1,52 @@
+name: detect-replies
+# Inbound Stage 4 (wayfinder #170): watches already-posted comments for a
+# first author reply and captures it into the Engagement Log's inbound
+# columns. READ-ONLY WRT POSTING -- it never calls post_comment, never
+# touches Comment_Review_Queue's Posted_* cells, and its only sheet write is
+# the narrow 4-column Author_Reply_ID..Author_Network_Distance span on the
+# Engagement Log (src/detection.py). A halt or a bad wake here cannot stop
+# the poster: the two workflows share no gate, no latch, no breaker.
+on:
+  schedule:
+    # GitHub-cron BACKSTOP, ~3/day -- same pattern as poster.yml relative to
+    # the Cloudflare dispatcher: the primary driver is the dispatcher (see
+    # dispatcher/wrangler.toml), and this cron is what keeps detection
+    # running at all if that Worker dies. Detection is read-only wrt
+    # posting, so unlike the poster it needs no ET-window gating here --
+    # src/detection.py's own watch-gate (Author_Reply_ID blank, joined
+    # queue row, not expired) is what decides which rows are worth a call,
+    # not the time of day this workflow happens to fire.
+    - cron: "0 */8 * * *"
+  workflow_dispatch: {}
+concurrency:
+  # Same reasoning as poster-wake's guard: queue the next wake behind this
+  # one rather than cancel it mid-write. Lower stakes here (no "posting"
+  # sentinel to strand), but no reason to diverge from the pattern.
+  group: detect-replies
+  cancel-in-progress: false
+permissions:
+  contents: read      # checkout
+  issues: write        # run_log.alert opens/comments on alert issues
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -m src.main detect
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
+          UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
+          # Alerting opens a GitHub Issue (run_log.alert). No secret needed --
+          # GITHUB_TOKEN is injected per-run and scoped by the permissions
+          # block above.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # NO ANTHROPIC_API_KEY, NO APIFY_TOKEN -- deliberately absent, same
+          # discipline as reply-shape-probe.yml and account-health.yml.
+          # Detection makes no model call and no scrape, so their absence
+          # makes both impossible by construction, not merely unused.

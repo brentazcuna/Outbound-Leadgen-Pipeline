@@ -160,7 +160,29 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1715), # 1704 -> 1715: +11 for inbound Stage 2 schema
+    ("tests_logic.py", 1752), # 1715 -> 1752: +37 for inbound Stage 4 reply
+                              # detection (wayfinder #170, src/detection.py +
+                              # UnipileClient.list_comment_replies). Covers
+                              # list_comment_replies (URL/params/items/non-2xx/
+                              # missing-items/non-dict-body, 6),
+                              # match_author_reply (exact provider_id, mismatch,
+                              # blank-provider_id name fallback, name mismatch,
+                              # first-match-wins, empty list, missing
+                              # author_details, non-dict reply, both-blank ->
+                              # None, 9), capture_fields (2), is_expired
+                              # (within/past/boundary/unparseable/blank/bare-date,
+                              # 6), and a full detection.run() integration
+                              # fixture through stubbed sheets + a fake
+                              # UnipileClient: the watch-gate (blank account,
+                              # already-captured, no queue join, expired -- none
+                              # of the four ever construct a client), the
+                              # write-back (exactly one write, exact A1 span,
+                              # exact 4 values, does not touch Reply_Date/
+                              # Current_Status), and the fail-soft per-row error
+                              # path (caught, alerts once naming the count,
+                              # never writes). RECOUNTED from
+                              # `grep -c '^PASS'`. [2026-08-14]
+                              # 1704 -> 1715: +11 for inbound Stage 2 schema
                               # scaffold (wayfinder #165): resolve_post author
                               # extraction (3 cases), ENGAGEMENT_LOG_COLUMNS
                               # width/order (4), and _append_engagement_log's

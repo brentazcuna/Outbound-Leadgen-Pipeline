@@ -201,11 +201,22 @@ export default {
       return;
     }
     // event.cron is the literal cron string from wrangler.toml, which is how
-    // one Worker serves two schedules. Matching on the hour field rather than
-    // the whole string keeps this from breaking if the poster cadence is
-    // retuned.
+    // one Worker now serves THREE schedules. Matching on a leading prefix
+    // rather than the whole string keeps this from breaking if any one
+    // cadence is retuned elsewhere in its own field (e.g. the poster's UTC
+    // hour span). Poster minute field is `*/30`, canary `20 5`, detection
+    // `0 */8` -- the three prefixes are distinct, so this dispatch cannot be
+    // ambiguous between them.
+    //
+    // DETECTION (Inbound Stage 4, `0 */8`) is read-only wrt posting: a
+    // dropped dispatch here is harmless -- detect_replies.yml carries its
+    // own GitHub-cron backstop, same as the poster's -- unlike a missed
+    // poster wake, which is why it gets no special handling beyond routing
+    // to its own workflow file.
     const workflow = event.cron.startsWith("20 5 ")
       ? env.CANARY_WORKFLOW
+      : event.cron.startsWith("0 */8 ")
+      ? env.DETECT_WORKFLOW
       : env.POSTER_WORKFLOW;
     ctx.waitUntil(dispatch(env, token, workflow));
   },

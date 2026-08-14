@@ -48,6 +48,16 @@ crons = [
   # poster-canary.yml ALSO carries its own hourly GitHub cron; see the header
   # of that file for why the check is deliberately driven from both sides.
   "20 5 * * *",
+
+  # DETECTION (Inbound Stage 4, wayfinder #170). Read-only wrt posting, so
+  # unlike the poster cron above there is no ET posting-window to straddle --
+  # UTC is fine as-is. ~3/day matches detect_replies.yml's own GitHub-cron
+  # backstop cadence (0 */8 * * *); this Worker dispatch is the PRIMARY
+  # driver, same relationship the poster cron has to its dispatch above. A
+  # dropped dispatch here is harmless (the GitHub cron backstop covers it),
+  # unlike a missed poster wake, which is why this one schedule is looser
+  # than the poster's */30.
+  "0 */8 * * *",
 ]
 
 # NO SECRETS IN THIS FILE. The GitHub token is set out-of-band with
@@ -59,3 +69,4 @@ GH_REPO = "brentazcuna/huddleup-pipeline"
 GH_REF = "master"
 POSTER_WORKFLOW = "poster.yml"
 CANARY_WORKFLOW = "poster-canary.yml"
+DETECT_WORKFLOW = "detect_replies.yml"
