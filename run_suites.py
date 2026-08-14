@@ -160,7 +160,11 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1704), # 1687 -> 1704: +17 for stage 7f (the warm-up
+    ("tests_logic.py", 1715), # 1704 -> 1715: +11 for inbound Stage 2 schema
+                              # scaffold (wayfinder #165): resolve_post author
+                              # extraction (3 cases), ENGAGEMENT_LOG_COLUMNS
+                              # width/order (4), and _append_engagement_log's
+                              # two new post-time cells (4). 1687 -> 1704: +17 for stage 7f (the warm-up
                               # ramp, docs/multi_account_priority_plan_
                               # 2026-08-12.md "Warm-up ramp"). New
                               # `limits._ramp_allowance` pure helper plus its

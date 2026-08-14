@@ -497,7 +497,13 @@ def _next_lead_id() -> str:
     return f"L-{(max(nums) + 1 if nums else 1):04d}"
 
 
-def _append_engagement_log(queue_row: dict, now: datetime, posted_by: str) -> None:
+def _append_engagement_log(
+    queue_row: dict,
+    now: datetime,
+    posted_by: str,
+    posted_by_account: str,
+    author_provider_id: str,
+) -> None:
     """Direct append (API writes do not fire the simple onEdit trigger).
     Posted text goes to Comment_Final: what posted is final by definition.
     Relationship-tracking columns stay blank for the humans/SOC process.
@@ -523,6 +529,10 @@ def _append_engagement_log(queue_row: dict, now: datetime, posted_by: str) -> No
         "Comment_Final": queue_row["Generated_Comment"],
         "Current_Status": "Commented (auto)",
         "Posted_By": posted_by,
+        # Only post-time inbound cells (wayfinder #164/#165); the remaining
+        # 15 inbound columns fill during later detection/generation stages.
+        "Posted_By_Account": posted_by_account,
+        "Author_Provider_ID": author_provider_id,
     })
     # Join Author_LI_URL from Scored Posts (column F) by normalized URL.
     urls = sheets.get_values(SCORED.cols("Post_URL", "Author_LI_URL"))
@@ -838,7 +848,7 @@ def run(cfg: Config) -> dict:
             chosen.account_id, unipile.UnipileClient(chosen.account_id)
         )
         try:
-            social_id, count_before = client.resolve_post(target["Post_URL"])
+            social_id, count_before, author_provider_id = client.resolve_post(target["Post_URL"])
             sheets.update_values(QUEUE.cell("Posted_Status", sheet_row), [[PS_POSTING]])  # sentinel
             comment_id = client.post_comment(social_id, target["Generated_Comment"])
             # Fresh timestamp per post [2026-08-04]: `now` is frozen at wake
@@ -850,7 +860,7 @@ def run(cfg: Config) -> dict:
             # (every post this wake would look simultaneous instead of
             # spread across however long the wake actually took to run).
             post_now = now_et()
-            _, count_after = client.resolve_post(target["Post_URL"])
+            _, count_after, _ = client.resolve_post(target["Post_URL"])
             if count_after <= count_before:
                 fail_stamp = now_et().isoformat(timespec="seconds")
                 sheets.update_values(
@@ -872,7 +882,13 @@ def run(cfg: Config) -> dict:
             # Date_Added, Closer_Move and Human_Review_Notes on the way past.
             sheets.update_values(QUEUE.cell("Posted_By_Account", sheet_row), [[chosen.account_id]])
             _set_actioned(target["Post_URL"])
-            _append_engagement_log(target, post_now, chosen.display_name or chosen.account_id)
+            _append_engagement_log(
+                target,
+                post_now,
+                chosen.display_name or chosen.account_id,
+                chosen.account_id,
+                author_provider_id,
+            )
             # RECORDED AT THE MOMENT THE POST LANDED [2026-08-13], not after
             # the spacing write below -- and this is the one place stage 2 is
             # not a byte-for-byte refactor, so it is stated rather than left

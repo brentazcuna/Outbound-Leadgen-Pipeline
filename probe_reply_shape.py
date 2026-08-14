@@ -79,8 +79,8 @@ def main():
     print(f"our comment_id = {OUR_COMMENT_ID}")
 
     client = UnipileClient(ACCOUNT_ID)
-    social_id, comment_counter = client.resolve_post(POST_URL)
-    print(f"\nresolve_post -> social_id={social_id!r}  comment_counter={comment_counter}")
+    social_id, comment_counter, author_provider_id = client.resolve_post(POST_URL)
+    print(f"\nresolve_post -> social_id={social_id!r}  comment_counter={comment_counter}  author_provider_id={author_provider_id!r}")
 
     base = derive_base(os.environ["UNIPILE_DSN"])
     headers = {"X-API-KEY": os.environ["UNIPILE_API_KEY"], "accept": "application/json"}
