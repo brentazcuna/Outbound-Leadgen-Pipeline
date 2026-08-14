@@ -1,0 +1,29 @@
+name: Reply scan (read-only Unipile; inbound-strategy test)
+# One-off, throwaway: for a batch of comments we already posted, find which the
+# POST AUTHOR replied to and print the reply text, to dry-run the #161 reply
+# strategy against real replies. Runs on push to this scratch branch only.
+#
+# READ-ONLY, same cred posture as reply-shape-probe.yml: scan_replies.py makes
+# GET-only Unipile calls (resolve_post + GET .../comments) and never posts,
+# never touches the sheet. ANTHROPIC_API_KEY, APIFY_TOKEN and
+# GOOGLE_SERVICE_ACCOUNT_JSON are deliberately ABSENT from the env -- so a post,
+# a billed model call, a scrape AND any sheet write are impossible by
+# construction. Only side effect: billed Unipile READS.
+on:
+  push:
+    branches: ["scan/replies-test"]
+jobs:
+  scan-replies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Scan replies (read-only Unipile GETs; no Anthropic/Apify/Sheets key in env)
+        run: python scan_replies.py
+        env:
+          UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
+          UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
