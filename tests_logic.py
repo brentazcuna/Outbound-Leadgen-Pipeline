@@ -14029,6 +14029,241 @@ check("surface_preflight: check_inbound_reply_substitution is wired into check_s
 check("surface_preflight: check_inbound_reply_no_restatement is wired into check_surfaces()",
       "check_inbound_reply_no_restatement()" in _i74.getsource(check_surfaces))
 
+# === Inbound Stage 6: DM-generation surface + writeback (#179) ==============
+
+# --- inbound_generation.dm_eligible_rows -------------------------------------
+_ig_dm_rows_in = [
+    _ig_row(Lead_ID="", Post_URL="https://x/dm-blank"),  # blank Lead_ID -> skip
+    _ig_row(Lead_ID="L-4001", Post_URL="https://x/dm-noaccept"),  # no acceptance -> skip
+    _ig_row(Lead_ID="L-4002", Post_URL="https://x/dm-drafted",
+            Connection_Accepted_Date="2026-08-10", DM_Draft="already have one"),  # already drafted -> skip
+    _ig_row(Lead_ID="L-4003", Post_URL="https://x/dm-eligible",
+            Connection_Accepted_Date="2026-08-11"),  # eligible
+]
+_ig_dm_eligible = _ig.dm_eligible_rows(_ig_dm_rows_in)
+check("inbound_generation.dm_eligible_rows: blank Lead_ID excluded",
+      all(r["Post_URL"] != "https://x/dm-blank" for r in _ig_dm_eligible), _ig_dm_eligible)
+check("inbound_generation.dm_eligible_rows: no captured acceptance "
+      "(Connection_Accepted_Date blank) excluded",
+      all(r["Post_URL"] != "https://x/dm-noaccept" for r in _ig_dm_eligible), _ig_dm_eligible)
+check("inbound_generation.dm_eligible_rows: already-drafted (DM_Draft set) excluded",
+      all(r["Post_URL"] != "https://x/dm-drafted" for r in _ig_dm_eligible), _ig_dm_eligible)
+check("inbound_generation.dm_eligible_rows: exactly the one truly-eligible row survives",
+      [r["Post_URL"] for r in _ig_dm_eligible] == ["https://x/dm-eligible"], _ig_dm_eligible)
+check("inbound_generation.dm_eligible_rows: _sheet_row is the 1-based sheet row (index 3 -> row 5)",
+      _ig_dm_eligible[0]["_sheet_row"] == 5, _ig_dm_eligible[0]["_sheet_row"])
+
+# --- inbound_generation._parse_dm_result --------------------------------------
+check("inbound_generation._parse_dm_result: clean dict",
+      _ig._parse_dm_result({"dm_draft": " a clean dm "}) == "a clean dm")
+check("inbound_generation._parse_dm_result: non-dict -> blank",
+      _ig._parse_dm_result("not a dict") == "")
+check("inbound_generation._parse_dm_result: missing key -> blank",
+      _ig._parse_dm_result({"other_key": "x"}) == "")
+check("inbound_generation._parse_dm_result: non-str value -> blank, no crash",
+      _ig._parse_dm_result({"dm_draft": None}) == "")
+check("inbound_generation._parse_dm_result: non-str value (int) -> blank, no crash",
+      _ig._parse_dm_result({"dm_draft": 5}) == "")
+
+# --- inbound_generation._plan_dm_writes: exactly col 30, by position ---------
+_ig_dm_entries = [{"row": {"_sheet_row": 9}, "dm_draft": "DM"}]
+_ig_dm_writes = _ig._plan_dm_writes(_ig_dm_entries)
+check("inbound_generation._plan_dm_writes: exactly one write per entry",
+      len(_ig_dm_writes) == 1, _ig_dm_writes)
+check("inbound_generation._plan_dm_writes: the write is the single DM_Draft cell (col 30)",
+      _ig_dm_writes[0]["range"] == _det_ENG.cell("DM_Draft", 9), _ig_dm_writes[0])
+check("inbound_generation._plan_dm_writes: the write carries exactly [dm_draft]",
+      _ig_dm_writes[0]["values"] == [["DM"]], _ig_dm_writes[0])
+_ig_dm_ranges = [w["range"] for w in _ig_dm_writes]
+check("inbound_generation._plan_dm_writes: touches column AD (30, DM_Draft)",
+      _det_ENG.cell("DM_Draft", 9) in _ig_dm_ranges, _ig_dm_ranges)
+# Exact-cell-address comparison, not substring containment -- "D9" is a
+# substring of "AD9", so a naive string search would falsely flag the DM
+# write itself as touching column D. Build each forbidden column's actual
+# cell address for row 9 and assert none of them appear, by exact match.
+_ig_dm_forbidden_cols = [
+    "Lead_ID", "Author_Name", "Author_LI_URL", "Post_URL",
+    "Initial_Engagement_Date", "Comment_Draft", "Comment_Final",
+    "Derek_Feedback", "Connection_Sent_Date", "Connected_Date", "Reply_Date",
+    "Current_Status", "SOC_Handoff_Date", "Notes", "Posted_By",
+    "Connection_Accepted_Date", "DM_Status", "DM_Sent_Date",
+]
+_ig_dm_forbidden_cells = [_det_ENG.cell(c, 9) for c in _ig_dm_forbidden_cols]
+check("inbound_generation._plan_dm_writes: does NOT touch any frozen-15 column (A-O) "
+      "nor Connection_Accepted_Date/DM_Status/DM_Sent_Date (AC, AE, AF)",
+      not any(c in _ig_dm_ranges for c in _ig_dm_forbidden_cells),
+      (_ig_dm_ranges, _ig_dm_forbidden_cells))
+
+# --- inbound_generation.run_dm(): full read -> generate -> write, via a
+#     stubbed sheets + complete_json -------------------------------------------
+_ig_dm_eng_rows = [
+    _ig_lrow(Lead_ID="L-5001", Post_URL="https://x/reply-a",
+             Connection_Accepted_Date="2026-08-12", Comment_Final=""),
+    _ig_lrow(Lead_ID="L-5002", Post_URL="https://x/no-scored-row",
+             Connection_Accepted_Date="2026-08-12"),
+]
+
+
+def _ig_dm_get_values(rng):
+    if rng == "'Engagement Log'!1:1":
+        return [list(_ELC)]
+    if rng == "'Scored Posts'!1:1":
+        return [list(_SPC)]
+    if rng == "'Comment_Review_Queue'!1:1":
+        return [list(_QC)]
+    if rng == _det_ENG.all():
+        return _ig_dm_eng_rows
+    raise AssertionError(f"inbound_generation.run_dm: unexpected get_values range {rng!r}")
+
+
+def _ig_dm_complete_json(system, user, max_tokens=8000, model=None, effort=None):
+    return {"dm_draft": "a clean dm"}
+
+
+_ig_dm_batch_writes = []
+
+
+def _ig_dm_batch_update_values(data, echo=False, raw=True):
+    _ig_dm_batch_writes.append(data)
+    return {}
+
+
+_ig_dm_alerts = []
+try:
+    sheets.get_values = _ig_dm_get_values
+    sheets.batch_get_values = _ig_batch_get_values
+    sheets.batch_update_values = _ig_dm_batch_update_values
+    _ig.complete_json = _ig_dm_complete_json
+    _ig.run_log.alert = lambda subject, body: _ig_dm_alerts.append((subject, body))
+    _ig_dm_summary = _ig.run_dm(cfg=None)
+finally:
+    sheets.get_values, sheets.batch_get_values, sheets.batch_update_values = _o_gv_ig, _o_bgv_ig, _o_buv_ig
+    _ig.complete_json = _o_cj_ig
+    _ig.run_log.alert = _o_alert_ig
+
+check("inbound_generation.run_dm: both rows are eligible (accepted connection, blank DM_Draft)",
+      _ig_dm_summary["eligible"] == 2, _ig_dm_summary)
+check("inbound_generation.run_dm: the row with no Scored Posts context is skipped, not guessed at",
+      _ig_dm_summary["skipped_no_context"] == 1, _ig_dm_summary)
+check("inbound_generation.run_dm: exactly one row was generated (the one with context)",
+      _ig_dm_summary["generated"] == 1, _ig_dm_summary)
+check("inbound_generation.run_dm: no errors on this clean fixture",
+      _ig_dm_summary["errors"] == [], _ig_dm_summary)
+check("inbound_generation.run_dm: no alert fires when there are no errors",
+      _ig_dm_alerts == [], _ig_dm_alerts)
+check("inbound_generation.run_dm: no dash flags on this clean fixture",
+      _ig_dm_summary["dash_flags"] == [], _ig_dm_summary)
+check("inbound_generation.run_dm: exactly one batched write call, for the one generated row",
+      len(_ig_dm_batch_writes) == 1 and len(_ig_dm_batch_writes[0]) == 1, _ig_dm_batch_writes)
+if _ig_dm_batch_writes:
+    _ig_dm_w_range0 = _ig_dm_batch_writes[0][0]["range"]
+    check("inbound_generation.run_dm: the write lands on row 2 (the first Engagement "
+          "Log data row, https://x/reply-a), on the DM_Draft cell",
+          _ig_dm_w_range0 == _det_ENG.cell("DM_Draft", 2), _ig_dm_w_range0)
+
+# --- run_dm(): a forced per-row error is caught, alerted once, does not abort
+_ig_dm_eng_rows_err = [
+    _ig_lrow(Lead_ID="L-6001", Post_URL="https://x/reply-a",
+             Connection_Accepted_Date="2026-08-13"),
+]
+
+
+def _ig_dm_get_values_err(rng):
+    if rng == "'Engagement Log'!1:1":
+        return [list(_ELC)]
+    if rng == "'Scored Posts'!1:1":
+        return [list(_SPC)]
+    if rng == "'Comment_Review_Queue'!1:1":
+        return [list(_QC)]
+    if rng == _det_ENG.all():
+        return _ig_dm_eng_rows_err
+    raise AssertionError(f"unexpected get_values range {rng!r}")
+
+
+def _ig_dm_complete_json_err(system, user, max_tokens=8000, model=None, effort=None):
+    raise ValueError("malformed model reply")
+
+
+_ig_dm_alerts_err = []
+_ig_dm_writes_err = []
+try:
+    sheets.get_values = _ig_dm_get_values_err
+    sheets.batch_get_values = _ig_batch_get_values
+    sheets.batch_update_values = lambda data, echo=False, raw=True: _ig_dm_writes_err.append(data)
+    _ig.complete_json = _ig_dm_complete_json_err
+    _ig.run_log.alert = lambda subject, body: _ig_dm_alerts_err.append((subject, body))
+    _ig_dm_summary_err = _ig.run_dm(cfg=None)
+finally:
+    sheets.get_values, sheets.batch_get_values, sheets.batch_update_values = _o_gv_ig, _o_bgv_ig, _o_buv_ig
+    _ig.complete_json = _o_cj_ig
+    _ig.run_log.alert = _o_alert_ig
+
+check("inbound_generation.run_dm: a per-row completion failure is caught, not raised",
+      _ig_dm_summary_err["errors"] != [] and len(_ig_dm_summary_err["errors"]) == 1,
+      _ig_dm_summary_err)
+check("inbound_generation.run_dm: a per-row error alerts exactly once, naming the count",
+      len(_ig_dm_alerts_err) == 1 and "1 row error" in _ig_dm_alerts_err[0][0], _ig_dm_alerts_err)
+check("inbound_generation.run_dm: a per-row error never writes to the sheet",
+      _ig_dm_writes_err == [], _ig_dm_writes_err)
+check("inbound_generation.run_dm: generated is 0 when the only eligible row errored",
+      _ig_dm_summary_err["generated"] == 0, _ig_dm_summary_err)
+
+# === Inbound Stage 6 surfaces: prompts/inbound_dm_system.md +
+#     surface_preflight guards (wayfinder #179) ==============================
+from src.surface_preflight import (
+    check_inbound_dm_substitution, check_inbound_dm_no_restatement,
+    INBOUND_DM_SYSTEM_PATH,
+)
+
+_ig_dm_prompt_text = INBOUND_DM_SYSTEM_PATH.read_text(encoding="utf-8")
+
+check("surface_preflight inbound_dm_substitution: the real DM prompt is clean",
+      check_inbound_dm_substitution() == [], str(check_inbound_dm_substitution()))
+check("surface_preflight inbound_dm_no_restatement: the real DM prompt is clean",
+      check_inbound_dm_no_restatement() == [], str(check_inbound_dm_no_restatement()))
+
+# MUTATION 1: rename the {{RUBRIC}} placeholder -- check_inbound_dm_substitution
+# must catch it (found 0 placeholders).
+_ig_dm_mut_no_placeholder = _ig_dm_prompt_text.replace("{{RUBRIC}}", "{{RUBRIC_TYPO}}")
+_ig_dm_mut1 = check_inbound_dm_substitution(_ig_dm_mut_no_placeholder)
+check("surface_preflight inbound_dm_substitution: MUTATION -- renamed placeholder "
+      "is caught (found 0, not 1)",
+      len(_ig_dm_mut1) == 1 and "found 0" in _ig_dm_mut1[0], _ig_dm_mut1)
+
+# MUTATION 2: inject the banned-vocabulary table header into the inbound layer
+# (before {{RUBRIC}}) -- check_inbound_dm_no_restatement must catch it.
+_ig_dm_mut_banned = _ig_dm_prompt_text.replace(
+    "{{RUBRIC}}", "| Banned | Use instead |\n{{RUBRIC}}", 1)
+_ig_dm_mut2 = check_inbound_dm_no_restatement(_ig_dm_mut_banned)
+check("surface_preflight inbound_dm_no_restatement: MUTATION -- injecting the "
+      "banned-vocabulary table header into the inbound layer is caught",
+      any("banned-vocabulary table header" in p for p in _ig_dm_mut2), _ig_dm_mut2)
+
+# MUTATION 3: inject a closer-family name (plain prose, not a numbered line) --
+# proves the substring check catches a restatement the regex-based extractor
+# would miss.
+_ig_dm_mut_family = _ig_dm_prompt_text.replace(
+    "{{RUBRIC}}", f"Remember to try: {_ig_some_family_name}.\n{{{{RUBRIC}}}}", 1)
+_ig_dm_mut3 = check_inbound_dm_no_restatement(_ig_dm_mut_family)
+check("surface_preflight inbound_dm_no_restatement: MUTATION -- a canonical "
+      "closer-family name written in plain prose (not a numbered CLOSERS line) "
+      "is still caught by the substring check",
+      any("canonical" in p and _ig_some_family_name in p for p in _ig_dm_mut3), _ig_dm_mut3)
+
+# MUTATION 4: inject a VPn. marker -- caught independently of the closer check.
+_ig_dm_mut_vp = _ig_dm_prompt_text.replace(
+    "{{RUBRIC}}", "Consider VP3. when relevant.\n{{RUBRIC}}", 1)
+_ig_dm_mut4 = check_inbound_dm_no_restatement(_ig_dm_mut_vp)
+check("surface_preflight inbound_dm_no_restatement: MUTATION -- a VPn. marker "
+      "in the inbound layer is caught",
+      any("VPn." in p for p in _ig_dm_mut4), _ig_dm_mut4)
+
+# --- wiring: an unwired check is inert ---------------------------------------
+check("surface_preflight: check_inbound_dm_substitution is wired into check_surfaces()",
+      "check_inbound_dm_substitution()" in _i74.getsource(check_surfaces))
+check("surface_preflight: check_inbound_dm_no_restatement is wired into check_surfaces()",
+      "check_inbound_dm_no_restatement()" in _i74.getsource(check_surfaces))
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

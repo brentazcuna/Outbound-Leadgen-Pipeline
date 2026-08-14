@@ -13,12 +13,15 @@
                                  and captures it, AND watches sent connection
                                  requests for acceptance. No ET-window gate,
                                  no cap, no breaker -- see src/detection.py.
-  python -m src.main generate-replies -> Inbound Stage 3 wake (wayfinder
-                                 #168). DRAFTS ONLY: writes Strategy_Note,
-                                 Reply_Draft and Connection_Draft for rows
-                                 detection captured a reply on. Never posts,
-                                 never calls Unipile, no ET-window gate, no
-                                 cap, no breaker -- see
+  python -m src.main generate-replies -> Inbound Stage 3 + Stage 6 wake
+                                 (wayfinder #168, #179). DRAFTS ONLY, run as
+                                 two passes in one wake: reply-gen writes
+                                 Strategy_Note, Reply_Draft and
+                                 Connection_Draft for rows detection captured
+                                 a reply on; DM-gen writes DM_Draft for rows
+                                 whose connection request was accepted. Never
+                                 posts, never calls Unipile, no ET-window
+                                 gate, no cap, no breaker -- see
                                  src/inbound_generation.py.
 
 Stage order in `daily` deliberately runs QUEUE SYNC twice: once BEFORE
@@ -411,22 +414,29 @@ def detect() -> None:
 
 
 def generate_replies() -> None:
-    """Inbound Stage 3 wake (wayfinder #168): DRAFTS ONLY, wrt posting. Same
-    wrapper shape as detect() -- inbound_generation.run() already alerts and
-    fail-softs its OWN per-row errors (a bad completion or malformed JSON on
-    one row never aborts the batch), so the only exception that can reach
-    here is a top-level one: schema drift (verify_schemas), a Sheets outage
-    on the bulk reads, or a missing ANTHROPIC_API_KEY. That case alerts (a
-    distinct subject, so it never dedupes into the per-row alert) and
+    """Inbound Stage 3 + Stage 6 wake (wayfinder #168, #179): DRAFTS ONLY,
+    wrt posting. Runs BOTH reply-generation AND DM-generation in one wake,
+    the same fold-in shape detect() uses for detection.run() +
+    detection.run_acceptance_watch(): inbound_generation.run() and
+    inbound_generation.run_dm() each already alert and fail-soft their OWN
+    per-row errors (a bad completion or malformed JSON on one row never
+    aborts either batch), so the only exception that can reach here is a
+    top-level one: schema drift (verify_schemas), a Sheets outage on the
+    bulk reads, or a missing ANTHROPIC_API_KEY. That case alerts (a distinct
+    subject, so it never dedupes into either pass's own per-row alert) and
     re-raises -- a top-level failure should be loud, not swallowed into
-    "0 eligible, 0 generated"."""
+    "0 eligible, 0 generated". Both passes run inside the SAME try so one
+    wake covers both; a top-level failure in either aborts the wake (the
+    second pass then simply does not run this wake, same as detect())."""
     cfg = config_mod.load()
     try:
         summary = inbound_generation.run(cfg)
+        dm_summary = inbound_generation.run_dm(cfg)
     except Exception as exc:  # noqa: BLE001 - alert, then fail the run loudly
         run_log.alert("Reply generation ABORTED", f"{type(exc).__name__}: {exc}")
         raise
     print(summary)
+    print(dm_summary)
 
 
 if __name__ == "__main__":
