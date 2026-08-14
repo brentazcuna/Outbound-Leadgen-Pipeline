@@ -1,0 +1,44 @@
+name: Connection-shape probe (read-only Unipile GET /users)
+# Wayfinder #174: confirm the Unipile GET /users/{identifier} SHAPE against a
+# live DISTANCE_3 replier, before the connection-request gate, the DM gate, and
+# the connection-acceptance-watch are built. The connection/InMail gate fields
+# (is_relationship, network_distance, invitation, can_send_inmail) are all
+# spec-OPTIONAL, so live-verify is the only way to know we can gate on them.
+#
+# READ-ONLY: probe_connection_shape.py makes ONE GET-only Unipile call
+# (GET /users/{identifier}) and never posts, never invites, never DMs, never
+# touches the sheet. Like account-health.yml and reply-shape-probe.yml,
+# ANTHROPIC_API_KEY, APIFY_TOKEN and GOOGLE_SERVICE_ACCOUNT_JSON are
+# deliberately absent from the env -- so a post, an invite, a DM, a billed
+# model call, a scrape AND any sheet write are all impossible by construction.
+# `notify` is unset (default false), so the profile visit is not notified to
+# the viewee. The only side effect is a billed Unipile READ against the target
+# account.
+on:
+  workflow_dispatch:
+    inputs:
+      account_id:
+        description: "Unipile account_id to read from (the posting account)"
+        required: false
+        default: "rQIliTedRbOpg93c7373TA"
+      identifier:
+        description: "provider_id or public_id of the profile to read (default: QID 391 replier Keisha Averett)"
+        required: false
+        default: "ACoAAAm3AHoB082k80H97HnWSxTyw48UQgFAoQA"
+jobs:
+  connection-shape-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Probe connection shape (read-only Unipile GET; no Anthropic/Apify/Sheets key in env)
+        run: python probe_connection_shape.py
+        env:
+          UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
+          UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
+          PROBE_ACCOUNT_ID: ${{ inputs.account_id }}
+          PROBE_IDENTIFIER: ${{ inputs.identifier }}
