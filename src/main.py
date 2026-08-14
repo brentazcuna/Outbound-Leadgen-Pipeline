@@ -7,6 +7,11 @@
                                  comments per wake, bounded to
                                  MAX_POSTS_PER_HOUR posts/hour overall
                                  regardless of wake cadence (see poster.py).
+  python -m src.main detect   -> Inbound Stage 4 wake (wayfinder #170).
+                                 Read-only wrt posting: watches already-
+                                 posted comments for an author reply and
+                                 captures it. No ET-window gate, no cap, no
+                                 breaker -- see src/detection.py.
 
 Stage order in `daily` deliberately runs QUEUE SYNC twice: once BEFORE
 generation (so yesterday's decisions gate today's eligibility, per the v1.7
@@ -17,7 +22,7 @@ from __future__ import annotations
 import sys
 from datetime import datetime
 
-from . import apify_client, claude_api, config as config_mod, generation, poster, queue_sync, run_log, scoring, sheets, verifier
+from . import apify_client, claude_api, config as config_mod, detection, generation, poster, queue_sync, run_log, scoring, sheets, verifier
 
 
 def preflight(cfg) -> None:
@@ -371,6 +376,25 @@ def post() -> None:
         run_log.alert("Post attempt failed", str(summary))
 
 
+def detect() -> None:
+    """Inbound Stage 4 wake (wayfinder #170): read-only wrt posting. Wrapped
+    the same shape as post() -- detection.run() already alerts and
+    fail-softs its OWN per-row errors (never raising for a single bad
+    Unipile call), so the only exception that can reach here is a top-level
+    one: schema drift (verify_schemas) or a Sheets outage on the two bulk
+    reads. That case alerts (a distinct subject from the per-row alert, so
+    the two never dedupe into one misleading issue) and re-raises, exactly
+    like post()'s own abort path -- a top-level failure should be loud, not
+    swallowed into "0 watched, 0 captured"."""
+    cfg = config_mod.load()
+    try:
+        summary = detection.run(cfg)
+    except Exception as exc:  # noqa: BLE001 - alert, then fail the run loudly
+        run_log.alert("Reply detection ABORTED", f"{type(exc).__name__}: {exc}")
+        raise
+    print(summary)
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "daily"
-    {"daily": daily, "post": post}[mode]()
+    {"daily": daily, "post": post, "detect": detect}[mode]()

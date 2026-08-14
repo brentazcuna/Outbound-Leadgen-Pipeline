@@ -13194,6 +13194,284 @@ else:
     check("census guard: ...and the instruction text is pinned statically "
           "instead", "must all be on the SAME ref" in _CD_SRC)
 
+# === Inbound Stage 4: reply detection (wayfinder #170) ======================
+from src import detection as _det
+from src.core import ENGAGEMENT as _det_ENG
+
+# --- unipile.UnipileClient.list_comment_replies -----------------------------
+_dt1 = _uft([_ur(200, {"object": "CommentList", "items": [{"id": "r1"}]}, "")])
+_dt1_result = _uc("acct-e", transport=_dt1, base="https://x", api_key="k").list_comment_replies(
+    "urn:li:activity:999", "cid-1")
+check("list_comment_replies: URL is .../api/v1/posts/<encoded social_id>/comments",
+      _dt1.calls[0]["url"] == "https://x/api/v1/posts/urn%3Ali%3Aactivity%3A999/comments",
+      _dt1.calls[0]["url"])
+check("list_comment_replies: comment_id and account_id both in params",
+      _dt1.calls[0]["params"] == {"account_id": "acct-e", "comment_id": "cid-1"},
+      _dt1.calls[0]["params"])
+check("list_comment_replies: returns the items list",
+      _dt1_result == [{"id": "r1"}], _dt1_result)
+
+try:
+    _uc("acct-e", transport=_uft([_ur(500, None, "boom")]), base="https://x", api_key="k"
+        ).list_comment_replies("sid", "cid")
+    check("list_comment_replies: non-2xx raises", False, "did not raise")
+except RuntimeError as exc:
+    check("list_comment_replies: non-2xx raises, message names the status",
+          "500" in str(exc), str(exc))
+
+_dt2_result = _uc("acct-e", transport=_uft([_ur(200, {"object": "CommentList"}, "")]),
+                   base="https://x", api_key="k").list_comment_replies("sid", "cid")
+check("list_comment_replies: body without items -> []", _dt2_result == [], _dt2_result)
+
+_dt3_result = _uc("acct-e", transport=_uft([_ur(200, None, "not json")]),
+                   base="https://x", api_key="k").list_comment_replies("sid", "cid")
+check("list_comment_replies: non-dict body -> [] (defensive)", _dt3_result == [], _dt3_result)
+
+# --- detection.match_author_reply -------------------------------------------
+_dt_r_match = {"id": "r-a", "author": "Jane Doe", "author_details": {"id": "prov-a"}}
+_dt_r_other = {"id": "r-b", "author": "Someone Else", "author_details": {"id": "prov-b"}}
+check("match_author_reply: exact provider_id match returns that reply",
+      _det.match_author_reply([_dt_r_other, _dt_r_match], "prov-a", "Jane Doe") == _dt_r_match)
+check("match_author_reply: provider_id mismatch -> None",
+      _det.match_author_reply([_dt_r_match], "prov-zzz", "Jane Doe") is None)
+check("match_author_reply: blank provider_id falls back to name-match "
+      "(case-insensitive)",
+      _det.match_author_reply([_dt_r_other, _dt_r_match], "", "jane doe") == _dt_r_match)
+check("match_author_reply: name mismatch (blank provider_id) -> None",
+      _det.match_author_reply([_dt_r_match], "", "Nobody Here") is None)
+check("match_author_reply: FIRST matching reply wins when several match",
+      _det.match_author_reply(
+          [{"id": "first", "author_details": {"id": "prov-a"}},
+           {"id": "second", "author_details": {"id": "prov-a"}}],
+          "prov-a", "") == {"id": "first", "author_details": {"id": "prov-a"}})
+check("match_author_reply: empty replies -> None",
+      _det.match_author_reply([], "prov-a", "Jane Doe") is None)
+check("match_author_reply: reply missing author_details -> no crash, does not "
+      "match on provider_id",
+      _det.match_author_reply([{"id": "r-c", "author": "Jane Doe"}], "prov-a", "Jane Doe") is None)
+check("match_author_reply: a non-dict reply in the list does not crash",
+      _det.match_author_reply(["not-a-dict", _dt_r_match], "prov-a", "") == _dt_r_match)
+check("match_author_reply: blank provider_id AND blank author_name -> None "
+      "(an empty pattern must not match everything)",
+      _det.match_author_reply([_dt_r_match], "", "") is None)
+
+# --- detection.capture_fields ------------------------------------------------
+_dt_cf = _det.capture_fields({
+    "id": "reply-9", "text": "great point!", "date": "2026-08-20T10:00:00Z",
+    "author_details": {"id": "prov-9", "network_distance": "DISTANCE_3"},
+})
+check("capture_fields: pulls id/text/date/network_distance",
+      _dt_cf == {"Author_Reply_ID": "reply-9", "Author_Reply_Text": "great point!",
+                 "Author_Reply_Date": "2026-08-20T10:00:00Z",
+                 "Author_Network_Distance": "DISTANCE_3"}, _dt_cf)
+_dt_cf2 = _det.capture_fields({})
+check("capture_fields: missing keys -> \"\"",
+      _dt_cf2 == {"Author_Reply_ID": "", "Author_Reply_Text": "",
+                  "Author_Reply_Date": "", "Author_Network_Distance": ""}, _dt_cf2)
+
+# --- detection.is_expired -----------------------------------------------------
+_dt_now = datetime(2026, 8, 20, 12, 0, 0, tzinfo=timezone.utc)
+check("is_expired: within 14d -> False",
+      _det.is_expired((_dt_now - timedelta(days=5)).isoformat(), _dt_now) is False)
+check("is_expired: past 14d -> True",
+      _det.is_expired((_dt_now - timedelta(days=15)).isoformat(), _dt_now) is True)
+check("is_expired: exactly 14d boundary -> NOT expired (documented choice: "
+      "strictly-greater, the horizon includes its own last day)",
+      _det.is_expired((_dt_now - timedelta(days=14)).isoformat(), _dt_now) is False)
+check("is_expired: unparseable -> True (skip)",
+      _det.is_expired("not-a-date", _dt_now) is True)
+check("is_expired: blank -> True (skip)",
+      _det.is_expired("", _dt_now) is True)
+check("is_expired: bare ISO date (no time) is accepted, not treated as unparseable",
+      _det.is_expired((_dt_now - timedelta(days=5)).date().isoformat(), _dt_now) is False)
+
+# --- detection.run: full watch-gate + write-back, via a stubbed sheets/unipile
+_ELC32 = _ELC
+
+
+def _dt_row(**overrides):
+    d = {c: "" for c in _ELC32}
+    d.update(overrides)
+    return [d[c] for c in _ELC32]
+
+
+_dt_fresh_now = _det.now_et()
+_dt_fresh_at = (_dt_fresh_now - timedelta(days=1)).isoformat(timespec="seconds")
+_dt_expired_at = (_dt_fresh_now - timedelta(days=20)).isoformat(timespec="seconds")
+
+_dt_eng_rows = [
+    _dt_row(Lead_ID="L-0001", Post_URL="https://x/a", Posted_By_Account=""),  # no account
+    _dt_row(Lead_ID="L-0002", Post_URL="https://x/b", Posted_By_Account="acct-1",
+            Author_Reply_ID="already-set"),  # already captured
+    _dt_row(Lead_ID="L-0003", Post_URL="https://x/c-missing", Posted_By_Account="acct-1"),  # no join
+    _dt_row(Lead_ID="L-0004", Post_URL="https://x/d", Posted_By_Account="acct-1"),  # expired
+    _dt_row(Lead_ID="L-0005", Post_URL="https://x/e", Posted_By_Account="acct-1",
+            Author_Provider_ID="prov-e", Author_Name="Jane Doe"),  # captured
+    _dt_row(Lead_ID="L-0006", Post_URL="https://x/f", Posted_By_Account="acct-1",
+            Author_Provider_ID="prov-f-nomatch"),  # watched, no match
+]
+
+_dt_queue_urls = [["https://x/d"], ["https://x/e"], ["https://x/f"]]
+_dt_queue_cids = [["cid-d"], ["cid-e"], ["cid-f"]]
+_dt_queue_ats = [[_dt_expired_at], [_dt_fresh_at], [_dt_fresh_at]]
+_dt_queue_accts = [["acct-1"], ["acct-1"], ["acct-1"]]
+
+
+class _DetFakeClient:
+    instances = []
+
+    def __init__(self, account_id):
+        self.account_id = account_id
+        _DetFakeClient.instances.append(account_id)
+
+    def resolve_post(self, post_url):
+        return (f"social:{post_url}", 1, "")
+
+    def list_comment_replies(self, social_id, comment_id):
+        if comment_id == "cid-e":
+            return [{"id": "r-1", "text": "thanks!", "date": "2026-08-20T10:00:00Z",
+                      "author": "Jane Doe",
+                      "author_details": {"id": "prov-e", "network_distance": "DISTANCE_3"}}]
+        if comment_id == "cid-f":
+            return [{"id": "r-2", "text": "nope", "date": "2026-08-20T11:00:00Z",
+                      "author": "Someone Else",
+                      "author_details": {"id": "prov-other"}}]
+        return []
+
+
+def _dt_get_values(rng):
+    if rng == "'Engagement Log'!1:1":
+        return [_ELC32]
+    if rng == "'Comment_Review_Queue'!1:1":
+        return [list(_QC)]
+    if rng == _det_ENG.all():
+        return _dt_eng_rows
+    raise AssertionError(f"detection.run: unexpected get_values range {rng!r}")
+
+
+def _dt_batch_get_values(ranges):
+    return [_dt_queue_urls, _dt_queue_cids, _dt_queue_ats, _dt_queue_accts]
+
+
+_dt_writes = []
+
+
+def _dt_update_values(rng, values, raw=True):
+    _dt_writes.append((rng, values))
+
+
+_o_gv_dt, _o_bgv_dt, _o_uv_dt = sheets.get_values, sheets.batch_get_values, sheets.update_values
+_o_uc_dt = _det.unipile.UnipileClient
+_o_alert_dt = _det.run_log.alert
+_dt_alerts = []
+try:
+    sheets.get_values = _dt_get_values
+    sheets.batch_get_values = _dt_batch_get_values
+    sheets.update_values = _dt_update_values
+    _det.unipile.UnipileClient = _DetFakeClient
+    _det.run_log.alert = lambda subject, body: _dt_alerts.append((subject, body))
+    _dt_summary = _det.run(cfg=None)
+finally:
+    sheets.get_values, sheets.batch_get_values, sheets.update_values = _o_gv_dt, _o_bgv_dt, _o_uv_dt
+    _det.unipile.UnipileClient = _o_uc_dt
+    _det.run_log.alert = _o_alert_dt
+
+check("detection.run: watch-gate -- blank Posted_By_Account -> "
+      "skipped_no_account (row a), not watched",
+      _dt_summary["skipped_no_account"] == 1, _dt_summary)
+check("detection.run: watch-gate -- exactly 2 UnipileClients were ever "
+      "constructed (rows e and f) -- rows a/b/c/d (no account, already "
+      "captured, no join, expired) never reach a Unipile call at all",
+      _DetFakeClient.instances == ["acct-1", "acct-1"], _DetFakeClient.instances)
+check("detection.run: watch-gate -- missing queue join -> skipped_no_join "
+      "(row c)",
+      _dt_summary["skipped_no_join"] == 1, _dt_summary)
+check("detection.run: watch-gate -- expired joined row (row d) is skipped, "
+      "not counted watched",
+      _dt_summary["watched"] == 2, _dt_summary)  # only rows e and f
+check("detection.run: captured counts exactly the row with a matching reply "
+      "(row e)",
+      _dt_summary["captured"] == 1, _dt_summary)
+check("detection.run: no per-row errors on this clean fixture",
+      _dt_summary["errors"] == [], _dt_summary)
+check("detection.run: no alert fires when there are no errors",
+      _dt_alerts == [], _dt_alerts)
+check("detection.run: exactly one sheet write happened (only row e captured)",
+      len(_dt_writes) == 1, _dt_writes)
+if _dt_writes:
+    _dt_w_range, _dt_w_values = _dt_writes[0]
+    check("detection.run: the write hits EXACTLY the Author_Reply_ID..Author_"
+          "Network_Distance span, row e's own sheet row (6)",
+          _dt_w_range == _det_ENG.span("Author_Reply_ID", "Author_Network_Distance", 6),
+          _dt_w_range)
+    check("detection.run: the write carries exactly the 4 captured values, "
+          "in column order",
+          _dt_w_values == [["r-1", "thanks!", "2026-08-20T10:00:00Z", "DISTANCE_3"]],
+          _dt_w_values)
+    check("detection.run: the write range does NOT touch Reply_Date (K) or "
+          "Current_Status (L) -- the human/SOC lane (#164)",
+          "K6" not in _dt_w_range and "L6" not in _dt_w_range, _dt_w_range)
+
+# --- errors alert once, per-row failure does not abort the wake -------------
+_dt_eng_rows_err = [
+    _dt_row(Lead_ID="L-0007", Post_URL="https://x/g", Posted_By_Account="acct-1",
+            Author_Provider_ID="prov-g"),
+]
+_dt_queue_urls_err = [["https://x/g"]]
+_dt_queue_cids_err = [["cid-g"]]
+_dt_queue_ats_err = [[_dt_fresh_at]]
+_dt_queue_accts_err = [["acct-1"]]
+
+
+class _DetBoomClient:
+    def __init__(self, account_id):
+        self.account_id = account_id
+
+    def resolve_post(self, post_url):
+        raise RuntimeError("Unipile returned 422: post cannot be found")
+
+    def list_comment_replies(self, social_id, comment_id):
+        raise AssertionError("unreachable: resolve_post already raised")
+
+
+def _dt_get_values_err(rng):
+    if rng == "'Engagement Log'!1:1":
+        return [_ELC32]
+    if rng == "'Comment_Review_Queue'!1:1":
+        return [list(_QC)]
+    if rng == _det_ENG.all():
+        return _dt_eng_rows_err
+    raise AssertionError(f"unexpected get_values range {rng!r}")
+
+
+def _dt_batch_get_values_err(ranges):
+    return [_dt_queue_urls_err, _dt_queue_cids_err, _dt_queue_ats_err, _dt_queue_accts_err]
+
+
+_dt_alerts_err = []
+_dt_writes_err = []
+try:
+    sheets.get_values = _dt_get_values_err
+    sheets.batch_get_values = _dt_batch_get_values_err
+    sheets.update_values = lambda rng, values, raw=True: _dt_writes_err.append((rng, values))
+    _det.unipile.UnipileClient = _DetBoomClient
+    _det.run_log.alert = lambda subject, body: _dt_alerts_err.append((subject, body))
+    _dt_summary_err = _det.run(cfg=None)
+finally:
+    sheets.get_values, sheets.batch_get_values, sheets.update_values = _o_gv_dt, _o_bgv_dt, _o_uv_dt
+    _det.unipile.UnipileClient = _o_uc_dt
+    _det.run_log.alert = _o_alert_dt
+
+check("detection.run: a per-row Unipile failure is caught, not raised -- "
+      "run() returns normally",
+      _dt_summary_err["errors"] != [] and len(_dt_summary_err["errors"]) == 1,
+      _dt_summary_err)
+check("detection.run: a per-row error alerts exactly once, naming the count",
+      len(_dt_alerts_err) == 1 and "1 row error" in _dt_alerts_err[0][0],
+      _dt_alerts_err)
+check("detection.run: a per-row error never writes to the sheet",
+      _dt_writes_err == [], _dt_writes_err)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
