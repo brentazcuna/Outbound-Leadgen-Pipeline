@@ -13816,20 +13816,52 @@ check("inbound_generation._plan_writes: write 2 is the single Connection_Draft c
       _ig_writes[1]["range"] == _det_ENG.cell("Connection_Draft", 9), _ig_writes[1])
 check("inbound_generation._plan_writes: write 2 carries exactly [connection_draft]",
       _ig_writes[1]["values"] == [["CD"]], _ig_writes[1])
-_ig_all_ranges = " ".join(w["range"] for w in _ig_writes)
+# Column-level assertion, span-expanding and NAME-DERIVED -- deliberately NOT
+# substring. `f"{letter}9" in range_string` cannot tell column D from column
+# AD ("D9" is a substring of "AD9"), so the frozen-column guard is hardened to
+# compare actual column SETS: expand every write range (spans included,
+# V9:W9 -> {V, W}) to the columns it covers, and check that set against
+# expected/forbidden sets built from the schema BY NAME (no hand-typed
+# letters, which drift the moment a column is inserted). This is the pattern
+# both the reply-path and DM-path frozen-column checks share.
+import re as _ig_re_cols
+from src.core import col_letter as _ig_col_letter
+
+
+def _ig_cols_touched(ranges):
+    """Set of column letters actually covered by a list of A1 range strings,
+    spans expanded -- "'Engagement Log'!V9:W9" -> {"V", "W"}, a single cell
+    "...Z9" -> {"Z"}. Robust where a substring test is not."""
+    def _idx(letters):
+        n = 0
+        for ch in letters:
+            n = n * 26 + (ord(ch) - ord("A") + 1)
+        return n
+    touched = set()
+    for rng in ranges:
+        ends = rng.split("!", 1)[-1].split(":")
+        idxs = [_idx(_ig_re_cols.match(r"[A-Z]+", e).group(0)) for e in ends]
+        for n in range(min(idxs), max(idxs) + 1):
+            touched.add(_ig_col_letter(n))
+    return touched
+
+
+_ig_touched_cols = _ig_cols_touched([w["range"] for w in _ig_writes])
+_ig_forbidden_cols = ({_det_ENG.letter(n) for n in _ELC}
+                      - {_det_ENG.letter(n)
+                         for n in ("Strategy_Note", "Reply_Draft", "Connection_Draft")})
 check("inbound_generation._plan_writes: touches column V (22, Strategy_Note)",
-      "V9" in _ig_all_ranges, _ig_all_ranges)
+      _det_ENG.letter("Strategy_Note") in _ig_touched_cols, _ig_touched_cols)
 check("inbound_generation._plan_writes: touches column W (23, Reply_Draft)",
-      "W9" in _ig_all_ranges, _ig_all_ranges)
+      _det_ENG.letter("Reply_Draft") in _ig_touched_cols, _ig_touched_cols)
 check("inbound_generation._plan_writes: touches column Z (26, Connection_Draft)",
-      "Z9" in _ig_all_ranges, _ig_all_ranges)
-check("inbound_generation._plan_writes: does NOT touch any frozen-15 column "
-      "(A-O) or Reply_Status/Reply_Sent_Date/Connection_Status/Connection_"
-      "Request_Sent_Date/Connection_Accepted_Date (X, Y, AA, AB, AC)",
-      not any(f"{letter}9" in _ig_all_ranges
-              for letter in ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J",
-                              "K", "L", "M", "N", "O", "X", "Y", "AA", "AB", "AC"]),
-      _ig_all_ranges)
+      _det_ENG.letter("Connection_Draft") in _ig_touched_cols, _ig_touched_cols)
+check("inbound_generation._plan_writes: does NOT touch any frozen-15 column or "
+      "Reply_Status/Reply_Sent_Date/Connection_Status/Connection_Request_Sent_Date/"
+      "Connection_Accepted_Date/DM_* -- span-expanding, name-derived, exact-column "
+      "comparison (substring cannot tell D from AD)",
+      _ig_touched_cols.isdisjoint(_ig_forbidden_cols),
+      (_ig_touched_cols, _ig_forbidden_cols))
 
 # --- inbound_generation.run(): full read -> generate -> write, via a stubbed
 #     sheets + complete_json ---------------------------------------------------
@@ -14074,25 +14106,21 @@ check("inbound_generation._plan_dm_writes: the write is the single DM_Draft cell
       _ig_dm_writes[0]["range"] == _det_ENG.cell("DM_Draft", 9), _ig_dm_writes[0])
 check("inbound_generation._plan_dm_writes: the write carries exactly [dm_draft]",
       _ig_dm_writes[0]["values"] == [["DM"]], _ig_dm_writes[0])
-_ig_dm_ranges = [w["range"] for w in _ig_dm_writes]
-check("inbound_generation._plan_dm_writes: touches column AD (30, DM_Draft)",
-      _det_ENG.cell("DM_Draft", 9) in _ig_dm_ranges, _ig_dm_ranges)
-# Exact-cell-address comparison, not substring containment -- "D9" is a
-# substring of "AD9", so a naive string search would falsely flag the DM
-# write itself as touching column D. Build each forbidden column's actual
-# cell address for row 9 and assert none of them appear, by exact match.
-_ig_dm_forbidden_cols = [
-    "Lead_ID", "Author_Name", "Author_LI_URL", "Post_URL",
-    "Initial_Engagement_Date", "Comment_Draft", "Comment_Final",
-    "Derek_Feedback", "Connection_Sent_Date", "Connected_Date", "Reply_Date",
-    "Current_Status", "SOC_Handoff_Date", "Notes", "Posted_By",
-    "Connection_Accepted_Date", "DM_Status", "DM_Sent_Date",
-]
-_ig_dm_forbidden_cells = [_det_ENG.cell(c, 9) for c in _ig_dm_forbidden_cols]
-check("inbound_generation._plan_dm_writes: does NOT touch any frozen-15 column (A-O) "
-      "nor Connection_Accepted_Date/DM_Status/DM_Sent_Date (AC, AE, AF)",
-      not any(c in _ig_dm_ranges for c in _ig_dm_forbidden_cells),
-      (_ig_dm_ranges, _ig_dm_forbidden_cells))
+# Same hardened comparison as the reply-path frozen-column check above:
+# span-expanding + name-derived column SETS, not substring (which cannot tell
+# column D from AD). Forbidden is EVERY column but DM_Draft, derived from the
+# schema by name -- so this catches a stray write to a reply/connection draft
+# column, not only the frozen 15 an enumerated list happened to list.
+_ig_dm_touched_cols = _ig_cols_touched([w["range"] for w in _ig_dm_writes])
+_ig_dm_forbidden_cols = {_det_ENG.letter(n) for n in _ELC} - {_det_ENG.letter("DM_Draft")}
+check("inbound_generation._plan_dm_writes: touches exactly DM_Draft (AD) and no "
+      "other column -- span-expanding, name-derived column set",
+      _ig_dm_touched_cols == {_det_ENG.letter("DM_Draft")}, _ig_dm_touched_cols)
+check("inbound_generation._plan_dm_writes: does NOT touch any frozen-15 column nor "
+      "any reply/connection/DM status-or-date column -- name-derived, exact-column "
+      "comparison (substring cannot tell D from AD)",
+      _ig_dm_touched_cols.isdisjoint(_ig_dm_forbidden_cols),
+      (_ig_dm_touched_cols, _ig_dm_forbidden_cols))
 
 # --- inbound_generation.run_dm(): full read -> generate -> write, via a
 #     stubbed sheets + complete_json -------------------------------------------
