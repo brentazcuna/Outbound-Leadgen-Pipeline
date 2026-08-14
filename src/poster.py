@@ -780,20 +780,11 @@ def run(cfg: Config) -> dict:
                 summary["skipped_reason"] = "no FRESH approved rows (expired ones marked)"
             break
 
-        # Assignment [2026-08-06]: WHICH of the available accounts posts this
-        # target. last_posts is rebuilt fresh every iteration (not hoisted out
-        # of the loop) because the Ledger's record of THIS wake grows as we
-        # post -- last_post_at has to see this wake's own posts, not just the
-        # wake-start snapshot, or two posts in one wake could both look like
-        # they belong to whichever account happened to post first.
-        # The reason it must not be hoisted is unchanged; what changed
-        # [2026-08-13] is that the freshness now comes from led.record()
-        # rather than from a hand-maintained stamps dict.
-        last_posts = {
-            _a.account_id: led.for_account(_a.account_id).last_post_at()
-            for _a in available
-        }
-        chosen = assignment.pick_account(target, available, last_posts=last_posts)
+        # Assignment [2026-08-06; rule 2 replaced 2026-08-14, stage 7d]: WHICH
+        # of the available accounts posts this target -- a priority waterfall
+        # (lowest Priority wins), not history-based any more, so no per-
+        # iteration ledger read is needed here.
+        chosen = assignment.pick_account(target, available)
         if isinstance(chosen, assignment.Unavailable):
             if led.posts_this_wake_total() == 0:
                 summary["skipped_reason"] = chosen.reason

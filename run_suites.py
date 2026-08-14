@@ -160,7 +160,33 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1674), # 1655 -> 1674: +19 for stage 7c (pacing reads
+    ("tests_logic.py", 1678), # 1674 -> 1678: +4 for stage 7d (assignment.py's
+                              # rule 2 replaced: least-recently-posted ->
+                              # priority waterfall, 2026-08-14). The 7
+                              # existing pick_account(...) call sites dropped
+                              # `last_posts=`; the 4 pure-`pick_account`
+                              # ordering checks that asserted LRP behaviour
+                              # (never-vs-real, oldest-wins, tie-on-None,
+                              # tie-on-same-timestamp -- 4 checks) were
+                              # REPLACED, not merely edited, by 6 priority
+                              # checks (priority-not-first, blank-sorts-last,
+                              # equal-priority tiebreak, both-blank tiebreak,
+                              # N=1 inert with a real priority, N=1 inert with
+                              # a blank priority) plus 2 N=1/pin checks
+                              # unchanged in shape (pin-hits-despite-priority
+                              # x1, pin-beats-priority x1 NEW) -- net +3 in
+                              # that block (12 new vs 9 old). The
+                              # `_pw_run_multi` integration check ("ledger
+                              # stage 2" #7) that exercised LRP end-to-end
+                              # through poster.run was similarly REPLACED (not
+                              # edited) by two checks: one confirming
+                              # assignment no longer reads posting history at
+                              # all (blank-priority tie -> account_id, not
+                              # last-post-time), one confirming a real
+                              # Priority difference still wins through the
+                              # full poster.run path -- net +1. RECOUNTED via
+                              # `python tests_logic.py | grep -c '^PASS'`.
+                              # 1655 -> 1674: +19 for stage 7c (pacing reads
                               # per-account hourly_cap/max_per_wake instead
                               # of module constants, 2026-08-14) -- decide()'s
                               # 6 gate-isolation calls plus the ledger-union
