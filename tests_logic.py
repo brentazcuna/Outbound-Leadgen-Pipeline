@@ -13472,6 +13472,329 @@ check("detection.run: a per-row error alerts exactly once, naming the count",
 check("detection.run: a per-row error never writes to the sheet",
       _dt_writes_err == [], _dt_writes_err)
 
+# === Inbound Stage 3: reply-time generation surface + writeback (#168) ======
+from src import inbound_generation as _ig
+from src.core import SCORED as _ig_SCORED, QUEUE as _ig_QUEUE
+
+# --- inbound_generation.eligible_rows ---------------------------------------
+# eligible_rows takes list[dict] -- the shape rows_to_dicts produces, and the
+# shape the direct unit test below exercises. (run()'s own end-to-end fixture
+# further down builds raw list-of-values rows instead, the shape
+# sheets.get_values returns before rows_to_dicts converts it -- see _ig_lrow.)
+def _ig_row(**overrides):
+    d = {c: "" for c in _ELC}
+    d.update(overrides)
+    return d
+
+
+_ig_rows_in = [
+    _ig_row(Lead_ID="", Post_URL="https://x/blank"),  # blank Lead_ID -> skip
+    _ig_row(Lead_ID="L-1001", Post_URL="https://x/noreply"),  # no captured reply -> skip
+    _ig_row(Lead_ID="L-1002", Post_URL="https://x/drafted", Author_Reply_ID="rep-1",
+            Strategy_Note="already have one"),  # already drafted (note) -> skip
+    _ig_row(Lead_ID="L-1003", Post_URL="https://x/drafted2", Author_Reply_ID="rep-2",
+            Reply_Draft="already have one"),  # already drafted (draft) -> skip
+    _ig_row(Lead_ID="L-1004", Post_URL="https://x/eligible", Author_Reply_ID="rep-3"),  # eligible
+]
+_ig_eligible = _ig.eligible_rows(_ig_rows_in)
+check("inbound_generation.eligible_rows: blank Lead_ID excluded",
+      all(r["Post_URL"] != "https://x/blank" for r in _ig_eligible), _ig_eligible)
+check("inbound_generation.eligible_rows: no captured reply (Author_Reply_ID blank) excluded",
+      all(r["Post_URL"] != "https://x/noreply" for r in _ig_eligible), _ig_eligible)
+check("inbound_generation.eligible_rows: already-drafted (Strategy_Note set) excluded",
+      all(r["Post_URL"] != "https://x/drafted" for r in _ig_eligible), _ig_eligible)
+check("inbound_generation.eligible_rows: already-drafted (Reply_Draft set) excluded",
+      all(r["Post_URL"] != "https://x/drafted2" for r in _ig_eligible), _ig_eligible)
+check("inbound_generation.eligible_rows: exactly the one truly-eligible row survives",
+      [r["Post_URL"] for r in _ig_eligible] == ["https://x/eligible"], _ig_eligible)
+check("inbound_generation.eligible_rows: _sheet_row is the 1-based sheet row (index 5 -> row 6)",
+      _ig_eligible[0]["_sheet_row"] == 6, _ig_eligible[0]["_sheet_row"])
+
+# --- inbound_generation._row_context / context join --------------------------
+_ig_scored_idx = {
+    normalize_url("https://x/has-context"): {
+        "post_text": "A post about coaching capacity.", "author_headline": "Superintendent"},
+    normalize_url("https://x/blank-text"): {"post_text": "", "author_headline": "Coach"},
+}
+_ig_queue_idx = {normalize_url("https://x/has-context"): "our posted comment text"}
+
+_ig_ctx = _ig._row_context(
+    {"Post_URL": "https://x/has-context", "Comment_Final": ""}, _ig_scored_idx, _ig_queue_idx)
+check("inbound_generation._row_context: resolves post_text/author_headline/our_comment "
+      "when the Scored Posts join has a real Post_Text",
+      _ig_ctx == {"post_text": "A post about coaching capacity.",
+                  "author_headline": "Superintendent",
+                  "our_comment": "our posted comment text"}, _ig_ctx)
+
+check("inbound_generation._row_context: no Scored Posts row at all -> None (skipped_no_context)",
+      _ig._row_context({"Post_URL": "https://x/nowhere", "Comment_Final": ""},
+                       _ig_scored_idx, _ig_queue_idx) is None)
+check("inbound_generation._row_context: Scored Posts row present but Post_Text blank -> None",
+      _ig._row_context({"Post_URL": "https://x/blank-text", "Comment_Final": ""},
+                       _ig_scored_idx, _ig_queue_idx) is None)
+
+_ig_ctx_fb = _ig._row_context(
+    {"Post_URL": "https://x/has-context", "Comment_Final": "the Log's own draft"},
+    _ig_scored_idx, {})  # queue index has nothing for this URL
+check("inbound_generation._row_context: our_comment falls back to Comment_Final "
+      "when the queue join is absent",
+      _ig_ctx_fb["our_comment"] == "the Log's own draft", _ig_ctx_fb)
+
+# --- inbound_generation._has_banned_dash --------------------------------------
+check("inbound_generation._has_banned_dash: em dash flagged",
+      _ig._has_banned_dash("this is one thought — continued") is True)
+check("inbound_generation._has_banned_dash: en dash flagged",
+      _ig._has_banned_dash("pages 3–10") is True)
+check("inbound_generation._has_banned_dash: plain hyphen NOT flagged "
+      "(this is a NEW inbound-only rule, not P59's dash-separator measurement)",
+      _ig._has_banned_dash("a well-known approach") is False)
+check("inbound_generation._has_banned_dash: clean text -> False",
+      _ig._has_banned_dash("no dash characters here at all.") is False)
+
+# --- inbound_generation._parse_reply_result -----------------------------------
+check("inbound_generation._parse_reply_result: clean dict, all three fields",
+      _ig._parse_reply_result({"strategy_note": " a note ", "reply_draft": " reply ",
+                               "connection_draft": " conn "}) == ("a note", "reply", "conn"))
+check("inbound_generation._parse_reply_result: non-dict -> three blanks",
+      _ig._parse_reply_result("not a dict") == ("", "", ""))
+check("inbound_generation._parse_reply_result: missing keys -> blanks for those",
+      _ig._parse_reply_result({"strategy_note": "only this"}) == ("only this", "", ""))
+check("inbound_generation._parse_reply_result: non-str values -> blank, no crash",
+      _ig._parse_reply_result({"strategy_note": None, "reply_draft": 5,
+                               "connection_draft": True}) == ("", "", ""))
+
+# --- inbound_generation._plan_writes: exactly cols 22/23/26, by position -----
+_ig_entries = [
+    {"row": {"_sheet_row": 9}, "strategy_note": "SN", "reply_draft": "RD",
+     "connection_draft": "CD"},
+]
+_ig_writes = _ig._plan_writes(_ig_entries)
+check("inbound_generation._plan_writes: exactly two writes per entry "
+      "(Strategy_Note+Reply_Draft span, Connection_Draft cell)",
+      len(_ig_writes) == 2, _ig_writes)
+check("inbound_generation._plan_writes: write 1 is the Strategy_Note:Reply_Draft span "
+      "(cols 22:23) on the entry's own sheet row",
+      _ig_writes[0]["range"] == _det_ENG.span("Strategy_Note", "Reply_Draft", 9),
+      _ig_writes[0])
+check("inbound_generation._plan_writes: write 1 carries exactly [strategy_note, reply_draft]",
+      _ig_writes[0]["values"] == [["SN", "RD"]], _ig_writes[0])
+check("inbound_generation._plan_writes: write 2 is the single Connection_Draft cell (col 26)",
+      _ig_writes[1]["range"] == _det_ENG.cell("Connection_Draft", 9), _ig_writes[1])
+check("inbound_generation._plan_writes: write 2 carries exactly [connection_draft]",
+      _ig_writes[1]["values"] == [["CD"]], _ig_writes[1])
+_ig_all_ranges = " ".join(w["range"] for w in _ig_writes)
+check("inbound_generation._plan_writes: touches column V (22, Strategy_Note)",
+      "V9" in _ig_all_ranges, _ig_all_ranges)
+check("inbound_generation._plan_writes: touches column W (23, Reply_Draft)",
+      "W9" in _ig_all_ranges, _ig_all_ranges)
+check("inbound_generation._plan_writes: touches column Z (26, Connection_Draft)",
+      "Z9" in _ig_all_ranges, _ig_all_ranges)
+check("inbound_generation._plan_writes: does NOT touch any frozen-15 column "
+      "(A-O) or Reply_Status/Reply_Sent_Date/Connection_Status/Connection_"
+      "Request_Sent_Date/Connection_Accepted_Date (X, Y, AA, AB, AC)",
+      not any(f"{letter}9" in _ig_all_ranges
+              for letter in ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J",
+                              "K", "L", "M", "N", "O", "X", "Y", "AA", "AB", "AC"]),
+      _ig_all_ranges)
+
+# --- inbound_generation.run(): full read -> generate -> write, via a stubbed
+#     sheets + complete_json ---------------------------------------------------
+def _ig_lrow(**overrides):
+    """Raw list-of-values row, the shape sheets.get_values actually returns
+    (mirrors detection's own _dt_row) -- run() converts these via
+    rows_to_dicts itself, so the fixture must not pre-convert them."""
+    d = {c: "" for c in _ELC}
+    d.update(overrides)
+    return [d[c] for c in _ELC]
+
+
+_ig_eng_rows = [
+    _ig_lrow(Lead_ID="L-2001", Post_URL="https://x/reply-a", Author_Reply_ID="rep-a",
+             Author_Reply_Text="thanks, we do that too", Comment_Final=""),
+    _ig_lrow(Lead_ID="L-2002", Post_URL="https://x/no-scored-row", Author_Reply_ID="rep-b"),
+]
+_ig_scored_rows_urls = [["https://x/reply-a"]]
+_ig_scored_rows_texts = [["A post about visibility."]]
+_ig_scored_rows_heads = [["Director of PL"]]
+_ig_queue_rows_urls = [["https://x/reply-a"]]
+_ig_queue_rows_comments = [["our earlier posted comment"]]
+
+
+def _ig_get_values(rng):
+    if rng == "'Engagement Log'!1:1":
+        return [list(_ELC)]
+    if rng == "'Scored Posts'!1:1":
+        return [list(_SPC)]
+    if rng == "'Comment_Review_Queue'!1:1":
+        return [list(_QC)]
+    if rng == _det_ENG.all():
+        return _ig_eng_rows
+    raise AssertionError(f"inbound_generation.run: unexpected get_values range {rng!r}")
+
+
+def _ig_batch_get_values(ranges):
+    if ranges == [_ig_SCORED.col("Post_URL"), _ig_SCORED.col("Post_Text"),
+                  _ig_SCORED.col("Author_Headline")]:
+        return [_ig_scored_rows_urls, _ig_scored_rows_texts, _ig_scored_rows_heads]
+    if ranges == [_ig_QUEUE.col("Post_URL"), _ig_QUEUE.col("Generated_Comment")]:
+        return [_ig_queue_rows_urls, _ig_queue_rows_comments]
+    raise AssertionError(f"inbound_generation.run: unexpected batch_get_values ranges {ranges!r}")
+
+
+_ig_batch_writes = []
+
+
+def _ig_batch_update_values(data, echo=False, raw=True):
+    _ig_batch_writes.append(data)
+    return {}
+
+
+def _ig_complete_json(system, user, max_tokens=8000, model=None, effort=None):
+    return {"strategy_note": "the note", "reply_draft": "a clean reply",
+            "connection_draft": "a clean ask"}
+
+
+_o_gv_ig, _o_bgv_ig, _o_buv_ig = sheets.get_values, sheets.batch_get_values, sheets.batch_update_values
+_o_cj_ig = _ig.complete_json
+_o_alert_ig = _ig.run_log.alert
+_ig_alerts = []
+try:
+    sheets.get_values = _ig_get_values
+    sheets.batch_get_values = _ig_batch_get_values
+    sheets.batch_update_values = _ig_batch_update_values
+    _ig.complete_json = _ig_complete_json
+    _ig.run_log.alert = lambda subject, body: _ig_alerts.append((subject, body))
+    _ig_summary = _ig.run(cfg=None)
+finally:
+    sheets.get_values, sheets.batch_get_values, sheets.batch_update_values = _o_gv_ig, _o_bgv_ig, _o_buv_ig
+    _ig.complete_json = _o_cj_ig
+    _ig.run_log.alert = _o_alert_ig
+
+check("inbound_generation.run: both rows are eligible (captured reply, blank drafts)",
+      _ig_summary["eligible"] == 2, _ig_summary)
+check("inbound_generation.run: the row with no Scored Posts context is skipped, not guessed at",
+      _ig_summary["skipped_no_context"] == 1, _ig_summary)
+check("inbound_generation.run: exactly one row was generated (the one with context)",
+      _ig_summary["generated"] == 1, _ig_summary)
+check("inbound_generation.run: no errors on this clean fixture",
+      _ig_summary["errors"] == [], _ig_summary)
+check("inbound_generation.run: no alert fires when there are no errors",
+      _ig_alerts == [], _ig_alerts)
+check("inbound_generation.run: no dash flags on this clean fixture",
+      _ig_summary["dash_flags"] == [], _ig_summary)
+check("inbound_generation.run: exactly one batched write call, for the one generated row",
+      len(_ig_batch_writes) == 1 and len(_ig_batch_writes[0]) == 2, _ig_batch_writes)
+if _ig_batch_writes:
+    _ig_w_range0 = _ig_batch_writes[0][0]["range"]
+    check("inbound_generation.run: the write lands on row 2 (the first Engagement "
+          "Log data row, https://x/reply-a)",
+          _ig_w_range0 == _det_ENG.span("Strategy_Note", "Reply_Draft", 2), _ig_w_range0)
+
+# --- run(): a forced per-row error is caught, alerted once, does not abort ---
+_ig_eng_rows_err = [
+    _ig_lrow(Lead_ID="L-3001", Post_URL="https://x/reply-a", Author_Reply_ID="rep-c"),
+]
+
+
+def _ig_get_values_err(rng):
+    if rng == "'Engagement Log'!1:1":
+        return [list(_ELC)]
+    if rng == "'Scored Posts'!1:1":
+        return [list(_SPC)]
+    if rng == "'Comment_Review_Queue'!1:1":
+        return [list(_QC)]
+    if rng == _det_ENG.all():
+        return _ig_eng_rows_err
+    raise AssertionError(f"unexpected get_values range {rng!r}")
+
+
+def _ig_complete_json_err(system, user, max_tokens=8000, model=None, effort=None):
+    raise ValueError("malformed model reply")
+
+
+_ig_alerts_err = []
+_ig_writes_err = []
+try:
+    sheets.get_values = _ig_get_values_err
+    sheets.batch_get_values = _ig_batch_get_values
+    sheets.batch_update_values = lambda data, echo=False, raw=True: _ig_writes_err.append(data)
+    _ig.complete_json = _ig_complete_json_err
+    _ig.run_log.alert = lambda subject, body: _ig_alerts_err.append((subject, body))
+    _ig_summary_err = _ig.run(cfg=None)
+finally:
+    sheets.get_values, sheets.batch_get_values, sheets.batch_update_values = _o_gv_ig, _o_bgv_ig, _o_buv_ig
+    _ig.complete_json = _o_cj_ig
+    _ig.run_log.alert = _o_alert_ig
+
+check("inbound_generation.run: a per-row completion failure is caught, not raised",
+      _ig_summary_err["errors"] != [] and len(_ig_summary_err["errors"]) == 1,
+      _ig_summary_err)
+check("inbound_generation.run: a per-row error alerts exactly once, naming the count",
+      len(_ig_alerts_err) == 1 and "1 row error" in _ig_alerts_err[0][0], _ig_alerts_err)
+check("inbound_generation.run: a per-row error never writes to the sheet",
+      _ig_writes_err == [], _ig_writes_err)
+check("inbound_generation.run: generated is 0 when the only eligible row errored",
+      _ig_summary_err["generated"] == 0, _ig_summary_err)
+
+# === Inbound Stage 3 surfaces: prompts/inbound_reply_system.md +
+#     surface_preflight guards (wayfinder #168) ================================
+from src.surface_preflight import (
+    check_inbound_reply_substitution, check_inbound_reply_no_restatement,
+    INBOUND_REPLY_SYSTEM_PATH, _extract_rubric_closer_families as _ig_extract_rubric_families,
+)
+from src.generation import RUBRIC_PATH as _ig_RUBRIC_PATH
+
+_ig_reply_prompt_text = INBOUND_REPLY_SYSTEM_PATH.read_text(encoding="utf-8")
+
+check("surface_preflight inbound_reply_substitution: the real reply prompt is clean",
+      check_inbound_reply_substitution() == [], str(check_inbound_reply_substitution()))
+check("surface_preflight inbound_reply_no_restatement: the real reply prompt is clean",
+      check_inbound_reply_no_restatement() == [], str(check_inbound_reply_no_restatement()))
+
+# MUTATION 1: rename the {{RUBRIC}} placeholder -- check_inbound_reply_substitution
+# must catch it (found 0 placeholders).
+_ig_mut_no_placeholder = _ig_reply_prompt_text.replace("{{RUBRIC}}", "{{RUBRIC_TYPO}}")
+_ig_mut1 = check_inbound_reply_substitution(_ig_mut_no_placeholder)
+check("surface_preflight inbound_reply_substitution: MUTATION -- renamed placeholder "
+      "is caught (found 0, not 1)",
+      len(_ig_mut1) == 1 and "found 0" in _ig_mut1[0], _ig_mut1)
+
+# MUTATION 2: inject the banned-vocabulary table header into the inbound layer
+# (before {{RUBRIC}}) -- check_inbound_reply_no_restatement must catch it.
+_ig_mut_banned = _ig_reply_prompt_text.replace(
+    "{{RUBRIC}}", "| Banned | Use instead |\n{{RUBRIC}}", 1)
+_ig_mut2 = check_inbound_reply_no_restatement(_ig_mut_banned)
+check("surface_preflight inbound_reply_no_restatement: MUTATION -- injecting the "
+      "banned-vocabulary table header into the inbound layer is caught",
+      any("banned-vocabulary table header" in p for p in _ig_mut2), _ig_mut2)
+
+# MUTATION 3: inject a closer-family name (plain prose, not a numbered line) --
+# proves the substring check catches a restatement the regex-based extractor
+# would miss.
+_ig_rubric_families = _ig_extract_rubric_families(_ig_RUBRIC_PATH.read_text(encoding="utf-8"))
+_ig_some_family_name = _normalize_closer_family_name(next(iter(_ig_rubric_families.values())))
+_ig_mut_family = _ig_reply_prompt_text.replace(
+    "{{RUBRIC}}", f"Remember to try: {_ig_some_family_name}.\n{{{{RUBRIC}}}}", 1)
+_ig_mut3 = check_inbound_reply_no_restatement(_ig_mut_family)
+check("surface_preflight inbound_reply_no_restatement: MUTATION -- a canonical "
+      "closer-family name written in plain prose (not a numbered CLOSERS line) "
+      "is still caught by the substring check",
+      any("canonical" in p and _ig_some_family_name in p for p in _ig_mut3), _ig_mut3)
+
+# MUTATION 4: inject a VPn. marker -- caught independently of the closer check.
+_ig_mut_vp = _ig_reply_prompt_text.replace(
+    "{{RUBRIC}}", "Consider VP3. when relevant.\n{{RUBRIC}}", 1)
+_ig_mut4 = check_inbound_reply_no_restatement(_ig_mut_vp)
+check("surface_preflight inbound_reply_no_restatement: MUTATION -- a VPn. marker "
+      "in the inbound layer is caught",
+      any("VPn." in p for p in _ig_mut4), _ig_mut4)
+
+# --- wiring: an unwired check is inert ---------------------------------------
+check("surface_preflight: check_inbound_reply_substitution is wired into check_surfaces()",
+      "check_inbound_reply_substitution()" in _i74.getsource(check_surfaces))
+check("surface_preflight: check_inbound_reply_no_restatement is wired into check_surfaces()",
+      "check_inbound_reply_no_restatement()" in _i74.getsource(check_surfaces))
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

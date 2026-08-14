@@ -1,0 +1,311 @@
+"""Inbound Stage 3: reply-time generation surface + writeback (wayfinder #168).
+
+DRAFTS ONLY. This module must never post, never call Unipile, and never
+touch the frozen legacy 15 columns of the Engagement Log or any
+Comment_Review_Queue posting cell. It writes exactly 3 cells per row, BY
+POSITION: Strategy_Note (22), Reply_Draft (23), Connection_Draft (26). Every
+draft is human-gated downstream; nothing this module writes sends on its own.
+
+SCOPE, DECIDED, DO NOT WIDEN: reply + connection-request DRAFTING only. DM
+generation is a separate, later ticket and has no code here (#166's
+REUSE-vs-SIBLING design put the DM surface on its own prompt entirely).
+
+Shape: mirror generation.py's REUSE-surface pattern (same rubric embed, same
+byte-identical system prompt across the whole batch so the cache hits) and
+detection.py's split of PURE helpers from an I/O orchestrator, plus its
+fail-soft-per-row discipline -- one row's bad completion or malformed JSON
+must not cost every other row's draft this wake.
+
+WHAT IT DOES, per wake:
+  1. Read the Engagement Log once, and derive `eligible_rows`: a captured
+     author reply (detection's output, #170) with both draft cells still
+     blank -- the row-state gate that makes this IDEMPOTENT. A row already
+     drafted is never regenerated, even if a human has since started editing
+     the drafts by hand.
+  2. Build the two context indexes ONCE (Scored Posts for Post_Text/
+     Author_Headline, the queue for our own posted comment, falling back to
+     the Log's own Comment_Final) -- the Engagement Log row itself carries
+     neither the author's original post text nor our comment, only what
+     detection captured about their reply.
+  3. Build the system prompt ONCE, from the SAME rubric embed generation.py
+     uses -- byte-identical across the whole batch, so the prompt cache
+     actually hits (per-row context lives only in the user message).
+  4. Per eligible row with resolvable context, one `complete_json` call
+     returning `{strategy_note, reply_draft, connection_draft}`. A row whose
+     context cannot be resolved (no Post_Text on file) is skipped and
+     counted, never guessed at. A row whose completion raises is caught,
+     recorded, and the loop continues.
+  5. NO-DASH DETECT-AND-FLAG (#166/#168): `reply_draft`/`connection_draft`
+     containing an em or en dash are flagged in the summary. REPORT ONLY --
+     no auto-rewrite, no retry, the row still writes. This is a NEW,
+     inbound-only rule; the comment pipeline itself lifted its own dash ban
+     at P59 (mechanical_checks.count_dash_separators measures, never gates),
+     so this is deliberately a separate, narrower check rather than a reuse
+     of that one -- "no dash at all" and "moderate use is fine" are two
+     different rules that happen to share a glyph.
+  6. One batched write for the whole batch's drafts, by position, nothing
+     else. One alert (never a latch, never a breaker) if any row errored.
+
+FAIL-SOFT PER ROW, same contract as detection.py: a single row's API call
+raising is caught, recorded in summary["errors"], and the loop continues. A
+TOP-LEVEL failure (schema drift, a Sheets outage on the bulk reads, a missing
+ANTHROPIC_API_KEY) is NOT caught here and propagates -- see main.py's
+generate_replies() docstring for why that one case stays loud."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from . import run_log
+from . import sheets
+from .claude_api import complete_json
+from .core import (
+    ENGAGEMENT,
+    ENGAGEMENT_LOG_COLUMNS,
+    QUEUE,
+    SCORED,
+    normalize_url,
+    rows_to_dicts,
+)
+from .generation import RUBRIC_PATH, _rubric_for_model
+
+REPLY_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "inbound_reply_system.md"
+
+# En dash / em dash only -- the plain hyphen is untouched, deliberately. This
+# is a NEW inbound-only "read as hand-typed" rule (#166, Brent 2026-08-14),
+# not the comment pipeline's own P59 dash-as-separator measurement
+# (mechanical_checks.count_dash_separators), which counts a much wider glyph
+# range including the plain hyphen used as a clause separator and never
+# gates. Conflating the two would either under-flag (missing hyphen-only
+# separators the rubric explicitly allows in moderation) or over-flag
+# (banning ordinary hyphenated words) -- neither is the rule asked for.
+_BANNED_DASH_RE = re.compile("[–—]")
+
+
+def eligible_rows(eng_rows: list[dict]) -> list[dict]:
+    """PURE. Engagement Log rows this stage should draft for, each carrying
+    its 1-based sheet row as `_sheet_row` (same convention as
+    generation.read_eligible).
+
+    Three gates, all must hold:
+      - Lead_ID non-blank -- a real row, not a blank tail inside the read
+        range (same guard detection.run applies).
+      - Author_Reply_ID non-blank -- detection (#170) captured an author
+        reply; that capture IS this stage's input signal. A row with no
+        captured reply has nothing to draft against.
+      - Strategy_Note AND Reply_Draft both blank -- the row-state gate.
+        IDEMPOTENT, first-generation-only: a row already drafted (even if a
+        human has since started editing it) is never regenerated and never
+        silently overwritten. Checking both cells, not one, means a row
+        cleared for a redraft has to be cleared honestly on both."""
+    out: list[dict] = []
+    for i, row in enumerate(eng_rows):
+        sheet_row = i + 2
+        if not str(row.get("Lead_ID", "")).strip():
+            continue
+        if not str(row.get("Author_Reply_ID", "")).strip():
+            continue
+        if str(row.get("Strategy_Note", "")).strip() or str(row.get("Reply_Draft", "")).strip():
+            continue  # already drafted -- idempotent, first generation only
+        out.append(dict(row, _sheet_row=sheet_row))
+    return out
+
+
+def _scored_context_index() -> dict[str, dict]:
+    """One read of Scored Posts' Post_URL/Post_Text/Author_Headline,
+    parallel-column fetch (same idiom as detection._queue_join_index),
+    indexed by normalize_url.
+
+    TIE-BREAK: if more than one Scored Posts row normalizes to the same
+    Post_URL, the first one carrying a non-blank Post_Text wins, and a
+    blank-Post_Text row never overwrites an already-found one -- same shape
+    as detection._queue_join_index's comment_id tie-break, applied to the
+    field this join actually needs."""
+    ranges = sheets.batch_get_values([
+        SCORED.col("Post_URL"),
+        SCORED.col("Post_Text"),
+        SCORED.col("Author_Headline"),
+    ])
+    urls, texts, heads = (ranges + [[], [], []])[:3]
+    index: dict[str, dict] = {}
+    for i, url_row in enumerate(urls):
+        url = url_row[0] if url_row else ""
+        if not url:
+            continue
+        text = texts[i][0] if i < len(texts) and texts[i] else ""
+        head = heads[i][0] if i < len(heads) and heads[i] else ""
+        key = normalize_url(url)
+        existing = index.get(key)
+        if existing is None or (not existing["post_text"].strip() and text.strip()):
+            index[key] = {"post_text": text, "author_headline": head}
+    return index
+
+
+def _queue_comment_index() -> dict[str, str]:
+    """One read of the queue's Post_URL/Generated_Comment, indexed by
+    normalize_url -- the primary source for "our posted comment" (the
+    Engagement Log's own Comment_Final is the fallback, applied by the
+    caller). Same tie-break shape as `_scored_context_index`: the first
+    non-blank Generated_Comment for a given URL wins."""
+    ranges = sheets.batch_get_values([QUEUE.col("Post_URL"), QUEUE.col("Generated_Comment")])
+    urls, comments = (ranges + [[], []])[:2]
+    index: dict[str, str] = {}
+    for i, url_row in enumerate(urls):
+        url = url_row[0] if url_row else ""
+        if not url:
+            continue
+        comment = comments[i][0] if i < len(comments) and comments[i] else ""
+        key = normalize_url(url)
+        existing = index.get(key)
+        if existing is None or (not existing.strip() and comment.strip()):
+            index[key] = comment
+    return index
+
+
+def _row_context(row: dict, scored_index: dict[str, dict],
+                  queue_index: dict[str, str]) -> dict | None:
+    """PURE. Resolves one Engagement Log row's generation context, or None
+    when it cannot be drafted at all: no Post_Text on file means no post to
+    respond to, and the caller counts that as skipped_no_context rather than
+    guessing.
+
+    our_comment: the queue's Generated_Comment, falling back to the Log
+    row's own Comment_Final when the queue side is absent or blank -- the
+    queue is the primary source (it is what was actually posted, verbatim),
+    the Log's Comment_Final is what generation originally drafted and is
+    close enough when the queue join comes up empty."""
+    key = normalize_url(row.get("Post_URL", ""))
+    scored = scored_index.get(key) or {}
+    post_text = scored.get("post_text", "")
+    if not post_text.strip():
+        return None
+    our_comment = queue_index.get(key, "") or row.get("Comment_Final", "")
+    return {
+        "post_text": post_text,
+        "author_headline": scored.get("author_headline", ""),
+        "our_comment": our_comment,
+    }
+
+
+def _has_banned_dash(text: str) -> bool:
+    """PURE: does this draft contain an em or en dash (see _BANNED_DASH_RE)?
+    Report-only signal -- the caller flags, never rewrites or retries."""
+    return bool(_BANNED_DASH_RE.search(text or ""))
+
+
+def _build_user_message(row: dict, ctx: dict) -> str:
+    """PURE: the per-row user message. System stays constant across the
+    whole batch (cache hit); everything that varies by row lives here."""
+    return (
+        "Draft a reply to this author's response to our comment, per the "
+        'rubric. Return JSON: {"strategy_note": "...", "reply_draft": "...", '
+        '"connection_draft": "..."}\n\n'
+        f"Author_Name: {row.get('Author_Name', '')}\n"
+        f"Author_Headline: {ctx['author_headline']}\n"
+        f"Author_Network_Distance: {row.get('Author_Network_Distance', '')}\n"
+        f"Original Post_Text: {ctx['post_text']}\n"
+        f"Our_Comment: {ctx['our_comment']}\n"
+        f"Author_Reply_Text: {row.get('Author_Reply_Text', '')}\n"
+    )
+
+
+def _parse_reply_result(result) -> tuple[str, str, str]:
+    """PURE: defensive parse of the model's JSON into
+    (strategy_note, reply_draft, connection_draft), every field coerced to a
+    stripped str, missing/non-str/non-dict -> "". Mirrors
+    detection.capture_fields' defensiveness: a malformed reply must degrade
+    to blank cells, never crash the row."""
+    if not isinstance(result, dict):
+        return "", "", ""
+
+    def _s(v) -> str:
+        return v.strip() if isinstance(v, str) else ""
+
+    return (_s(result.get("strategy_note")), _s(result.get("reply_draft")),
+            _s(result.get("connection_draft")))
+
+
+def _plan_writes(entries: list[dict]) -> list[dict]:
+    """PURE: batch_update_values payload writing EXACTLY the three draft
+    cells per entry, BY POSITION, and nothing else -- never Reply_Status,
+    Reply_Sent_Date, Connection_Status, Connection_Request_Sent_Date, or any
+    other Engagement Log column.
+
+    Strategy_Note (22) and Reply_Draft (23) are adjacent, so one span write
+    covers both. Connection_Draft (26) is not adjacent to either -- Reply_
+    Status (24) and Reply_Sent_Date (25) sit between -- so it is a separate
+    single-cell write per entry."""
+    writes: list[dict] = []
+    for e in entries:
+        sheet_row = e["row"]["_sheet_row"]
+        writes.append({
+            "range": ENGAGEMENT.span("Strategy_Note", "Reply_Draft", sheet_row),
+            "values": [[e["strategy_note"], e["reply_draft"]]],
+        })
+        writes.append({
+            "range": ENGAGEMENT.cell("Connection_Draft", sheet_row),
+            "values": [[e["connection_draft"]]],
+        })
+    return writes
+
+
+def run(cfg) -> dict:
+    """I/O orchestrator. `cfg` is accepted for signature parity with
+    generation.run/detection.run -- unused today, same reasoning detection.run
+    gives for its own unused cfg: no Config gate exists for this stage yet."""
+    sheets.verify_schemas(ENGAGEMENT, SCORED, QUEUE)
+
+    eng_values = sheets.get_values(ENGAGEMENT.all())
+    eng_rows = rows_to_dicts(eng_values, ENGAGEMENT_LOG_COLUMNS)
+    rows = eligible_rows(eng_rows)
+
+    summary = {
+        "eligible": len(rows), "generated": 0, "skipped_no_context": 0,
+        "dash_flags": [], "errors": [], "embed_note": "",
+    }
+    if not rows:
+        return summary
+
+    scored_index = _scored_context_index()
+    queue_index = _queue_comment_index()
+
+    rubric_text, embed_note = _rubric_for_model(RUBRIC_PATH.read_text(encoding="utf-8"))
+    summary["embed_note"] = embed_note
+    system = REPLY_SYSTEM_PATH.read_text(encoding="utf-8").replace("{{RUBRIC}}", rubric_text)
+
+    entries: list[dict] = []
+    for row in rows:
+        ctx = _row_context(row, scored_index, queue_index)
+        if ctx is None:
+            summary["skipped_no_context"] += 1
+            continue
+        user = _build_user_message(row, ctx)
+        try:
+            # 2000 matches generation.py's own reply budget: three fields, one
+            # of them a 4-part strategy note, must not truncate mid-JSON (a
+            # truncated reply raises in complete_json -> the row errors and
+            # alerts, so a tight cap would surface as spurious per-row failures).
+            result = complete_json(system, user, max_tokens=2000)
+        except Exception as exc:  # noqa: BLE001 - fail-soft per row, must never halt the batch
+            summary["errors"].append((row["_sheet_row"], f"{type(exc).__name__}: {exc}"))
+            continue
+        strategy_note, reply_draft, connection_draft = _parse_reply_result(result)
+        if _has_banned_dash(reply_draft) or _has_banned_dash(connection_draft):
+            summary["dash_flags"].append(row["_sheet_row"])
+        entries.append({
+            "row": row, "strategy_note": strategy_note,
+            "reply_draft": reply_draft, "connection_draft": connection_draft,
+        })
+
+    if entries:
+        sheets.batch_update_values(_plan_writes(entries))
+    summary["generated"] = len(entries)
+
+    if summary["errors"]:
+        detail = "\n".join(f"Engagement Log row {r}: {e}" for r, e in summary["errors"])
+        run_log.alert(
+            f"Reply generation: {len(summary['errors'])} row error(s)",
+            detail,
+        )
+
+    return summary
