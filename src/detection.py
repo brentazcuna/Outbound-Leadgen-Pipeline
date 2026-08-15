@@ -49,7 +49,7 @@ write) and re-raises it rather than recording it as an ordinary row error --
 a drifted schema is unsafe to keep resolving MORE writes from this wake."""
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from . import run_log
 from . import sheets
@@ -151,10 +151,57 @@ def match_author_reply(replies: list[dict], author_provider_id: str, author_name
     return None
 
 
+# Human-facing formatting for the Engagement Log capture columns (Brent's
+# request, 2026-08-15). NOTHING in the codebase branches on either raw value:
+# capture_fields stores them and inbound_generation only passes them to the
+# model as free-text context, so replacing the raw enum/timestamp with a
+# reviewer-friendly string is safe. Both helpers PASS UNRECOGNISED INPUT
+# THROUGH UNCHANGED -- a new enum or an unparseable date is never silently lost.
+NETWORK_DISTANCE_LABELS = {
+    "DISTANCE_1": "1st degree connection",
+    "DISTANCE_2": "2nd degree",
+    "DISTANCE_3": "Not in your network",
+    "OUT_OF_NETWORK": "Not in your network",
+}
+
+
+def friendly_network_distance(raw: str) -> str:
+    """PURE. Map a Unipile network_distance enum to its human label. DISTANCE_2
+    and _3 drop the word 'connection' on purpose: only a 1st-degree contact is
+    actually your connection. Unrecognised values pass through unchanged."""
+    return NETWORK_DISTANCE_LABELS.get(raw, raw)
+
+
+def friendly_reply_date(raw: str) -> str:
+    """PURE. Format a Unipile reply timestamp (ISO-8601, typically UTC with a
+    trailing 'Z', e.g. '2026-08-05T18:39:57.201Z') as a readable Eastern-time
+    string, e.g. 'Wednesday, 5 August 2026, 2:39 PM ET'. ET is this pipeline's
+    one timezone (docs/work_in_et...); a naive timestamp is assumed UTC (what
+    Unipile stamps). Blank or unparseable input passes through UNCHANGED so a
+    new shape is never lost. Built without platform-specific strftime codes
+    (%-d/%-I) so it formats identically on Linux CI and a Windows dev box."""
+    text = (raw or "").strip()
+    if not text:
+        return text
+    try:
+        dt = datetime.fromisoformat(text)  # 3.11+ parses the trailing 'Z'
+    except ValueError:
+        return text
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    et = dt.astimezone(ET)
+    hour12 = et.hour % 12 or 12
+    ampm = "AM" if et.hour < 12 else "PM"
+    return (f"{et.strftime('%A')}, {et.day} {et.strftime('%B')} {et.year}, "
+            f"{hour12}:{et.minute:02d} {ampm} ET")
+
+
 def capture_fields(reply: dict) -> dict:
-    """PURE. Pulls the 4 capture-column values off one matched reply,
-    coerced to str, missing/None -> "". `network_distance` sits one level
-    down, under `author_details` (live shape, #160)."""
+    """PURE. Pulls the 4 capture-column values off one matched reply, coerced
+    to str, missing/None -> "". `network_distance` sits one level down, under
+    `author_details` (live shape, #160). Network distance and reply date are
+    stored as human-facing labels (friendly_network_distance /
+    friendly_reply_date), not the raw enum/ISO timestamp."""
     def _s(v) -> str:
         return str(v) if v not in (None, "") else ""
 
@@ -163,8 +210,8 @@ def capture_fields(reply: dict) -> dict:
     return {
         "Author_Reply_ID": _s(reply.get("id")),
         "Author_Reply_Text": _s(reply.get("text")),
-        "Author_Reply_Date": _s(reply.get("date")),
-        "Author_Network_Distance": _s(network_distance),
+        "Author_Reply_Date": friendly_reply_date(_s(reply.get("date"))),
+        "Author_Network_Distance": friendly_network_distance(_s(network_distance)),
     }
 
 

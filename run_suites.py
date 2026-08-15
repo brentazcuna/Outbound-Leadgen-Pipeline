@@ -160,7 +160,7 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1927), # 1916 -> 1927: +11 for issue #205's PURE repair
+    ("tests_logic.py", 1940), # 1927 -> 1940: +13 for friendly network-distance + reply-date labels (Brent 2026-08-15); 1916 -> 1927: +11 for issue #205's PURE repair
                               # helper, src/repair_205.py's
                               # repair_shifted_inbound_row -- the row-35
                               # fixture straight from the issue's own report
