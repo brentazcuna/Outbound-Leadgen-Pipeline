@@ -13717,15 +13717,48 @@ check("match_author_reply: blank provider_id AND blank author_name -> None "
       "(an empty pattern must not match everything)",
       _det.match_author_reply([_dt_r_match], "", "") is None)
 
+# --- detection.friendly_network_distance (Brent, 2026-08-15) ------------------
+check("friendly_network_distance: DISTANCE_1 -> 1st degree connection",
+      _det.friendly_network_distance("DISTANCE_1") == "1st degree connection")
+check("friendly_network_distance: DISTANCE_2 -> 2nd degree (no 'connection')",
+      _det.friendly_network_distance("DISTANCE_2") == "2nd degree")
+check("friendly_network_distance: DISTANCE_3 -> Not in your network",
+      _det.friendly_network_distance("DISTANCE_3") == "Not in your network")
+check("friendly_network_distance: OUT_OF_NETWORK buckets with 3rd",
+      _det.friendly_network_distance("OUT_OF_NETWORK") == "Not in your network")
+check("friendly_network_distance: unknown/new enum passes through unchanged",
+      _det.friendly_network_distance("DISTANCE_4") == "DISTANCE_4")
+check("friendly_network_distance: blank -> blank",
+      _det.friendly_network_distance("") == "")
+
+# --- detection.friendly_reply_date (Brent, 2026-08-15) ------------------------
+check("friendly_reply_date: UTC 'Z' timestamp -> readable ET (summer=EDT, -4)",
+      _det.friendly_reply_date("2026-08-20T10:00:00Z") == "Thursday, 20 August 2026, 6:00 AM ET")
+check("friendly_reply_date: fractional seconds + PM",
+      _det.friendly_reply_date("2026-08-05T18:39:57.201Z") == "Wednesday, 5 August 2026, 2:39 PM ET")
+check("friendly_reply_date: winter timestamp converts at EST (-5)",
+      _det.friendly_reply_date("2026-01-15T23:30:00Z") == "Thursday, 15 January 2026, 6:30 PM ET")
+check("friendly_reply_date: naive timestamp assumed UTC",
+      _det.friendly_reply_date("2026-08-20T10:00:00") == "Thursday, 20 August 2026, 6:00 AM ET")
+check("friendly_reply_date: unparseable passes through unchanged",
+      _det.friendly_reply_date("not a date") == "not a date")
+check("friendly_reply_date: blank -> blank", _det.friendly_reply_date("") == "")
+
 # --- detection.capture_fields ------------------------------------------------
 _dt_cf = _det.capture_fields({
     "id": "reply-9", "text": "great point!", "date": "2026-08-20T10:00:00Z",
     "author_details": {"id": "prov-9", "network_distance": "DISTANCE_3"},
 })
-check("capture_fields: pulls id/text/date/network_distance",
+check("capture_fields: id/text pass through; date + network distance FRIENDLY",
       _dt_cf == {"Author_Reply_ID": "reply-9", "Author_Reply_Text": "great point!",
-                 "Author_Reply_Date": "2026-08-20T10:00:00Z",
-                 "Author_Network_Distance": "DISTANCE_3"}, _dt_cf)
+                 "Author_Reply_Date": "Thursday, 20 August 2026, 6:00 AM ET",
+                 "Author_Network_Distance": "Not in your network"}, _dt_cf)
+_dt_cf1 = _det.capture_fields({
+    "id": "r1", "text": "hi", "date": "d",
+    "author_details": {"network_distance": "DISTANCE_1"},
+})
+check("capture_fields: DISTANCE_1 stored as '1st degree connection'",
+      _dt_cf1["Author_Network_Distance"] == "1st degree connection", _dt_cf1)
 _dt_cf2 = _det.capture_fields({})
 check("capture_fields: missing keys -> \"\"",
       _dt_cf2 == {"Author_Reply_ID": "", "Author_Reply_Text": "",
@@ -13867,8 +13900,8 @@ if _dt_writes:
           _dt_w_range == _det_ENG.span("Author_Reply_ID", "Author_Network_Distance", 6),
           _dt_w_range)
     check("detection.run: the write carries exactly the 4 captured values, "
-          "in column order",
-          _dt_w_values == [["r-1", "thanks!", "2026-08-20T10:00:00Z", "DISTANCE_3"]],
+          "in column order (network distance stored as the friendly label)",
+          _dt_w_values == [["r-1", "thanks!", "Thursday, 20 August 2026, 6:00 AM ET", "Not in your network"]],
           _dt_w_values)
     check("detection.run: the write range does NOT touch Reply_Date (K) or "
           "Current_Status (L) -- the human/SOC lane (#164)",
