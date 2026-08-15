@@ -7634,6 +7634,15 @@ check("Inbound Stage 2: position 32 is DM_Sent_Date",
 # inbound block blank. Follows the same direct-stub pattern as the write_rows
 # written==0 test above: stub sheets.get_values/append_rows, call the real
 # function, inspect the row it built.
+#
+# eng_schema=_ENGAGEMENT [2026-08-15, issue #201]: _append_engagement_log now
+# takes the LIVE-header Schema as its first argument (poster.run loads it via
+# sheets.load_engagement_schema() -- see the dedicated fixture-based tests
+# below this block for the case that actually exercises a DRIFTED live
+# header). This test keeps the canonical 32-column layout on purpose, so it
+# still discriminates "did the value land at the right NAME-derived index"
+# from "did load_engagement_schema itself do the right thing", which is
+# tested separately.
 _o_gv3, _o_ar3 = sheets.get_values, sheets.append_rows
 _ael_written: list = []
 try:
@@ -7641,6 +7650,7 @@ try:
     sheets.append_rows = lambda tab, rows, expected_width: (
         _ael_written.append((tab, rows, expected_width)), 1)[1]
     _poster._append_engagement_log(
+        _ENGAGEMENT,
         {"Author_Name": "A. Uthor", "Post_URL": "https://example.com/post/1",
          "Generated_Comment": "nice post"},
         datetime(2026, 8, 14, 12, 0, 0),
@@ -7660,6 +7670,171 @@ try:
           _ael_width == 32 and len(_ael_row) == 32, (_ael_width, len(_ael_row)))
 finally:
     sheets.get_values, sheets.append_rows = _o_gv3, _o_ar3
+
+# ---- issue #201 (2026-08-15, ACTIVE INCIDENT): Engagement Log resolved BY
+# NAME from the LIVE header ---------------------------------------------------
+# ENGAGEMENT_LOG_REQUIRED_COLUMNS is what sheets.load_engagement_schema checks
+# for PRESENCE. It must be ENGAGEMENT_LOG_COLUMNS minus exactly "Comment_Draft"
+# -- see core.py's comment above the constant for why: nothing in src/ reads
+# or writes "Comment_Draft" by that name, and the live sheet permanently
+# renamed it, so requiring it under its old name would mean this very fix
+# could never unblock posting.
+from src.core import ENGAGEMENT_LOG_REQUIRED_COLUMNS as _ELRC
+import src.core as _core201
+check("issue #201: ENGAGEMENT_LOG_REQUIRED_COLUMNS excludes exactly "
+      "'Comment_Draft' and nothing else",
+      _ELRC == [c for c in _ELC if c != "Comment_Draft"] and len(_ELRC) == 31,
+      _ELRC)
+import re as _re201
+_201_KEY_ACCESS_RE = _re201.compile(r'''[\[\(]\s*["']Comment_Draft["']\s*[,\]\)]''')
+check("issue #201: 'Comment_Draft' is never read or written by that exact "
+      "name anywhere the Engagement Log is touched (poster/detection/"
+      "inbound_generation source) -- the audit backing the exclusion above. "
+      "Matches key/index-style access only (e.g. row[\"Comment_Draft\"], "
+      "d.get('Comment_Draft')), not prose mentioning the name in a comment "
+      "or docstring.",
+      not any(_201_KEY_ACCESS_RE.search(open(p, encoding="utf-8").read())
+              for p in ("src/poster.py", "src/detection.py", "src/inbound_generation.py")))
+
+# The REAL live header from issue #201/#199 (2026-08-15): Derek inserted 5
+# tracking columns (interleaved, not appended) and renamed "Comment_Draft" to
+# "Comment_Draft (from model)". This is the fixture every test below in this
+# section uses, so what is proven here is proven against the actual incident,
+# not a synthetic stand-in for it.
+_201_LIVE_HEADER = [
+    "Lead_ID", "Author_Name", "Author_LI_URL", "Post_URL",
+    "Actual post (only for B&D review)", "Initial_Engagement_Date",
+    "Comment_Draft (from model)", "Comment_Final", "Comment from...",
+    "Derek_Feedback", "Derek Ideal Comment", "Brent Feedback",
+    "Brent Ideal Comment", "Connection_Sent_Date", "Connected_Date",
+    "Reply_Date", "Current_Status", "SOC_Handoff_Date", "Notes", "Posted_By",
+    "Posted_By_Account", "Author_Provider_ID", "Author_Reply_ID",
+    "Author_Reply_Text", "Author_Reply_Date", "Author_Network_Distance",
+    "Strategy_Note", "Reply_Draft", "Reply_Status", "Reply_Sent_Date",
+    "Connection_Draft", "Connection_Status", "Connection_Request_Sent_Date",
+    "Connection_Accepted_Date", "DM_Draft", "DM_Status", "DM_Sent_Date",
+]
+check("issue #201 fixture: the real live header is 37 columns (32 + 5 "
+      "inserted), matching the incident's own description",
+      len(_201_LIVE_HEADER) == 37, len(_201_LIVE_HEADER))
+
+# (a) sheets.load_engagement_schema() against the REAL live header: every
+# required name resolves to its correct PHYSICAL position, including one that
+# sits AFTER 4 of the 5 inserted columns (Posted_By_Account) and a contiguous
+# inbound span that sits after all 5 (Author_Reply_ID..Author_Network_Distance).
+_o_gv_201a = sheets.get_values
+try:
+    sheets.get_values = lambda rng: [_201_LIVE_HEADER] if rng == "'Engagement Log'!1:1" else (_ for _ in ()).throw(AssertionError(rng))
+    _201a_schema = sheets.load_engagement_schema()
+    check("issue #201 (a): load_engagement_schema succeeds against the real "
+          "drifted live header (does not raise)",
+          _201a_schema.tab == "Engagement Log")
+    check("issue #201 (a): the returned Schema's width is the LIVE width (37), "
+          "not the frozen 32",
+          len(_201a_schema.columns) == 37, len(_201a_schema.columns))
+    check("issue #201 (a): Posted_By_Account resolves to its REAL physical "
+          "column (U, index 21) -- 4 human columns sit before it",
+          _201a_schema.cell("Posted_By_Account", 5) == "'Engagement Log'!U5",
+          _201a_schema.cell("Posted_By_Account", 5))
+    check("issue #201 (a): the Author_Reply_ID..Author_Network_Distance span "
+          "is still contiguous and correctly positioned (W:Z) after all 5 "
+          "inserted columns",
+          _201a_schema.span("Author_Reply_ID", "Author_Network_Distance", 5)
+          == "'Engagement Log'!W5:Z5",
+          _201a_schema.span("Author_Reply_ID", "Author_Network_Distance", 5))
+    check("issue #201 (a): the Strategy_Note..Reply_Draft span used by "
+          "inbound_generation.run resolves correctly too (AA:AB)",
+          _201a_schema.span("Strategy_Note", "Reply_Draft", 5) == "'Engagement Log'!AA5:AB5",
+          _201a_schema.span("Strategy_Note", "Reply_Draft", 5))
+finally:
+    sheets.get_values = _o_gv_201a
+
+# (a continued) poster._append_engagement_log against the SAME real drifted
+# header: values land in the correct physical columns, and BOTH the 5 human
+# columns AND the renamed Comment_Draft cell are left blank -- not guessed at.
+_o_gv_201b, _o_ar_201b = sheets.get_values, sheets.append_rows
+_201b_written: list = []
+try:
+    sheets.get_values = lambda rng: []
+    sheets.append_rows = lambda tab, rows, expected_width: (
+        _201b_written.append((tab, rows, expected_width)), 1)[1]
+    _201b_schema = _core201.Schema(_ENGAGEMENT.tab, tuple(_201_LIVE_HEADER))
+    _poster._append_engagement_log(
+        _201b_schema,
+        {"Author_Name": "A. Uthor", "Post_URL": "https://example.com/post/1",
+         "Generated_Comment": "nice post"},
+        datetime(2026, 8, 15, 12, 0, 0),
+        "Display Name",
+        "acct-9",
+        "prov-9",
+    )
+    _201b_tab, _201b_rows, _201b_width = _201b_written[0]
+    _201b_row = _201b_rows[0]
+    check("issue #201 (c): the append is sized to the LIVE header width (37), "
+          "not the frozen 32",
+          _201b_width == 37 and len(_201b_row) == 37, (_201b_width, len(_201b_row)))
+    check("issue #201 (c): Posted_By_Account/Author_Provider_ID land at their "
+          "REAL physical index, correctly shifted past the human columns",
+          _201b_row[_201_LIVE_HEADER.index("Posted_By_Account")] == "acct-9"
+          and _201b_row[_201_LIVE_HEADER.index("Author_Provider_ID")] == "prov-9",
+          _201b_row)
+    check("issue #201 (c): Comment_Final lands correctly even though "
+          "Comment_Draft (from model) sits one column to its left",
+          _201b_row[_201_LIVE_HEADER.index("Comment_Final")] == "nice post", _201b_row)
+    check("issue #201 (c): all 5 human-inserted columns are left blank, not "
+          "guessed at",
+          all(_201b_row[_201_LIVE_HEADER.index(c)] == "" for c in (
+              "Actual post (only for B&D review)", "Comment from...",
+              "Derek Ideal Comment", "Brent Feedback", "Brent Ideal Comment",
+          )), _201b_row)
+    check("issue #201 (c): the renamed 'Comment_Draft (from model)' cell is "
+          "left blank -- nothing writes to it under either name",
+          _201b_row[_201_LIVE_HEADER.index("Comment_Draft (from model)")] == "",
+          _201b_row)
+finally:
+    sheets.get_values, sheets.append_rows = _o_gv_201b, _o_ar_201b
+
+# (b) a MISSING required column still raises, naming it -- one drop per
+# required name is too slow to run exhaustively, so this proves the mechanism
+# on a representative required name from each of the three writer modules
+# (poster's Lead_ID/Post_URL, detection's Author_Reply_ID, inbound_
+# generation's Strategy_Note) plus the frozen-15 case (Current_Status).
+_o_gv_201c = sheets.get_values
+for _missing_name in ("Post_URL", "Author_Reply_ID", "Strategy_Note", "Current_Status"):
+    _201c_header = [c for c in _201_LIVE_HEADER if c != _missing_name]
+    try:
+        sheets.get_values = (lambda h: lambda rng: [h])(_201c_header)
+        _raised = False
+        _msg = ""
+        try:
+            sheets.load_engagement_schema()
+        except RuntimeError as exc:
+            _raised = True
+            _msg = str(exc)
+        check(f"issue #201 (b): a live header missing required column "
+              f"{_missing_name!r} raises RuntimeError naming it",
+              _raised and _missing_name in _msg, _msg)
+    finally:
+        sheets.get_values = _o_gv_201c
+
+# (b continued) a header missing NOTHING required -- e.g. missing only
+# "Comment_Draft" under its old name, exactly like the live incident -- does
+# NOT raise. This is the discriminating negative case: without it, a mutant
+# that required "Comment_Draft" too would still pass every other check above.
+_o_gv_201d = sheets.get_values
+try:
+    sheets.get_values = lambda rng: [_201_LIVE_HEADER]
+    _201d_ok = True
+    try:
+        sheets.load_engagement_schema()
+    except RuntimeError:
+        _201d_ok = False
+    check("issue #201 (b, negative): the real live header (Comment_Draft "
+          "renamed, 5 columns inserted) does NOT raise -- this is the exact "
+          "incident fixture, and the fix must actually unblock it",
+          _201d_ok)
+finally:
+    sheets.get_values = _o_gv_201d
 
 # _index uses list.index(), which returns the FIRST match -- a duplicate name
 # would resolve silently to the wrong column rather than raising. Nothing
@@ -8140,8 +8315,15 @@ class _PostCfg3:
     spacing_minutes = (35, 60)
     posting_window = ("08:00", "20:00")  # needed by the catch-up anchor clamp
 
-_p3_orig = (sheets.verify_schemas, _post3._queue_rows, sheets.update_values,
-            sheets.batch_update_values, _post3._inside_window, _post3._scored_eb_index)
+# eng_schema check [2026-08-15, issue #201]: poster.run() no longer passes
+# ENGAGEMENT to verify_schemas -- it resolves the Engagement Log via
+# sheets.load_engagement_schema() instead, a SEPARATE call. Both are stubbed
+# here so this block can keep proving the same three things: header check
+# before the first read, checks EVERY tab it writes (now split across two
+# calls), and a drift in EITHER one aborts having written nothing.
+_p3_orig = (sheets.verify_schemas, sheets.load_engagement_schema, _post3._queue_rows,
+            sheets.update_values, sheets.batch_update_values, _post3._inside_window,
+            _post3._scored_eb_index)
 _p3_writes = []
 try:
     _post3._inside_window = lambda cfg, now: True
@@ -8149,13 +8331,24 @@ try:
     sheets.batch_update_values = lambda *a, **k: _p3_writes.append(a)
     _p3_order = []
     _post3._queue_rows = lambda: (_p3_order.append("read"), [])[1]
-    sheets.verify_schemas = lambda *s: _p3_order.append(tuple(x.tab for x in s))
+    sheets.verify_schemas = lambda *s: _p3_order.append(("verify_schemas", tuple(x.tab for x in s)))
+    sheets.load_engagement_schema = lambda: (_p3_order.append(("load_engagement_schema",)), _EN3)[1]
     _post3.run(_PostCfg3())
-    check("poster.run: header check runs BEFORE the first queue read",
-          _p3_order and _p3_order[0] != "read" and _p3_order[1] == "read", str(_p3_order))
-    check("poster.run: checks ALL THREE tabs it writes -- queue, scored AND "
-          "engagement log (the append nobody was guarding)",
-          set(_p3_order[0]) == {_QU3.tab, _SC3.tab, _EN3.tab}, str(_p3_order[0]))
+    _p3_read_idx = _p3_order.index("read") if "read" in _p3_order else -1
+    check("poster.run: BOTH header checks (verify_schemas AND "
+          "load_engagement_schema) run before the first queue read",
+          _p3_read_idx == 2
+          and {t[0] for t in _p3_order[:2]} == {"verify_schemas", "load_engagement_schema"},
+          str(_p3_order))
+    check("poster.run: verify_schemas checks queue AND scored (NOT engagement "
+          "log anymore -- that one goes through load_engagement_schema)",
+          [t for t in _p3_order if t[0] == "verify_schemas"][0][1]
+          == (_QU3.tab, _SC3.tab),
+          str(_p3_order))
+    check("poster.run: load_engagement_schema is called exactly once at "
+          "header-check time -- the append nobody was guarding before #201",
+          sum(1 for t in _p3_order if t[0] == "load_engagement_schema") == 1,
+          str(_p3_order))
     # A drift must abort with nothing written -- not one cell, not a Failed: mark.
     # The queue must contain a POSTABLE row for this to mean anything: with an
     # empty queue, run() exits at "no approved unposted rows" having written
@@ -8177,21 +8370,34 @@ try:
     _post3._scored_eb_index = lambda: {"https://x/expired": (_date2(2020, 1, 1), 50)}
     _post3.run(_PostCfg3())
     check("poster.run: the fixture DOES write when the check passes -- so the "
-          "'writes NOTHING' assertion below is not vacuous",
+          "'writes NOTHING' assertions below are not vacuous",
           _p3_writes != [], str(_p3_writes))
     _p3_writes.clear()
     def _p3_boom(*s):
         raise RuntimeError("Header mismatch on 'Comment_Review_Queue'.")
     sheets.verify_schemas = _p3_boom
-    check("poster.run: a drifted header propagates -- it is NOT swallowed into "
-          "sheet state by the bare except that feeds B2",
+    check("poster.run: a drifted QUEUE/SCORED header propagates -- it is NOT "
+          "swallowed into sheet state by the bare except that feeds B2",
           _raises(lambda: _post3.run(_PostCfg3()), RuntimeError))
-    check("poster.run: a drifted header writes NOTHING at all -- not the "
-          "expiry sweep, not the sentinel, not a Failed: mark",
+    check("poster.run: a drifted QUEUE/SCORED header writes NOTHING at all -- "
+          "not the expiry sweep, not the sentinel, not a Failed: mark",
+          _p3_writes == [], str(_p3_writes))
+    # Same two assertions, but the drift is now a MISSING REQUIRED Engagement
+    # Log column instead -- satisfies CLAUDE.md/#201's requirement (b): a
+    # missing required column still raises, and still writes nothing.
+    _p3_writes.clear()
+    sheets.verify_schemas = lambda *s: None
+    def _p3_boom_eng():
+        raise RuntimeError("Missing required column(s) on 'Engagement Log': ['Post_URL']")
+    sheets.load_engagement_schema = _p3_boom_eng
+    check("poster.run: a MISSING REQUIRED Engagement Log column propagates too",
+          _raises(lambda: _post3.run(_PostCfg3()), RuntimeError))
+    check("poster.run: a missing required Engagement Log column writes "
+          "NOTHING at all",
           _p3_writes == [], str(_p3_writes))
 finally:
-    (sheets.verify_schemas, _post3._queue_rows, sheets.update_values,
-     sheets.batch_update_values, _post3._inside_window,
+    (sheets.verify_schemas, sheets.load_engagement_schema, _post3._queue_rows,
+     sheets.update_values, sheets.batch_update_values, _post3._inside_window,
      _post3._scored_eb_index) = _p3_orig
 
 _qs3_orig = (sheets.verify_schemas, _qs3._read_queue)
@@ -8704,7 +8910,8 @@ def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW,
         _poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
         _poster.unipile.UnipileClient, _poster._set_actioned,
         _poster._append_engagement_log, _poster.now_et, _poster.random.randint,
-        sheets.verify_schemas, sheets.update_values, sheets.batch_update_values,
+        sheets.verify_schemas, sheets.load_engagement_schema, sheets.update_values,
+        sheets.batch_update_values,
         _poster.config_mod.set_value, _poster.config_mod.trip_breaker,
     )
     eb = _pw_eb(rows)
@@ -8715,6 +8922,7 @@ def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW,
         _poster.now_et = lambda: wake_now
         _poster.random.randint = lambda lo, hi: gap
         sheets.verify_schemas = lambda *s: None
+        sheets.load_engagement_schema = lambda: _ENGAGEMENT  # [#201] live-header stub
         sheets.update_values = lambda *a, **k: writes.append(a)
         sheets.batch_update_values = lambda *a, **k: writes.append(a)
         def _set_value_stub(k, v, note=""):
@@ -8724,7 +8932,9 @@ def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW,
         _poster.config_mod.set_value = _set_value_stub
         _poster.config_mod.trip_breaker = lambda bid, detail: breaker_calls.append((bid, detail))
         _poster._set_actioned = lambda url: None
-        _poster._append_engagement_log = lambda row, now, posted_by, posted_by_account, author_provider_id: None
+        _poster._append_engagement_log = (
+            lambda eng_schema, row, now, posted_by, posted_by_account, author_provider_id: None
+        )
 
         def _resolve_stub(url):
             # Monotonically increasing counter across ALL resolve_post
@@ -8765,7 +8975,8 @@ def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW,
         (_poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
          _poster.unipile.UnipileClient, _poster._set_actioned,
          _poster._append_engagement_log, _poster.now_et, _poster.random.randint,
-         sheets.verify_schemas, sheets.update_values, sheets.batch_update_values,
+         sheets.verify_schemas, sheets.load_engagement_schema, sheets.update_values,
+         sheets.batch_update_values,
          _poster.config_mod.set_value, _poster.config_mod.trip_breaker) = orig
 
 # 1. On schedule (npnb ends up in the future after one post) -> exactly 1
@@ -9021,7 +9232,8 @@ _pdt_orig = (
     _poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
     _poster.unipile.UnipileClient, _poster._set_actioned,
     _poster._append_engagement_log, _poster.now_et, _poster.random.randint,
-    sheets.verify_schemas, sheets.update_values, sheets.batch_update_values,
+    sheets.verify_schemas, sheets.load_engagement_schema, sheets.update_values,
+    sheets.batch_update_values,
     _poster.config_mod.set_value, _poster.config_mod.trip_breaker,
 )
 _pdt_eb = _pw_eb(_pdt_rows)
@@ -9032,12 +9244,15 @@ try:
     _poster.now_et = _pdt_now_et
     _poster.random.randint = lambda lo, hi: 30
     sheets.verify_schemas = lambda *s: None
+    sheets.load_engagement_schema = lambda: _ENGAGEMENT  # [#201] live-header stub
     sheets.update_values = lambda *a, **k: _pdt_writes.append(a)
     sheets.batch_update_values = lambda *a, **k: _pdt_writes.append(a)
     _poster.config_mod.set_value = lambda k, v, note="": None
     _poster.config_mod.trip_breaker = lambda bid, detail: None
     _poster._set_actioned = lambda url: None
-    _poster._append_engagement_log = lambda row, now, posted_by, posted_by_account, author_provider_id: None
+    _poster._append_engagement_log = (
+        lambda eng_schema, row, now, posted_by, posted_by_account, author_provider_id: None
+    )
     _pdt_resolve_calls: list = []
 
     def _pdt_resolve(url):
@@ -9061,7 +9276,8 @@ finally:
     (_poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
      _poster.unipile.UnipileClient, _poster._set_actioned,
      _poster._append_engagement_log, _poster.now_et, _poster.random.randint,
-     sheets.verify_schemas, sheets.update_values, sheets.batch_update_values,
+     sheets.verify_schemas, sheets.load_engagement_schema, sheets.update_values,
+     sheets.batch_update_values,
      _poster.config_mod.set_value, _poster.config_mod.trip_breaker) = _pdt_orig
 
 _pdt_stamps = [
@@ -9463,7 +9679,8 @@ def _pw_run_multi(cfg, rows, accounts, fail_on_post_n=None, gap=30, wake_now=_PW
         _poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
         _poster.unipile.UnipileClient, _poster._set_actioned,
         _poster._append_engagement_log, _poster.now_et, _poster.random.randint,
-        sheets.verify_schemas, sheets.update_values, sheets.batch_update_values,
+        sheets.verify_schemas, sheets.load_engagement_schema, sheets.update_values,
+        sheets.batch_update_values,
         _poster.config_mod.set_value, _poster.config_mod.trip_breaker,
         _poster._resolve_accounts,
     )
@@ -9475,12 +9692,15 @@ def _pw_run_multi(cfg, rows, accounts, fail_on_post_n=None, gap=30, wake_now=_PW
         _poster.now_et = lambda: wake_now
         _poster.random.randint = lambda lo, hi: gap
         sheets.verify_schemas = lambda *s: None
+        sheets.load_engagement_schema = lambda: _ENGAGEMENT  # [#201] live-header stub
         sheets.update_values = lambda *a, **k: writes.append(a)
         sheets.batch_update_values = lambda *a, **k: writes.append(a)
         _poster.config_mod.set_value = lambda k, v, note="": set_calls.append((k, v))
         _poster.config_mod.trip_breaker = lambda bid, detail: breaker_calls.append((bid, detail))
         _poster._set_actioned = lambda url: None
-        _poster._append_engagement_log = lambda row, now, posted_by, posted_by_account, author_provider_id: None
+        _poster._append_engagement_log = (
+            lambda eng_schema, row, now, posted_by, posted_by_account, author_provider_id: None
+        )
         _poster._resolve_accounts = lambda fallback_account_id: accounts
 
         def _resolve_stub(url):
@@ -9510,7 +9730,8 @@ def _pw_run_multi(cfg, rows, accounts, fail_on_post_n=None, gap=30, wake_now=_PW
         (_poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
          _poster.unipile.UnipileClient, _poster._set_actioned,
          _poster._append_engagement_log, _poster.now_et, _poster.random.randint,
-         sheets.verify_schemas, sheets.update_values, sheets.batch_update_values,
+         sheets.verify_schemas, sheets.load_engagement_schema, sheets.update_values,
+         sheets.batch_update_values,
          _poster.config_mod.set_value, _poster.config_mod.trip_breaker,
          _poster._resolve_accounts) = orig
 
@@ -13896,7 +14117,7 @@ _ig_entries = [
     {"row": {"_sheet_row": 9}, "strategy_note": "SN", "reply_draft": "RD",
      "connection_draft": "CD"},
 ]
-_ig_writes = _ig._plan_writes(_ig_entries)
+_ig_writes = _ig._plan_writes(_ig_entries, _det_ENG)
 check("inbound_generation._plan_writes: exactly two writes per entry "
       "(Strategy_Note+Reply_Draft span, Connection_Draft cell)",
       len(_ig_writes) == 2, _ig_writes)
@@ -14193,7 +14414,7 @@ check("inbound_generation._parse_dm_result: non-str value (int) -> blank, no cra
 
 # --- inbound_generation._plan_dm_writes: exactly col 30, by position ---------
 _ig_dm_entries = [{"row": {"_sheet_row": 9}, "dm_draft": "DM"}]
-_ig_dm_writes = _ig._plan_dm_writes(_ig_dm_entries)
+_ig_dm_writes = _ig._plan_dm_writes(_ig_dm_entries, _det_ENG)
 check("inbound_generation._plan_dm_writes: exactly one write per entry",
       len(_ig_dm_writes) == 1, _ig_dm_writes)
 check("inbound_generation._plan_dm_writes: the write is the single DM_Draft cell (col 30)",
