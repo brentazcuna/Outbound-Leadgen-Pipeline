@@ -40,7 +40,13 @@ accumulated this way are reported (one alert, once, naming the count); no
 latch, no breaker, no raise. A TOP-LEVEL failure (schema drift via
 verify_schemas, a Sheets outage on the two bulk reads) is NOT caught here
 and propagates, exactly like poster.run's header check -- see main.detect's
-docstring for why that one case is allowed to fail loud."""
+docstring for why that one case is allowed to fail loud. As of issue #205
+(2026-08-15), a MID-WAKE Engagement Log header drift is the same kind of
+top-level failure even though it is only discoverable per-row: the per-row
+try/except below special-cases core.SchemaDriftError (raised by
+sheets.verify_engagement_schema_fresh, called immediately before the capture
+write) and re-raises it rather than recording it as an ordinary row error --
+a drifted schema is unsafe to keep resolving MORE writes from this wake."""
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
@@ -51,6 +57,7 @@ from . import unipile
 from .core import (
     ET,
     QUEUE,
+    SchemaDriftError,
     normalize_url,
     now_et,
     rows_to_dicts,
@@ -251,12 +258,26 @@ def run(cfg) -> dict:
             if reply is None:
                 continue  # watched, no author reply yet
             fields = capture_fields(reply)
+            # FAIL-BEFORE-WRITE (issue #205, 2026-08-15): `eng_schema` was
+            # snapshotted once at the top of this run(); re-verify it still
+            # matches the LIVE header immediately before trusting its
+            # resolved column letters. A human inserting a column into the
+            # Engagement Log between that snapshot and this write is exactly
+            # the incident that shipped 6 rows' captured fields one physical
+            # column left of where the current header says they belong.
+            sheets.verify_engagement_schema_fresh(eng_schema)
             sheets.update_values(
                 eng_schema.span("Author_Reply_ID", "Author_Network_Distance", sheet_row),
                 [[fields["Author_Reply_ID"], fields["Author_Reply_Text"],
                   fields["Author_Reply_Date"], fields["Author_Network_Distance"]]],
             )
             summary["captured"] += 1
+        except SchemaDriftError:
+            # NOT a per-row failure: a drifted schema is unsafe to keep
+            # resolving MORE writes from this wake, so this must abort the
+            # whole run rather than become one more line in summary["errors"]
+            # -- see main.detect's docstring for how the abort surfaces.
+            raise
         except Exception as exc:  # noqa: BLE001 - fail-soft per row, must never halt posting
             summary["errors"].append((sheet_row, f"{type(exc).__name__}: {exc}"))
 

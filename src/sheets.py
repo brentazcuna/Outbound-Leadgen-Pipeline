@@ -33,6 +33,7 @@ from .core import (
     ENGAGEMENT_LOG_TAB,
     SPREADSHEET_ID,
     Schema,
+    SchemaDriftError,
 )
 
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
@@ -275,6 +276,53 @@ def load_engagement_schema() -> Schema:
             "renamed non-required column are no longer checked for this tab."
         )
     return Schema(ENGAGEMENT_LOG_TAB, tuple(row))
+
+
+def verify_engagement_schema_fresh(eng_schema: Schema) -> None:
+    """Re-reads the Engagement Log's live header RIGHT NOW and asserts it is
+    byte-for-byte IDENTICAL (same names, same order, same count) to
+    `eng_schema.columns` -- the snapshot a stage's own load_engagement_schema()
+    call captured at the top of ITS wake. Call this immediately before any
+    write already PLANNED from `eng_schema`'s resolved column letters --
+    detection.run's per-row capture write, inbound_generation.run/run_dm's
+    batched draft write -- so a write in flight against a now-stale schema is
+    caught before it lands, not after.
+
+    UNLIKE load_engagement_schema (which only checks that every REQUIRED name
+    is present SOMEWHERE, tolerant of extra/renamed/reordered non-required
+    columns -- issue #201's fix): this is exact-equality on the WHOLE header,
+    because a write already planned against `eng_schema` trusts every one of
+    its resolved letters, required or not, and a single column inserted or
+    reordered ANYWHERE before the columns this write touches shifts every
+    position after it.
+
+    THE INCIDENT THIS EXISTS FOR (issue #205, 2026-08-15): 6 Engagement Log
+    rows had both detection's capture write AND generation's draft write land
+    ONE physical column left of where the CURRENT header said they belonged.
+    Root cause, mechanically reproduced: each stage's run() builds its Schema
+    ONCE via load_engagement_schema() and reuses it for the rest of that
+    wake's writes; a human inserting a column into the live header between
+    that snapshot and the write executing leaves the write resolving letters
+    against a layout that no longer matches reality, with nothing to catch
+    it. This function is that catch.
+
+    Raises core.SchemaDriftError (a RuntimeError subclass) naming the drift
+    if the live header no longer equals the snapshot. The caller's job is to
+    treat that as FATAL -- abort the write, let it propagate -- rather than
+    swallow it as an ordinary per-row failure: a schema that has drifted once
+    is not safe to keep resolving MORE writes from in the same wake."""
+    header = get_values(f"'{ENGAGEMENT_LOG_TAB}'!1:1")
+    row = [c.strip() for c in (header[0] if header else [])]
+    expected = list(eng_schema.columns)
+    if row != expected:
+        raise SchemaDriftError(
+            f"Engagement Log header drifted mid-wake -- the schema this wake's "
+            f"writes were planned from no longer matches the live header.\n"
+            f"Schema snapshot ({len(expected)} cols): {expected}\n"
+            f"Live header now ({len(row)} cols):      {row}\n"
+            "Aborting: a write already planned from the stale schema would "
+            "land in the wrong physical column (see issue #205)."
+        )
 
 
 def ensure_tab(tab: str, header: list[str]) -> bool:
