@@ -201,22 +201,25 @@ export default {
       return;
     }
     // event.cron is the literal cron string from wrangler.toml, which is how
-    // one Worker now serves THREE schedules. Matching on a leading prefix
+    // one Worker now serves FOUR schedules. Matching on a leading prefix
     // rather than the whole string keeps this from breaking if any one
     // cadence is retuned elsewhere in its own field (e.g. the poster's UTC
     // hour span). Poster minute field is `*/30`, canary `20 5`, detection
-    // `0 */8` -- the three prefixes are distinct, so this dispatch cannot be
-    // ambiguous between them.
+    // `0 */8`, account-monitor `13 */12` -- the four prefixes are distinct,
+    // so this dispatch cannot be ambiguous between them.
     //
-    // DETECTION (Inbound Stage 4, `0 */8`) is read-only wrt posting: a
-    // dropped dispatch here is harmless -- detect_replies.yml carries its
-    // own GitHub-cron backstop, same as the poster's -- unlike a missed
-    // poster wake, which is why it gets no special handling beyond routing
-    // to its own workflow file.
+    // DETECTION (Inbound Stage 4, `0 */8`) and the ACCOUNT-SAFETY MONITOR
+    // (wayfinder #185, `13 */12`) are both read-only wrt posting: a dropped
+    // dispatch for either is harmless -- detect_replies.yml and
+    // account-monitor.yml each carry their own GitHub-cron backstop, same as
+    // the poster's -- unlike a missed poster wake, which is why neither gets
+    // special handling beyond routing to its own workflow file.
     const workflow = event.cron.startsWith("20 5 ")
       ? env.CANARY_WORKFLOW
       : event.cron.startsWith("0 */8 ")
       ? env.DETECT_WORKFLOW
+      : event.cron.startsWith("13 ")
+      ? env.MONITOR_WORKFLOW
       : env.POSTER_WORKFLOW;
     ctx.waitUntil(dispatch(env, token, workflow));
   },

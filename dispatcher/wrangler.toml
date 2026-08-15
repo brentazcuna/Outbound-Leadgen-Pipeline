@@ -58,6 +58,17 @@ crons = [
   # unlike a missed poster wake, which is why this one schedule is looser
   # than the poster's */30.
   "0 */8 * * *",
+
+  # ACCOUNT-SAFETY MONITOR (wayfinder #185). Twice daily, matching
+  # account-monitor.yml's own GitHub-cron backstop cadence (13 */12 * * *);
+  # this Worker dispatch is the PRIMARY driver, same relationship as the
+  # other two read-only schedules above. Read-only wrt posting -- no ET
+  # window, no cap, no breaker -- so a dropped dispatch here is harmless: the
+  # GitHub cron backstop covers it exactly like detection's does. The ":13"
+  # minute is arbitrary but DELIBERATELY not aligned with any other schedule
+  # in this file, so a dropped dispatch never masks as a dropped one for a
+  # different workflow when reading Cloudflare's own cron logs.
+  "13 */12 * * *",
 ]
 
 # NO SECRETS IN THIS FILE. The GitHub token is set out-of-band with
@@ -70,3 +81,4 @@ GH_REF = "master"
 POSTER_WORKFLOW = "poster.yml"
 CANARY_WORKFLOW = "poster-canary.yml"
 DETECT_WORKFLOW = "detect_replies.yml"
+MONITOR_WORKFLOW = "account-monitor.yml"

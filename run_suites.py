@@ -160,7 +160,25 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1869), # 1799 -> 1834: +35 for inbound Stage 5
+    ("tests_logic.py", 1885), # 1869 -> 1885: +16 for account_monitor.py's
+                              # evaluate_account (wayfinder #185, the
+                              # account-safety monitor). Covers the clean
+                              # case, the load-bearing divergence from
+                              # check_account_health.assess() -- CONNECTING
+                              # alongside OK is NOT an alarm here, alone or
+                              # paired (2) -- each of the four real bad
+                              # statuses individually (4), an unrecognized
+                              # status alarming by exclusion rather than an
+                              # allowlist gap, empty/missing/non-list
+                              # sources[] (3), a non-dict account payload and
+                              # a None payload (2), one bad source among
+                              # three -- alarm and the detail names only the
+                              # offender, not the healthy ones either side
+                              # (2), and a non-dict entry inside sources[]
+                              # reported as unreadable rather than crashing.
+                              # RECOUNTED from `python tests_logic.py | grep
+                              # -c '^PASS'`. [2026-08-15]
+                              # 1799 -> 1834: +35 for inbound Stage 5
                               # connection-acceptance-watch (wayfinder #177,
                               # src/detection.run_acceptance_watch +
                               # src/unipile.get_user). 1834 -> 1869: +35 for

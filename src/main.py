@@ -23,6 +23,13 @@
                                  posts, never calls Unipile, no ET-window
                                  gate, no cap, no breaker -- see
                                  src/inbound_generation.py.
+  python -m src.main monitor  -> Account-safety monitor (wayfinder #185).
+                                 READ-ONLY: checks every ENABLED account on
+                                 the Accounts roster against the live Unipile
+                                 account-status endpoint and alerts once when
+                                 any is restricted. Never posts, never writes
+                                 the sheet, no cap, no breaker, no latch --
+                                 see src/account_monitor.py.
 
 Stage order in `daily` deliberately runs QUEUE SYNC twice: once BEFORE
 generation (so yesterday's decisions gate today's eligibility, per the v1.7
@@ -33,7 +40,7 @@ from __future__ import annotations
 import sys
 from datetime import datetime
 
-from . import apify_client, claude_api, config as config_mod, detection, generation, inbound_generation, poster, queue_sync, run_log, scoring, sheets, verifier
+from . import account_monitor, apify_client, claude_api, config as config_mod, detection, generation, inbound_generation, poster, queue_sync, run_log, scoring, sheets, verifier
 
 
 def preflight(cfg) -> None:
@@ -439,7 +446,26 @@ def generate_replies() -> None:
     print(dm_summary)
 
 
+def monitor() -> None:
+    """Account-safety monitor (wayfinder #185): READ-ONLY, no cap, no
+    breaker, no latch. account_monitor.run() already fails soft per account
+    (one bad fetch never costs the sweep the other accounts) and alerts on
+    its own alarms, so the only exception that can reach here is a top-level
+    one -- the roster read itself (a real Sheets outage or schema drift
+    inside posting_account.load_roster). That case alerts (a distinct
+    subject from account_monitor.run()'s own per-sweep alert, so it never
+    dedupes into a misleading issue) and re-raises, exactly like detect()'s
+    and generate_replies()'s own abort paths -- a top-level failure should be
+    loud, not swallowed into an empty summary."""
+    try:
+        summary = account_monitor.run()
+    except Exception as exc:  # noqa: BLE001 - alert, then fail the run loudly
+        run_log.alert("Account health monitor ABORTED", f"{type(exc).__name__}: {exc}")
+        raise
+    print(summary)
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "daily"
     {"daily": daily, "post": post, "detect": detect,
-     "generate-replies": generate_replies}[mode]()
+     "generate-replies": generate_replies, "monitor": monitor}[mode]()
