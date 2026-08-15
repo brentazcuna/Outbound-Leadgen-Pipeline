@@ -1,0 +1,55 @@
+name: generate-replies
+# Inbound Stage 3 + 6 (wayfinder #168, #179): turns replies ALREADY CAPTURED
+# by detect_replies.yml into DRAFTS -- a strategic reply draft and an optional
+# connection-request + DM draft -- written to the Engagement Log. DRAFTS ONLY:
+# src/inbound_generation.py must never post, never call Unipile, never scrape.
+# Nothing here sends anything; a human approves a draft before it ever goes out.
+#
+# This runner was missing until #200: the generation CODE shipped and the
+# `generate-replies` command existed in src/main.py, but no workflow invoked
+# it, so detection captured replies and no draft was ever produced.
+on:
+  schedule:
+    # GitHub-cron BACKSTOP, ~3/day, offset +30 min from detect_replies.yml's
+    # "0 */8" so a wake here lands shortly AFTER detection has captured the
+    # latest replies into the Engagement Log. Same dispatcher-primary /
+    # cron-backstop pattern as poster.yml and detect_replies.yml: if the
+    # Cloudflare Worker drives this too, this cron is what keeps it running
+    # at all if the Worker dies. Generation is idempotent per row (it only
+    # drafts rows whose reply is captured and whose draft cell is still
+    # blank), so the exact minute it fires does not matter.
+    - cron: "30 */8 * * *"
+  workflow_dispatch: {}
+concurrency:
+  # Queue the next wake behind this one rather than cancel it mid-write, same
+  # as detect-replies. Drafts-only, so nothing to strand, but no reason to
+  # diverge from the pattern.
+  group: generate-replies
+  cancel-in-progress: false
+permissions:
+  contents: read      # checkout
+  issues: write        # run_log.alert opens/comments on alert issues
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -m src.main generate-replies
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Alerting opens a GitHub Issue (run_log.alert). No secret needed --
+          # GITHUB_TOKEN is injected per-run and scoped by the permissions
+          # block above.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # NO UNIPILE_API_KEY, NO UNIPILE_DSN, NO APIFY_TOKEN -- deliberately
+          # absent. inbound_generation is DRAFTS ONLY; it makes a model call
+          # and Sheets writes and nothing else. Their absence makes posting
+          # and scraping impossible by construction, not merely unused --
+          # the mirror image of detect_replies.yml deliberately omitting
+          # ANTHROPIC_API_KEY.
