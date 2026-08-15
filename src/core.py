@@ -320,6 +320,41 @@ ENGAGEMENT_LOG_COLUMNS = [
     "Connection_Accepted_Date", "DM_Draft", "DM_Status", "DM_Sent_Date",
 ]
 
+# ENGAGEMENT_LOG_REQUIRED_COLUMNS -- issue #201 (2026-08-15, ACTIVE INCIDENT).
+# Derek hand-added 5 tracking columns to the LIVE Engagement Log and renamed
+# one, between 12:30-12:55 UTC. The tab is no longer read/written by fixed
+# POSITION (see sheets.load_engagement_schema): a stage now reads the live
+# header at the start of its run and builds a Schema from it, and
+# sheets.load_engagement_schema() checks only that every name in THIS list is
+# PRESENT somewhere in that live header -- position, order and extra/renamed
+# columns not in this list are no longer checked for this one tab. QUEUE and
+# SCORED are UNCHANGED: sheets.verify_header/verify_schemas still requires an
+# exact, position-prefix match for both, via the existing ENGAGEMENT_LOG_
+# COLUMNS-shaped path (QUEUE_COLUMNS/SCORED_POSTS_COLUMNS below).
+#
+# NOT simply ENGAGEMENT_LOG_COLUMNS -- excludes "Comment_Draft" deliberately.
+# Audited 2026-08-15 (grepped every call site in src/ that touches the
+# Engagement Log): "Comment_Draft" is NEVER read or written by that name
+# anywhere in this codebase. poster._append_engagement_log writes
+# Comment_Final, not Comment_Draft; nothing else in src/ names it either. It
+# exists in ENGAGEMENT_LOG_COLUMNS purely as descriptive metadata for a
+# column no code depends on -- Derek/the human process own it by hand.
+# The live sheet that triggered this incident renamed it to
+# "Comment_Draft (from model)". If "Comment_Draft" stayed REQUIRED under its
+# exact old name, THIS FIX WOULD NOT UNBLOCK POSTING: the very rename that
+# caused the incident would permanently fail the presence check, which
+# defeats the entire point of a durable fix that survives a human renaming or
+# inserting columns. Every OTHER name in ENGAGEMENT_LOG_COLUMNS IS required
+# here: each one is resolved BY NAME at runtime (Schema.cell/span/col/all
+# plus dict lookups on rows_to_dicts' output) by poster.py, detection.py or
+# inbound_generation.py, so an absence of any of THOSE would silently corrupt
+# a read or a write -- exactly what this presence check exists to catch.
+# This is a judgment call, not a discovered fact: it does not guess a mapping
+# for the renamed column (nothing writes to it under either name, so there is
+# no mapping to guess), it simply stops requiring a name nothing in this
+# codebase needs.
+ENGAGEMENT_LOG_REQUIRED_COLUMNS = [c for c in ENGAGEMENT_LOG_COLUMNS if c != "Comment_Draft"]
+
 # Accounts: the roster of posting accounts for multi-account support
 # [2026-08-05, Stage 1 scaffolding only -- nothing reads or writes this tab
 # yet]. Header at ROW 1, append-not-insert -- the SAME rule as every other

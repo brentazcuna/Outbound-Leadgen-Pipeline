@@ -49,8 +49,6 @@ from . import run_log
 from . import sheets
 from . import unipile
 from .core import (
-    ENGAGEMENT,
-    ENGAGEMENT_LOG_COLUMNS,
     ET,
     QUEUE,
     normalize_url,
@@ -208,10 +206,11 @@ def run(cfg) -> dict:
     is read-only with respect to posting, so it needs no ET-window gate and
     no operator pause of its own)."""
     now = now_et()
-    sheets.verify_schemas(ENGAGEMENT, QUEUE)
+    eng_schema = sheets.load_engagement_schema()
+    sheets.verify_schemas(QUEUE)
 
-    eng_values = sheets.get_values(ENGAGEMENT.all())
-    eng_rows = rows_to_dicts(eng_values, ENGAGEMENT_LOG_COLUMNS)
+    eng_values = sheets.get_values(eng_schema.all())
+    eng_rows = rows_to_dicts(eng_values, list(eng_schema.columns))
     queue_index = _queue_join_index()
 
     summary = {
@@ -253,7 +252,7 @@ def run(cfg) -> dict:
                 continue  # watched, no author reply yet
             fields = capture_fields(reply)
             sheets.update_values(
-                ENGAGEMENT.span("Author_Reply_ID", "Author_Network_Distance", sheet_row),
+                eng_schema.span("Author_Reply_ID", "Author_Network_Distance", sheet_row),
                 [[fields["Author_Reply_ID"], fields["Author_Reply_Text"],
                   fields["Author_Reply_Date"], fields["Author_Network_Distance"]]],
             )
@@ -335,10 +334,10 @@ def run_acceptance_watch(cfg) -> dict:
     and propagates -- see main.detect's docstring for why that case stays
     loud."""
     now = now_et()
-    sheets.verify_schemas(ENGAGEMENT)
+    eng_schema = sheets.load_engagement_schema()
 
-    eng_values = sheets.get_values(ENGAGEMENT.all())
-    eng_rows = rows_to_dicts(eng_values, ENGAGEMENT_LOG_COLUMNS)
+    eng_values = sheets.get_values(eng_schema.all())
+    eng_rows = rows_to_dicts(eng_values, list(eng_schema.columns))
 
     summary = {
         "watched": 0, "accepted": 0,
@@ -379,7 +378,7 @@ def run_acceptance_watch(cfg) -> dict:
             if not is_accepted(user):
                 continue  # watched, not yet accepted
             sheets.update_values(
-                ENGAGEMENT.cell("Connection_Accepted_Date", sheet_row),
+                eng_schema.cell("Connection_Accepted_Date", sheet_row),
                 [[accepted_date(user, now)]],
             )
             summary["accepted"] += 1

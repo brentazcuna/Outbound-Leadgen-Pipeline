@@ -160,7 +160,33 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1885), # 1869 -> 1885: +16 for account_monitor.py's
+    ("tests_logic.py", 1906), # 1885 -> 1906: +21 for issue #201 (2026-08-15,
+                              # ACTIVE INCIDENT) -- Engagement Log resolved BY
+                              # NAME from the live header instead of the
+                              # frozen 32-column position list. Covers:
+                              # ENGAGEMENT_LOG_REQUIRED_COLUMNS excludes
+                              # exactly "Comment_Draft" (2, incl. the source
+                              # audit backing the exclusion), the poster.run
+                              # header-check split across verify_schemas
+                              # (QUEUE+SCORED, unchanged strict) and the new
+                              # sheets.load_engagement_schema (4), a
+                              # RuntimeError from either propagating with
+                              # nothing written (4), sheets.load_engagement_
+                              # schema against the REAL incident live header
+                              # (37 cols, 5 inserted + 1 renamed) resolving
+                              # Posted_By_Account and both inbound spans to
+                              # their correct physical position (5),
+                              # poster._append_engagement_log against that
+                              # same header landing values at the right
+                              # index, sized to the live width, with the 5
+                              # human columns AND the renamed Comment_Draft
+                              # cell left blank (5), a missing required
+                              # column raising and naming it across all three
+                              # writer modules (4), and the negative case --
+                              # the real incident header does NOT raise (1).
+                              # RECOUNTED from `python tests_logic.py | grep
+                              # -c '^PASS'`. [2026-08-15]
+                              # 1869 -> 1885: +16 for account_monitor.py's
                               # evaluate_account (wayfinder #185, the
                               # account-safety monitor). Covers the clean
                               # case, the load-bearing divergence from

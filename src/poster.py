@@ -56,7 +56,7 @@ from . import sheets
 from . import unipile
 from .config import Config
 from .core import (
-    CS_EXPIRED, ENGAGEMENT, ENGAGEMENT_LOG_COLUMNS, ENGAGEMENT_LOG_TAB,
+    CS_EXPIRED,
     PS_FAILED_PREFIX, PS_POSTED, PS_POSTING, PS_SKIPPED_EXPIRED, QUEUE,
     QUEUE_COLUMNS, SCORED, extract_activity_id, normalize_url, now_et,
     parse_date, rows_to_dicts,
@@ -485,8 +485,8 @@ def _select_fresh_target(
     return None, skip_marks
 
 
-def _next_lead_id() -> str:
-    values = sheets.get_values(ENGAGEMENT.col("Lead_ID"))
+def _next_lead_id(eng_schema) -> str:
+    values = sheets.get_values(eng_schema.col("Lead_ID"))
     nums = []
     for row in values:
         if row and row[0].strip().upper().startswith("L-"):
@@ -498,6 +498,7 @@ def _next_lead_id() -> str:
 
 
 def _append_engagement_log(
+    eng_schema,
     queue_row: dict,
     now: datetime,
     posted_by: str,
@@ -507,6 +508,15 @@ def _append_engagement_log(
     """Direct append (API writes do not fire the simple onEdit trigger).
     Posted text goes to Comment_Final: what posted is final by definition.
     Relationship-tracking columns stay blank for the humans/SOC process.
+
+    `eng_schema` [2026-08-15, issue #201] is the LIVE-header Schema
+    sheets.load_engagement_schema() returned this wake (see poster.run) --
+    NOT the module-level, static core.ENGAGEMENT. Every named value below is
+    placed at whatever PHYSICAL column that name resolves to in the live
+    header today, and the appended row is sized to the live header's actual
+    width, not the frozen 32. Any column in the live header this function
+    does not name -- a human-inserted column, or "Comment_Draft" under
+    whatever name it currently carries -- is left blank, never guessed at.
 
     Posted_By [2026-08-05] is the human-facing attribution column and holds a
     DISPLAY NAME. The Accounts-tab roster (src/posting_account.py) is now
@@ -519,9 +529,8 @@ def _append_engagement_log(
     handed. Renamed from `account_id` to `posted_by` because after Stage 5
     the value is not reliably an id anymore -- the old name would have been
     actively misleading about what usually lands in the column now."""
-    row = {c: "" for c in ENGAGEMENT_LOG_COLUMNS}
-    row.update({
-        "Lead_ID": _next_lead_id(),
+    values = {
+        "Lead_ID": _next_lead_id(eng_schema),
         "Author_Name": queue_row["Author_Name"],
         "Author_LI_URL": "",  # not on the queue schema; joined from Scored Posts below
         "Post_URL": queue_row["Post_URL"],
@@ -533,18 +542,21 @@ def _append_engagement_log(
         # 15 inbound columns fill during later detection/generation stages.
         "Posted_By_Account": posted_by_account,
         "Author_Provider_ID": author_provider_id,
-    })
+    }
     # Join Author_LI_URL from Scored Posts (column F) by normalized URL.
     urls = sheets.get_values(SCORED.cols("Post_URL", "Author_LI_URL"))
     want = normalize_url(queue_row["Post_URL"])
     for vals in urls:
         if vals and normalize_url(vals[0]) == want and len(vals) >= 4:
-            row["Author_LI_URL"] = vals[3]
+            values["Author_LI_URL"] = vals[3]
             break
+    full_row = [""] * len(eng_schema.columns)
+    for name, val in values.items():
+        full_row[eng_schema.columns.index(name)] = val
     sheets.append_rows(
-        ENGAGEMENT_LOG_TAB,
-        [[row[c] for c in ENGAGEMENT_LOG_COLUMNS]],
-        expected_width=len(ENGAGEMENT_LOG_COLUMNS),
+        eng_schema.tab,
+        [full_row],
+        expected_width=len(eng_schema.columns),
     )
 
 
@@ -573,14 +585,20 @@ def run(cfg: Config) -> dict:
         return summary
 
     # Header check for all THREE tabs this stage writes by derived position:
-    # QUEUE (Posted_Status / Posted_At / Posted_Comment_ID), SCORED (the
-    # expiry sweep in _select_fresh_target and _set_actioned), and ENGAGEMENT
-    # (_append_engagement_log appends by position). Placed here on purpose:
+    # QUEUE (Posted_Status / Posted_At / Posted_Comment_ID) and SCORED (the
+    # expiry sweep in _select_fresh_target and _set_actioned) keep the STRICT,
+    # position-exact check via verify_schemas, unchanged. ENGAGEMENT
+    # (_append_engagement_log appends by position) is DIFFERENT as of
+    # 2026-08-15 (issue #201, ACTIVE INCIDENT): it resolves positions from the
+    # LIVE header instead, via sheets.load_engagement_schema() -- see that
+    # function's docstring for why. Both checks are placed here on purpose:
     # AFTER the cheap early returns, so a wake that will no-op anyway spends
-    # no reads, and BEFORE _queue_rows() and the try below, so a drift aborts
-    # having written nothing. Inside the try it would write "Failed: ..." by
-    # position into the very tab whose header is suspect, and count toward B2.
-    sheets.verify_schemas(QUEUE, SCORED, ENGAGEMENT)
+    # no reads, and BEFORE _queue_rows() and the try below, so a drift or a
+    # missing required Engagement Log column aborts having written nothing.
+    # Inside the try it would write "Failed: ..." by position into the very
+    # tab whose header is suspect, and count toward B2.
+    sheets.verify_schemas(QUEUE, SCORED)
+    eng_schema = sheets.load_engagement_schema()
 
     rows = _queue_rows()
 
@@ -883,6 +901,7 @@ def run(cfg: Config) -> dict:
             sheets.update_values(QUEUE.cell("Posted_By_Account", sheet_row), [[chosen.account_id]])
             _set_actioned(target["Post_URL"])
             _append_engagement_log(
+                eng_schema,
                 target,
                 post_now,
                 chosen.display_name or chosen.account_id,

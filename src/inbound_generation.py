@@ -89,8 +89,6 @@ from . import run_log
 from . import sheets
 from .claude_api import complete_json
 from .core import (
-    ENGAGEMENT,
-    ENGAGEMENT_LOG_COLUMNS,
     QUEUE,
     SCORED,
     normalize_url,
@@ -255,25 +253,31 @@ def _parse_reply_result(result) -> tuple[str, str, str]:
             _s(result.get("connection_draft")))
 
 
-def _plan_writes(entries: list[dict]) -> list[dict]:
+def _plan_writes(entries: list[dict], eng_schema) -> list[dict]:
     """PURE: batch_update_values payload writing EXACTLY the three draft
-    cells per entry, BY POSITION, and nothing else -- never Reply_Status,
-    Reply_Sent_Date, Connection_Status, Connection_Request_Sent_Date, or any
-    other Engagement Log column.
+    cells per entry, BY POSITION resolved from `eng_schema` -- the LIVE-
+    header Schema `run()` loaded this wake via sheets.load_engagement_schema
+    (issue #201, 2026-08-15), NOT the module-level static core.ENGAGEMENT --
+    and nothing else: never Reply_Status, Reply_Sent_Date, Connection_Status,
+    Connection_Request_Sent_Date, or any other Engagement Log column.
 
-    Strategy_Note (22) and Reply_Draft (23) are adjacent, so one span write
-    covers both. Connection_Draft (26) is not adjacent to either -- Reply_
-    Status (24) and Reply_Sent_Date (25) sit between -- so it is a separate
-    single-cell write per entry."""
+    Strategy_Note and Reply_Draft are adjacent in the frozen 32-name layout
+    (positions 22/23), so one span write covers both; Connection_Draft (26)
+    is not adjacent to either -- Reply_Status (24) and Reply_Sent_Date (25)
+    sit between -- so it is a separate single-cell write per entry. Their
+    PHYSICAL columns today are whatever `eng_schema` resolves those three
+    names to; see poster.py's incident comment for why a human column
+    inserted INTO this span (as opposed to elsewhere in the header) is the
+    one shape this design does not defend against -- not observed live."""
     writes: list[dict] = []
     for e in entries:
         sheet_row = e["row"]["_sheet_row"]
         writes.append({
-            "range": ENGAGEMENT.span("Strategy_Note", "Reply_Draft", sheet_row),
+            "range": eng_schema.span("Strategy_Note", "Reply_Draft", sheet_row),
             "values": [[e["strategy_note"], e["reply_draft"]]],
         })
         writes.append({
-            "range": ENGAGEMENT.cell("Connection_Draft", sheet_row),
+            "range": eng_schema.cell("Connection_Draft", sheet_row),
             "values": [[e["connection_draft"]]],
         })
     return writes
@@ -283,10 +287,11 @@ def run(cfg) -> dict:
     """I/O orchestrator. `cfg` is accepted for signature parity with
     generation.run/detection.run -- unused today, same reasoning detection.run
     gives for its own unused cfg: no Config gate exists for this stage yet."""
-    sheets.verify_schemas(ENGAGEMENT, SCORED, QUEUE)
+    eng_schema = sheets.load_engagement_schema()
+    sheets.verify_schemas(SCORED, QUEUE)
 
-    eng_values = sheets.get_values(ENGAGEMENT.all())
-    eng_rows = rows_to_dicts(eng_values, ENGAGEMENT_LOG_COLUMNS)
+    eng_values = sheets.get_values(eng_schema.all())
+    eng_rows = rows_to_dicts(eng_values, list(eng_schema.columns))
     rows = eligible_rows(eng_rows)
 
     summary = {
@@ -328,7 +333,7 @@ def run(cfg) -> dict:
         })
 
     if entries:
-        sheets.batch_update_values(_plan_writes(entries))
+        sheets.batch_update_values(_plan_writes(entries, eng_schema))
     summary["generated"] = len(entries)
 
     if summary["errors"]:
@@ -401,18 +406,19 @@ def _parse_dm_result(result) -> str:
     return v.strip() if isinstance(v, str) else ""
 
 
-def _plan_dm_writes(entries: list[dict]) -> list[dict]:
+def _plan_dm_writes(entries: list[dict], eng_schema) -> list[dict]:
     """PURE: batch_update_values payload writing EXACTLY the one DM_Draft
-    cell per entry, BY POSITION, and nothing else -- never DM_Status,
-    DM_Sent_Date, or any other Engagement Log column. Unlike `_plan_writes`
-    above (three fields across two writes, one a two-column span), the DM
-    path drafts a single field, so one single-cell write per entry is the
-    whole payload."""
+    cell per entry, BY POSITION resolved from `eng_schema` (the LIVE-header
+    Schema `run_dm()` loaded this wake -- see `_plan_writes`'s docstring),
+    and nothing else -- never DM_Status, DM_Sent_Date, or any other
+    Engagement Log column. Unlike `_plan_writes` above (three fields across
+    two writes, one a two-column span), the DM path drafts a single field,
+    so one single-cell write per entry is the whole payload."""
     writes: list[dict] = []
     for e in entries:
         sheet_row = e["row"]["_sheet_row"]
         writes.append({
-            "range": ENGAGEMENT.cell("DM_Draft", sheet_row),
+            "range": eng_schema.cell("DM_Draft", sheet_row),
             "values": [[e["dm_draft"]]],
         })
     return writes
@@ -423,10 +429,11 @@ def run_dm(cfg) -> dict:
     signature parity with `run`/generation.run/detection.run -- unused today,
     same reasoning `run` gives for its own unused cfg: no Config gate exists
     for this stage yet."""
-    sheets.verify_schemas(ENGAGEMENT, SCORED, QUEUE)
+    eng_schema = sheets.load_engagement_schema()
+    sheets.verify_schemas(SCORED, QUEUE)
 
-    eng_values = sheets.get_values(ENGAGEMENT.all())
-    eng_rows = rows_to_dicts(eng_values, ENGAGEMENT_LOG_COLUMNS)
+    eng_values = sheets.get_values(eng_schema.all())
+    eng_rows = rows_to_dicts(eng_values, list(eng_schema.columns))
     rows = dm_eligible_rows(eng_rows)
 
     summary = {
@@ -465,7 +472,7 @@ def run_dm(cfg) -> dict:
         entries.append({"row": row, "dm_draft": dm_draft})
 
     if entries:
-        sheets.batch_update_values(_plan_dm_writes(entries))
+        sheets.batch_update_values(_plan_dm_writes(entries, eng_schema))
     summary["generated"] = len(entries)
 
     if summary["errors"]:

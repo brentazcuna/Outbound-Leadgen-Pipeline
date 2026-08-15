@@ -28,7 +28,12 @@ from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
-from .core import SPREADSHEET_ID
+from .core import (
+    ENGAGEMENT_LOG_REQUIRED_COLUMNS,
+    ENGAGEMENT_LOG_TAB,
+    SPREADSHEET_ID,
+    Schema,
+)
 
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 WRITE_BATCH_ROWS = 34  # existing pipeline limit, kept
@@ -232,6 +237,44 @@ def verify_schemas(*schemas) -> None:
     it would both write into the suspect tab and latch the breaker."""
     for schema in schemas:
         verify_header(schema.tab, schema.columns)
+
+
+def load_engagement_schema() -> Schema:
+    """Read the Engagement Log's LIVE header row and build a Schema from it --
+    issue #201 (2026-08-15, ACTIVE INCIDENT). Call this ONCE per stage `run()`
+    (same placement discipline as verify_schemas: before the stage's first
+    other read, so a missing column aborts having written nothing) and use
+    the Schema it returns for every read/write against this tab for the rest
+    of that wake -- NOT the module-level `core.ENGAGEMENT`, which is the
+    static 32-name list and is no longer what any stage resolves ranges from.
+
+    UNLIKE verify_header/verify_schemas (still used for QUEUE and SCORED,
+    unchanged, exact position match): this only asserts every name in
+    core.ENGAGEMENT_LOG_REQUIRED_COLUMNS is PRESENT somewhere in the live
+    header. A human inserting a column anywhere, reordering columns, or
+    renaming a column that is NOT in that required list, no longer halts the
+    pipeline -- the returned Schema simply resolves each required name to
+    whatever physical position it holds today, and treats every other column
+    in the live header as extra data this code never names.
+
+    Raises RuntimeError naming the missing column(s) if any required name is
+    absent -- this is the one way this tab can still abort a wake, and it is
+    deliberate: a required name silently absent would mean some OTHER read or
+    write in this stage resolves to the wrong column, or raises its own
+    unrelated-looking ValueError deep in a call chain instead of a clear
+    message naming the real problem up front."""
+    header = get_values(f"'{ENGAGEMENT_LOG_TAB}'!1:1")
+    row = [c.strip() for c in (header[0] if header else [])]
+    missing = [c for c in ENGAGEMENT_LOG_REQUIRED_COLUMNS if c not in row]
+    if missing:
+        raise RuntimeError(
+            f"Missing required column(s) on '{ENGAGEMENT_LOG_TAB}': {missing}\n"
+            f"Live header: {row}\n"
+            "Aborting: a required column must be present under its exact name "
+            "somewhere in the header -- position, order and any extra or "
+            "renamed non-required column are no longer checked for this tab."
+        )
+    return Schema(ENGAGEMENT_LOG_TAB, tuple(row))
 
 
 def ensure_tab(tab: str, header: list[str]) -> bool:
