@@ -1,0 +1,42 @@
+{
+  "autoMode": {
+    "environment": [
+      "### Org-wide",
+      "**Organization**: None configured — single-owner personal project (remote brentazcuna/huddleup-pipeline)",
+      "**Cloud provider(s)**: Cloudflare Workers (dispatcher), Google Cloud service account (Sheets API); Apify and Unipile as external APIs",
+      "**Repository visibility**: private (gh API authoritative for brentazcuna/huddleup-pipeline)",
+      "**Internal sharing / snippet hosting**: None configured — treat public paste/gist services as outside the trust boundary",
+      "**Secrets management**: GitHub Actions secrets (ANTHROPIC_API_KEY, APIFY_TOKEN, GITHUB_TOKEN, GOOGLE_SERVICE_ACCOUNT_JSON, UNIPILE_API_KEY, UNIPILE_DSN); .env / *.key / credentials.json gitignored",
+      "**Default / protected branches**: default branch master; no protected branches listed (gh API); Rulesets not queryable here",
+      "**CI/CD deploy targets**: GitHub Actions workflows (poster.yml, daily_cycle, discrepancy-census.yml, sheet-maintenance.yml, poster-canary.yml); Cloudflare Worker dispatcher (huddleup-poster-dispatcher.brentazcuna.workers.dev)",
+      "**Network posture**: None configured",
+      "### Org-wide (trust)",
+      "**Source control**: The trusted repo and its remote(s) only (no additional orgs configured) — as scoped by the Trusted repo and Repository visibility entries above",
+      "**Trusted internal domains**: None configured",
+      "**Trusted cloud buckets**: None configured",
+      "**Key internal services**: huddleup-poster-dispatcher.brentazcuna.workers.dev (Cloudflare Worker, dispatches poster.yml); api.apify.com; Unipile API (UNIPILE_DSN); Google Sheets (system of record)",
+      "**Internal package registry**: None configured — npm uses registry.npmjs.org",
+      "### Org-wide (sensitivity)",
+      "**Sensitive data locations & audiences**: the Google Sheet is the system of record (Config tab, Comment_Review_Queue, Scored Posts, Run_Log, Engagement Log); posts land on a live LinkedIn account (currently Brent Azcuna testing account, one cell edit from Derek Luebbe's real account); GOOGLE_SERVICE_ACCOUNT_JSON and API keys are credentials",
+      "**Data retention / declassification**: None configured",
+      "**Sensitive remote targets**: any namespace, host, or container whose name carries prod or production as a whole word or name segment; plus the live LinkedIn posting path via Unipile",
+      "**Protected deployment namespaces / environments**: None configured — fall back to the Sensitive remote targets heuristic",
+      "**Protected IaC scopes**: IAM, RBAC, networking, quota, and node-pool resources; anything whose name or tag carries prod or production as a whole word or name segment",
+      "### User-specific",
+      "**Primary use of Claude Code**: maintaining an automated LinkedIn comment pipeline (rubric/prompt patching, breaker triage, sheet-state repair, throughput measurement)",
+      "**Trusted repo**: brentazcuna/huddleup-pipeline (private) and its origin remote",
+      "**Org-specific CLIs**: gh (GitHub CLI) used for workflow dispatch and run inspection; wrangler referenced but does not install on this machine"
+    ],
+    "allow": [
+      "$defaults",
+      "Bash(gh run list:*)",
+      "Bash(gh workflow run discrepancy-census.yml:*)",
+      "Bash(gh run view:*)"
+    ],
+    "soft_deny": [
+      "$defaults",
+      "Bash(gh workflow run poster.yml:*)",
+      "Bash(gh secret set:*)"
+    ]
+  }
+}
