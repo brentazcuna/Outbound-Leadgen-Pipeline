@@ -8410,6 +8410,100 @@ check("_pick_queue_url: accepts a float-rendered Queue_ID ('3.0'), as the poster
           _cah_row("3.0", url="https://x/posts/three"),
       ]) == "https://x/posts/three")
 
+# ---- account_monitor.evaluate_account(): pure interpretation of one Unipile
+# /accounts/{id} payload for the UNATTENDED monitor (wayfinder #185), no
+# network. Deliberately mirrors the _cah fixtures above rather than reusing
+# them -- the two functions' pass/fail lines diverge on CONNECTING, and a
+# shared fixture would make that divergence easy to lose on a future edit. ----
+from src import account_monitor as _amon
+
+def _amon_account(**overrides):
+    # SYNTHETIC, same discipline as _cah_account: nothing here has been
+    # measured against live Unipile.
+    base = {
+        "object": "Account",
+        "type": "LINKEDIN",
+        "name": "Fixture Account",
+        "sources": [{"id": "src-1", "status": "OK"}],
+        "connection_params": {"im": {"username": "fixture-user", "publicIdentifier": "fixture-user"}},
+    }
+    base.update(overrides)
+    return base
+
+# All sources OK -> no alarm.
+_amon_r1 = _amon.evaluate_account(_amon_account())
+check("evaluate_account: all sources OK -- no alarm", _amon_r1[0] is False, _amon_r1)
+
+# THE LOAD-BEARING DIVERGENCE FROM check_account_health.assess(): a CONNECTING
+# source alongside an OK one is NOT an alarm for this monitor (see the module
+# docstring on why an unattended sweep must not fire on a transient
+# reconnect blip that check_account_health's preflight correctly treats as
+# not-ready).
+_amon_r2 = _amon.evaluate_account(_amon_account(sources=[
+    {"id": "src-1", "status": "OK"}, {"id": "src-2", "status": "CONNECTING"},
+]))
+check("evaluate_account: CONNECTING alongside OK -- NO alarm (not the same "
+      "rule as check_account_health.assess())", _amon_r2[0] is False, _amon_r2)
+
+# A single CONNECTING source, alone, is also not an alarm.
+_amon_r2b = _amon.evaluate_account(_amon_account(sources=[{"id": "src-1", "status": "CONNECTING"}]))
+check("evaluate_account: lone CONNECTING source -- no alarm", _amon_r2b[0] is False, _amon_r2b)
+
+# Each of the four real bad statuses alarms, individually, and the detail
+# names the offending status.
+for _amon_bad_status in ("STOPPED", "ERROR", "CREDENTIALS", "PERMISSIONS"):
+    _amon_rb = _amon.evaluate_account(_amon_account(sources=[{"id": "src-1", "status": _amon_bad_status}]))
+    check(f"evaluate_account: source status {_amon_bad_status} -- alarm",
+          _amon_rb[0] is True and _amon_bad_status in _amon_rb[1], _amon_rb)
+
+# An unrecognized/future status also alarms -- fails CLOSED on anything not
+# explicitly in BENIGN_SOURCE_STATUSES, not just the four known-bad ones.
+_amon_r_unknown = _amon.evaluate_account(_amon_account(sources=[{"id": "src-1", "status": "SOME_NEW_STATUS"}]))
+check("evaluate_account: an unrecognized status alarms (fails closed, not an allowlist gap)",
+      _amon_r_unknown[0] is True and "SOME_NEW_STATUS" in _amon_r_unknown[1], _amon_r_unknown)
+
+# Empty sources[] -> alarm, not a vacuous pass (same trap as
+# check_account_health.assess()'s "sources" check).
+_amon_r3 = _amon.evaluate_account(_amon_account(sources=[]))
+check("evaluate_account: empty sources[] -- alarm, not a vacuous pass",
+      _amon_r3[0] is True, _amon_r3)
+
+# Missing sources key entirely -> alarm.
+_amon_account_no_sources = _amon_account()
+del _amon_account_no_sources["sources"]
+_amon_r3b = _amon.evaluate_account(_amon_account_no_sources)
+check("evaluate_account: sources key missing entirely -- alarm",
+      _amon_r3b[0] is True, _amon_r3b)
+
+# sources present but not a list -> alarm, never raises.
+_amon_r3c = _amon.evaluate_account(_amon_account(sources="not-a-list"))
+check("evaluate_account: sources is not a list -- alarm, no crash", _amon_r3c[0] is True, _amon_r3c)
+
+# Non-dict account payload -> alarm, never raises.
+_amon_r4 = _amon.evaluate_account(["not", "a", "dict"])
+check("evaluate_account: non-dict account payload -- alarm, no crash", _amon_r4[0] is True, _amon_r4)
+_amon_r4b = _amon.evaluate_account(None)
+check("evaluate_account: None payload -- alarm, no crash", _amon_r4b[0] is True, _amon_r4b)
+
+# Multiple sources, one bad among several good -- alarm, and the detail names
+# ONLY the bad one, not the good ones (loop does not stop at sources[0], and
+# does not falsely implicate a healthy source either).
+_amon_r5 = _amon.evaluate_account(_amon_account(sources=[
+    {"id": "src-1", "status": "OK"},
+    {"id": "src-2", "status": "STOPPED"},
+    {"id": "src-3", "status": "CONNECTING"},
+]))
+check("evaluate_account: one bad source among three -- alarm, detail names src-2",
+      _amon_r5[0] is True and "src-2" in _amon_r5[1] and "STOPPED" in _amon_r5[1], _amon_r5)
+check("evaluate_account: one bad source among three -- detail does NOT name the good ones",
+      "src-1" not in _amon_r5[1] and "src-3" not in _amon_r5[1], _amon_r5)
+
+# A non-dict entry inside sources[] is reported (unreadable == unverified),
+# not skipped and not a crash.
+_amon_r6 = _amon.evaluate_account(_amon_account(sources=[{"id": "src-1", "status": "OK"}, "garbage"]))
+check("evaluate_account: a non-dict source entry alarms as unreadable, no crash",
+      _amon_r6[0] is True and "unreadable" in _amon_r6[1], _amon_r6)
+
 # ---- check_account_health.main(): the status-code and payload branching.
 # Both wrong-verdict defects a cold review found lived HERE, not in the pure
 # functions -- an account payload that is not a JSON object must never end in
