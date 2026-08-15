@@ -266,9 +266,19 @@ def _plan_writes(entries: list[dict], eng_schema) -> list[dict]:
     is not adjacent to either -- Reply_Status (24) and Reply_Sent_Date (25)
     sit between -- so it is a separate single-cell write per entry. Their
     PHYSICAL columns today are whatever `eng_schema` resolves those three
-    names to; see poster.py's incident comment for why a human column
-    inserted INTO this span (as opposed to elsewhere in the header) is the
-    one shape this design does not defend against -- not observed live."""
+    names to.
+
+    ISSUE #205 (2026-08-15, OBSERVED LIVE, no longer hypothetical): a human
+    column inserted anywhere before this span, between `eng_schema` being
+    snapshotted at the top of `run()` and this function's output actually
+    reaching the sheet, shifts every position this Schema resolves after the
+    insertion point -- 6 Engagement Log rows shipped with Strategy_Note/
+    Reply_Draft one physical column left of where the current header said
+    they belonged, `Reply_Draft` landing empty. `_plan_writes` itself stays
+    PURE and cannot defend against this (it only turns `eng_schema` into A1
+    ranges, faithfully); the guard is `run()`'s job -- see the
+    `sheets.verify_engagement_schema_fresh` call immediately before this
+    function's output is passed to `sheets.batch_update_values`."""
     writes: list[dict] = []
     for e in entries:
         sheet_row = e["row"]["_sheet_row"]
@@ -333,6 +343,18 @@ def run(cfg) -> dict:
         })
 
     if entries:
+        # FAIL-BEFORE-WRITE (issue #205, 2026-08-15): `eng_schema` was
+        # snapshotted once at the top of this run(); re-verify it still
+        # matches the LIVE header immediately before trusting its resolved
+        # column letters for the batched draft write. A human inserting a
+        # column into the Engagement Log between that snapshot and this
+        # write is exactly the incident that shipped 6 rows' Strategy_Note/
+        # Reply_Draft one physical column left of where the current header
+        # says they belong. NOT wrapped in the per-row try/except above (that
+        # only covers complete_json) -- a drift here is a top-level failure,
+        # same as schema drift via verify_schemas, and propagates uncaught;
+        # see main.generate_replies' docstring for why that stays loud.
+        sheets.verify_engagement_schema_fresh(eng_schema)
         sheets.batch_update_values(_plan_writes(entries, eng_schema))
     summary["generated"] = len(entries)
 
@@ -472,6 +494,10 @@ def run_dm(cfg) -> dict:
         entries.append({"row": row, "dm_draft": dm_draft})
 
     if entries:
+        # FAIL-BEFORE-WRITE (issue #205, 2026-08-15) -- see `run`'s own write
+        # site above for the full reasoning; same guard, same DM_Draft-only
+        # write it protects here.
+        sheets.verify_engagement_schema_fresh(eng_schema)
         sheets.batch_update_values(_plan_dm_writes(entries, eng_schema))
     summary["generated"] = len(entries)
 

@@ -160,7 +160,35 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1906), # 1885 -> 1906: +21 for issue #201 (2026-08-15,
+    ("tests_logic.py", 1927), # 1916 -> 1927: +11 for issue #205's PURE repair
+                              # helper, src/repair_205.py's
+                              # repair_shifted_inbound_row -- the row-35
+                              # fixture straight from the issue's own report
+                              # table (each of the 6 fields individually,
+                              # incl. Reply_Draft reconstructed FROM
+                              # Strategy_Note by name), no-spillover honest
+                              # partial repair, None/non-str coercion, and an
+                              # all-blank input. RECOUNTED from `grep -c
+                              # '^PASS'`. [2026-08-15]
+                              #
+                              # 1906 -> 1916: +10 for issue #205's fail-
+                              # before-write guard,
+                              # sheets.verify_engagement_schema_fresh: a
+                              # Schema snapshotted at the top of a stage's
+                              # run() must be re-checked against the LIVE
+                              # header immediately before any write trusts its
+                              # resolved column letters. Covers: the guard
+                              # itself (no-op on a match, raises
+                              # core.SchemaDriftError on an insert, raises on
+                              # a pure reorder too -- exact-equality, not
+                              # same-set-of-names) plus detection.run,
+                              # inbound_generation.run and .run_dm each
+                              # aborting with NOTHING written when the header
+                              # drifts between schema-load and their own
+                              # write. RECOUNTED from `grep -c '^PASS'`.
+                              # [2026-08-15]
+                              #
+                              # 1885 -> 1906: +21 for issue #201 (2026-08-15,
                               # ACTIVE INCIDENT) -- Engagement Log resolved BY
                               # NAME from the live header instead of the
                               # frozen 32-column position list. Covers:

@@ -7836,6 +7836,153 @@ try:
 finally:
     sheets.get_values = _o_gv_201d
 
+# ---- issue #205 (2026-08-15): sheets.verify_engagement_schema_fresh --------
+# The fail-before-write guard: a Schema snapshotted at the top of a stage's
+# run() must be re-checked against the LIVE header immediately before any
+# write trusts its resolved column letters, because a human inserting a
+# column between snapshot and write is exactly what shipped 6 Engagement Log
+# rows' inbound fields one physical column left of where the header says they
+# belong (detection's 4-field capture AND inbound_generation's Strategy_Note/
+# Reply_Draft/Connection_Draft draft, both, same incident).
+_o_gv_205a = sheets.get_values
+try:
+    sheets.get_values = lambda rng: [list(_ELC)] if rng == "'Engagement Log'!1:1" else (
+        _ for _ in ()).throw(AssertionError(rng))
+    _205a_raised = None
+    try:
+        sheets.verify_engagement_schema_fresh(_ENGAGEMENT)
+    except Exception as exc:  # noqa: BLE001
+        _205a_raised = exc
+    check("issue #205: verify_engagement_schema_fresh does NOT raise when the "
+          "live header still matches the schema snapshot exactly",
+          _205a_raised is None, _205a_raised)
+finally:
+    sheets.get_values = _o_gv_205a
+
+# One column inserted before Author_Reply_ID -- the exact incident shape.
+_205_insert_at = _ELC.index("Author_Reply_ID")
+_205_DRIFTED_HEADER = _ELC[:_205_insert_at] + ["Tracking_Note_NEW"] + _ELC[_205_insert_at:]
+_o_gv_205b = sheets.get_values
+try:
+    sheets.get_values = lambda rng: [_205_DRIFTED_HEADER] if rng == "'Engagement Log'!1:1" else (
+        _ for _ in ()).throw(AssertionError(rng))
+    _205b_raised = None
+    try:
+        sheets.verify_engagement_schema_fresh(_ENGAGEMENT)
+    except Exception as exc:  # noqa: BLE001
+        _205b_raised = exc
+    check("issue #205: verify_engagement_schema_fresh RAISES core.SchemaDriftError "
+          "when a column has been inserted into the live header since the schema "
+          "snapshot was taken",
+          isinstance(_205b_raised, _core201.SchemaDriftError), _205b_raised)
+    check("issue #205: the raised error names both the snapshot and the live "
+          "header, and points at issue #205",
+          _205b_raised is not None
+          and "Tracking_Note_NEW" in str(_205b_raised)
+          and "205" in str(_205b_raised),
+          _205b_raised)
+finally:
+    sheets.get_values = _o_gv_205b
+
+# A reorder with NO column added/removed (same set, different order) must
+# also be caught -- exact-equality, not "same set of names".
+_205_REORDERED_HEADER = list(_ELC)
+_205_REORDERED_HEADER[_205_insert_at], _205_REORDERED_HEADER[_205_insert_at + 1] = (
+    _205_REORDERED_HEADER[_205_insert_at + 1], _205_REORDERED_HEADER[_205_insert_at])
+_o_gv_205c = sheets.get_values
+try:
+    sheets.get_values = lambda rng: [_205_REORDERED_HEADER] if rng == "'Engagement Log'!1:1" else (
+        _ for _ in ()).throw(AssertionError(rng))
+    _205c_raised = None
+    try:
+        sheets.verify_engagement_schema_fresh(_ENGAGEMENT)
+    except Exception as exc:  # noqa: BLE001
+        _205c_raised = exc
+    check("issue #205: verify_engagement_schema_fresh RAISES on a pure REORDER "
+          "too (same column names, different order) -- exact-equality, not "
+          "same-set-of-names",
+          isinstance(_205c_raised, _core201.SchemaDriftError), _205c_raised)
+finally:
+    sheets.get_values = _o_gv_205c
+
+# ---- issue #205 (2026-08-15): repair_shifted_inbound_row -------------------
+# Pure, unit-tested repair for the 6 already-shifted Engagement Log rows
+# (35, 37, 42, 48, 56, 57) -- I/O and the actual live edit are NOT this
+# module's job; only the correction logic is.
+from src.repair_205 import repair_shifted_inbound_row as _rep205, \
+    INBOUND_SHIFTED_COLUMNS as _rep205_cols
+
+# The exact row-35 fixture from issue #205's own report table.
+_rep205_row35_observed = {
+    "Author_Reply_ID": "Derek, appreciate the callout here!",   # was reply TEXT
+    "Author_Reply_Text": "2026-08-13",                          # was a DATE
+    "Author_Reply_Date": "DISTANCE_3",                          # was the distance
+    "Author_Network_Distance": "Author engaged warmly; lean into the shared framing.",  # was the strategy note
+    "Strategy_Note": "Appreciate you saying that -- curious how you'd apply it at scale.",  # was the reply draft
+    "Reply_Draft": "",                                          # empty, as reported
+}
+_rep205_row35_fixed = _rep205(_rep205_row35_observed, spillover="7501122334455667788")
+
+check("issue #205 repair: Author_Reply_ID is repaired from `spillover` "
+      "(the stray column immediately to its left), not from `observed`",
+      _rep205_row35_fixed["Author_Reply_ID"] == "7501122334455667788",
+      _rep205_row35_fixed)
+check("issue #205 repair: Author_Reply_Text is repaired from the OBSERVED "
+      "Author_Reply_ID cell (the reply text that had spilled into it)",
+      _rep205_row35_fixed["Author_Reply_Text"]
+      == "Derek, appreciate the callout here!", _rep205_row35_fixed)
+check("issue #205 repair: Author_Reply_Date is repaired from the OBSERVED "
+      "Author_Reply_Text cell (the date that had spilled into it)",
+      _rep205_row35_fixed["Author_Reply_Date"] == "2026-08-13", _rep205_row35_fixed)
+check("issue #205 repair: Author_Network_Distance is repaired from the "
+      "OBSERVED Author_Reply_Date cell (DISTANCE_3)",
+      _rep205_row35_fixed["Author_Network_Distance"] == "DISTANCE_3", _rep205_row35_fixed)
+check("issue #205 repair: Strategy_Note is repaired from the OBSERVED "
+      "Author_Network_Distance cell (the strategy note that had spilled "
+      "into it)",
+      _rep205_row35_fixed["Strategy_Note"]
+      == "Author engaged warmly; lean into the shared framing.", _rep205_row35_fixed)
+check("issue #205 repair: Reply_Draft is RECONSTRUCTED FROM Strategy_Note "
+      "(the reply draft that had spilled into the Strategy_Note cell) -- "
+      "this is the specific reconstruction issue #205 asked for by name",
+      _rep205_row35_fixed["Reply_Draft"]
+      == "Appreciate you saying that -- curious how you'd apply it at scale.",
+      _rep205_row35_fixed)
+check("issue #205 repair: with a real spillover value AND every observed "
+      "cell non-blank, none of the 6 repaired fields comes back blank -- "
+      "the observed (pre-repair) Reply_Draft cell (one column past the "
+      "shifted write's end) is correctly discarded rather than leaking an "
+      "unexpected blank into the output",
+      all(v != "" for v in _rep205_row35_fixed.values()), _rep205_row35_fixed)
+check("issue #205 repair: output covers exactly the 6 named columns, no more, "
+      "no fewer",
+      set(_rep205_row35_fixed.keys()) == set(_rep205_cols), _rep205_row35_fixed)
+
+# No spillover supplied -> Author_Reply_ID comes back blank (honest partial
+# repair), the other 5 fields are still fully recovered.
+_rep205_no_spill = _rep205(_rep205_row35_observed)
+check("issue #205 repair: with NO spillover given, Author_Reply_ID is blank "
+      "(never guessed) while the other 5 fields are still fully repaired",
+      _rep205_no_spill["Author_Reply_ID"] == ""
+      and _rep205_no_spill["Reply_Draft"] == _rep205_row35_fixed["Reply_Draft"],
+      _rep205_no_spill)
+
+# Defensive coercion: None values and a non-str spillover never raise.
+_rep205_messy = _rep205(
+    {"Author_Reply_ID": None, "Author_Reply_Text": 12345, "Strategy_Note": None},
+    spillover=None,
+)
+check("issue #205 repair: missing/None observed cells and a None spillover "
+      "degrade to \"\" rather than raising; a non-str observed value (int "
+      "12345) is coerced to str and shifted like any other cell",
+      _rep205_messy["Author_Reply_ID"] == "" and _rep205_messy["Author_Reply_Date"] == "12345"
+      and _rep205_messy["Reply_Draft"] == "", _rep205_messy)
+
+# Empty input entirely -> every field blank, no crash.
+check("issue #205 repair: an entirely empty observed row repairs to all-blank, "
+      "no crash",
+      all(v == "" for v in _rep205({}).values()), _rep205({}))
+
 # _index uses list.index(), which returns the FIRST match -- a duplicate name
 # would resolve silently to the wrong column rather than raising. Nothing
 # catches that but the list staying duplicate-free, so assert it directly.
@@ -13787,6 +13934,60 @@ check("detection.run: a per-row error alerts exactly once, naming the count",
 check("detection.run: a per-row error never writes to the sheet",
       _dt_writes_err == [], _dt_writes_err)
 
+# --- issue #205 (2026-08-15): a header drift BETWEEN schema-load and the
+# per-row capture write ABORTS the whole run, and NOTHING reaches the sheet --
+# reproduces the incident mechanically: eng_schema is snapshotted once at the
+# top of run() (OLD header); the live header is DIFFERENT by write-time (NEW
+# header, one column inserted before Author_Reply_ID, the incident's own
+# shape). Before the #205 fix this test is RED: detection.run finishes
+# normally and writes using the stale schema, landing values one physical
+# column left of the truth -- exactly the 6-row incident.
+_205dt_insert_at = _ELC32.index("Author_Reply_ID")
+_205dt_NEW_HEADER = _ELC32[:_205dt_insert_at] + ["Tracking_Note_NEW"] + _ELC32[_205dt_insert_at:]
+_205dt_header_calls = {"n": 0}
+
+
+def _205dt_get_values(rng):
+    if rng == "'Engagement Log'!1:1":
+        _205dt_header_calls["n"] += 1
+        # 1st read = load_engagement_schema at the top of run() (OLD/stale).
+        # Any later read = the fail-before-write guard's own re-check, which
+        # sees the header AFTER a human's mid-wake insert.
+        return [_ELC32] if _205dt_header_calls["n"] == 1 else [_205dt_NEW_HEADER]
+    if rng == "'Comment_Review_Queue'!1:1":
+        return [list(_QC)]
+    if rng == _det_ENG.all():
+        return _dt_eng_rows
+    raise AssertionError(f"detection.run (issue #205 fixture): unexpected get_values range {rng!r}")
+
+
+_205dt_writes = []
+_205dt_alerts = []
+_205dt_raised = None
+try:
+    sheets.get_values = _205dt_get_values
+    sheets.batch_get_values = _dt_batch_get_values
+    sheets.update_values = lambda rng, values, raw=True: _205dt_writes.append((rng, values))
+    _det.unipile.UnipileClient = _DetFakeClient
+    _det.run_log.alert = lambda subject, body: _205dt_alerts.append((subject, body))
+    try:
+        _det.run(cfg=None)
+    except Exception as exc:  # noqa: BLE001 - the assertion is that it DOES raise
+        _205dt_raised = exc
+finally:
+    sheets.get_values, sheets.batch_get_values, sheets.update_values = _o_gv_dt, _o_bgv_dt, _o_uv_dt
+    _det.unipile.UnipileClient = _o_uc_dt
+    _det.run_log.alert = _o_alert_dt
+
+check("issue #205: detection.run ABORTS (raises core.SchemaDriftError) when "
+      "the live header drifts between schema-load and the per-row write, "
+      "instead of finishing normally with a scrambled write",
+      isinstance(_205dt_raised, _core201.SchemaDriftError), _205dt_raised)
+check("issue #205: detection.run writes NOTHING to the sheet once the drift "
+      "is detected -- no scrambled row, not even the ones before the drift "
+      "was noticed",
+      _205dt_writes == [], _205dt_writes)
+
 # === Inbound Stage 5: connection-acceptance watch (wayfinder #177) ==========
 
 # --- unipile.UnipileClient.get_user ------------------------------------------
@@ -14317,6 +14518,60 @@ check("inbound_generation.run: a per-row error never writes to the sheet",
 check("inbound_generation.run: generated is 0 when the only eligible row errored",
       _ig_summary_err["generated"] == 0, _ig_summary_err)
 
+# --- issue #205 (2026-08-15): a header drift BETWEEN schema-load and the
+# single batched draft write ABORTS the run, and NOTHING reaches the sheet.
+# Same shape as detection's own #205 test above: eng_schema is snapshotted
+# once at the top of run() (OLD header); the live header has ALREADY moved
+# by the time the batched write happens (NEW header, one column inserted
+# before Author_Reply_ID). Before the fix this is RED: run() finishes
+# normally and batch_update_values fires with Strategy_Note/Reply_Draft
+# landing one physical column left of the truth.
+_205ig_insert_at = _ELC.index("Author_Reply_ID")
+_205ig_NEW_HEADER = _ELC[:_205ig_insert_at] + ["Tracking_Note_NEW"] + _ELC[_205ig_insert_at:]
+_205ig_header_calls = {"n": 0}
+
+
+def _205ig_get_values(rng):
+    if rng == "'Engagement Log'!1:1":
+        _205ig_header_calls["n"] += 1
+        return [list(_ELC)] if _205ig_header_calls["n"] == 1 else [_205ig_NEW_HEADER]
+    if rng == "'Scored Posts'!1:1":
+        return [list(_SPC)]
+    if rng == "'Comment_Review_Queue'!1:1":
+        return [list(_QC)]
+    if rng == _det_ENG.all():
+        return _ig_eng_rows
+    raise AssertionError(f"inbound_generation.run (issue #205 fixture): unexpected "
+                          f"get_values range {rng!r}")
+
+
+_205ig_batch_writes = []
+_205ig_alerts = []
+_205ig_raised = None
+try:
+    sheets.get_values = _205ig_get_values
+    sheets.batch_get_values = _ig_batch_get_values
+    sheets.batch_update_values = lambda data, echo=False, raw=True: (
+        _205ig_batch_writes.append(data), {})[1]
+    _ig.complete_json = _ig_complete_json
+    _ig.run_log.alert = lambda subject, body: _205ig_alerts.append((subject, body))
+    try:
+        _ig.run(cfg=None)
+    except Exception as exc:  # noqa: BLE001 - the assertion is that it DOES raise
+        _205ig_raised = exc
+finally:
+    sheets.get_values, sheets.batch_get_values, sheets.batch_update_values = _o_gv_ig, _o_bgv_ig, _o_buv_ig
+    _ig.complete_json = _o_cj_ig
+    _ig.run_log.alert = _o_alert_ig
+
+check("issue #205: inbound_generation.run ABORTS (raises core.SchemaDriftError) "
+      "when the live header drifts between schema-load and the batched draft "
+      "write, instead of finishing normally with a scrambled write",
+      isinstance(_205ig_raised, _core201.SchemaDriftError), _205ig_raised)
+check("issue #205: inbound_generation.run writes NOTHING to the sheet once the "
+      "drift is detected",
+      _205ig_batch_writes == [], _205ig_batch_writes)
+
 # === Inbound Stage 3 surfaces: prompts/inbound_reply_system.md +
 #     surface_preflight guards (wayfinder #168) ================================
 from src.surface_preflight import (
@@ -14550,6 +14805,54 @@ check("inbound_generation.run_dm: a per-row error never writes to the sheet",
       _ig_dm_writes_err == [], _ig_dm_writes_err)
 check("inbound_generation.run_dm: generated is 0 when the only eligible row errored",
       _ig_dm_summary_err["generated"] == 0, _ig_dm_summary_err)
+
+# --- issue #205 (2026-08-15): same guard, run_dm's own single-cell batched
+# DM_Draft write. ------------------------------------------------------------
+_205dm_insert_at = _ELC.index("Author_Reply_ID")
+_205dm_NEW_HEADER = _ELC[:_205dm_insert_at] + ["Tracking_Note_NEW"] + _ELC[_205dm_insert_at:]
+_205dm_header_calls = {"n": 0}
+
+
+def _205dm_get_values(rng):
+    if rng == "'Engagement Log'!1:1":
+        _205dm_header_calls["n"] += 1
+        return [list(_ELC)] if _205dm_header_calls["n"] == 1 else [_205dm_NEW_HEADER]
+    if rng == "'Scored Posts'!1:1":
+        return [list(_SPC)]
+    if rng == "'Comment_Review_Queue'!1:1":
+        return [list(_QC)]
+    if rng == _det_ENG.all():
+        return _ig_dm_eng_rows
+    raise AssertionError(f"inbound_generation.run_dm (issue #205 fixture): unexpected "
+                          f"get_values range {rng!r}")
+
+
+_205dm_batch_writes = []
+_205dm_alerts = []
+_205dm_raised = None
+try:
+    sheets.get_values = _205dm_get_values
+    sheets.batch_get_values = _ig_batch_get_values
+    sheets.batch_update_values = lambda data, echo=False, raw=True: (
+        _205dm_batch_writes.append(data), {})[1]
+    _ig.complete_json = _ig_dm_complete_json
+    _ig.run_log.alert = lambda subject, body: _205dm_alerts.append((subject, body))
+    try:
+        _ig.run_dm(cfg=None)
+    except Exception as exc:  # noqa: BLE001 - the assertion is that it DOES raise
+        _205dm_raised = exc
+finally:
+    sheets.get_values, sheets.batch_get_values, sheets.batch_update_values = _o_gv_ig, _o_bgv_ig, _o_buv_ig
+    _ig.complete_json = _o_cj_ig
+    _ig.run_log.alert = _o_alert_ig
+
+check("issue #205: inbound_generation.run_dm ABORTS (raises core.SchemaDriftError) "
+      "when the live header drifts between schema-load and the batched DM_Draft "
+      "write",
+      isinstance(_205dm_raised, _core201.SchemaDriftError), _205dm_raised)
+check("issue #205: inbound_generation.run_dm writes NOTHING to the sheet once "
+      "the drift is detected",
+      _205dm_batch_writes == [], _205dm_batch_writes)
 
 # === Inbound Stage 6 surfaces: prompts/inbound_dm_system.md +
 #     surface_preflight guards (wayfinder #179) ==============================

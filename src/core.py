@@ -54,6 +54,21 @@ def col_letter(n: int) -> str:
     return out
 
 
+class SchemaDriftError(RuntimeError):
+    """Raised by sheets.verify_engagement_schema_fresh (issue #205,
+    2026-08-15) when the Engagement Log's LIVE header no longer matches the
+    Schema snapshot a stage's run() built at the top of its own wake --
+    meaning a write already planned from that Schema's resolved column
+    letters would land in the wrong physical column if it proceeded.
+
+    A DEDICATED subclass, not a plain RuntimeError, so a per-row fail-soft
+    handler (detection.run's `except Exception` around one Unipile call) can
+    special-case it and re-raise rather than swallow it as an ordinary row
+    failure -- a schema that has drifted once is not safe to keep resolving
+    MORE writes from in the same wake, so this must abort the whole run, not
+    just skip one row."""
+
+
 @dataclass(frozen=True)
 class Schema:
     """Builds A1 ranges for one sheet tab from its column-name list, so a
