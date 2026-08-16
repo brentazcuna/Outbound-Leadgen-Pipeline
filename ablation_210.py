@@ -156,7 +156,8 @@ def main() -> int:
                             "ideal_ref": p.get("ideal_comment_ref", ""),
                             "grader": p.get("grader", "")})
             blind.append({"blind_id": bid, "author": p["Author_Name"],
-                          "post_excerpt": p["Post_Text"][:300], "comment": comment})
+                          "post_excerpt": p["Post_Text"][:300], "comment": comment,
+                          "ideal_comment": p.get("ideal_comment", "")})
             key.append({"blind_id": bid, "row": p["row"], "arm": arm})
             print(f"  [{arm} row {p['row']} {p['Author_Name']}] -> {comment[:90]}...")
 
