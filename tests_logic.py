@@ -12183,9 +12183,13 @@ check("canary._posts_since reads a naive Posted_At as ET, not UTC",
 
 
 class _CyResp:
-    def __init__(self, runs): self._runs = runs
+    def __init__(self, runs, total_count=None):
+        self._runs = runs
+        # Default to len(runs) so an ordinary non-empty fixture is internally
+        # consistent; the blip fixtures pass total_count explicitly.
+        self._total = len(runs) if total_count is None else total_count
     def raise_for_status(self): pass
-    def json(self): return {"workflow_runs": self._runs}
+    def json(self): return {"workflow_runs": self._runs, "total_count": self._total}
 
 
 def _cy_runs(fn):
@@ -12221,8 +12225,28 @@ check("canary._dispatched_runs_since returns None (not 0) when the API fails",
 check("canary._dispatched_runs_since filters by event=workflow_dispatch -- "
       "counting scheduled runs too would mask a dead dispatcher",
       "workflow_dispatch" in open("poster_canary.py", encoding="utf-8").read()
-      and _cy_runs(lambda *a, **k: _CyResp([]) if k.get("params", {}).get("event")
-                   == "workflow_dispatch" else _CyResp([{"created_at": _cy_iso(1)}])) == 0)
+      and _cy_runs(lambda *a, **k: _CyResp([{"created_at": _cy_iso(1)}])
+                   if k.get("params", {}).get("event") == "workflow_dispatch"
+                   else _CyResp([])) == 1)
+# The 2026-08-15/16 false alarm (issue #208): the Actions runs API returned a
+# 200 with an EMPTY workflow_runs array while total_count still reported the
+# real backlog -- an eventual-consistency blip, not a dead dispatcher, which was
+# healthy at 35/day throughout. Counting it as 0 tripped the floor and opened a
+# phantom "Worker is dead" issue twice. An empty page is never a real state for
+# a workflow that fires workflow_dispatch every 30 min (runs retained ~90 days),
+# so it is reported as unknown (None), never 0. Mutation-verified: returning 0
+# instead of None here fails this check by name.
+check("canary._dispatched_runs_since returns None (not 0) on an empty page "
+      "that contradicts total_count -- the eventual-consistency blip of #208",
+      _cy_runs(lambda *a, **k: _CyResp([], total_count=318)) is None)
+# The guard must NOT swallow a REAL dead dispatcher: its historical runs are
+# still returned (a full, non-empty page), they simply all predate the window.
+# That is a true 0 and must still alert.
+check("canary._dispatched_runs_since returns 0 (alerts) when the page is "
+      "non-empty but every run predates the window -- a real dead dispatcher",
+      _cy_runs(lambda *a, **k: _CyResp(
+          [{"created_at": _cy_iso(30)}, {"created_at": _cy_iso(40)}],
+          total_count=318)) == 0)
 
 # Thresholds are FLOORS far under the observed rate, not targets. If either
 # ever creeps up to the expected value the canary starts firing on ordinary
