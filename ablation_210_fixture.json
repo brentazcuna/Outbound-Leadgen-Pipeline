@@ -1,0 +1,57 @@
+{
+  "_note": "Fixed fixture for the issue #210 stance-reframe ablation. 4 posts, each with a hand-graded ideal comment in the Engagement Log for side-by-side comparison. Author_Headline is best-effort from the pasted post header; a production-faithful run should source the real P46 fields from Scored Posts. Anna(198) and Quintin(202) -- the two win/announcement posts that most sharply test calibration rule 4 -- are omitted only because their bodies are not in the sheet; add them via a LinkedIn fetch before a final run if rule-4 coverage matters.",
+  "posts": [
+    {
+      "row": 196,
+      "Author_Name": "Dawn De Lorenzo, Ed.S.",
+      "Author_Headline": "Owner of Lighthouse Literacy Solutions, LLC and True North Advocacy, CERI Certified Structured Literacy Teacher",
+      "Post_URL": "",
+      "Post_Date": "",
+      "Total_Score": "",
+      "ACTION": "Engage",
+      "Engage_Before": "",
+      "Post_Text": "In this great article from K-12 Dive, reporter Naaz Modan drives home the fact that Dyscalculia \"...affects roughly the same share of students as those with a reading disability.\" Yet, these students are often left floundering. I know this on a personal level because my daughter has Dyscalculia.\n\nDo we need another person outside of education like Emily Hanford to call attention to this travesty? Why is the education system - filled with people that have degrees in pedagogy, curriculum, and leadership - not able to sound the alarm on these issues, nevermind address them?\n\nMy family had to turn to a fabulous company, Made for Math, for assistance in meeting our daughter's needs in math. Not a single teacher was able to move the needle for her in math. We had to pay privately. Not all families can do that.\n\nOur nation's scores are just as abysmal in math as they are for reading. However, there is STILL a persistent myth in this country that you either are or are not a \"math person.\" As a parent, I feel like you have to be willing to \"give up\" some things when your child is struggling and has an IEP.\n\nI want to be as clear as I can about one important thing. We have to STOP blaming the kids. The very people being failed by this system are being blamed constantly for its failures. Children did not cause the system to fail.\n\nWE, as an education system, have abdicated teaching to computer programs. We fell for the story that Emily Hanford talked about in reading: the shiny curriculum package that was going to solve all of our problems and raise all the scores. i-Ready shows we still haven't learned our lesson.\n\nThere are no quick fixes here. A curriculum is not going to save the day. The answer is, and always has been - teachers. Invest in teachers. Teacher knowledge in the science of teaching, the science of learning, and their academic subject. We have continually invested in \"things\" instead of teachers and put the cart before the horse. We trained teachers in the \"things.\" Now no one knows how to teach without them.",
+      "ideal_comment_ref": "N196 (Brent ideal): builds on 'invest in teachers', anchors to her own line, no diagnosis-at.",
+      "grader": "Brent"
+    },
+    {
+      "row": 197,
+      "Author_Name": "Stephanie Thomas, PhD",
+      "Author_Headline": "Assistant Director for Licensure, Accreditation & Assessment at Oregon State University-Cascades",
+      "Post_URL": "",
+      "Post_Date": "",
+      "Total_Score": "",
+      "ACTION": "Engage",
+      "Engage_Before": "",
+      "Post_Text": "This video from Jenni Donohoo addressing some common misconceptions about collective teacher efficacy resonated with many of my own reflections on intentional efficacy development in schools.\n\nIt also brought to mind a broader challenge I've observed in education:\n\nWhat happens when a promising idea gains momentum faster than we develop our understanding of what makes it work?\n\nSchools are busy places, and we often need to move quickly. In the process, complex theories and frameworks can be translated into simple, actionable practices before we have developed a deep understanding of the conditions that make them effective.\n\nI imagine most of us have seen this happen with PLCs, MTSS, and other widely adopted approaches. A gap can emerge between what research tells us about a practice and how that practice is understood and implemented at scale.\n\nIf we want to intentionally cultivate collective teacher efficacy, we need to understand the construct, not just adopt the language around it. The essential features matter. The process matters. And implementation matters.\n\nEnthusiasm for an idea is valuable. But when enthusiasm outpaces understanding, we can unintentionally change the very idea we are trying to implement.\n\nJenni's video is a timely reminder of the importance of continuing to deepen our understanding of collective teacher efficacy as we work to develop it meaningfully in schools.",
+      "ideal_comment_ref": "L197 (Derek ideal): anchors to 'collective teacher efficacy', asks what separates schools that build it from those that adopt the language.",
+      "grader": "Derek"
+    },
+    {
+      "row": 199,
+      "Author_Name": "Bjorn Norstrom",
+      "Author_Headline": "EdTech Leader | STEM & AI in K-12 Education | Program Manager | Certified Tech Educator | Strategic Industry-Classroom Connector",
+      "Post_URL": "",
+      "Post_Date": "",
+      "Total_Score": "",
+      "ACTION": "Engage",
+      "Engage_Before": "",
+      "Post_Text": "PLC: Teamwork on Paper, Isolation in Practice\n\nI continue to be baffled by how many schools proudly talk about teamwork and Professional Learning Communities (PLCs), while the actual structure of PLCs often does very little to create meaningful collaboration for way too many teachers.\n\nThis is especially true for elective and specialist teachers.\n\nAn art teacher, music teacher, Yearbook teacher, CTE teacher, PE teacher, and foreign language teacher may all be placed into the same PLC. They might meet once or twice a month for an hour.\n\nBut is that really a professional learning community?\n\nThe foreign language teacher has completely different instructional challenges than the PE teacher. Putting them in a room together for an hour or two each month doesn't magically create meaningful teamwork.\n\nSome districts try to address this by bringing teachers from different schools together who teach the same subject. That's certainly better. But if those teachers meet for only three or four hours per month, that's still an incredibly limited amount of time to collaborate.\n\nCompare that with the private sector, where organizations routinely dedicate significant amounts of time to teams working together to solve problems, innovate, develop products, analyze data, and improve their work.\n\nSchools often say they value the same things. But structurally, many schools still operate with teachers working in isolated silos.\n\nThen we call a one-hour meeting once or twice a month \"teamwork.\"\n\nPerhaps the problem isn't that teachers don't know how to collaborate. Perhaps we've simply never built the time, structures, and teams necessary for real collaboration to happen.\n\nTeamwork requires time.\nCollaboration requires consistency.\nInnovation requires people working together regularly.\n\nIf we truly want better schools, maybe it's time to stop asking teachers to talk about teamwork and start creating the conditions where teachers can actually work as teams.",
+      "ideal_comment_ref": "N199 (Brent ideal): keeps 'more time would help' as true, adds between-meetings visibility, closes on his own 'conditions you'd want to build'.",
+      "grader": "Brent"
+    },
+    {
+      "row": 200,
+      "Author_Name": "Kristen Barnello, Ed.D",
+      "Author_Headline": "",
+      "Post_URL": "",
+      "Post_Date": "",
+      "Total_Score": "",
+      "ACTION": "Engage",
+      "Engage_Before": "",
+      "Post_Text": "Over the last two weeks, I've had the opportunity to meet with district leaders across the Commonwealth of Pennsylvania-and one thing continues to ring true:\n\nThey have amazing teachers. And those teachers are asking for professional learning that meets them where they are.\n\nMore personalized. More customized. Available on demand. And relevant to the challenges and opportunities they're facing in their classrooms every day.\n\nThat's why I've been so excited to share the Gale Professional Learning Library with district leaders across Pennsylvania. It gives educators the flexibility to access meaningful professional development when they need it, while helping districts provide the ongoing support their teachers have been asking for.\n\nAs a new school year begins, there's something energizing about helping districts start strong-not by giving teachers one more thing to do, but by giving them the right support, at the right time.\nHere's to an incredible school year ahead for Pennsylvania's educators and the leaders who support them!",
+      "ideal_comment_ref": "L200 (Derek ideal): shifts to connecting personalized learning back to collective learning, asks what she's HEARING (not what she's doing).",
+      "grader": "Derek"
+    }
+  ]
+}
