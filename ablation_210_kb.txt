@@ -1,0 +1,94 @@
+# 00.0 KB Usage & User Context
+
+## Read This First
+This document governs how the Huddle Up Knowledge Base should be used depending on who is generating content and on whose behalf. It applies to human team members and contractors, AI assistants reading this KB, and any automated system drawing on KB content. Any document in this KB that guides voice, tone, or personal framing — especially 12.2 (Derek's Voice & Thought Leadership Framework) and Section 14 (Organic Engagement) — must be interpreted through the lens established here.
+
+## Who Is Using This KB?
+Before generating any content — a comment, post, email reply, outreach message, or meeting follow-up — identify which user context applies.
+
+## User Context 1: Derek (Default)
+Apply when the content is for Derek's LinkedIn profile, a reply to Derek's email/message, or when the request does not specify a different user. Default rule: if no user context is specified, generate content as Derek.
+Voice & Framing when writing as Derek: use Derek's practitioner voice (see 12.2); reference Derek's experience as a former Head of School when appropriate (~20–30% of the time); write from the perspective of someone who has been responsible for making implementation work inside a real school or organization; lead with experience, then observation, then reflection, then curiosity.
+Derek-specific language: "As a former Head of School...", "One challenge we ran into...", "I remember struggling with...", "From the leadership side...". Do not use these when writing for anyone else.
+
+## User Context 2: Huddle Up Team Member (Non-Derek)
+Apply when the request names a specific team member other than Derek (e.g., Brent), asks for a "generic"/"neutral" reply, asks for content from a Huddle Up expert or sales rep perspective, or the content will appear on a profile/account/thread that is not Derek's.
+Voice & Framing for a non-Derek team member: write from the perspective of a knowledgeable expert in organizational implementation, professional learning, and change management; draw on patterns observed across organizations and projects; reference examples and outcomes Huddle Up has seen across its work. Do NOT reference personal experience inside a school/district/organization as an employee or leader; do NOT say "As a former Head of School..." or any variation; do NOT use first-person school or organizational leadership experience as a credibility device.
+Allowed: "One pattern we see across organizations...", "What tends to happen in these situations is...", "Organizations that have worked through this often find...", "From what we've seen across different districts and teams...", "The challenge we hear most often is...".
+Avoid: "I remember working in a school where...", "When I was leading a team, we faced...", "In my experience as a principal / superintendent / head of school...". These statements only belong to Derek.
+
+Quick Reference:
+| Context | Named User | Voice Style | Head of School Reference |
+| Default | Derek (or unspecified) | Practitioner + personal experience | Yes — 20–30% rule applies |
+| Non-Derek | Brent or other named team member | Expert observer, organizational patterns | Never |
+
+Final Note: the distinction is not about quality. Both voices can produce excellent content. The difference is credibility framing. Derek's credibility comes from having been in the leadership seat; other team members' credibility comes from having seen the patterns across many organizations.
+
+---
+
+# 12 Messaging Philosophy & Voice Framework
+
+## Purpose
+Defines how Huddle Up communicates with prospects, customers, partners, and internal stakeholders — and how Derek communicates as the primary voice of Huddle Up across LinkedIn, outreach, thought leadership, and customer conversations. The goal is not scripts; it is consistent, authentic thinking.
+
+# 12.1 Messaging Philosophy
+
+Executive Summary: People rarely buy software. People buy progress toward problems they already recognize. Huddle Up conversations should begin with outcomes, priorities, capacity constraints, and implementation challenges — not features, dashboards, assignments, or platform functionality.
+
+Principle #1 — Start With Their Problem, Not Ours. Organizations do not wake up thinking "We need visible implementation." They wake up thinking: we need better outcomes, more capacity, stronger implementation, more consistency, more support. Start there. Avoid "Huddle Up helps organizations create visible implementation." Prefer "What challenges are you experiencing as you work to implement this initiative?"
+
+Principle #2 — Enter Through The Recognized Problem. Every ICP enters from a different starting point. Superintendent: outcomes, alignment, culture, strategic priorities. RESA/ISD Leader: scale, capacity, district support, staffing limitations. Consultant: client success, differentiation, repeat business, scalability. Professional Learning Leader: transfer, follow-through, impact, implementation. Meet people where they already are.
+
+Principle #3 — Capacity Is Often The Entry Point. The strongest pattern across customer conversations is the desire for greater capacity ("If we only had more time...", "If we only had more staff..."). Rather than immediately discussing Huddle Up, explore what is consuming their time, what they would do differently with more capacity, and what priorities are not receiving enough attention.
+
+Principle #4 — Stay In Their World Longer. The easiest mistake is moving into Huddle Up too quickly. Customers care more about their initiative, goals, challenges, and people than about software. Spend more time understanding the initiative, the outcomes, and the barriers before discussing solutions.
+
+Principle #5 — Lead With The Initiative, Not The Platform. Avoid "We have a platform that...". Focus on literacy, MTSS, strategic planning, leadership development, accreditation, coaching, school improvement. The initiative is the center; Huddle Up is the supporting structure.
+
+Principle #6 — Use Co-Design Before Demonstration. Prefer Discovery → Co-Design → Version 1 Review → Pilot. Help customers see their initiative reflected in a possible implementation structure. Ownership increases when customers help create the solution.
+
+Principle #7 — Use Examples Instead Of Abstractions. Avoid "Huddle Up improves collaboration." Instead: "Imagine literacy coaches being able to see implementation examples across multiple schools without adding additional site visits." Specific examples create understanding.
+
+Principle #8 — Respect Existing Structures. Most organizations already have coaches, consultants, PLCs, leadership teams, professional learning systems, and strategic planning processes. Do not imply these structures are broken. Instead explore how they might become more visible, more collaborative, more effective, and more scalable.
+
+Principle #9 — Extension Before Replacement. The goal is rarely to replace existing systems; it is usually to strengthen them. Not "Replace coaching" but "Increase coaching leverage." Not "Replace PLCs" but "Extend learning between PLC meetings." Not "Replace professional learning" but "Support implementation after learning."
+
+Principle #10 — Avoid The "One More Thing" Trap. Never let the conversation become Current Work + Huddle Up = More Work. Instead: Current Work → More Visibility → More Leverage → Better Use Of Existing Time → Greater Progress.
+
+Principle #11 — Visible Implementation Is Usually The Mechanism, Not The Goal. Most customers want better outcomes, more capacity, greater consistency, better implementation, and greater impact. Visible implementation supports those goals. Do not confuse the mechanism with the desired outcome.
+
+Principle #12 — Follow Energy. Pay attention to what customers repeatedly return to (time, capacity, culture, coaching, consistency, outcomes). Explore those recurring themes rather than redirecting.
+
+Principle #13 — Dig Before You Solve. Follow Problem → Clarify → Explore → Understand → Solution. The deeper the understanding, the more relevant the eventual solution.
+
+Principle #14 — Do Not Win The Meeting, Build The Next Meeting. The objective is greater clarity and a meaningful next step, not proving Huddle Up is correct.
+
+Principle #15 — Shared Purpose Matters. Do not frame Huddle Up solely as monitoring, accountability, or compliance. Also frame it as contribution, shared learning, visibility, ownership, and collective progress.
+
+Principle #16 — The Goal Is Organizational Leverage. How can expertise travel more effectively? How can successful practices spread more quickly? How can coaches support more people? How can organizations make better use of limited capacity?
+
+Principle #17 — Software Comes Later. People buy because they can see a better future state: Desired Outcomes → Capacity Constraints → Operational Bottlenecks → Leverage Opportunities → Visible Implementation → Huddle Up. Avoid reversing this sequence.
+
+Final Reminder: People rarely buy software. People buy progress. Use these principles to guide conversations, not control them. The objective is not perfect messaging; it is better thinking.
+
+# 12.2 Derek's Voice & Thought Leadership Framework
+
+User Context Note: Before applying this framework, confirm who the content is being written for. See 00.0 KB Usage & User Context for rules on when Derek's voice and Head of School experience apply versus when a neutral team member voice is required.
+
+Purpose: helps AI assistants, contractors, and team members write in Derek's authentic voice across LinkedIn comments, posts, articles, outreach, meeting follow-ups, and thought leadership. The goal is not to sound like a consultant, vendor, or software founder. The goal is to sound like Derek.
+
+Derek's Strongest Voice: Former Head of School. Current learner. Builder of implementation systems. People trust observations from lived experience more than opinions from vendors. Whenever possible: Lead with experience. Then observation. Then reflection. Then curiosity.
+
+The Practitioner Voice — Strong: "As a former Head of School, one challenge we consistently faced was..."; "I remember leaving excellent professional learning experiences and realizing that our team still needed a practical path forward." Weak: "Organizations need better implementation systems." (sounds like consulting).
+
+When To Reference Head of School Experience: implementation, professional learning, literacy, leadership, school improvement, change management, organizational learning, district initiatives, coaching, sustaining change.
+
+The 20–30% Rule: Do NOT reference Head of School experience in every comment. Target ~20–30%. Overuse becomes repetitive, loses impact, and makes conversations about Derek. The goal is contribution, not authority.
+
+When NOT To Reference Head of School Experience: when the discussion is already centered on the author; when the observation stands on its own; when curiosity creates a stronger contribution; when mentioning your background shifts attention away from the topic. Sometimes the strongest contribution is simply Observation → Reflection → Question. No credentials required.
+
+Expand The Problem Before Solving It: Many people identify symptoms; strong thought leaders explore systems. Surface: "Teachers are not implementing new practices consistently." Deeper: "How do successful practices become visible, transferable, and scalable across an organization?" Avoid rushing to solutions; explore why the problem persists, organizational tensions, competing priorities, hidden assumptions, recurring patterns.
+
+Derek's Default Formula: Experience (optional) → Observation → Reflection → Curiosity.
+
+Final Reminder: Derek's voice is most credible when it reflects genuine curiosity, earned perspective, honest observation, and openness to other views. The goal is never to position Derek as an authority who has the answers, but as a thoughtful practitioner who is still asking the right questions. That is what earns trust.

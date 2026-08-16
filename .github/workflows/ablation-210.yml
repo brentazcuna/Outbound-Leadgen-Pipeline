@@ -1,0 +1,54 @@
+name: Stance-reframe ablation (issue #210, manual, billed)
+# 3-arm ablation for the #210 comment-quality fix: Arm A (current prompt),
+# Arm B (stance reframe, prompts/generation_system_armB.md), Arm C (current +
+# KB text). Same fixed posts (ablation_210_fixture.json) for every arm, so the
+# ONLY variable is the system prompt. See ablation_210.py's docstring for the
+# falsifiable predictions.
+#
+# LIVE, BILLED ANTHROPIC CALLS. posts x arms generation calls. Nothing runs
+# unless `confirm` is exactly "yes" -- the default is a dry run that assembles
+# every prompt/payload, prints sizes, and exits 0 having billed nothing.
+#
+# NO SHEET WRITES, NO PRODUCTION STATE. Unlike generation-probe.yml this reads
+# NO candidate rows and writes NO tab -- it reads only the committed local
+# fixture and writes results as workflow ARTIFACTS. It never touches Scored
+# Posts, the queue, Run_Log, Config, Apify, or Derek's account. ANTHROPIC_API_KEY
+# is the only secret it needs; GOOGLE_SERVICE_ACCOUNT_JSON is passed only so the
+# transitive `import src.sheets` (pulled in by src.generation) succeeds -- no
+# sheet call is ever made.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "yes" to actually spend. Anything else is a dry run.'
+        required: false
+        default: "no"
+      arm_c:
+        description: 'Include Arm C (current prompt + KB)? "yes" or "no".'
+        required: false
+        default: "yes"
+jobs:
+  ablate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Stance-reframe ablation
+        run: python ablation_210.py
+        env:
+          ABLATE_CONFIRM: ${{ inputs.confirm }}
+          ABLATE_KB_FILE: ${{ inputs.arm_c == 'yes' && 'ablation_210_kb.txt' || '' }}
+          ABLATE_OUT_DIR: ablation_out
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      - name: Upload results
+        if: ${{ inputs.confirm == 'yes' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ablation210-results
+          path: ablation_out/
+          if-no-files-found: warn
