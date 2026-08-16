@@ -436,7 +436,7 @@ PS_SKIPPED_EXPIRED = "Skipped: expired before posting"  # Phase B guard
                                       # "Failed:" value so it never counts
                                       # toward B2's consecutive-failure streak.
 
-RUBRIC_VERSION = "v1.25"
+RUBRIC_VERSION = "v1.26"
 SCORING_RUBRIC_VERSION = "v7_patched57"
 
 # ---- scoring-rubric rule invariants -------------------------------------
