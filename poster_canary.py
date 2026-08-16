@@ -110,9 +110,26 @@ def _dispatched_runs_since(repo: str, token: str, cutoff: datetime) -> int | Non
             timeout=GH_TIMEOUT,
         )
         resp.raise_for_status()
-        runs = resp.json().get("workflow_runs", [])
+        payload = resp.json()
+        runs = payload.get("workflow_runs", [])
+        total = payload.get("total_count", 0)
     except Exception as exc:  # noqa: BLE001 - an unknown is reported, not raised
         print(f"[canary] could not read poster runs: {type(exc).__name__}: {exc}")
+        return None
+    # An EMPTY page is not a real reading for this workflow, so report unknown
+    # rather than 0. poster.yml fires workflow_dispatch every 30 min and GitHub
+    # retains those runs for ~90 days, so hundreds always exist: even a dead
+    # dispatcher returns a full page of historical runs (with none inside the
+    # window -- a true 0 that still alerts, see below). An empty workflow_runs
+    # array from a 200 is instead the Actions runs API's eventual-consistency
+    # blip -- a stale/empty shard while total_count still reports the real
+    # backlog. Counting it as 0 trips the floor and opens a phantom "Worker is
+    # dead" issue; that happened twice (2026-08-15/16, issue #208) while the
+    # dispatcher was healthy at 35/day. An unknown never alerts; a phantom 0
+    # does, and a false alarm is the fastest way to get a canary muted.
+    if not runs:
+        print(f"[canary] empty workflow_runs page (total_count={total}); "
+              f"treating as unknown, not 0 -- eventual-consistency blip")
         return None
     # created_at is UTC with a trailing Z, which fromisoformat rejects on
     # older Pythons and accepts on 3.11+. Normalise rather than depend on it.
