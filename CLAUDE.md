@@ -574,6 +574,26 @@ throughput falls to whatever generation delivers.
     needs no CLI.
     `poster-canary.yml` can: it counts dispatched runs in the trailing 24h and
     opens an issue below the floor.
+    - **It cried wolf twice (2026-08-15/16, issue #208) and the fix is on
+      master (`0b17748`, PR #211).** Both firings reported *exactly 0*
+      dispatched runs while the dispatcher was healthy at 34-35/day throughout
+      — the runs on either side read 35. Cause: the GitHub Actions runs API is
+      eventually consistent and can return a **200 with an empty
+      `workflow_runs` array** while `total_count` still reports the real
+      backlog. `raise_for_status()` passes it through and it counted as 0,
+      tripping the floor. **`_dispatched_runs_since` now reports an empty page
+      as unknown (`None`), not 0** — an empty page is never a real state for a
+      workflow that fires `workflow_dispatch` every 30 min (runs retained ~90
+      days), so even a dead dispatcher returns a full page of historical runs,
+      all outside the window, which is a *true* 0 that still alerts. **A green
+      canary run does NOT prove this path** — the next live run (13:57 UTC,
+      `0b17748`) got a normal non-empty response; the blip branch is transient
+      and is covered only by the mutation-verified test, not by any live run.
+    - **The lesson, not the versions: an "exactly 0" reading against a healthy
+      backdrop is an API artifact, not a stoppage.** A real outage decays a
+      count and eventually drags the *post* count down too; here posts stayed
+      at 9-10. When the two halves disagree, suspect the read before the
+      dispatcher.
   - **Mind the day boundary when combining these numbers.** Wake counts here are
     per UTC day (what `gh run list` gives you); posting counts and the cap are
     per **ET** day, and the window straddles midnight UTC. An earlier version of
