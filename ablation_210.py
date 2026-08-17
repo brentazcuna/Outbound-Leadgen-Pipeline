@@ -39,13 +39,17 @@ import json
 import os
 import random
 import re
+import statistics
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, ".")
+from src import mechanical_checks
 from src.claude_api import _FENCE_RE, _send
-from src.generation import P46_WHITELIST, RUBRIC_PATH, _rubric_for_model
+from src.generation import (P46_WHITELIST, RUBRIC_PATH, _generate_one,
+                            _rubric_for_model)
+from src.mechanical_checks import COMMENT_SOFT_MAX_WORDS, rule5_flags
 
 MODEL = os.environ.get("ABLATE_MODEL", "claude-opus-4-8")
 MAX_TOKENS = 2000
@@ -106,11 +110,153 @@ def parse(text: str) -> dict:
         return json.loads(m.group(0))
 
 
+# --- #224, from #220: LENGTH-lever landing gate ------------------------------
+# Derek's ideal band, top-anchored at the soft cap. The gate's headline metric
+# is "did the mean move INTO this band"; the band edges also drive the per-arm
+# in-band share.
+IDEAL_LO, IDEAL_HI = 85, 95
+# The production regeneration budget (Config regen_max_cycles = 2), so the ladder
+# here runs the SAME generate -> repair -> regenerate attempt count production
+# runs. Overridable only for a cheaper smoke test, never for the real gate.
+LADDER_MAX_CYCLES = int(os.environ.get("ABLATE_REGEN_CYCLES", "2"))
+# A cap so high over_soft_length can never fire -- the lever-OFF control arm.
+LEVER_OFF_CAP = 10 ** 9
+
+
+def _length_metrics(words: list[int], dropped: int, shortened: int) -> dict:
+    """PURE: per-arm summary from the accepted word counts. Reported, not gated
+    -- the landing DECISION (#224) is a human read of these numbers against the
+    band, the stance grade, and the B4 drop threshold."""
+    n_gen = len(words)
+    total = n_gen + dropped
+    return {
+        "n_generated": n_gen,
+        "n_dropped": dropped,
+        "drop_rate": round(dropped / total, 3) if total else 0.0,
+        "mean_words": round(statistics.mean(words), 1) if words else None,
+        "median_words": round(statistics.median(words), 1) if words else None,
+        "pct_in_band": round(sum(1 for w in words if IDEAL_LO <= w <= IDEAL_HI)
+                             / n_gen, 3) if n_gen else None,
+        "n_over_band": sum(1 for w in words if w > IDEAL_HI),
+        "shortened_by_repair": shortened,
+    }
+
+
+def run_length_ablation(posts: list[dict], confirmed: bool) -> int:
+    """#224 landing gate: run the REAL production ladder (_generate_one, so the
+    #221 soft-cap routing and the #222 repair-shorten pass actually fire) over
+    the fixed fixture, lever OFF vs lever ON, and report the mean word count per
+    arm. Same prompt (production generation_system.md == the landed Arm B+) for
+    both arms; the ONLY thing that varies is COMMENT_SOFT_MAX_WORDS, so any
+    change in the length distribution is the lever's doing and nothing else.
+
+    Unlike the stance arms above this does NOT bare-`_send`: it drives the whole
+    attempt ladder, which is the only way to measure "the repair pass can cut
+    ~15 words without wrecking the comment" -- the load-bearing risk #224 exists
+    to prove. Blind comments are still emitted so stance (rules 2/3/4) and the
+    rule-5 dash/tell behaviour can be graded on the SAME output that produced
+    the length numbers."""
+    system = _embed_rubric(ARM_A_PATH.read_text(encoding="utf-8"))
+    arms = {"Bplus_lever_off": LEVER_OFF_CAP, "Bplus_soft95": COMMENT_SOFT_MAX_WORDS}
+
+    print("ISSUE #224 LENGTH-LEVER LANDING GATE (mean word count)")
+    print(f"  posts={len(posts)}  arms={list(arms)}  ideal band={IDEAL_LO}-{IDEAL_HI}w")
+    print(f"  ladder=_generate_one (generate -> repair -> regen), "
+          f"max_cycles={LADDER_MAX_CYCLES}, production model via complete_json")
+    print(f"  soft cap per arm: " + ", ".join(f"{a}={c}w" for a, c in arms.items()))
+    lo = len(posts) * len(arms)
+    hi = len(posts) * len(arms) * (LADDER_MAX_CYCLES + 1)
+    print(f"  billed generation calls if confirmed: {lo} min .. {hi} max "
+          f"(1 per post per arm, up to {LADDER_MAX_CYCLES + 1} when a draft is "
+          f"repaired/regenerated; the lever-off arm should rarely exceed 1)")
+    print(f"  system prompt (production B+): {len(system):,} chars")
+
+    if not confirmed:
+        print("\nDRY RUN -- nothing called, nothing billed. Prompt assembled and "
+              "verified.\n  Set ABLATE_CONFIRM=yes to run the billed calls "
+              "(requires ANTHROPIC_API_KEY).")
+        return 0
+
+    run_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    records, blind, key = [], [], []
+    summary = {}
+    rid = 0
+    orig_cap = mechanical_checks.COMMENT_SOFT_MAX_WORDS
+    try:
+        for arm, cap in arms.items():
+            # Patch the module global over_soft_length reads. generation imported
+            # the FUNCTION, not the value, so this toggles the live gate.
+            mechanical_checks.COMMENT_SOFT_MAX_WORDS = cap
+            words, dropped, shortened = [], 0, 0
+            for p in posts:
+                try:
+                    comment, fail_note, _m, _mv, _vp, _rb, over_soft = _generate_one(
+                        system, p, LADDER_MAX_CYCLES)
+                except Exception as exc:  # noqa: BLE001 -- one bad draft must not kill the run
+                    print(f"  [{arm} row {p['row']}] CALL FAILED "
+                          f"({type(exc).__name__}: {exc})")
+                    continue
+                if comment is None:
+                    dropped += 1
+                    print(f"  [{arm} row {p['row']} {p['Author_Name']}] DROPPED: {fail_note}")
+                    continue
+                wc = len(comment.split())
+                words.append(wc)
+                # over_soft_at_accept AND now in-band == shortened by the repair pass.
+                if over_soft and wc <= IDEAL_HI:
+                    shortened += 1
+                rid += 1
+                bid = f"L{rid:03d}"
+                records.append({"blind_id": bid, "arm": arm, "row": p["row"],
+                                "author": p["Author_Name"], "comment": comment,
+                                "word_count": wc, "over_soft_at_accept": over_soft,
+                                "rule5_flags": rule5_flags(comment)})
+                blind.append({"blind_id": bid, "author": p["Author_Name"],
+                              "post_excerpt": p["Post_Text"][:300], "comment": comment,
+                              "ideal_comment": p.get("ideal_comment", "")})
+                key.append({"blind_id": bid, "row": p["row"], "arm": arm})
+                print(f"  [{arm} row {p['row']} {p['Author_Name']}] {wc}w "
+                      f"{'(shortened)' if over_soft and wc <= IDEAL_HI else ''}-> "
+                      f"{comment[:80]}...")
+            summary[arm] = _length_metrics(words, dropped, shortened)
+    finally:
+        mechanical_checks.COMMENT_SOFT_MAX_WORDS = orig_cap
+
+    random.shuffle(blind)
+    stamp = run_at.replace(":", "").replace("-", "")
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    (OUT_DIR / f"ablation224_length_{stamp}.json").write_text(
+        json.dumps({"run_at": run_at, "ideal_band": [IDEAL_LO, IDEAL_HI],
+                    "max_cycles": LADDER_MAX_CYCLES, "summary": summary,
+                    "records": records}, indent=2), encoding="utf-8")
+    (OUT_DIR / f"ablation224_blind_{stamp}.json").write_text(
+        json.dumps(blind, indent=2), encoding="utf-8")
+    (OUT_DIR / f"ablation224_key_{stamp}.json").write_text(
+        json.dumps(key, indent=2), encoding="utf-8")
+
+    print("\n  PER-ARM SUMMARY (mean word count is the headline):")
+    for arm, m in summary.items():
+        print(f"    {arm:>16}: mean={m['mean_words']}w median={m['median_words']}w "
+              f"in-band[{IDEAL_LO}-{IDEAL_HI}]={m['pct_in_band']} "
+              f"over-band={m['n_over_band']} shortened={m['shortened_by_repair']} "
+              f"dropped={m['n_dropped']} drop_rate={m['drop_rate']}")
+    print(f"\n  Wrote length/blind/key to {OUT_DIR} (stamp {stamp}). Grade the BLIND "
+          "file for stance (rules 2/3/4) + rule-5 tells, join by blind_id, then "
+          "record the #220 landing decision: land only if the soft95 mean is in "
+          f"{IDEAL_LO}-{IDEAL_HI}, stance/rule-5 do not regress vs lever-off, and "
+          "drop_rate stays under the B4 0.5 threshold.")
+    return 0
+
+
 def main() -> int:
     fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
     posts = fixture["posts"]
-    systems = build_systems()
     confirmed = os.environ.get("ABLATE_CONFIRM", "").lower() == "yes"
+
+    if os.environ.get("ABLATE_MODE", "stance").lower() == "length":
+        return run_length_ablation(posts, confirmed)
+
+    systems = build_systems()
 
     print("ISSUE #210 STANCE-REFRAME ABLATION")
     print(f"  posts={len(posts)}  arms={list(systems)}  model={MODEL}")

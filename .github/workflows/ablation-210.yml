@@ -23,8 +23,12 @@ on:
         description: 'Type "yes" to actually spend. Anything else is a dry run.'
         required: false
         default: "no"
+      mode:
+        description: '"stance" (#210 A/B/C prompt arms) or "length" (#224 length-lever gate: lever off vs soft95 through the real ladder, mean word count).'
+        required: false
+        default: "stance"
       arm_c:
-        description: 'Include Arm C (current prompt + KB)? "yes" or "no".'
+        description: 'Stance mode only -- include Arm C (current prompt + KB)? "yes" or "no". Ignored in length mode.'
         required: false
         default: "yes"
 jobs:
@@ -37,10 +41,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - name: Stance-reframe ablation
+      - name: Ablation (stance #210 / length #224)
         run: python ablation_210.py
         env:
           ABLATE_CONFIRM: ${{ inputs.confirm }}
+          ABLATE_MODE: ${{ inputs.mode }}
           ABLATE_KB_FILE: ${{ inputs.arm_c == 'yes' && 'ablation_210_kb.txt' || '' }}
           ABLATE_OUT_DIR: ablation_out
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
