@@ -3847,7 +3847,6 @@ check("P59: three questions still fail",
 # of this into a gate is caught here. Each positive case is the red-green pair
 # for one detection path: delete or break that path in rule5_flags and the
 # named test flips to red.
-import inspect as _i217
 from src.mechanical_checks import rule5_flags as _rule5
 from src import generation as _gen217
 
@@ -3866,8 +3865,38 @@ check("rule5: 'not X, but Y' antithesis is flagged", "antithesis" in _rule5("The
 check("rule5: report-only -- check_comment still PASSES text a rule-5 flag fires on (never a gate)",
       check_comment(_p59_base + " This is a genuinely hard case — it isn't training, it's follow-through.").ok,
       str(check_comment(_p59_base + " This is a genuinely hard case — it isn't training, it's follow-through.").failures))
-check("rule5: wiring -- rule5_flags is actually called in generate_comments (an unwired check is inert)",
-      "rule5_flags(" in _i217.getsource(_gen217.generate_comments))
+# Wiring, BEHAVIOURALLY: drive generate_comments across the mocked LLM seam
+# (complete_json, the same offline technique the P36/P56/P77 blocks use -- no
+# billed call) and assert the report-only RULE5 FLAGS segment actually appears
+# on the returned family_note when an accepted comment trips a rule-5 tell, and
+# does NOT appear when the batch is clean. This replaces a source-grep
+# (`"rule5_flags(" in getsource(generate_comments)`) that only proved the token
+# was PRESENT in the source, never that the check RAN or that its output
+# reached the summary -- the P70 grep-not-behaviour anti-pattern. Delete the
+# rule5 block from generate_comments and the positive case flips red; make the
+# segment unconditional and the negative case flips red.
+_o_r5wire = _gen217.complete_json
+try:
+    _r5_cfg = _NS2(regen_max_cycles=2)
+    _r5_rows = [_srow("https://x/r5-1"), _srow("https://x/r5-2")]
+    # An accepted comment that PASSES check_comment yet trips rule 5 (proven by
+    # the report-only case just above): em dash + 'genuinely' + antithesis. The
+    # clean partner has a distinct closer so neither fails P57 closer-novelty.
+    _r5_flagged = _p59_base + " This is a genuinely hard case — it isn't training, it's follow-through."
+    _r5_pos = [{"comment": _P56_GOOD}, {"comment": _r5_flagged}]
+    _gen217.complete_json = lambda s, u, max_tokens=2000: _r5_pos.pop(0)
+    _e5, _d5, _m5, _p5, _fam5, _v5 = _gen217.generate_comments(_r5_rows, _r5_cfg)
+    check("rule5: wiring -- a flagged accepted comment surfaces the RULE5 FLAGS segment on family_note",
+          len(_e5) == 2 and "RULE5 FLAGS (report-only)" in _fam5 and "em/en dash" in _fam5, _fam5)
+    # Negative: a clean two-comment batch produces NO segment, proving the
+    # segment is driven by the flags firing rather than always appended.
+    _r5_neg = [{"comment": _P56_GOOD}, {"comment": _P36_LONG}]
+    _gen217.complete_json = lambda s, u, max_tokens=2000: _r5_neg.pop(0)
+    _e5, _d5, _m5, _p5, _fam5, _v5 = _gen217.generate_comments(_r5_rows, _r5_cfg)
+    check("rule5: wiring -- a clean batch produces NO RULE5 FLAGS segment (flag-driven, not unconditional)",
+          len(_e5) == 2 and "RULE5 FLAGS" not in _fam5, _fam5)
+finally:
+    _gen217.complete_json = _o_r5wire
 # [P65, 2026-07-30] The two checks below were REMOVED, not loosened again --
 # same authorization basis as P59 (the account owner's call about his own
 # voice, reviewed against real output). These three assertions replace the
