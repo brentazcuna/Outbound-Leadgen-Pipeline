@@ -63,10 +63,22 @@ _DEFAULT_LANES = [("A: test lane", ["q"], {"authorsIndustryId": ["67"]},
 
 
 def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
-                         ver_enabled=True, undecided=0):
+                         ver_enabled=True, undecided=0, pipeline_on=True,
+                         breaker="", gen_summary=None):
     """Run main.daily() with all stages mocked. `inject` (or None) is called
     inside a mocked stage to simulate Sheets retry pressure. `b1=True` makes the
     mocked verifier trip B1 (a breaker that latches without crashing).
+
+    `pipeline_on=False` / `breaker="..."` drive the two preflight() gates, which
+    run BEFORE the try/finally: either raises SystemExit and NO Run_Log is
+    written, so a preflight scenario reads `appended` for the ABSENCE of
+    cycle_status, not for its value.
+
+    `gen_summary` (a dict) overrides what the mocked generation.run() returns,
+    merged over the default contract. It is how the Stage-3 observability notes
+    -- dropped / gist_flagged / inflight_skipped / mirror_exceptions /
+    family_note / p36_note -- are driven non-empty so main.py's per-field note
+    wiring is actually exercised rather than only its two always-present keys.
 
     `lanes` is a list of (label, queries, overrides, finishedAt, n_items) and
     replaces apify_client.LANES for the run, so the lane loop, the per-lane
@@ -86,6 +98,8 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
     class _Cfg(_FakeCfg):
         generation_enabled = gen_enabled
         verifier_enabled = ver_enabled
+        pipeline_enabled = pipeline_on
+        breaker_tripped = breaker
     main.config_mod.load = lambda: _Cfg()
     main.queue_sync.run = lambda: {"unresolved": [], "consistency_flags": [],
                                    "scored_updated": 0, "undecided": undecided}
@@ -221,9 +235,12 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
 
     def fake_generation_run(cfg):
         gen_calls.append(cfg)
-        return {"generated": 7, "dropped": [], "gist_flagged": 0,
-                "inflight_skipped": [], "mirror_exceptions": [],
-                "expired_marked": 3}
+        summary = {"generated": 7, "dropped": [], "gist_flagged": 0,
+                   "inflight_skipped": [], "mirror_exceptions": [],
+                   "expired_marked": 3}
+        if gen_summary:
+            summary.update(gen_summary)
+        return summary
 
     main.generation.run = fake_generation_run
 
@@ -350,6 +367,12 @@ check("D breaker: process exits NON-ZERO (GitHub failure notification fires)",
 check("D breaker: Run_Log was written BEFORE the non-zero exit (truth logged first)",
       appended.get("_order") == ["append", "exit"], str(appended.get("_order")))
 check("D breaker: the B1 alert also fired", any(s == "B1 tripped" for s, _ in alerts), str(alerts))
+# main.py appends the verifier's reject_detail to Run_Log notes (src/main.py:283)
+# so the row names WHICH comment was killed, not merely that one was. Nothing
+# else asserted this wiring; a mutation that dropped the append left every other
+# D check green.
+check("D breaker: the reject detail is recorded in Run_Log notes",
+      "Queue_ID 9 (X): test" in appended.get("notes", ""), appended.get("notes", ""))
 
 # --- Lane A scenarios (2026-07-27). The lane loop, the derived B7 ceiling, the
 #     Run_Log lanes derivation and the scrape_time max, driven through the real
@@ -615,6 +638,79 @@ check("L empty-return note: a lane that returned rows writes no note "
       "(silent when nothing was missing -- the common case)",
       "returned 0 on the first call" not in appended.get("notes", ""),
       appended.get("notes", ""))
+
+# --- Scenario M: preflight, the FIRST gate in daily() and until now the only
+#     branch of it with zero whole-cycle coverage. preflight() runs BEFORE the
+#     try/finally, so both of its exits raise SystemExit and NO Run_Log is
+#     written -- a latched breaker or a disabled pipeline must not even leave a
+#     row claiming a cycle ran. The load-bearing assertion in each is the
+#     ABSENCE of cycle_status, which a gate moved inside the try (where the
+#     finally would still log) would flip. ---
+appended, alerts, exit_code = run_daily_capturing(inject=None, pipeline_on=False)
+check("M pipeline off: exits (SystemExit) rather than running the cycle",
+      exit_code not in (None, 0), str(exit_code))
+check("M pipeline off: NO Run_Log row written (preflight is before the finally)",
+      "cycle_status" not in appended, str(appended.get("cycle_status")))
+check("M pipeline off: it is not an error, so no alert is sent",
+      alerts == [], str(alerts))
+
+appended, alerts, exit_code = run_daily_capturing(inject=None, breaker="B5 hand-latched")
+check("M breaker latch: exits (SystemExit) rather than running the cycle",
+      exit_code not in (None, 0), str(exit_code))
+check("M breaker latch: NO Run_Log row written (preflight is before the finally)",
+      "cycle_status" not in appended, str(appended.get("cycle_status")))
+check("M breaker latch: the latch is alerted (unlike a plain pipeline pause)",
+      any(s == "Cycle blocked by breaker latch" for s, _ in alerts), str(alerts))
+check("M breaker latch: the alert body carries the latch reason",
+      any(b == "B5 hand-latched" for _, b in alerts), str(alerts))
+
+# --- Scenario N: the Stage-3 observability notes. main.py renders SIX optional
+#     generation.run() fields into Run_Log notes, each behind its own `if`
+#     (src/main.py:238-259). Every pre-existing scenario left all six empty, so
+#     the default fake returned []/0 for them and not one of the six branches
+#     was ever executed -- a mutation deleting any single append survived the
+#     whole suite. Driven all-non-empty here, each distinct substring pins one
+#     branch, so removing any one fails exactly one check. ---
+_gs = {"dropped": ["QID 5"], "gist_flagged": 2, "inflight_skipped": ["QID 6"],
+       "mirror_exceptions": ["P35: QID 7"], "family_note": "closer-hist 3/1/1",
+       "p36_note": "len cluster 2"}
+appended, alerts, exit_code = run_daily_capturing(inject=None, gen_summary=_gs)
+_n = appended.get("notes", "")
+check("N stage-3 notes: dropped-after-regen rendered",
+      "dropped after regen: ['QID 5']" in _n, _n)
+check("N stage-3 notes: gist-flagged count rendered",
+      "gist-flagged rows skipped: 2" in _n, _n)
+check("N stage-3 notes: regen-guard skip rendered (a lost write-back, not noise)",
+      "regen guard skipped: ['QID 6']" in _n, _n)
+check("N stage-3 notes: P35 mirror exceptions rendered",
+      "P35 mirror exceptions: ['P35: QID 7']" in _n, _n)
+check("N stage-3 notes: P59 closer histogram rendered",
+      "P59 closers: closer-hist 3/1/1" in _n, _n)
+check("N stage-3 notes: P36 length clustering rendered",
+      "P36 length clustering: len cluster 2" in _n, _n)
+check("N stage-3 notes: the cycle still exits 0 (these are observability, not faults)",
+      exit_code is None, str(exit_code))
+
+# --- Scenario O: the apify-retries note. The sheets-retry note is exercised to
+#     death (scenarios B/C); its apify twin (src/main.py:323-330) had no
+#     coverage at all. Drive the apify accumulator the same way _drive_retries
+#     drives the sheets one -- through the module's own _count_retry, after
+#     daily()'s reset -- and assert the finally renders it. The paired negative
+#     (no sheets-retry note here) proves this is the apify branch, not sheets
+#     bleeding through. ---
+def _drive_apify_retries():
+    main.apify_client._count_retry("429", 0.5)
+    main.apify_client._count_retry("429", 0.5)
+
+appended, alerts, exit_code = run_daily_capturing(inject=_drive_apify_retries)
+_n = appended.get("notes", "")
+check("O apify retries: the note is rendered with its count and by_status",
+      "apify retries: 2" in _n and "'429': 2" in _n, _n)
+check("O apify retries: the SHEETS note is silent (this is the apify branch)",
+      "sheets retries" not in _n, _n)
+check("O apify retries: retries alone do not exit non-zero (no breaker)",
+      exit_code is None, str(exit_code))
+main.apify_client.reset_retry_stats()
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

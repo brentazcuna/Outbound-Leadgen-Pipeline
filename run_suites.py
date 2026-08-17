@@ -1670,7 +1670,19 @@ SUITES = [
                               # below reads 905 -> 914 (author_profile wired)
                               # -> 926 (stratify quota fix + candidate-key
                               # guard) -> 937 (this).
-    ("tests_main_integration.py", 78),  # 74 -> 78: +4 for the scrape-seam
+    ("tests_main_integration.py", 96),  # 78 -> 96: +18 for the wiring-hardening
+                              # pass (scenarios M/N/O + one D check). M gives
+                              # preflight() its first whole-cycle coverage --
+                              # both SystemExit gates, asserting the ABSENCE of a
+                              # Run_Log row because preflight runs before the
+                              # finally. N drives all six Stage-3 observability
+                              # notes non-empty (each was a dead branch under the
+                              # old all-empty fake; a dropped append survived the
+                              # whole suite). O pins the apify-retries note, the
+                              # untested twin of the sheets one. Every addition
+                              # mutation-verified. RECOUNTED from
+                              # `grep -c '^PASS'`. [2026-08-17]
+                              # 74 -> 78: +4 for the scrape-seam
                               # refactor. The fake moved from the seam to the
                               # TRANSPORT -- it no longer simulates
                               # scrape_lane's control flow (`_lane_ptr`,
