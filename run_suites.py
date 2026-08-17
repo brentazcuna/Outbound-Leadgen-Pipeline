@@ -160,7 +160,7 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1955), # 1942 -> 1955: +13 for P98 rule5_flags detect-and-flag tests (#217); 1940 -> 1942: +2 for canary empty-200 guard (issue #208 false alarm); 1927 -> 1940: +13 for friendly network-distance + reply-date labels (Brent 2026-08-15); 1916 -> 1927: +11 for issue #205's PURE repair
+    ("tests_logic.py", 1956), # 1955 -> 1956: +1 net for replacing the rule5_flags source-grep with two behavioural wiring checks (drive generate_comments over the mocked seam; assert the RULE5 FLAGS segment fires/does-not-fire on family_note; P70 grep-not-behaviour); 1942 -> 1955: +13 for P98 rule5_flags detect-and-flag tests (#217); 1940 -> 1942: +2 for canary empty-200 guard (issue #208 false alarm); 1927 -> 1940: +13 for friendly network-distance + reply-date labels (Brent 2026-08-15); 1916 -> 1927: +11 for issue #205's PURE repair
                               # helper, src/repair_205.py's
                               # repair_shifted_inbound_row -- the row-35
                               # fixture straight from the issue's own report
