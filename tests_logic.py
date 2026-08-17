@@ -15151,6 +15151,98 @@ check("surface_preflight: check_inbound_dm_substitution is wired into check_surf
 check("surface_preflight: check_inbound_dm_no_restatement is wired into check_surfaces()",
       "check_inbound_dm_no_restatement()" in _i74.getsource(check_surfaces))
 
+# --- quote census: verbatim post-quote detection (#233, rule 5 / P99) ---------
+# The post-AWARE detector (src/quote_detect.py) and the census bucketing
+# (quote_census.bucket_rows). Read-only monitor; never gates. Fixtures are two
+# short posts; nothing here reads a sheet or makes a billed call.
+from src.quote_detect import quote_spans, MIN_RUN_WORDS
+from quote_census import bucket_rows
+
+_QC_POST = ("We need the right support at the right time for every kid, "
+            "not a one-size program.")
+_QC_LIFT = ("Totally agree. The right support at the right time is the whole "
+            "ballgame here.")
+
+check("quote_detect: MIN_RUN_WORDS is the rubric's four-word threshold",
+      MIN_RUN_WORDS == 4)
+
+# A >=4-word verbatim lift of the post is flagged, as the maximal run.
+_qc1 = quote_spans(_QC_LIFT, _QC_POST)
+check("quote_detect: a >=4-word verbatim lift of the post is flagged",
+      any("right support at the right time" in s for s in _qc1), _qc1)
+
+# A <=3-word shared term (the mirror-exception case) does NOT flag -- this is
+# the test that discriminates the threshold: mutate MIN_RUN_WORDS 4->3 and a
+# 3-word shared term begins to flag, failing here.
+_qc_post_term = "We lean on science of reading routines daily."
+_qc2 = quote_spans("Yes, science of reading is the backbone.", _qc_post_term)
+check("quote_detect: a <=3-word shared term (mirror exception) does NOT flag",
+      _qc2 == [], _qc2)
+
+# An all-stopword run long enough to hit the threshold does NOT flag -- the
+# content-word guard. Mutate the guard away and this begins to flag.
+_qc_post_stop = "It is what it is for now."
+_qc3 = quote_spans("Honestly it is what it is here.", _qc_post_stop)
+check("quote_detect: an all-function-word run does NOT flag (content guard)",
+      _qc3 == [], _qc3)
+
+# A DOUBLE-quoted >=2-word span that appears in the post flags even below the
+# 4-word run threshold -- the quotation path. Isolates it: "student agency" is
+# only two words, so only the quoted path can catch it.
+_qc_post_q = "Our whole model is student agency, full stop."
+_qc4 = quote_spans('I keep coming back to your "student agency" line.', _qc_post_q)
+check("quote_detect: a quoted >=2-word span present in the post flags",
+      "student agency" in _qc4, _qc4)
+
+# A genuine paraphrase with no verbatim overlap is clean -- the true negative,
+# rule 5's default.
+_qc5 = quote_spans(
+    "This resonates. Kids deserve help exactly when they struggle, not on a "
+    "fixed calendar.", _QC_POST)
+check("quote_detect: a paraphrase with no verbatim overlap is not flagged",
+      _qc5 == [], _qc5)
+
+# --- bucketing: PENDING / POSTED / not-evaluable as a strict partition --------
+def _qc_row(qid, url, comment, *, status="", cid="", decision="Approve"):
+    return {"Queue_ID": qid, "Post_URL": url, "Generated_Comment": comment,
+            "Posted_Status": status, "Posted_Comment_ID": cid,
+            "Reviewer_Decision": decision, "Author_Name": "A"}
+
+from src.core import normalize_url as _qc_nurl
+_QC_U1, _QC_U2, _QC_U3 = ("https://linkedin.com/feed/update/urn:li:activity:1",
+                          "https://linkedin.com/feed/update/urn:li:activity:2",
+                          "https://linkedin.com/feed/update/urn:li:activity:3")
+_qc_posts = {_qc_nurl(_QC_U1): _QC_POST,
+             _qc_nurl(_QC_U2): "unrelated post about weekend weather and coffee"}
+_qc_rows = [
+    _qc_row("Q1", _QC_U1, _QC_LIFT, status="Posted"),                 # posted, flagged (status)
+    _qc_row("Q2", _QC_U1, _QC_LIFT),                                  # pending, flagged
+    _qc_row("Q3", _QC_U2, "Nice unrelated weekend coffee note.", status="Posted"),  # posted, clean
+    _qc_row("Q4", _QC_U3, _QC_LIFT, status="Posted"),                # posted but NO post-text join
+    _qc_row("Q5", _QC_U1, _QC_LIFT, decision="Reject"),              # out of scope (rejected)
+    _qc_row("Q6", _QC_U1, "", decision="Approve"),                   # out of scope (no comment)
+    _qc_row("Q7", _QC_U1, _QC_LIFT, cid="urn:li:comment:99"),        # posted via EVIDENCE, flagged
+]
+_qc_res = bucket_rows(_qc_rows, _qc_posts)
+_qc_posted_flagged = {str(r["Queue_ID"]) for r, _ in _qc_res.posted.flagged}
+_qc_pending_flagged = {str(r["Queue_ID"]) for r, _ in _qc_res.pending.flagged}
+_qc_ne = {str(r["Queue_ID"]) for r, _ in _qc_res.not_evaluable}
+
+check("quote_census: posted evaluable counts Q1, Q3, Q7 (status + evidence paths)",
+      _qc_res.posted.evaluable == 3, _qc_res.posted.evaluable)
+check("quote_census: posted flagged = Q1 and Q7 (the lifts), not the clean Q3",
+      _qc_posted_flagged == {"Q1", "Q7"}, _qc_posted_flagged)
+check("quote_census: pending evaluable = 1 and flagged = Q2",
+      _qc_res.pending.evaluable == 1 and _qc_pending_flagged == {"Q2"},
+      (_qc_res.pending.evaluable, _qc_pending_flagged))
+check("quote_census: a row with no post-text join is NOT-EVALUABLE (Q4), never dropped",
+      _qc_ne == {"Q4"}, _qc_ne)
+check("quote_census: rejected (Q5) and comment-less (Q6) rows are out of scope",
+      "Q5" not in (_qc_posted_flagged | _qc_pending_flagged | _qc_ne)
+      and "Q6" not in (_qc_posted_flagged | _qc_pending_flagged | _qc_ne), True)
+check("quote_census: in_scope is a strict partition -- evaluable + not-evaluable = 5",
+      _qc_res.in_scope() == 5, _qc_res.in_scope())
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
