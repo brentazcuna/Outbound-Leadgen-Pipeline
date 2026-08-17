@@ -152,8 +152,10 @@ Recorded so each can be reviewed at the code-review gate.
    the new rule-5 clause must satisfy the rule-5 parity check (mirror the P99
    pattern). Mutation-verify any new/changed check by diffing the file, not by
    trusting a green counter (CLAUDE.md).
-2. **Suites** — `run_suites.py` floors raised, not lowered; new assertions
-   mutation-verified.
+2. **Suites** — this is a guidance + de-seed patch that adds **no new
+   mechanical check**, so no test is added, floors stay put (1987/96/25), and
+   there is nothing to mutation-verify. IF a later revision adds a code check,
+   that check gets mutation-verified and the floor raised then — not here.
 3. **Effect measurement (the real gate)** — after the next live generation cycle,
    re-run the closer census / a targeted count of the "quietly + took-vs-faded"
    construction over the fresh batch and compare to this spec's baseline
