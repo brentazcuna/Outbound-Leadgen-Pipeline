@@ -160,7 +160,7 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 1942), # 1940 -> 1942: +2 for canary empty-200 guard (issue #208 false alarm); 1927 -> 1940: +13 for friendly network-distance + reply-date labels (Brent 2026-08-15); 1916 -> 1927: +11 for issue #205's PURE repair
+    ("tests_logic.py", 1955), # 1942 -> 1955: +13 for P98 rule5_flags detect-and-flag tests (#217); 1940 -> 1942: +2 for canary empty-200 guard (issue #208 false alarm); 1927 -> 1940: +13 for friendly network-distance + reply-date labels (Brent 2026-08-15); 1916 -> 1927: +11 for issue #205's PURE repair
                               # helper, src/repair_205.py's
                               # repair_shifted_inbound_row -- the row-35
                               # fixture straight from the issue's own report
@@ -1670,7 +1670,19 @@ SUITES = [
                               # below reads 905 -> 914 (author_profile wired)
                               # -> 926 (stratify quota fix + candidate-key
                               # guard) -> 937 (this).
-    ("tests_main_integration.py", 78),  # 74 -> 78: +4 for the scrape-seam
+    ("tests_main_integration.py", 96),  # 78 -> 96: +18 for the wiring-hardening
+                              # pass (scenarios M/N/O + one D check). M gives
+                              # preflight() its first whole-cycle coverage --
+                              # both SystemExit gates, asserting the ABSENCE of a
+                              # Run_Log row because preflight runs before the
+                              # finally. N drives all six Stage-3 observability
+                              # notes non-empty (each was a dead branch under the
+                              # old all-empty fake; a dropped append survived the
+                              # whole suite). O pins the apify-retries note, the
+                              # untested twin of the sheets one. Every addition
+                              # mutation-verified. RECOUNTED from
+                              # `grep -c '^PASS'`. [2026-08-17]
+                              # 74 -> 78: +4 for the scrape-seam
                               # refactor. The fake moved from the seam to the
                               # TRANSPORT -- it no longer simulates
                               # scrape_lane's control flow (`_lane_ptr`,

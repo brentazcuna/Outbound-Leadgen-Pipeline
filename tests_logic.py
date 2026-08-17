@@ -3839,6 +3839,35 @@ check("P59: two connected questions pass",
       check_comment(_p59_base + " What holds past the first month? Is there a pattern?").ok)
 check("P59: three questions still fail",
       not check_comment(_p59_base + " What holds? Why? How so?").ok)
+
+# --- #217 Arm B+ rule 5: report-only detect-and-flag (rule5_flags) -----------
+# REPORT-ONLY -- these never gate. The paired assertion for that property is
+# that check_comment() still PASSES the same text (rule 5 is a prompt rule +
+# a review-time flag, not a mechanical fail), so a future edit that turns any
+# of this into a gate is caught here. Each positive case is the red-green pair
+# for one detection path: delete or break that path in rule5_flags and the
+# named test flips to red.
+import inspect as _i217
+from src.mechanical_checks import rule5_flags as _rule5
+from src import generation as _gen217
+
+check("rule5: clean text produces no flags", _rule5("The rollout is real and most districts stop at the training day.") == [])
+check("rule5: an em dash is flagged", "em/en dash" in _rule5("The gap — the one nobody watches — is where it dies."))
+check("rule5: an en dash is flagged", "em/en dash" in _rule5("Districts see a 20–30 percent drop after the training."))
+check("rule5: a plain hyphen is NOT a rule-5 dash flag (only em/en, like the inbound guard)",
+      _rule5("The K-3 drop-off is the part nobody watches.") == [])
+check("rule5: 'genuinely' is flagged as a named tell", "tell: genuinely" in _rule5("This is a genuinely hard problem for most teams."))
+check("rule5: 'what strikes me' is flagged as a named tell", "tell: what strikes me" in _rule5("What strikes me is how quietly the plan reverts."))
+check("rule5: two or more semicolons flag heavy semicolons", "heavy semicolons" in _rule5("It works; it holds; it lasts a while."))
+check("rule5: 'isn't X, it's Y' antithesis is flagged", "antithesis" in _rule5("The problem isn't the training, it's what happens after."))
+check("rule5: 'not so much X as Y' antithesis is flagged", "antithesis" in _rule5("It is not so much a coaching problem as a visibility one for districts."))
+check("rule5: 'less like X and more like Y' antithesis is flagged", "antithesis" in _rule5("That reads less like a training problem and more like an implementation one."))
+check("rule5: 'not X, but Y' antithesis is flagged", "antithesis" in _rule5("The issue is not motivation here, but the system that produced it."))
+check("rule5: report-only -- check_comment still PASSES text a rule-5 flag fires on (never a gate)",
+      check_comment(_p59_base + " This is a genuinely hard case — it isn't training, it's follow-through.").ok,
+      str(check_comment(_p59_base + " This is a genuinely hard case — it isn't training, it's follow-through.").failures))
+check("rule5: wiring -- rule5_flags is actually called in generate_comments (an unwired check is inert)",
+      "rule5_flags(" in _i217.getsource(_gen217.generate_comments))
 # [P65, 2026-07-30] The two checks below were REMOVED, not loosened again --
 # same authorization basis as P59 (the account owner's call about his own
 # voice, reviewed against real output). These three assertions replace the

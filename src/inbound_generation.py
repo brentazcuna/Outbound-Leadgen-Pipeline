@@ -89,6 +89,7 @@ from . import run_log
 from . import sheets
 from .claude_api import complete_json
 from .core import (
+    BANNED_DASH_RE,
     QUEUE,
     SCORED,
     normalize_url,
@@ -100,14 +101,15 @@ REPLY_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "inbound_reply_sy
 DM_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "inbound_dm_system.md"
 
 # En dash / em dash only -- the plain hyphen is untouched, deliberately. This
-# is a NEW inbound-only "read as hand-typed" rule (#166, Brent 2026-08-14),
-# not the comment pipeline's own P59 dash-as-separator measurement
+# is a "read as hand-typed" rule (#166, Brent 2026-08-14), not the comment
+# pipeline's own P59 dash-as-separator measurement
 # (mechanical_checks.count_dash_separators), which counts a much wider glyph
 # range including the plain hyphen used as a clause separator and never
 # gates. Conflating the two would either under-flag (missing hyphen-only
 # separators the rubric explicitly allows in moderation) or over-flag
-# (banning ordinary hyphenated words) -- neither is the rule asked for.
-_BANNED_DASH_RE = re.compile("[–—]")
+# (banning ordinary hyphenated words) -- neither is the rule asked for. The
+# glyph set is shared with the comment surface's rule 5 via core.BANNED_DASH_RE
+# so the two report-only checks cannot drift.
 
 
 def eligible_rows(eng_rows: list[dict]) -> list[dict]:
@@ -216,9 +218,9 @@ def _row_context(row: dict, scored_index: dict[str, dict],
 
 
 def _has_banned_dash(text: str) -> bool:
-    """PURE: does this draft contain an em or en dash (see _BANNED_DASH_RE)?
+    """PURE: does this draft contain an em or en dash (see core.BANNED_DASH_RE)?
     Report-only signal -- the caller flags, never rewrites or retries."""
-    return bool(_BANNED_DASH_RE.search(text or ""))
+    return bool(BANNED_DASH_RE.search(text or ""))
 
 
 def _build_user_message(row: dict, ctx: dict) -> str:

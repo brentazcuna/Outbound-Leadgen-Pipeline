@@ -59,6 +59,8 @@ import difflib
 import re
 from dataclasses import dataclass, field
 
+from .core import BANNED_DASH_RE
+
 DASH_INTERRUPTION_RE = re.compile(r"\s[-\u2010-\u2015\u2212]\s|\s[-\u2010-\u2015\u2212]\w|\w[-\u2010-\u2015\u2212]\s")
 # Whitespace test: a dash glyph with a space on EITHER side is a separator.
 # Bound on both sides (drop-off, K-3, 26-27) is spelling and fine.
@@ -353,6 +355,73 @@ def count_dash_separators(text: str) -> int:
     and inventing one here would re-create the rule he just removed."""
     bound_stripped = re.sub(r"(?<=\w)[-‐-―](?=\w)", "", text)
     return len(re.findall(r"[-‐-―−]", bound_stripped))
+
+
+# [#217, Arm B+ rule 5] Em dash / en dash ONLY -- the plain hyphen is
+# untouched, deliberately. The glyph set lives in `core.BANNED_DASH_RE`, shared
+# with the inbound surface's own `_has_banned_dash` so the two report-only
+# checks cannot drift. This is NOT count_dash_separators' wider P59 glyph range
+# (which includes the hyphen used as a clause separator and never gates): rule 5
+# re-bans the specific AI-tell glyphs, not Derek's own hyphen usage.
+
+# [#217, Arm B+ rule 5] Named AI-tells. A PROXY, and written down as one:
+# these are the concrete, regex-expressible members of the prompt's rule-5
+# list. What it knowingly MISSES (not mechanically detectable here, left to the
+# generator's own compliance and Derek's live read): the rule-of-three cadence,
+# over-balanced hedging. What it catches is the phrase-level tells plus a
+# heavy-semicolon heuristic. Non-exhaustive and subordinate to the prompt rule,
+# per the P43 pattern -- this surfaces the obvious ones for review, it does not
+# define the rule.
+_AI_TELL_RES: list[tuple[str, re.Pattern]] = [
+    ("genuinely", re.compile(r"\bgenuinely\b", re.IGNORECASE)),
+    ("what strikes me", re.compile(r"\bwhat strikes me\b", re.IGNORECASE)),
+    ("what lands hardest", re.compile(r"\bwhat lands hardest\b", re.IGNORECASE)),
+    ("the thing that jumps out", re.compile(r"\bthe thing that jumps out\b", re.IGNORECASE)),
+    ("the interesting thing about", re.compile(r"\bthe interesting thing about\b", re.IGNORECASE)),
+]
+
+# [#217, Arm B+ rule 5] The antithesis construction: negation-then-correction
+# (name an obvious reading only to overturn it). A PROXY for the CONSTRUCTION,
+# not a phrase list -- these patterns approximate the not-X-but-Y pivot the
+# prompt bans at the construction level. Report-only, so a false positive costs
+# a note; the patterns are deliberately anchored on the pivot's own connective
+# tissue (the negated verb rejoined by "it's"/"they're", "not so much ... as",
+# "less like ... more like", "not ..., but") rather than on any content words.
+_ANTITHESIS_RES: list[re.Pattern] = [
+    re.compile(r"\b(isn't|aren't|is not|are not|wasn't|weren't|it's not|they're not)\b"
+               r"[^.?!]*?,\s*(it'?s|they'?re|it is|they are)\b", re.IGNORECASE),
+    re.compile(r"\bnot so much\b[^.?!]*\bas\b", re.IGNORECASE),
+    re.compile(r"\bless like\b[^.?!]*\bmore like\b", re.IGNORECASE),
+    re.compile(r"\bnot\b[^.?!]*,\s*but\b", re.IGNORECASE),
+]
+
+
+def rule5_flags(text: str) -> list[str]:
+    """PURE [#217, Arm B+ rule 5]. REPORT-ONLY detect-and-flag for the three
+    rule-5 surface tells -- em/en dashes, named AI-tells, and the antithesis
+    construction -- returning a list of stable, human-readable flag labels for
+    whatever it finds (empty list = clean).
+
+    This never gates and never raises a mechanical failure, mirroring the
+    inbound reply/DM surface's own no-dash flag (src/inbound_generation, which
+    appends offending rows to a run-summary list rather than dropping them) and
+    the P59 count_dash_separators posture. Rule 5 is enforced at generation
+    time by the prompt; this is the visibility layer Derek reviews the live
+    output against, per the #217 gate (review post-land, not a pre-land block).
+    Making it a gate would risk B4-halting the pipeline on a compliance miss
+    the generator should have caught, which is the opposite of what a
+    review-time signal is for."""
+    flags: list[str] = []
+    if BANNED_DASH_RE.search(text):
+        flags.append("em/en dash")
+    for label, pat in _AI_TELL_RES:
+        if pat.search(text):
+            flags.append(f"tell: {label}")
+    if text.count(";") >= 2:
+        flags.append("heavy semicolons")
+    if any(pat.search(text) for pat in _ANTITHESIS_RES):
+        flags.append("antithesis")
+    return flags
 
 
 def ends_with_question(text: str) -> bool:

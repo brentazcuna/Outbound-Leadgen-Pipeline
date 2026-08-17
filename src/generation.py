@@ -36,9 +36,10 @@ from .mechanical_checks import (check_closer_families, check_closer_novelty,
                                 check_thesis_budget,
                                 check_value_prop_budget,
                                 closer_signature, family_allowance,
-                                family_share_report, uses_thesis_vocabulary)
+                                family_share_report, rule5_flags,
+                                uses_thesis_vocabulary)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_25.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_26.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 
@@ -465,6 +466,24 @@ def generate_comments(rows: list[dict], cfg: Config,
     # rejected alternative 3.
     if retroactive_family_blocks:
         family_note += f" | P77 retroactive family block: {retroactive_family_blocks}"
+
+    # [#217, Arm B+ rule 5] Rule-5 surface tells (em/en dashes, named AI-tells,
+    # antithesis construction), REPORT-ONLY -- never gates, exactly as the
+    # inbound surface's no-dash flag never gates. Rule 5 is enforced at
+    # generation time by the prompt; this surfaces any compliance miss on the
+    # accepted batch so Derek's post-land live review (#217 gate) has the signal
+    # rather than reading every comment by hand. Same optional-segment
+    # convention as the blocks above: appended only when it has something to say.
+    rule5_hits = [
+        (e["row"]["Author_Name"], flags)
+        for e in entries
+        if (flags := rule5_flags(e["comment"]))
+    ]
+    if rule5_hits:
+        family_note += (
+            f" | RULE5 FLAGS (report-only) {len(rule5_hits)}: "
+            + "; ".join(f"{name} [{', '.join(flags)}]" for name, flags in rule5_hits[:6])
+        )
 
     # P67: value-proposition spread, REPORTED ONLY -- never a gate. Rubric 2f
     # states the reasoning: a share is a batch property, not a per-comment
