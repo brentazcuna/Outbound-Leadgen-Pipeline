@@ -59,6 +59,8 @@ import difflib
 import re
 from dataclasses import dataclass, field
 
+from .core import BANNED_DASH_RE
+
 DASH_INTERRUPTION_RE = re.compile(r"\s[-\u2010-\u2015\u2212]\s|\s[-\u2010-\u2015\u2212]\w|\w[-\u2010-\u2015\u2212]\s")
 # Whitespace test: a dash glyph with a space on EITHER side is a separator.
 # Bound on both sides (drop-off, K-3, 26-27) is spelling and fine.
@@ -356,12 +358,11 @@ def count_dash_separators(text: str) -> int:
 
 
 # [#217, Arm B+ rule 5] Em dash / en dash ONLY -- the plain hyphen is
-# untouched, deliberately, exactly as the inbound surface's own
-# `src/inbound_generation._BANNED_DASH_RE` is. This is NOT
-# count_dash_separators' wider P59 glyph range (which includes the hyphen used
-# as a clause separator and never gates): rule 5 re-bans the specific AI-tell
-# glyphs, not Derek's own hyphen usage.
-_EM_EN_DASH_RE = re.compile("[–—]")
+# untouched, deliberately. The glyph set lives in `core.BANNED_DASH_RE`, shared
+# with the inbound surface's own `_has_banned_dash` so the two report-only
+# checks cannot drift. This is NOT count_dash_separators' wider P59 glyph range
+# (which includes the hyphen used as a clause separator and never gates): rule 5
+# re-bans the specific AI-tell glyphs, not Derek's own hyphen usage.
 
 # [#217, Arm B+ rule 5] Named AI-tells. A PROXY, and written down as one:
 # these are the concrete, regex-expressible members of the prompt's rule-5
@@ -411,7 +412,7 @@ def rule5_flags(text: str) -> list[str]:
     the generator should have caught, which is the opposite of what a
     review-time signal is for."""
     flags: list[str] = []
-    if _EM_EN_DASH_RE.search(text):
+    if BANNED_DASH_RE.search(text):
         flags.append("em/en dash")
     for label, pat in _AI_TELL_RES:
         if pat.search(text):

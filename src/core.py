@@ -32,6 +32,16 @@ from zoneinfo import ZoneInfo
 
 ET = ZoneInfo("America/New_York")
 
+# The em dash / en dash glyphs, banned as an AI "reads as hand-typed" tell on
+# both model-output surfaces that carry the rule: the comment pipeline's rule 5
+# (`mechanical_checks.rule5_flags`, #217) and the inbound reply/DM surface
+# (`inbound_generation._has_banned_dash`, #166). Defined ONCE here so the two
+# report-only checks cannot drift apart. Deliberately NARROWER than
+# `mechanical_checks.count_dash_separators`' P59 glyph range: this is em/en
+# only -- the plain hyphen (Derek's clause separator) is untouched and never
+# gated.
+BANNED_DASH_RE = re.compile("[–—]")
+
 
 def col_letter(n: int) -> str:
     """PURE: 1-indexed column number -> A1 letters. 26 -> Z, 27 -> AA.
