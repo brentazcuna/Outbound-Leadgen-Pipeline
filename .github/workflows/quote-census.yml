@@ -1,0 +1,43 @@
+name: Quote census (read-only)
+# Censuses the Comment_Review_Queue for comments that quote their source POST
+# verbatim (rule 5 "prefer paraphrase", P99/#229), joining each comment to its
+# Post_Text on Scored Posts by Post_URL, and prints the quote RATE for pending
+# and posted comments. Reads and nothing else.
+#
+# GOOGLE_SERVICE_ACCOUNT_JSON is the ONLY secret in the env. ANTHROPIC_API_KEY,
+# APIFY_TOKEN and the UNIPILE_* credentials are deliberately absent, so a billed
+# model call, a scrape and a POST are all impossible by construction.
+# quote_census.py and src/quote_detect.py import no write function -- the
+# read-only property holds at the code level too, not just by which credentials
+# are present. Same discipline as discrepancy-census.yml and poster-canary.yml.
+#
+# NOT A GATE and NOT AN ALERTER. It prints a report. Issue-based alerting on a
+# high rate is a separate follow-up (#234), deliberately deferred until the
+# detector's false-positive rate is known from real runs.
+#
+# DISPATCH: every piece must be on the SAME ref -- GitHub reads the workflow
+# file from the ref you dispatch, not from the default branch.
+#     gh workflow run quote-census.yml --ref <ref with the script and module>
+#
+# The weekly schedule makes it a standing measurement; there are no inputs on
+# purpose (the census is whole-queue by definition, and a slice input would
+# reintroduce the read-by-eye method that has produced wrong counts here before).
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 13 * * 1"   # Mondays 13:00 UTC
+
+jobs:
+  census:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Census verbatim post-quotes and quote rate
+        run: python quote_census.py
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
