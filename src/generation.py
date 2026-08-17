@@ -394,7 +394,7 @@ def generate_comments(rows: list[dict], cfg: Config,
     retroactive_family_blocks = 0
     for i, row in enumerate(rows):
         allowance = family_allowance(len(entries) + (len(rows) - i))
-        comment, fail_note, mirrored, closer_move, value_prop, retro_blocks = _generate_one(
+        comment, fail_note, mirrored, closer_move, value_prop, retro_blocks, over_soft = _generate_one(
             system, row, cfg.regen_max_cycles, closer_counts,
             family_counts, allowance, recent_families, recent_value_props,
             recent_thesis)
@@ -428,7 +428,8 @@ def generate_comments(rows: list[dict], cfg: Config,
             template_flags.append(f"{me}: {sem.failures[0]}")
         corpus.append((me, comment))
         entries.append({"row": row, "comment": comment, "mirrored": mirrored,
-                        "closer_move": closer_move, "value_prop": value_prop})
+                        "closer_move": closer_move, "value_prop": value_prop,
+                        "over_soft_at_accept": over_soft})
 
     # The B4 >50% tripwire moved to run() [P56]: it now fires AFTER write_queue
     # so the paid survivors are queued instead of discarded with the failures.
@@ -441,6 +442,29 @@ def generate_comments(rows: list[dict], cfg: Config,
     # judges every member on meaning.
     run_check = check_run_lengths([e["comment"] for e in entries])
     p36_note = "" if run_check.ok else "; ".join(run_check.failures)
+
+    # [#223, from #220] Soft-cap (COMMENT_SOFT_MAX_WORDS) run summary,
+    # REPORT-ONLY -- never gates, exactly like the P36 clustering note it rides
+    # in. Folded into p36_note so generate_comments' return arity and every
+    # caller stay unchanged, and no fifth surface is introduced. Appended only
+    # when the soft cap engaged for at least one comment (same optional-segment
+    # convention as family_note's UNPREVENTED/TEMPLATE/RULE5 blocks): on a run
+    # where nothing was ever over-soft the lever is inert and p36_note keeps its
+    # prior "" / clustering-only behaviour. over_soft_at_accept marks a comment
+    # that was hard-clean but past the soft cap at accept time; of those, one
+    # still over the cap in its FINAL (queued) text was NOT shortened by repair,
+    # the rest were.
+    soft_routed = [e for e in entries if e["over_soft_at_accept"]]
+    if soft_routed:
+        still_over = sum(1 for e in soft_routed
+                         if over_soft_length(e["comment"]) is not None)
+        shortened = len(soft_routed) - still_over
+        words = [len(e["comment"].split()) for e in entries]
+        mean_words = round(sum(words) / len(words), 1)
+        seg = (f"soft cap {COMMENT_SOFT_MAX_WORDS}w: {len(soft_routed)} over-soft "
+               f"at accept ({shortened} shortened by repair, {still_over} queued "
+               f"still over); mean {mean_words}w")
+        p36_note = f"{p36_note} | {seg}" if p36_note else seg
 
     # P59 post-batch audit. In-ladder budgeting (check_family_budget) should
     # already have prevented concentration, so a failure here means the
@@ -557,9 +581,14 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                   recent_families: list[int] | None = None,
                   recent_value_props: list[int] | None = None,
                   recent_thesis: list[bool] | None = None
-                  ) -> tuple[str | None, str, list[str], int | None, int | None, int]:
+                  ) -> tuple[str | None, str, list[str], int | None, int | None, int, bool]:
     """Returns (comment, fail_note, mirrored_terms, closer_move, value_prop,
-    retroactive_block_count) [P77: the 6th element].
+    retroactive_block_count, over_soft_at_accept) [#223: the 7th element].
+    over_soft_at_accept is True when this comment passed every HARD check while
+    over the SOFT length cap at some attempt (i.e. the soft_fallback path was
+    taken). REPORT-ONLY, exactly like retroactive_block_count: it lets
+    generate_comments summarise the soft cap's effect in p36_note and never
+    affects accept, drop, or B4.
     The generator declares any P35-listed/technical term it used under the
     mirror exception; only it sees the post, so only it can make that call.
     Declarations are logged to the run summary (a rubric-required output) and
@@ -673,7 +702,7 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             # for most of the batch, >50% dropped trips B4 after survivors
             # are queued: the systemic case stays loud with no new machinery.
             return (None, f"API failure: {type(exc).__name__}: {str(exc)[:120]}",
-                    [], None, None, retroactive_block_count)
+                    [], None, None, retroactive_block_count, soft_fallback is not None)
         comment = (result or {}).get("comment", "").strip() if isinstance(result, dict) else ""
         mirrored = result.get("mirrored_terms", []) if isinstance(result, dict) else []
         mirrored = [m for m in mirrored if isinstance(m, str)]
@@ -736,8 +765,12 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         hard_ok = check.ok and novelty.ok and budget.ok and vp_budget.ok and thesis.ok
         soft = over_soft_length(comment)
         if hard_ok and soft is None:
-            # short enough AND hard-clean -- accept fast path, unchanged
-            return comment, "", mirrored, closer_move, value_prop, retroactive_block_count
+            # short enough AND hard-clean -- accept fast path. [#223]
+            # soft_fallback is not None here iff an earlier attempt was
+            # over-soft and this attempt shortened it, which is exactly the
+            # over_soft_at_accept signal (a comment shortened by repair).
+            return (comment, "", mirrored, closer_move, value_prop,
+                    retroactive_block_count, soft_fallback is not None)
         if hard_ok:
             # [#221, from #220] Over the SOFT cap but every HARD check passed.
             # Do NOT accept yet and do NOT drop: record this hard-clean draft
@@ -764,8 +797,8 @@ def _generate_one(system: str, row: dict, max_cycles: int,
     # (no fallback) drops.
     if soft_fallback is not None:
         c, m, mv, vp = soft_fallback
-        return c, "", m, mv, vp, retroactive_block_count
-    return None, feedback, [], None, None, retroactive_block_count
+        return c, "", m, mv, vp, retroactive_block_count, True
+    return None, feedback, [], None, None, retroactive_block_count, False
 
 
 def _failure_histogram(dropped: list[str]) -> str:
