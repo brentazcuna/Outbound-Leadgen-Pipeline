@@ -3897,6 +3897,104 @@ try:
           len(_e5) == 2 and "RULE5 FLAGS" not in _fam5, _fam5)
 finally:
     _gen217.complete_json = _o_r5wire
+
+# --- #221, from #220: non-fatal SOFT word cap (95) ---------------------------
+# Pure seam first: over_soft_length is a plain word-count predicate and the
+# hard 20-150 bound in check_comment is UNCHANGED by this ticket -- both
+# asserted directly, no mocking needed.
+from src.mechanical_checks import COMMENT_SOFT_MAX_WORDS, over_soft_length
+
+_soft95 = " ".join(["word"] * 95)
+_soft96 = " ".join(["word"] * 96)
+check("soft cap: exactly 95 words is NOT over the soft cap",
+      over_soft_length(_soft95) is None, over_soft_length(_soft95))
+check("soft cap: 96 words IS over the soft cap and reports the count",
+      over_soft_length(_soft96) == 96, over_soft_length(_soft96))
+check("soft cap constant is pinned at 95 [#220]", COMMENT_SOFT_MAX_WORDS == 95)
+
+# Hard bound at 20-150 is untouched: a hard-clean 150-word body still passes
+# check_comment, and 151 still fails on P36 length. Built from repeated plain
+# words so nothing else in check_comment (dashes, vocab, closers, sycophancy)
+# can trip -- the only thing under test is the word-count boundary itself.
+_hard150 = "Districts see real change when someone actually watches. " + " ".join(["word"] * 142)
+_hard151 = _hard150 + " word"
+check("soft cap ticket did not move the hard bound: 150 words still passes",
+      len(_hard150.split()) == 150 and check_comment(_hard150).ok,
+      (len(_hard150.split()), check_comment(_hard150).failures))
+check("soft cap ticket did not move the hard bound: 151 words still hard-fails on P36",
+      len(_hard151.split()) == 151 and not check_comment(_hard151).ok
+      and any("P36 length" in f for f in check_comment(_hard151).failures),
+      (len(_hard151.split()), check_comment(_hard151).failures))
+
+# Behavioural seam: drive generate_comments across the mocked complete_json
+# seam, same offline technique as the rule5 wiring block just above. Proves
+# the ladder ROUTES an over-soft-but-hard-clean draft through repair with a
+# named shorten target, QUEUES it even if it never shortens, and never lets
+# the soft path weaken a genuine hard failure.
+#
+# _soft_over: hard-clean and over the 95-word soft cap -- _P56_GOOD (hard-
+# clean, well under 95 words) padded past it with a word that trips no rule
+# (not banned vocab, not a closer/scaffold phrase). Verified below, not
+# assumed.
+_soft_over = _P56_GOOD + " " + " ".join(["district"] * 80)
+check("soft-cap fixture: _soft_over is hard-clean AND over the soft cap",
+      check_comment(_soft_over).ok and (over_soft_length(_soft_over) or 0) > 95,
+      (len(_soft_over.split()), check_comment(_soft_over).failures))
+# _hard_fail: genuinely hard-fails (P27 exclamation) so the soft path must
+# never rescue it.
+_hard_fail = _P56_GOOD + "!"
+check("soft-cap fixture: _hard_fail genuinely fails a hard check (P27)",
+      not check_comment(_hard_fail).ok
+      and any("P27 exclamation point" in f for f in check_comment(_hard_fail).failures),
+      check_comment(_hard_fail).failures)
+
+_o_soft = _gen217.complete_json
+try:
+    _soft_cfg = _NS2(regen_max_cycles=2)
+
+    # 1. long -> short on repair: attempt 0 returns the over-soft hard-clean
+    #    draft (routed to repair, not accepted, not dropped); attempt 1 (the
+    #    repair call) returns a short hard-clean draft, which is accepted.
+    _soft_calls1: list[tuple[str, str]] = []
+    _soft_seq1 = [{"comment": _soft_over}, {"comment": _P56_GOOD}]
+    def _soft_mock1(s, u, max_tokens=2000):
+        _soft_calls1.append((s, u))
+        return _soft_seq1.pop(0)
+    _gen217.complete_json = _soft_mock1
+    _e_s1, _d_s1, _m_s1, _p_s1, _fam_s1, _v_s1 = _gen217.generate_comments(
+        [_srow("https://x/soft-1")], _soft_cfg)
+    check("soft cap: over-soft draft repairs down to a short draft and is queued",
+          len(_e_s1) == 1 and _e_s1[0]["comment"] == _P56_GOOD,
+          [e["comment"] for e in _e_s1])
+    check("soft cap: the repair call carried the shorten-to-95 target",
+          len(_soft_calls1) == 2
+          and "shorten to at most 95 words" in _soft_calls1[1][1],
+          f"n_calls={len(_soft_calls1)}")
+
+    # 2. persistently long: the SAME over-soft hard-clean draft on every
+    #    attempt (ladder exhausted). Queued anyway -- never dropped, never
+    #    part of the B4 drop set.
+    _soft_seq2 = [{"comment": _soft_over}] * 3
+    _gen217.complete_json = lambda s, u, max_tokens=2000: _soft_seq2.pop(0)
+    _e_s2, _d_s2, _m_s2, _p_s2, _fam_s2, _v_s2 = _gen217.generate_comments(
+        [_srow("https://x/soft-2")], _soft_cfg)
+    check("soft cap: a stubbornly over-soft draft is QUEUED, not dropped",
+          len(_e_s2) == 1 and _e_s2[0]["comment"] == _soft_over,
+          [e["comment"] for e in _e_s2])
+    check("soft cap: a stubbornly over-soft draft never enters the drop/B4 set",
+          _d_s2 == [], _d_s2)
+
+    # 3. genuine hard failure: the soft path must not weaken a real hard
+    #    failure -- still drops, exactly as before this ticket.
+    _soft_seq3 = [{"comment": _hard_fail}] * 3
+    _gen217.complete_json = lambda s, u, max_tokens=2000: _soft_seq3.pop(0)
+    _e_s3, _d_s3, _m_s3, _p_s3, _fam_s3, _v_s3 = _gen217.generate_comments(
+        [_srow("https://x/soft-3")], _soft_cfg)
+    check("soft cap: a genuine hard failure still drops (soft path does not weaken hard checks)",
+          _e_s3 == [] and len(_d_s3) == 1, (_e_s3, _d_s3))
+finally:
+    _gen217.complete_json = _o_soft
+
 # [P65, 2026-07-30] The two checks below were REMOVED, not loosened again --
 # same authorization basis as P59 (the account owner's call about his own
 # voice, reviewed against real output). These three assertions replace the
