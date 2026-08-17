@@ -30,14 +30,14 @@ from .core import (
     RUBRIC_VERSION, SCORED, SCORED_POSTS_COLUMNS, extract_activity_id,
     normalize_url, now_et, parse_date, rows_to_dicts,
 )
-from .mechanical_checks import (check_closer_families, check_closer_novelty,
-                                check_comment, check_family_budget,
-                                check_run_lengths, check_semantic_novelty,
-                                check_thesis_budget,
+from .mechanical_checks import (COMMENT_SOFT_MAX_WORDS, check_closer_families,
+                                check_closer_novelty, check_comment,
+                                check_family_budget, check_run_lengths,
+                                check_semantic_novelty, check_thesis_budget,
                                 check_value_prop_budget,
                                 closer_signature, family_allowance,
-                                family_share_report, rule5_flags,
-                                uses_thesis_vocabulary)
+                                family_share_report, over_soft_length,
+                                rule5_flags, uses_thesis_vocabulary)
 
 RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_26.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
@@ -608,6 +608,11 @@ def _generate_one(system: str, row: dict, max_cycles: int,
     # (see the end of the loop body), not from string-matching feedback text.
     draft_needs_new_closer: bool = False
     retroactive_block_count = 0
+    # [#221, from #220] A hard-clean draft that is over the SOFT length cap.
+    # Held so the ladder can keep trying to shorten it without ever treating
+    # it as a hard failure or a drop candidate -- see the `hard_ok` branch
+    # below and the terminal fallback after the loop.
+    soft_fallback: tuple[str, list[str], int | None, int | None] | None = None
     for attempt in range(max_cycles + 1):
         # [P77] D1: repair is contradiction-bound on a closer-type failure.
         # prompts/repair_system.md tells the repair pass to preserve the
@@ -728,8 +733,23 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         # proposition, because P73 moved the LABEL (VP1 100% -> 59%) and the
         # verifier's wording-reuse flag rate did not move with it (94%).
         thesis = check_thesis_budget(comment, recent_thesis or [])
-        if check.ok and novelty.ok and budget.ok and vp_budget.ok and thesis.ok:
+        hard_ok = check.ok and novelty.ok and budget.ok and vp_budget.ok and thesis.ok
+        soft = over_soft_length(comment)
+        if hard_ok and soft is None:
+            # short enough AND hard-clean -- accept fast path, unchanged
             return comment, "", mirrored, closer_move, value_prop, retroactive_block_count
+        if hard_ok:
+            # [#221, from #220] Over the SOFT cap but every HARD check passed.
+            # Do NOT accept yet and do NOT drop: record this hard-clean draft
+            # as a queueable fallback and route it through the ladder to try
+            # to shorten. A named shorten target drives the repair pass
+            # (#222). draft_needs_new_closer is False here (novelty/budget
+            # passed), so attempt 1 repairs.
+            soft_fallback = (comment, mirrored, closer_move, value_prop)
+            feedback = f"shorten to at most {COMMENT_SOFT_MAX_WORDS} words (currently {soft})"
+            draft, draft_mirrored, draft_move, draft_vp = comment, mirrored, closer_move, value_prop
+            draft_needs_new_closer = False
+            continue
         feedback = "; ".join(check.failures + novelty.failures + budget.failures
                              + vp_budget.failures + thesis.failures)
         draft, draft_mirrored, draft_move, draft_vp = comment, mirrored, closer_move, value_prop
@@ -738,6 +758,13 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         # checks whose failure means the closer/move itself must change, so
         # a failure from either one disqualifies repair for the next attempt.
         draft_needs_new_closer = bool(novelty.failures) or bool(budget.failures)
+    # [#221, from #220] Ladder exhausted. A hard-clean-but-over-soft fallback
+    # is QUEUED, never dropped -- so a stubborn length overage costs no
+    # supply and never enters the B4 >50% set. Only a genuine hard failure
+    # (no fallback) drops.
+    if soft_fallback is not None:
+        c, m, mv, vp = soft_fallback
+        return c, "", m, mv, vp, retroactive_block_count
     return None, feedback, [], None, None, retroactive_block_count
 
 

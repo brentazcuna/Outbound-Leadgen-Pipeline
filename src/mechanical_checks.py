@@ -346,6 +346,24 @@ def check_comment(text: str, mirrored_terms: set[str] | None = None,
     return CheckResult(ok=not fails, failures=fails)
 
 
+# [#221, from #220] Non-fatal SOFT length cap, pinned from the live POSTED
+# `Generated_Comment` distribution measured 2026-08-17: mean ~102 / median 101
+# words. 95 is the top of Derek's ~85-95 ideal band; the hard 150-word ceiling
+# above is a practical no-op against that distribution (max observed length
+# 144). Deliberately NOT part of `check_comment`/`CheckResult` -- it must never
+# fail a draft, drop it, or count toward B4. See `over_soft_length` below.
+COMMENT_SOFT_MAX_WORDS = 95
+
+
+def over_soft_length(text: str) -> int | None:
+    """Word count when the draft exceeds the SOFT cap, else None. [#220]
+    Non-fatal: unlike check_comment's hard 20-150 bound this never appears
+    in CheckResult.failures and never contributes to a drop or B4. Same
+    word-splitting as check_comment (text.split())."""
+    n = len(text.split())
+    return n if n > COMMENT_SOFT_MAX_WORDS else None
+
+
 def count_dash_separators(text: str) -> int:
     """PURE [P59]: how many dashes are used as clause separators. The P34
     whitespace test survives as a MEASUREMENT -- a dash with space on either
