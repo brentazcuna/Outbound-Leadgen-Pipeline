@@ -150,8 +150,8 @@ def main() -> int:
     print(f"VERBATIM POST-QUOTE CENSUS -- measured {measured}   READ ONLY, nothing written")
     print(f"{len(rows)} queue rows; {result.in_scope()} in scope "
           f"(posted or approved-pending, with a comment)")
-    print("A 'quote' = a >=4-word verbatim lift of the post, or a quoted >=2-word")
-    print("span that appears in it. Report-only: rule 5 never gates. See P99/#229.")
+    print("A 'quote' = a verbatim lift of the post that, after boundary stopwords")
+    print("are trimmed, is still >=4 words. Report-only: rule 5 never gates. See P99/#229.")
     print("=" * 78)
 
     _print_bucket(result.posted, row_of)

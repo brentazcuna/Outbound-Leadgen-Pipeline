@@ -141,3 +141,44 @@ count taken off the live queue).
   POSTED quote rate exceeds a bound — after the false-positive rate is measured.
 - **Persistent flag:** if wanted, write a review-only note column; requires the
   append-never-insert + `onEdit` care that v1 avoids entirely.
+
+---
+
+## Precision pass v1.1 (#239, added 2026-08-17 after the first live run)
+
+**Measured, not hypothetical.** First live run of `quote-census.yml` (run
+`32050479786`, 2026-08-17 17:28 UTC, master): POSTED 86/206 = 42%, PENDING
+41/137 = 30%, **0 not-evaluable** (the Post_URL join covered every in-scope
+row). A scan of the 156 flagged spans shows the raw rate is dominated by false
+positives; the true distinctive-phrase-lift rate looks ~10-15% (near Derek's
+~10%). The v1 assumption "the 4-word threshold IS the mirror exclusion" is only
+mostly true: a 3-word domain term crosses 4 words when an article rides along.
+
+**Three FP classes, and the principled fix for each (all in `src/quote_detect.py`,
+no denylist):**
+
+1. **Article-inflated domain terms** (`"the science of reading"`) and
+   **generic boundary-function-word 4-grams** (`"the right side of"`,
+   `"to the connected text"`) -> **trim leading/trailing stopword tokens, then
+   require the TRIMMED run >= MIN_RUN_WORDS (4).** `"the science of reading"` ->
+   `"science of reading"` (3) -> drops. `"move from insights to implementation"`
+   (5, no boundary stops) -> survives. `"right support at the right time"` (6
+   after trimming a leading `the`) -> survives. Report the trimmed span.
+2. **Contraction artifacts** (`"and then doesn t"`) -> **strip intra-word
+   apostrophes (straight and typographic) before tokenizing**, so `doesn't` is
+   one token.
+3. **Short quoted terms** (`"small groups"`, `"zero minutes"`) -> **unify the
+   quoted path under the same trimmed->=4 rule** via one shared `_qualifies()`
+   helper used by both paths (also removes the run/quoted duplication the #236
+   review flagged). This DROPS the v1 "quoted >=2-word span flags" behavior;
+   the corresponding test flips to "a quoted short span does NOT flag, a quoted
+   >=4-word lift does."
+
+**Precision over recall, deliberately.** This is an ALERT-RATE metric; losing a
+few borderline true positives to make the number mean something is the right
+trade. Stated here as the proxy it is.
+
+**Still:** read-only, no gate, no surface/rubric/core change, no version bump;
+mutation-verified; floor updated; re-run the census after merge and record the
+new rate on #239. **Blocks #234** (do not wire the alerter until the rate is
+precise).

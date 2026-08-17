@@ -15166,33 +15166,67 @@ _QC_LIFT = ("Totally agree. The right support at the right time is the whole "
 check("quote_detect: MIN_RUN_WORDS is the rubric's four-word threshold",
       MIN_RUN_WORDS == 4)
 
-# A >=4-word verbatim lift of the post is flagged, as the maximal run.
+# A >=4-word verbatim lift of the post is flagged, reported as the TRIMMED run
+# (the leading "the" of "the right support at the right time" is trimmed off).
 _qc1 = quote_spans(_QC_LIFT, _QC_POST)
 check("quote_detect: a >=4-word verbatim lift of the post is flagged",
       any("right support at the right time" in s for s in _qc1), _qc1)
 
-# A <=3-word shared term (the mirror-exception case) does NOT flag -- this is
-# the test that discriminates the threshold: mutate MIN_RUN_WORDS 4->3 and a
-# 3-word shared term begins to flag, failing here.
+# A <=3-word shared term (the mirror-exception case) does NOT flag -- discriminates
+# the threshold: mutate MIN_RUN_WORDS 4->3 and a 3-word shared term begins to flag.
 _qc_post_term = "We lean on science of reading routines daily."
 _qc2 = quote_spans("Yes, science of reading is the backbone.", _qc_post_term)
 check("quote_detect: a <=3-word shared term (mirror exception) does NOT flag",
       _qc2 == [], _qc2)
 
-# An all-stopword run long enough to hit the threshold does NOT flag -- the
-# content-word guard. Mutate the guard away and this begins to flag.
+# PRECISION PASS (#239): an article-inflated domain term does NOT flag. The raw
+# run "the science of reading" is FOUR words and would flag without trimming;
+# after trimming the boundary "the" it is 3 words ("science of reading") and
+# drops. Mutate `_qualifies` to skip trimming and this begins to flag.
+_qc_post_art = "We lean on the science of reading every single day."
+_qc_art = quote_spans("Yes, the science of reading is the backbone here.", _qc_post_art)
+check("quote_detect: an article-inflated 3-word term does NOT flag (boundary trim)",
+      _qc_art == [], _qc_art)
+
+# A genuine >=4-word lift with no boundary stopwords survives the trim intact.
+_qc_post_surv = "We need to move from insights to implementation this year."
+_qc_surv = quote_spans("Love this -- move from insights to implementation, exactly.",
+                       _qc_post_surv)
+check("quote_detect: a 4+-word lift with no boundary stopwords survives the trim",
+      any("move from insights to implementation" in s for s in _qc_surv), _qc_surv)
+
+# An all-stopword run long enough to hit the raw threshold does NOT flag: trimming
+# strips it to empty. Mutate `_qualifies` to skip trimming and this begins to flag.
 _qc_post_stop = "It is what it is for now."
 _qc3 = quote_spans("Honestly it is what it is here.", _qc_post_stop)
-check("quote_detect: an all-function-word run does NOT flag (content guard)",
+check("quote_detect: an all-function-word run does NOT flag (trims to empty)",
       _qc3 == [], _qc3)
 
-# A DOUBLE-quoted >=2-word span that appears in the post flags even below the
-# 4-word run threshold -- the quotation path. Isolates it: "student agency" is
-# only two words, so only the quoted path can catch it.
+# PRECISION PASS (#239): an intra-word apostrophe is stripped so a contraction is
+# ONE token. "doesn't scale for us" reads as a clean 4-word content run; without
+# the strip the tokenizer emits "doesn" + "t" and the reported span carries a
+# bare " t ". Mutate `_APOSTROPHE_RE` handling away and "doesnt scale for us"
+# no longer appears in any span.
+_qc_post_c = "that approach doesn't scale for us at all"
+_qc_c = quote_spans("Honestly I think that approach doesn't scale for us here",
+                    _qc_post_c)
+check("quote_detect: an intra-word apostrophe is stripped (contraction is one token)",
+      any("doesnt scale for us" in s for s in _qc_c), _qc_c)
+
+# PRECISION PASS (#239): the v1 "quoted >=2-word span flags" behavior is DROPPED.
+# A short quoted mirror term no longer flags (only two words, below the >=4 rule).
 _qc_post_q = "Our whole model is student agency, full stop."
 _qc4 = quote_spans('I keep coming back to your "student agency" line.', _qc_post_q)
-check("quote_detect: a quoted >=2-word span present in the post flags",
-      "student agency" in _qc4, _qc4)
+check("quote_detect: a short quoted span (<4 words) does NOT flag (unified >=4 rule)",
+      _qc4 == [], _qc4)
+
+# ...but a quoted >=4-word lift still flags -- it is itself a >=4-word verbatim
+# run, caught by the single path with no separate quoted machinery.
+_qc_post_q4 = "the whole idea is student agency drives real learning for kids"
+_qc4b = quote_spans('I love your "student agency drives real learning" framing.',
+                    _qc_post_q4)
+check("quote_detect: a quoted >=4-word lift present in the post flags",
+      any("student agency drives real learning" in s for s in _qc4b), _qc4b)
 
 # A genuine paraphrase with no verbatim overlap is clean -- the true negative,
 # rule 5's default.
