@@ -15482,6 +15482,107 @@ check("quote_census: rejected (Q5) and comment-less (Q6) rows are out of scope",
 check("quote_census: in_scope is a strict partition -- evaluable + not-evaluable = 5",
       _qc_res.in_scope() == 5, _qc_res.in_scope())
 
+# --- thesis census: fitted thesis-import detection (#250) ---------------------
+# The post-AWARE closer detector (src/thesis_detect.py) and the census bucketing
+# (thesis_census.bucket_rows). Read-only monitor; never gates. Same P50/P99 seam
+# as the quote census: it sees the post, so it can do the found-not-fitted check
+# the post-blind surfaces cannot. Fixtures are short posts; no sheet, no billed
+# call. The rule (#252) does NOT ban the thesis as a destination -- it bans
+# reaching it GENERICALLY, so the flag is a cluster term in the closer that the
+# POST does not itself use.
+from src.thesis_detect import thesis_import_spans, closer_of
+
+# FITTED: a single-school win post; the closer imports "whole district's
+# knowledge", a thesis-cluster concept the post never raises -> flagged.
+_TC_POST = ("Huge week for Gulfton Elementary. We hit an A rating after three "
+            "years of hard work by this staff.")
+_TC_FIT = ("Congrats to the team. The real question is whether the moves that "
+           "drove Gulfton to an A become the whole district's knowledge and not "
+           "just Gulfton's.")
+_tc1 = thesis_import_spans(_TC_FIT, _TC_POST)
+check("thesis_detect: a cluster term in the closer ABSENT from the post is flagged",
+      any("collective-vs-individual" in s for s in _tc1), _tc1)
+
+# FOUND (the found-not-fitted discriminator): when the POST itself is about
+# spreading across classrooms, a closer that uses "spread across classrooms" is
+# FOUND, not fitted -> NOT flagged. Mutate away the `post_re` guard (the
+# `if pat.post_re.search(npost): continue` line) and this begins to flag.
+_tc_post_spread = ("How do we help great teaching spread across classrooms "
+                   "instead of staying in one room?")
+_tc2 = thesis_import_spans(
+    "Love this. So how do you help that spread across classrooms without the "
+    "principal in the middle?", _tc_post_spread)
+check("thesis_detect: a cluster term the POST itself uses is FOUND, not flagged",
+      _tc2 == [], _tc2)
+
+# TRUE NEGATIVE: a closer with no cluster vocabulary at all is clean.
+_tc_post_coh = "We just wrapped our first cohort of new-teacher mentors."
+_tc3 = thesis_import_spans(
+    "Congrats on the first cohort. What surprised you most about how the "
+    "mentors paired up?", _tc_post_coh)
+check("thesis_detect: a closer with no thesis-cluster vocabulary is not flagged",
+      _tc3 == [], _tc3)
+
+# CLOSER-ONLY scope (the closer_of discriminator): a thematic import buried
+# mid-comment, with a clean LAST sentence, is out of scope by design. Mutate
+# closer_of to return the whole comment and this begins to flag.
+_tc4 = thesis_import_spans(
+    "The visibility problem is real and things quietly fade across classrooms. "
+    "But congrats -- what are you most proud of this year?",
+    "Proud to share our team's award this week.")
+check("thesis_detect: a thesis import buried mid-comment (clean closer) is not flagged",
+      _tc4 == [] and "proud of this year" in closer_of(
+          "x. But congrats -- what are you most proud of this year?"), _tc4)
+
+# The quietly-fade / took-vs-reverted frames flag when absent from the post.
+_tc5 = thesis_import_spans(
+    "Glad it landed. Six weeks out, does anyone know which routines stuck and "
+    "which quietly slid back?",
+    "Teachers loved the October PD session on small-group routines.")
+check("thesis_detect: the quietly-fade and took-vs-reverted frames are flagged",
+      any("quietly-fade" in s for s in _tc5) and any("took-vs-reverted" in s for s in _tc5),
+      _tc5)
+
+# --- bucketing: PENDING / POSTED / not-evaluable as a strict partition --------
+from thesis_census import bucket_rows as _tc_bucket
+def _tc_row(qid, url, comment, *, status="", cid="", decision="Approve"):
+    return {"Queue_ID": qid, "Post_URL": url, "Generated_Comment": comment,
+            "Posted_Status": status, "Posted_Comment_ID": cid,
+            "Reviewer_Decision": decision, "Author_Name": "A"}
+_TC_U1, _TC_U2, _TC_U3 = ("https://linkedin.com/feed/update/urn:li:activity:11",
+                          "https://linkedin.com/feed/update/urn:li:activity:12",
+                          "https://linkedin.com/feed/update/urn:li:activity:13")
+_tc_posts = {_qc_nurl(_TC_U1): _TC_POST, _qc_nurl(_TC_U2): _tc_post_coh}
+_tc_clean_comment = ("Congrats on the first cohort. What surprised you most "
+                     "about how the mentors paired up?")
+_tc_rows = [
+    _tc_row("T1", _TC_U1, _TC_FIT, status="Posted"),            # posted, flagged (status)
+    _tc_row("T2", _TC_U1, _TC_FIT),                             # pending, flagged
+    _tc_row("T3", _TC_U2, _tc_clean_comment, status="Posted"),  # posted, clean
+    _tc_row("T4", _TC_U3, _TC_FIT, status="Posted"),           # posted but NO post-text join
+    _tc_row("T5", _TC_U1, _TC_FIT, decision="Reject"),         # out of scope (rejected)
+    _tc_row("T6", _TC_U1, "", decision="Approve"),             # out of scope (no comment)
+    _tc_row("T7", _TC_U1, _TC_FIT, cid="urn:li:comment:77"),   # posted via EVIDENCE, flagged
+]
+_tc_res = _tc_bucket(_tc_rows, _tc_posts)
+_tc_posted_flagged = {str(r["Queue_ID"]) for r, _ in _tc_res.posted.flagged}
+_tc_pending_flagged = {str(r["Queue_ID"]) for r, _ in _tc_res.pending.flagged}
+_tc_neval = {str(r["Queue_ID"]) for r, _ in _tc_res.not_evaluable}
+check("thesis_census: posted evaluable counts T1, T3, T7 (status + evidence paths)",
+      _tc_res.posted.evaluable == 3, _tc_res.posted.evaluable)
+check("thesis_census: posted flagged = T1 and T7 (the imports), not the clean T3",
+      _tc_posted_flagged == {"T1", "T7"}, _tc_posted_flagged)
+check("thesis_census: pending evaluable = 1 and flagged = T2",
+      _tc_res.pending.evaluable == 1 and _tc_pending_flagged == {"T2"},
+      (_tc_res.pending.evaluable, _tc_pending_flagged))
+check("thesis_census: a row with no post-text join is NOT-EVALUABLE (T4), never dropped",
+      _tc_neval == {"T4"}, _tc_neval)
+check("thesis_census: rejected (T5) and comment-less (T6) rows are out of scope",
+      "T5" not in (_tc_posted_flagged | _tc_pending_flagged | _tc_neval)
+      and "T6" not in (_tc_posted_flagged | _tc_pending_flagged | _tc_neval), True)
+check("thesis_census: in_scope is a strict partition -- evaluable + not-evaluable = 5",
+      _tc_res.in_scope() == 5, _tc_res.in_scope())
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
