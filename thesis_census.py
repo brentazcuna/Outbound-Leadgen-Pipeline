@@ -31,12 +31,11 @@ on a high rate is a deliberate follow-up (the #234 posture for the quote-census)
 gated on first measuring the detector's false-positive rate on real data -- an
 alerter wired before that risks crying wolf, the poster-canary #208 failure.
 
-NOT gate, NOT alerter: it prints a report. The `main()` wiring and the workflow
-land in #253; this file's classifier is pure and unit-tested (#251).
+NOT gate, NOT alerter: it prints a report. The pure classifier (`bucket_rows`)
+is unit-tested (#251); the `main()` I/O wiring and the workflow are #253.
 """
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -167,9 +166,6 @@ def main() -> int:
         qid = str(r.get("Queue_ID", "")).strip()
         print(f"  Queue_ID {qid}  sheet row {row_of.get(qid, '?')}  bucket={label}")
 
-    by = Counter()
-    by["posted flagged"] = len(result.posted.flagged)
-    by["pending flagged"] = len(result.pending.flagged)
     print(f"\n{'=' * 78}")
     print(f"SUMMARY  posted {_rate(result.posted)}   pending {_rate(result.pending)}   "
           f"not-evaluable {len(result.not_evaluable)}")
