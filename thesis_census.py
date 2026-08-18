@@ -36,10 +36,13 @@ land in #253; this file's classifier is pure and unit-tested (#251).
 """
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
-from src import ledger
-from src.core import normalize_url
+from src import ledger, sheets
+from src.core import (QUEUE, QUEUE_COLUMNS, SCORED, SCORED_POSTS_COLUMNS,
+                      normalize_url, rows_to_dicts)
 from src.thesis_detect import thesis_import_spans
 
 
@@ -92,3 +95,88 @@ def bucket_rows(rows: list[dict], post_by_url: dict[str, str]) -> CensusResult:
         if spans:
             bucket.flagged.append((r, spans))
     return CensusResult(posted, pending, not_evaluable)
+
+
+def _rate(bucket: Bucket) -> str:
+    if bucket.evaluable == 0:
+        return "n/a (0 evaluable)"
+    pct = 100 * len(bucket.flagged) / bucket.evaluable
+    return f"{len(bucket.flagged)}/{bucket.evaluable} = {pct:.0f}%"
+
+
+def _load_post_text() -> dict[str, str]:
+    """Post_Text keyed by normalized Post_URL, read from Scored Posts. Header
+    check BEFORE the positional read -- the census discipline: inserting one
+    column before Post_Text would shift every cell and the join would silently
+    read the wrong field. Same as `quote_census._load_post_text`."""
+    sheets.verify_schemas(SCORED)
+    rows = rows_to_dicts(sheets.get_values(SCORED.all()), SCORED_POSTS_COLUMNS)
+    out: dict[str, str] = {}
+    for r in rows:
+        url = normalize_url(r.get("Post_URL") or "")
+        if url:
+            out.setdefault(url, r.get("Post_Text") or "")
+    return out
+
+
+def _print_bucket(bucket: Bucket, row_of) -> None:
+    print(f"\n{'-' * 78}")
+    print(f"{bucket.label}: fitted thesis-import rate {_rate(bucket)}")
+    print("-" * 78)
+    if not bucket.flagged:
+        print("  (no fitted thesis-imports found)")
+        return
+    for r, spans in bucket.flagged:
+        qid = str(r.get("Queue_ID", "")).strip()
+        print(f"  Queue_ID {qid}  sheet row {row_of.get(qid, '?')}  "
+              f"author={r.get('Author_Name', '')!r}")
+        for s in spans:
+            print(f"    imported: {s}")
+
+
+def main() -> int:
+    sheets.verify_schemas(QUEUE)
+    post_by_url = _load_post_text()
+    raw = rows_to_dicts(sheets.get_values(QUEUE.all()), QUEUE_COLUMNS)
+    rows = [dict(r, _sheet_row=i + 2) for i, r in enumerate(raw)
+            if str(r.get("Queue_ID", "")).strip()]
+    row_of = {str(r.get("Queue_ID", "")).strip(): r.get("_sheet_row") for r in rows}
+
+    result = bucket_rows(rows, post_by_url)
+    measured = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+    print("=" * 78)
+    print(f"FITTED THESIS-IMPORT CENSUS -- measured {measured}   READ ONLY, nothing written")
+    print(f"{len(rows)} queue rows; {result.in_scope()} in scope "
+          f"(posted or approved-pending, with a comment)")
+    print("A 'fitted import' = a thesis-cluster term in the comment's CLOSER that the")
+    print("SOURCE POST does not itself use (found-not-fitted). Report-only, never gates.")
+    print("Lexical PROXY: blind to imports paraphrased around the cluster vocab; can")
+    print("false-positive when the post uses a cluster word innocently. See #250.")
+    print("=" * 78)
+
+    _print_bucket(result.posted, row_of)
+    _print_bucket(result.pending, row_of)
+
+    print(f"\n{'-' * 78}")
+    print(f"NOT EVALUABLE: {len(result.not_evaluable)} in-scope row(s) had no "
+          "joinable Post_Text")
+    print("Counted here, never dropped: evaluable + not-evaluable = in scope.")
+    print("-" * 78)
+    for r, label in result.not_evaluable:
+        qid = str(r.get("Queue_ID", "")).strip()
+        print(f"  Queue_ID {qid}  sheet row {row_of.get(qid, '?')}  bucket={label}")
+
+    by = Counter()
+    by["posted flagged"] = len(result.posted.flagged)
+    by["pending flagged"] = len(result.pending.flagged)
+    print(f"\n{'=' * 78}")
+    print(f"SUMMARY  posted {_rate(result.posted)}   pending {_rate(result.pending)}   "
+          f"not-evaluable {len(result.not_evaluable)}")
+    print("Write any rate down WITH the clock time above, or do not write it down.")
+    print("=" * 78)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
