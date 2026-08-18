@@ -39,7 +39,7 @@ from .mechanical_checks import (COMMENT_SOFT_MAX_WORDS, check_closer_families,
                                 family_share_report, over_soft_length,
                                 rule5_flags, uses_thesis_vocabulary)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_28.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_29.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 
@@ -762,7 +762,31 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         # proposition, because P73 moved the LABEL (VP1 100% -> 59%) and the
         # verifier's wording-reuse flag rate did not move with it (94%).
         thesis = check_thesis_budget(comment, recent_thesis or [])
-        hard_ok = check.ok and novelty.ok and budget.ok and vp_budget.ok and thesis.ok
+        # [P101, #247] P59 closer-FAMILY concentration is ADVISORY: budget.ok is
+        # deliberately NOT in hard_ok, so a draft whose only fault is a repeated
+        # closer family is accepted (queued) rather than force-regenerated to
+        # escape the family and, on exhaustion, dropped. Same move P71 made to the
+        # verifier -- guide, don't gate. `budget` is still COMPUTED above and stays
+        # live in two places on purpose:
+        #   - it rides into `feedback` and `draft_needs_new_closer` below, so a
+        #     draft that ALSO fails a real hard check still carries the "use a
+        #     different closing move" nudge into its (already-happening) regen --
+        #     the "guiding" half of the ask -- and P77's rule that a family nudge
+        #     only ever reaches a full regen, never a contradictory repair, holds
+        #     unchanged;
+        #   - it feeds the report-only telemetry (retroactive_block_count above,
+        #     the UNPREVENTED line in generate_comments).
+        # A family repeat can no longer, by itself, make _generate_one return None,
+        # so it can no longer feed the B4 >50% drop tripwire in run(). The spend
+        # cap is unchanged: the ladder is still bounded by max_cycles (regen_max_
+        # cycles + 1), and a clean-but-repeated-family draft now passes on attempt
+        # 1 instead of being regenerated to escape the family, so this is same-or-
+        # cheaper, never a new loop. SCOPE [#247]: only the P59 closer FAMILY
+        # loses its gate. novelty (P57 scaffold), vp_budget (P73 argument) and
+        # thesis (P74) stay hard -- they are distinct rails with their own patches
+        # and their own justifications, and #247 is about the closer-family
+        # ratchet alone.
+        hard_ok = check.ok and novelty.ok and vp_budget.ok and thesis.ok
         soft = over_soft_length(comment)
         if hard_ok and soft is None:
             # short enough AND hard-clean -- accept fast path. [#223]
