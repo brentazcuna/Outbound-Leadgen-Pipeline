@@ -12523,22 +12523,26 @@ check("canary DISPATCHER_LIVE_FROM is timezone-aware -- a naive value would "
       _cy.DISPATCHER_LIVE_FROM.tzinfo is not None)
 
 
-def _cy_main(at, n_dispatched, n_posts):
-    """Run main() end to end at a fixed clock with fixed inputs.
+def _cy_main_rows(at, rows, n_dispatched):
+    """Run main() end to end at a fixed clock over an explicit set of queue
+    rows. The single canary main() harness; _cy_main is a thin flat-rows
+    front end for it.
 
     Driven through main() rather than asserting on source text: the previous
-    version of these three checks grepped poster_canary.py for the gating
-    expression, which would have passed just as happily if the gate were
-    written correctly and then never reached."""
+    version of these checks grepped poster_canary.py for the gating expression,
+    which would have passed just as happily if the gate were written correctly
+    and then never reached.
+
+    Restores the GITHUB_* env as well as the four callables -- the earlier
+    version leaked them into later tests (test-order coupling)."""
     alerts = []
     saved = (_cy.now_et, _cy.sheets.get_values, _cy.requests.get, _cy.run_log.alert)
+    saved_env = {k: _cy.os.environ.get(k) for k in ("GITHUB_REPOSITORY", "GITHUB_TOKEN")}
     _cy.os.environ["GITHUB_REPOSITORY"] = "o/r"
     _cy.os.environ["GITHUB_TOKEN"] = "tok"
     try:
         _cy.now_et = lambda: at.astimezone(_cy.ET)
-        _cy.sheets.get_values = lambda rng: [
-            ["Posted", (at - timedelta(hours=1)).astimezone(_cy.ET).isoformat()]
-        ] * n_posts
+        _cy.sheets.get_values = lambda rng: rows
         _cy.requests.get = lambda *a, **k: _CyResp(
             [{"created_at": (at - timedelta(hours=1)).astimezone(
                 timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}] * n_dispatched)
@@ -12546,7 +12550,20 @@ def _cy_main(at, n_dispatched, n_posts):
         rc = _cy.main()
     finally:
         (_cy.now_et, _cy.sheets.get_values, _cy.requests.get, _cy.run_log.alert) = saved
+        for k, v in saved_env.items():
+            if v is None:
+                _cy.os.environ.pop(k, None)
+            else:
+                _cy.os.environ[k] = v
     return rc, alerts
+
+
+def _cy_main(at, n_dispatched, n_posts):
+    """main() over n_posts identical rows all stamped 1h ago (all 'today', so
+    the floor uses the cold-start fallback). Delegates to _cy_main_rows."""
+    rows = [["Posted", (at - timedelta(hours=1)).astimezone(_cy.ET).isoformat()]
+            ] * n_posts
+    return _cy_main_rows(at, rows, n_dispatched)
 
 
 # Launch day: dispatches are meaninglessly low because most of the trailing
@@ -12565,26 +12582,6 @@ _cy_rc, _cy_al = _cy_main(_cy_live + timedelta(hours=2), 4, 0)
 check("canary during warm-up still alerts on ZERO posts -- warm-up gates the "
       "dispatch half only",
       _cy_rc == 1 and len(_cy_al) == 1, f"rc={_cy_rc} alerts={_cy_al}")
-
-
-def _cy_main_rows(at, rows, n_dispatched):
-    """main() end to end over an explicit set of queue rows (for the dynamic
-    floor, which needs several days of history the flat _cy_main can't give)."""
-    alerts = []
-    saved = (_cy.now_et, _cy.sheets.get_values, _cy.requests.get, _cy.run_log.alert)
-    _cy.os.environ["GITHUB_REPOSITORY"] = "o/r"
-    _cy.os.environ["GITHUB_TOKEN"] = "tok"
-    try:
-        _cy.now_et = lambda: at.astimezone(_cy.ET)
-        _cy.sheets.get_values = lambda rng: rows
-        _cy.requests.get = lambda *a, **k: _CyResp(
-            [{"created_at": (at - timedelta(hours=1)).astimezone(
-                timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}] * n_dispatched)
-        _cy.run_log.alert = lambda s, b: alerts.append(s)
-        rc = _cy.main()
-    finally:
-        (_cy.now_et, _cy.sheets.get_values, _cy.requests.get, _cy.run_log.alert) = saved
-    return rc, alerts
 
 
 # END TO END on the real #232 shape: 7 complete days (median 9) + today's 4,
