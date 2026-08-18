@@ -12437,9 +12437,79 @@ check("canary._dispatched_runs_since returns 0 (alerts) when the page is "
 # thin days and gets muted, which is worse than not having it.
 check("canary MIN_DISPATCHES is well under the ~32/day the Worker schedules",
       _cy.MIN_DISPATCHES < 32, str(_cy.MIN_DISPATCHES))
-check("canary MIN_POSTS is under the ~11/day eligible-supply floor, so a "
-      "supply-bound day cannot trip it",
-      _cy.MIN_POSTS < 11, str(_cy.MIN_POSTS))
+
+# --- DYNAMIC POST FLOOR [2026-08-17, #244] --------------------------------
+# The static MIN_POSTS=5 went stale the day the backlog drained (#232 fired on
+# a healthy supply-bound day). The floor now self-calibrates: max(ABS_MIN,
+# round(FRACTION * median(recent complete ET days))). These drive the two new
+# pure functions directly -- a floor bug is invisible to "did the suite stay
+# green" for the same reason the canary itself is: it fails toward silence.
+
+
+def _cy_day(d, n):
+    """n Posted rows dated ET day 2026-08-d at 10:00, the U:X row shape."""
+    return [["Posted", datetime(2026, 8, d, 10, 0, tzinfo=_cy.ET).isoformat(),
+             "Synced", f"cid-{d}-{i}"] for i in range(n)]
+
+
+# _daily_posts buckets by ET day and ignores what _posts_since ignores.
+_cy_dp = _cy._daily_posts(
+    _cy_day(4, 2) + _cy_day(5, 3)
+    + [["Failed: boom", datetime(2026, 8, 6, 10, tzinfo=_cy.ET).isoformat()],
+       ["Posted"], []])  # non-posted + ragged rows must not bucket
+check("canary._daily_posts buckets Posted rows by ET day, drops non-posted/ragged",
+      _cy_dp == {datetime(2026, 8, 4).date(): 2, datetime(2026, 8, 5).date(): 3},
+      str(_cy_dp))
+
+# The 2026-08-17 reality: median(25,10,9,7,8,9,5)=9 -> round(0.25*9)=2. Today's
+# partial (4) is NOT part of the baseline (day == today is excluded) and clears.
+_cy_now817 = datetime(2026, 8, 17, 10, 4, tzinfo=_cy.ET)
+_cy_hist = (_cy_day(10, 25) + _cy_day(11, 10) + _cy_day(12, 9) + _cy_day(13, 7)
+            + _cy_day(14, 8) + _cy_day(15, 9) + _cy_day(16, 5) + _cy_day(17, 4))
+_cy_floor, _cy_base = _cy._dynamic_post_floor(_cy_hist, _cy_now817)
+check("canary dynamic floor: 08-17 baseline median 9 -> floor 2 (round(0.25*9))",
+      (_cy_floor, _cy_base) == (2, 9), f"floor={_cy_floor} base={_cy_base}")
+# The whole point: on that day the real trailing-24h count is 4 (the morning
+# cluster artifact -- 08-16's posts have just aged out) and it CLEARS the
+# self-calibrated floor, where the old static 5 tripped it and opened #232.
+_cy_232 = _cy._count_posts_since(_cy_hist, _cy_now817 - timedelta(hours=24))
+check("canary dynamic floor: the #232 day (trailing count 4) does NOT fall "
+      "under its self-calibrated floor, though it fell under the old static 5",
+      _cy_232 == 4 and _cy_232 >= _cy_floor and _cy_232 < 5, f"count={_cy_232}")
+# A normal day can never trip a floor derived from that same day: floor <=
+# baseline, always. This is the invariant that replaces the old MIN_POSTS<11.
+check("canary dynamic floor is always <= its own baseline median -- a typical "
+      "day cannot trip it",
+      _cy_floor <= _cy_base)
+# ABS_MIN clamp: an all-thin baseline still yields a positive floor, so a true
+# zero always alerts and the check is never inert. median(1,1,1)=1 ->
+# round(0.25)=0 -> clamped to 1.
+_cy_thin = _cy_day(10, 1) + _cy_day(11, 1) + _cy_day(12, 1)
+_cy_tf, _cy_tb = _cy._dynamic_post_floor(_cy_thin, datetime(2026, 8, 17, 10, tzinfo=_cy.ET))
+check("canary dynamic floor clamps to ABS_MIN (never 0) so a real zero always "
+      "alerts and the check is never inert",
+      _cy_tf == _cy.POST_FLOOR_ABS_MIN == 1, f"floor={_cy_tf}")
+# Cold start: < POST_MIN_BASELINE_DAYS of history -> static fallback, not a
+# floor computed from one or two noisy days.
+_cy_ff, _cy_fb = _cy._dynamic_post_floor(_cy_day(15, 8) + _cy_day(16, 9),
+                                         datetime(2026, 8, 17, 10, tzinfo=_cy.ET))
+check("canary dynamic floor falls back to a static value with < 3 days of "
+      "history (cold start), and reports no baseline",
+      (_cy_ff, _cy_fb) == (_cy.POST_FLOOR_FALLBACK, None), f"floor={_cy_ff}")
+# Escape hatch: CANARY_MIN_POSTS pins a static floor and skips the median math,
+# keeping "a threshold change never needs a code edit" true.
+_cy_saved_env = _cy.os.environ.get("CANARY_MIN_POSTS")
+try:
+    _cy.os.environ["CANARY_MIN_POSTS"] = "6"
+    _cy_of, _cy_ob = _cy._dynamic_post_floor(_cy_hist, _cy_now817)
+finally:
+    if _cy_saved_env is None:
+        _cy.os.environ.pop("CANARY_MIN_POSTS", None)
+    else:
+        _cy.os.environ["CANARY_MIN_POSTS"] = _cy_saved_env
+check("canary dynamic floor: CANARY_MIN_POSTS env pins a static floor "
+      "(override wins over the median)",
+      (_cy_of, _cy_ob) == (6, None), f"floor={_cy_of} base={_cy_ob}")
 
 # WARM-UP SUPPRESSION. The dispatch check reads a TRAILING window, so on
 # launch day most of that window predates the dispatcher and the count is
@@ -12494,6 +12564,45 @@ check("canary after warm-up: the same 4 dispatches DOES alert -- the "
 _cy_rc, _cy_al = _cy_main(_cy_live + timedelta(hours=2), 4, 0)
 check("canary during warm-up still alerts on ZERO posts -- warm-up gates the "
       "dispatch half only",
+      _cy_rc == 1 and len(_cy_al) == 1, f"rc={_cy_rc} alerts={_cy_al}")
+
+
+def _cy_main_rows(at, rows, n_dispatched):
+    """main() end to end over an explicit set of queue rows (for the dynamic
+    floor, which needs several days of history the flat _cy_main can't give)."""
+    alerts = []
+    saved = (_cy.now_et, _cy.sheets.get_values, _cy.requests.get, _cy.run_log.alert)
+    _cy.os.environ["GITHUB_REPOSITORY"] = "o/r"
+    _cy.os.environ["GITHUB_TOKEN"] = "tok"
+    try:
+        _cy.now_et = lambda: at.astimezone(_cy.ET)
+        _cy.sheets.get_values = lambda rng: rows
+        _cy.requests.get = lambda *a, **k: _CyResp(
+            [{"created_at": (at - timedelta(hours=1)).astimezone(
+                timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}] * n_dispatched)
+        _cy.run_log.alert = lambda s, b: alerts.append(s)
+        rc = _cy.main()
+    finally:
+        (_cy.now_et, _cy.sheets.get_values, _cy.requests.get, _cy.run_log.alert) = saved
+    return rc, alerts
+
+
+# END TO END on the real #232 shape: 7 complete days (median 9) + today's 4,
+# 25 dispatches, clock after warm-up. The post floor calibrates to 2, and 4
+# clears it -- the pipeline is healthy and NOTHING alerts. Under the old static
+# 5 this same input opened #232.
+_cy_e2e = (_cy_day(10, 25) + _cy_day(11, 10) + _cy_day(12, 9) + _cy_day(13, 7)
+           + _cy_day(14, 8) + _cy_day(15, 9) + _cy_day(16, 5) + _cy_day(17, 4))
+_cy_rc, _cy_al = _cy_main_rows(datetime(2026, 8, 17, 10, 4, tzinfo=_cy.ET), _cy_e2e, 25)
+check("canary end-to-end: the #232 supply-bound day (median 9, today 4) does "
+      "NOT alert under the dynamic floor",
+      _cy_rc == 0 and _cy_al == [], f"rc={_cy_rc} alerts={_cy_al}")
+# Same baseline, but posting genuinely stopped today (0). A real near-stoppage
+# MUST still alert -- the whole reason the canary exists.
+_cy_stop = _cy_e2e[:-4]  # drop today's 4 posts
+_cy_rc, _cy_al = _cy_main_rows(datetime(2026, 8, 17, 10, 4, tzinfo=_cy.ET), _cy_stop, 25)
+check("canary end-to-end: a true stoppage (0 posts today) against the same "
+      "healthy baseline DOES alert",
       _cy_rc == 1 and len(_cy_al) == 1, f"rc={_cy_rc} alerts={_cy_al}")
 
 # TOKEN SCOPE. worker.js alerts by opening a GitHub issue, which needs

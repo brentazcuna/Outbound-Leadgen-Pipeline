@@ -38,6 +38,7 @@ Run:  python poster_canary.py
 from __future__ import annotations
 
 import os
+import statistics
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -50,21 +51,52 @@ from src.core import ET, QUEUE, now_et
 WINDOW_HOURS = 24
 GH_TIMEOUT = 30
 
-# Thresholds. Both are floors well BELOW the expected value, not targets --
-# the job is to catch "this stopped", not to police a slow day. Overrideable
-# from the workflow so a threshold change never needs a code edit.
+# Thresholds are floors well BELOW the expected value, not targets -- the job
+# is to catch "this stopped", not to police a slow day. Overrideable from the
+# workflow so a threshold change never needs a code edit.
 #
 #   Dispatches: 32/day expected (Cloudflare cron, */30 across a 16-hour
 #   window). 20 tolerates a handful of transient GitHub 5xx -- two were
 #   observed in a single session on 2026-08-06 -- without crying wolf, while
 #   still being unreachable if the Worker is dead (that gives 0).
-#
-#   Posts: 15-24/day observed 2026-08-04..06. 5 is deliberately far under it.
-#   Supply is the binding constraint (~11/day eligible, see
-#   docs/architecture_review_measurements.md) and a genuinely thin supply day
-#   must not page anyone. A real stoppage gives 0.
 MIN_DISPATCHES = int(os.environ.get("CANARY_MIN_DISPATCHES", "20"))
-MIN_POSTS = int(os.environ.get("CANARY_MIN_POSTS", "5"))
+
+# The POST floor is DYNAMIC -- it self-calibrates to recent throughput -- and
+# that is a deliberate correction of a defect this exact line caused.
+#
+# It used to be a static MIN_POSTS=5, sized to the 15-24/day seen 2026-08-04..06
+# while the approved backlog was draining. Once the backlog cleared on 08-11 and
+# throughput settled to the supply-bound steady state the architecture review
+# predicted (~11/day eligible, delivered ~8/day), a trailing-24h read taken
+# mid-morning -- posts cluster in the 08:00-10:00 ET window, so the prior day's
+# cluster has just aged out while today's is only half-in -- dipped to 4 and
+# opened a "throughput collapsed" issue (#232) on a completely healthy pipeline.
+# The static number went stale exactly as the old comment here warned it might.
+#
+# So the floor is now `max(ABS_MIN, round(FRACTION * median(recent days)))`,
+# computed each run from the same queue read (_dynamic_post_floor). It tracks
+# whatever the current supply-bound rate is and cannot go stale.
+#
+# STATED PROXY (CLAUDE.md: state a proxy as a proxy). A floor derived from
+# recent throughput LOWERS ITSELF if throughput declines gradually, so this
+# will NOT fire on a slow multi-week supply erosion -- by design. It
+# approximates "did posting essentially stop", not "is supply as high as we'd
+# like". Gradual decline is a generation/supply signal (the known-unfixed P59
+# family-allowance ratchet) and belongs to rubric-patcher, not an absence-canary.
+#
+#   FRACTION 0.25: a quarter of a typical day. A mid-morning trailing-24h
+#   partial can be as low as ~a quarter of a day right at window open, so the
+#   floor sits under even that, while a true stoppage (-> 0/1) still trips it.
+#   ABS_MIN 1: the floor is never 0, so the check is never inert and a genuine
+#   zero always alerts. FALLBACK 3: used only with < MIN_BASELINE_DAYS of
+#   history (cold start / first deploy); the live pipeline has months.
+#   CANARY_MIN_POSTS, if set, pins a static floor -- an operator escape hatch
+#   that keeps "a threshold change never needs a code edit" true.
+POST_LOOKBACK_DAYS = int(os.environ.get("CANARY_POST_LOOKBACK_DAYS", "7"))
+POST_FLOOR_FRACTION = float(os.environ.get("CANARY_POST_FLOOR_FRACTION", "0.25"))
+POST_FLOOR_ABS_MIN = int(os.environ.get("CANARY_POST_FLOOR_ABS_MIN", "1"))
+POST_FLOOR_FALLBACK = int(os.environ.get("CANARY_POST_FLOOR_FALLBACK", "3"))
+POST_MIN_BASELINE_DAYS = int(os.environ.get("CANARY_POST_MIN_BASELINE_DAYS", "3"))
 
 # The Cloudflare Worker's first scheduled dispatch: 12:00 UTC on 2026-08-07,
 # the first */30 slot after its cron triggers were registered.
@@ -145,22 +177,33 @@ def _dispatched_runs_since(repo: str, token: str, cutoff: datetime) -> int | Non
     return count
 
 
-def _posts_since(cutoff: datetime) -> int:
-    """Comments posted since `cutoff`, from Comment_Review_Queue U:X.
+def _read_queue_posts() -> list:
+    """The queue's Posted_Status..Posted_Comment_ID range (U:X).
 
     A narrow column range, not the whole tab: this runs on a schedule and has
-    no reason to pull 29 columns of every row to count timestamps.
+    no reason to pull 29 columns of every row to count timestamps. Read ONCE
+    per run and handed to both the trailing-window count and the dynamic-floor
+    baseline, so the two never disagree about what the sheet held.
+    """
+    return sheets.get_values(QUEUE.cols("Posted_Status", "Posted_Comment_ID"))
+
+
+def _posted_stamps(values):
+    """Yield the tz-aware ET post time of every row that COUNTS AS POSTED.
 
     COUNTS THROUGH ledger.counts_as_posted [2026-08-13]. This was a SIXTH
     place deciding what a completed post looks like, and it read Posted_Status
     alone -- so the same external writer that caused the 2026-08-08 cap
     overshoot would also lower this count and could push the canary under its
     floor, opening a "throughput collapsed" issue on a day when nothing
-    collapsed. Widened U:V -> U:X to carry the evidence column; two extra
-    columns on a once-daily read is not a cost worth reasoning about.
+    collapsed. The U:X range carries the evidence column (Posted_Comment_ID at
+    offset 3) so a swept row still counts.
+
+    Rows come back ragged: a trailing-blank cell is dropped, so a row with no
+    Posted_At is ["Posted"] or [], not ["Posted", ""]. Indexing blind would
+    raise inside a scheduled job and the canary would go silent -- hence the
+    length guards.
     """
-    values = sheets.get_values(QUEUE.cols("Posted_Status", "Posted_Comment_ID"))
-    count = 0
     for row in values:
         cells = {
             "Posted_Status": row[0] if len(row) > 0 else "",
@@ -179,9 +222,52 @@ def _posts_since(cutoff: datetime) -> int:
             # raising or comparing aware against naive. Same choice
             # ledger._parse_stamp makes, for the same reason.
             ts = ts.replace(tzinfo=ET)
-        if ts >= cutoff:
-            count += 1
-    return count
+        yield ts
+
+
+def _count_posts_since(values, cutoff: datetime) -> int:
+    """Posted rows in `values` whose ET post time is at/after `cutoff`."""
+    return sum(1 for ts in _posted_stamps(values) if ts >= cutoff)
+
+
+def _posts_since(cutoff: datetime) -> int:
+    """Comments posted since `cutoff`. Thin wrapper: reads the queue, counts.
+
+    Kept as the single-read entry point the tests drive; main() reads once and
+    calls _count_posts_since directly so the floor baseline sees the same rows.
+    """
+    return _count_posts_since(_read_queue_posts(), cutoff)
+
+
+def _daily_posts(values) -> dict:
+    """Posted counts bucketed by ET calendar day: {date: count}."""
+    counts: dict = {}
+    for ts in _posted_stamps(values):
+        day = ts.astimezone(ET).date()
+        counts[day] = counts.get(day, 0) + 1
+    return counts
+
+
+def _dynamic_post_floor(values, now: datetime):
+    """The self-calibrating post floor, and the baseline it came from.
+
+    Returns (floor, baseline) where baseline is the median day used, or None
+    when a static floor was used (env override, or too little history). See the
+    POST_* block above for the design and the stated proxy.
+    """
+    override = os.environ.get("CANARY_MIN_POSTS")
+    if override:
+        return int(override), None
+    today = now.astimezone(ET).date()
+    # Complete ET days strictly before today (today is partial), most recent
+    # POST_LOOKBACK_DAYS of them, in date order.
+    recent = [c for day, c in sorted(_daily_posts(values).items()) if day < today]
+    recent = recent[-POST_LOOKBACK_DAYS:]
+    if len(recent) < POST_MIN_BASELINE_DAYS:
+        return POST_FLOOR_FALLBACK, None
+    baseline = statistics.median(recent)
+    floor = max(POST_FLOOR_ABS_MIN, round(POST_FLOOR_FRACTION * baseline))
+    return floor, baseline
 
 
 def main() -> int:
@@ -190,12 +276,21 @@ def main() -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     token = os.environ.get("GITHUB_TOKEN", "")
 
-    posts = _posts_since(cutoff)
+    # One queue read, shared by the trailing-window count and the floor's
+    # baseline, so the two can never disagree about what the sheet held.
+    queue_values = _read_queue_posts()
+    posts = _count_posts_since(queue_values, cutoff)
+    post_floor, baseline = _dynamic_post_floor(queue_values, now)
     dispatches = (
         _dispatched_runs_since(repo, token, cutoff) if repo and token else None
     )
 
     warming_up = now < DISPATCHER_LIVE_FROM + timedelta(hours=WINDOW_HOURS)
+    base_txt = (
+        "fallback -- <%d days of history" % POST_MIN_BASELINE_DAYS
+        if baseline is None
+        else "median %g/day x %g" % (baseline, POST_FLOOR_FRACTION)
+    )
 
     print("=" * 78)
     print(f"Poster canary   trailing {WINDOW_HOURS}h to {now.isoformat()}")
@@ -203,7 +298,8 @@ def main() -> int:
     print(f"  dispatched poster runs : "
           f"{'unknown' if dispatches is None else dispatches}  (floor {MIN_DISPATCHES}"
           f"{', SUPPRESSED -- warming up' if warming_up else ''})")
-    print(f"  comments posted        : {posts}  (floor {MIN_POSTS})")
+    print(f"  comments posted        : {posts}  "
+          f"(dynamic floor {post_floor}, {base_txt})")
     if warming_up:
         print(f"  dispatcher went live {DISPATCHER_LIVE_FROM.isoformat()}; the "
               f"trailing window is not yet fully after it, so the dispatch "
@@ -223,13 +319,16 @@ def main() -> int:
             f"never registered -- code and triggers are saved separately in "
             f"the Cloudflare dashboard. See dispatcher/README.md."
         )
-    if posts < MIN_POSTS:
+    if posts < post_floor:
+        expected = "an unknown baseline" if baseline is None else f"a recent median of ~{baseline:g}/day"
         problems.append(
             f"Only {posts} comments posted in the last {WINDOW_HOURS}h, against "
-            f"15-25 expected (floor {MIN_POSTS}).\n"
-            f"Wakes firing but not posting points downstream of the schedule: a "
-            f"tripped breaker, an empty approved backlog, or Unipile failing. "
-            f"Check Config!breaker_tripped and the most recent poster run log."
+            f"{expected} (dynamic floor {post_floor}).\n"
+            f"The floor self-calibrates to recent throughput, so this is a "
+            f"near-stoppage, not a merely slow supply day: wakes firing but not "
+            f"posting points downstream of the schedule -- a tripped breaker, an "
+            f"empty approved backlog, or Unipile failing. Check "
+            f"Config!breaker_tripped and the most recent poster run log."
         )
 
     if not problems:
