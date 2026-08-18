@@ -2723,10 +2723,19 @@ try:
           _c == _P77_FRESH and len(_p77_calls) == 2 and _p77_calls[1][0] == "GENSYS",
           f"{_note} calls={len(_p77_calls)} sys={_p77_calls[-1][0][:40] if _p77_calls else None}")
 
-    # (b) Same, for a family-budget (P59) failure.
+    # (b) Same, for a family-budget (P59) failure -- but UPDATED FOR P101.
+    # Since P101 the family budget is ADVISORY: a family repeat ALONE is
+    # accepted on attempt 0 (see the P101 block below), so it no longer drives
+    # a regen at all. What this test still guards is the RETAINED coupling --
+    # `budget.failures` stays in `draft_needs_new_closer` so a family failure
+    # that CO-OCCURS with a real hard failure still routes attempt 1 to a full
+    # regen (never a contradictory repair, per P77's own D1). The draft below
+    # therefore fails a real check ("leverage", banned vocab) AND repeats the
+    # family: draft_needs_new_closer is True here ONLY because of budget
+    # (novelty is clean), so this discriminates the budget clause specifically.
     row77b = _srow("https://x/p77-family")
     _P77_FAMILY_DRAFT = (
-        "Districts always repeat the same training day playbook every year "
+        "Districts always leverage the same training day playbook every year "
         "without asking why the follow-through fails to stick. What approaches "
         "have you seen actually work for keeping that energy alive past the "
         "first month?")
@@ -2736,7 +2745,7 @@ try:
          {"comment": _P77_FRESH, "closer_move": 4}])
     _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one(
         "GENSYS", row77b, 2, {}, {3: 5}, 5, [])
-    check("P77 ladder: family-budget failure skips repair, goes straight to regen",
+    check("P77 ladder: a family failure CO-OCCURRING with a real failure still skips repair (budget's draft_needs_new_closer clause, retained at P101)",
           _c == _P77_FRESH and len(_p77_calls) == 2 and _p77_calls[1][0] == "GENSYS",
           f"{_note} calls={len(_p77_calls)} sys={_p77_calls[-1][0][:40] if _p77_calls else None}")
 
@@ -2776,7 +2785,12 @@ try:
     # (f) Retroactive family-block diagnostic: counts the STRICTLY-GREATER
     # case (family already over allowance before this attempt), not the
     # legitimate at-ceiling case (counts == allowance, which budget also
-    # fails, correctly, but is not a retroactive overrun).
+    # fails, correctly, but is not a retroactive overrun). UPDATED FOR P101:
+    # the diagnostic is unchanged (line 753-755), but the family budget is now
+    # ADVISORY, so these otherwise-hard-clean drafts are ACCEPTED on attempt 0
+    # rather than dropped -- and the report-only retro counter still fires on
+    # that single accepting attempt. So the assertion is now "accepted, retro
+    # counted correctly" rather than "dropped, retro counted 3x".
     row77f = _srow("https://x/p77-retro")
     _P77_RETRO_DRAFT = (
         "Districts always change their approach after leadership turnover "
@@ -2788,14 +2802,15 @@ try:
     _c, _note, _m, _mv, _vp, _rb_equal, _soft_equal = _gen._generate_one(
         "GENSYS", row77f, 2, {}, {2: 5}, 5, [])
     check("P77 retroactive family block: counts strictly-greater, not equal-at-ceiling (equal case is 0)",
-          _c is None and _rb_equal == 0, f"{_note} retro={_rb_equal}")
-    # Over-ceiling: counts[2] == allowance + 1 -> retroactive fires every attempt.
+          _c == _P77_RETRO_DRAFT and _rb_equal == 0, f"{_note} retro={_rb_equal}")
+    # Over-ceiling: counts[2] == allowance + 1 -> retroactive fires on the
+    # accepting attempt (once, since P101 accepts a family-only draft).
     _p77_calls.clear()
     _gen.complete_json = _p77_cj([{"comment": _P77_RETRO_DRAFT, "closer_move": 2}] * 3)
     _c, _note, _m, _mv, _vp, _rb_over, _soft_over = _gen._generate_one(
         "GENSYS", row77f, 2, {}, {2: 6}, 5, [])
     check("P77 retroactive family block: counts strictly-greater, not equal-at-ceiling (over case is >=1)",
-          _c is None and _rb_over >= 1, f"{_note} retro={_rb_over}")
+          _c == _P77_RETRO_DRAFT and _rb_over >= 1, f"{_note} retro={_rb_over}")
 finally:
     _gen.complete_json = _o_p77
 
@@ -4022,6 +4037,90 @@ check("soft-cap summary: a persistently-over-soft queued comment is reported in 
       _p_s2)
 check("soft-cap summary: no soft segment when the soft cap never engaged (all dropped)",
       "soft cap" not in _p_s3, _p_s3)
+
+# --- P101 (#247): the closer-FAMILY budget is ADVISORY --------------------------
+# The single behavioural change is that `budget.ok` left the `hard_ok`
+# conjunction in _generate_one, so a draft whose ONLY fault is a repeated
+# closer family is accepted (queued) instead of force-regenerated-then-dropped.
+# Same offline seam as the P56/P77/#221 blocks above: complete_json mocked,
+# no API call, no spend. `budget` is still computed and still feeds the
+# report-only telemetry and the co-occurring-failure nudge (proven by the
+# P77 (b)/(f) tests above, updated for this change).
+_p101_calls = []
+def _p101_cj(script):
+    def f(system, user, max_tokens=2000):
+        _p101_calls.append((system, user))
+        return script.pop(0)
+    return f
+
+_o_p101 = _gen.complete_json
+try:
+    # (1)+(4) A family-only over-allowance draft, otherwise hard-clean, is
+    # ACCEPTED on attempt 0 -- queued, not dropped -- and costs exactly ONE
+    # billed call, not three. _P56_GOOD is the known hard-clean fixture;
+    # family_counts={3:5} at allowance 5 makes check_family_budget FAIL on
+    # closer_move 3. MUTATION GUARD: re-adding `budget.ok` to hard_ok makes
+    # attempt 0 fail, forcing the bounded regen ladder to exhaust on the same
+    # over-family draft -> None after 3 calls, flipping BOTH clauses below.
+    row101a = _srow("https://x/p101-family-only")
+    _p101_calls.clear()
+    _gen.complete_json = _p101_cj([{"comment": _P56_GOOD, "closer_move": 3}] * 3)
+    _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one(
+        "GENSYS", row101a, 2, {}, {3: 5}, 5, [])
+    check("P101: a family-only over-allowance draft is ACCEPTED (queued) on attempt 0, one call not three",
+          _c == _P56_GOOD and len(_p101_calls) == 1,
+          f"{_note} c_is_none={_c is None} calls={len(_p101_calls)}")
+
+    # (2) A REAL hard failure (banned vocab) still drops even when the family
+    # is fine -- proves only the family reason lost its drop power, nothing
+    # else. family_counts={} so budget passes; _P56_BAD fails check_comment on
+    # "leverage" every attempt -> None after the bounded ladder.
+    row101b = _srow("https://x/p101-real-fail",
+                    text="Their pedagogy is the part nobody names. " + "x" * 400)
+    _p101_calls.clear()
+    _gen.complete_json = _p101_cj([{"comment": _P56_BAD, "closer_move": 3}] * 3)
+    _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one(
+        "GENSYS", row101b, 2, {}, {}, 5, [])
+    check("P101: a real hard failure still drops even with a fine family (only the family drop power was removed)",
+          _c is None and "P35 banned vocabulary: leverage" in _note,
+          f"{_note} c_is_none={_c is None}")
+
+    # (3)+(5) Batch level: a family-CONCENTRATED batch (four comments, all
+    # closer family 3, allowance 2) drops NOTHING -- so run()'s B4
+    # len(dropped)/len(workable) tripwire cannot see a family drop -- while the
+    # concentration is still REPORTED (check_closer_families -> UNPREVENTED in
+    # family_note), report-only, no gating. Four distinct hard-clean comments
+    # so nothing OTHER than the family repeats (distinct closer signatures keep
+    # check_closer_novelty clean; distinct bodies keep the batch honest).
+    _p101_batch = [
+        ("Districts always repeat the same training day playbook every year "
+         "without asking why the follow-through fails to stick. Short one here."),
+        ("Leaders often expect the same onboarding week to carry a whole year "
+         "without checking whether those new habits actually held. Brief note follows."),
+        ("Teams keep rerunning one identical kickoff session each fall without "
+         "pausing to notice what actually stuck from before. Nothing more today."),
+        ("Coaches usually replay a single workshop format all season long without "
+         "asking which parts kept working past week two. Simple as that."),
+    ]
+    _p101_sigs = [_csig(c) for c in _p101_batch]
+    check("P101 fixture: the four batch comments are each hard-clean and have distinct closer signatures",
+          all(check_comment(c).ok for c in _p101_batch)
+          and len({s for s in _p101_sigs}) == 4,
+          [(check_comment(c).failures, _csig(c)) for c in _p101_batch])
+
+    _p101_cfg = _NS2(regen_max_cycles=2)
+    _p101_calls.clear()
+    _gen.complete_json = _p101_cj(
+        [{"comment": c, "closer_move": 3} for c in _p101_batch])
+    _e101, _d101, _m101, _p101p, _fam101, _v101 = _gen.generate_comments(
+        [_srow(f"https://x/p101-batch-{i}") for i in range(4)], _p101_cfg, {}, [])
+    check("P101: a family-concentrated batch drops NOTHING, so B4 cannot see a family drop",
+          _d101 == [] and len(_e101) == 4 and len(_p101_calls) == 4,
+          f"dropped={_d101} entries={len(_e101)} calls={len(_p101_calls)}")
+    check("P101: family concentration is still REPORTED (UNPREVENTED) without gating",
+          "UNPREVENTED" in _fam101 and "family 3" in _fam101, _fam101)
+finally:
+    _gen.complete_json = _o_p101
 
 # [P65, 2026-07-30] The two checks below were REMOVED, not loosened again --
 # same authorization basis as P59 (the account owner's call about his own
