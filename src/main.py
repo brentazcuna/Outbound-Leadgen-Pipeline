@@ -200,6 +200,11 @@ def daily() -> None:
             # A minority of scoring batches failed and their records deferred
             # to tomorrow's scrape -- noted, not fatal (majority = FM-2 raise).
             notes.append(f"scoring batches failed: {sbf}")
+        # Patch 58: F4 tier distribution, report-only, so the F4 re-anchor's
+        # live shift is watchable per cycle for the one-week watch it lands with.
+        f4_dist = counts.pop("f4_dist", "")
+        if f4_dist:
+            notes.append(f"F4: {f4_dist}")
 
         # Stage 3.
         #
