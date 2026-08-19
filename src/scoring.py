@@ -896,7 +896,11 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
     # per cycle (the one-week watch the patch lands with). Not a new logger and
     # not a gate -- report-only, keyed off the existing per-cycle summary. Any
     # off-ladder F4 value is counted under its own key rather than dropped, so a
-    # model that ever emits a non-tier F4 shows up here instead of vanishing.
+    # numeric F4 the model ever emits off the 20/14/6/0 ladder shows up under
+    # its own key instead of being dropped. assemble_row always writes
+    # F4_Score (defaulting a missing/blank score to 0), so the `.get` default
+    # here is a belt-and-braces fallback, not the missing-key handler -- a row
+    # with no score counts as tier 0, same as the write boundary treats it.
     f4_dist: dict[int, int] = {20: 0, 14: 0, 6: 0, 0: 0}
     for r in rows:
         tier = r.get("F4_Score", 0)
