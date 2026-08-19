@@ -58,7 +58,7 @@ INBOUND_REPLY_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "inbound_
 INBOUND_DM_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "inbound_dm_system.md"
 SCORING_PROMPT_PATH = (
     Path(__file__).parent.parent / "rubrics"
-    / "HuddleUp_Claude_Scoring_Prompt_v7_patched57.md"
+    / "HuddleUp_Claude_Scoring_Prompt_v7_patched58.md"
 )
 FIELD_MAP_PATH = Path(__file__).parent.parent / "rubrics" / "field_map.md"
 

@@ -33,7 +33,7 @@ from .core import (
     normalize_url, parse_date, rows_to_dicts,
 )
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_v7_patched57.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_v7_patched58.md"
 POST_TEXT_SHEET_CAP = 5000
 F4_REASON_CAP = 2000
 # Marker written in place of the model prose this orchestrator cut to keep an
@@ -891,6 +891,18 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
     actions = {"Engage": 0, "Usually Engage": 0, "Monitor": 0, "Skip": 0}
     for r in rows:
         actions[r["ACTION"]] = actions.get(r["ACTION"], 0) + 1
+    # Patch 58 telemetry: F4 tier distribution over the same scored population,
+    # surfaced as a Run_Log note so the F4 re-anchor's live shift is watchable
+    # per cycle (the one-week watch the patch lands with). Not a new logger and
+    # not a gate -- report-only, keyed off the existing per-cycle summary. Any
+    # off-ladder F4 value is counted under its own key rather than dropped, so a
+    # model that ever emits a non-tier F4 shows up here instead of vanishing.
+    f4_dist: dict[int, int] = {20: 0, 14: 0, 6: 0, 0: 0}
+    for r in rows:
+        tier = r.get("F4_Score", 0)
+        f4_dist[tier] = f4_dist.get(tier, 0) + 1
+    f4_line = " ".join(f"{tier}:{f4_dist[tier]}"
+                       for tier in sorted(f4_dist, reverse=True))
     return {
         "scraped": len(records),
         "xquery_dupes": xquery_dupes,
@@ -898,6 +910,9 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
         "null_content": len(null_rows),
         "scored": len(rows),
         "actions": actions,
+        # Patch 58: F4 tier distribution string ("20:a 14:b 6:c 0:d"), empty
+        # only when nothing was scored. daily() surfaces it in Run_Log notes.
+        "f4_dist": f4_line if rows else "",
         "author_suppressed": author_suppressed,
         # Competitor suppression REMOVED 2026-07-22 (Derek's decision, field_map
         # v1.4). Key kept as literal 0 so Run_Log column N stays populated and
