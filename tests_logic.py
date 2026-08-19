@@ -6836,6 +6836,20 @@ try:
               for p in check_private_school_tier_present("no factor headings here")),
           str(check_private_school_tier_present("no factor headings here")))
 
+    # An F1 section that exists but has no 20-tier row is reported distinctly
+    # from a missing section -- the tier_row-is-None branch, so it is not a
+    # defensive dead end.
+    _PST_NO_20ROW = (
+        "### Factor 1 — Author ICP Fit `/20 pts`\n\n"
+        "| Score | Who qualifies |\n|-------|--------------|\n"
+        "| 0 | Classroom teacher. |\n\n"
+        "**Private/independent school note [Patch 59]:** score by function.\n\n"
+        "### Factor 2 — Topic Relevance\n")
+    check("surface_preflight private_school_tier: F1 without a 20-tier row reported",
+          any("could not locate the F1 20-tier table row" in p
+              for p in check_private_school_tier_present(_PST_NO_20ROW)),
+          str(check_private_school_tier_present(_PST_NO_20ROW)))
+
     check("surface_preflight private_school_tier: live rubric admits private schools",
           check_private_school_tier_present() == [],
           str(check_private_school_tier_present()))
