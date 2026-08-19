@@ -33,7 +33,7 @@ from .core import (
     normalize_url, parse_date, rows_to_dicts,
 )
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_v7_patched58.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_v7_patched59.md"
 POST_TEXT_SHEET_CAP = 5000
 F4_REASON_CAP = 2000
 # Marker written in place of the model prose this orchestrator cut to keep an
