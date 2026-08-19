@@ -58,7 +58,7 @@ INBOUND_REPLY_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "inbound_
 INBOUND_DM_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "inbound_dm_system.md"
 SCORING_PROMPT_PATH = (
     Path(__file__).parent.parent / "rubrics"
-    / "HuddleUp_Claude_Scoring_Prompt_v7_patched58.md"
+    / "HuddleUp_Claude_Scoring_Prompt_v7_patched59.md"
 )
 FIELD_MAP_PATH = Path(__file__).parent.parent / "rubrics" / "field_map.md"
 
@@ -357,6 +357,76 @@ def check_private_school_rule_absent(scoring_text: str | None = None,
                 f"in the live Auto-Skip Rules section (Patch 57 removed the "
                 f"whole list)"
             )
+    return problems
+
+
+def _extract_factor1_section(scoring_text: str) -> str | None:
+    """The Factor 1 block only -- from its `### Factor 1` heading up to the
+    next `### Factor` heading. Scoped for the same reason
+    _extract_auto_skip_section is: the phrase "private/independent K-12 school"
+    also appears in the Patch 59 note and (verbatim) in the patch log, so a
+    whole-file grep for it would pass even if the admission were struck from
+    the 20-tier ROW itself -- the exact half-edit this check exists to catch.
+    """
+    start = scoring_text.find("### Factor 1")
+    if start == -1:
+        return None
+    rest = scoring_text[start + len("### Factor 1"):]
+    end = rest.find("### Factor")
+    return rest if end == -1 else rest[:end]
+
+
+def check_private_school_tier_present(scoring_text: str | None = None) -> list[str]:
+    """[Patch 59] The POSITIVE counterpart to check_private_school_rule_absent.
+
+    That check guards a DELETION (no private-school auto-skip may regrow);
+    this one guards an ADMISSION (private/independent K-12 schools are on the
+    F1 district/20 tier). Both are needed because private-school handling is
+    the most drift-prone corner of this rubric -- it has already been wrong in
+    both directions (a keyword auto-skip that outlived its intent, then a
+    20-tier row that named only public bodies while the prose claimed private
+    roles scored on the same ladder). Patch 59 resolved the second; without a
+    guard, a later edit tidying the 20-tier's institution list would silently
+    re-strand private-school heads with a green suite.
+
+    Anchored to the 20-tier ROW inside the Factor 1 section, not the file: the
+    admission phrase also lives in the Patch 59 note and the patch log, so a
+    file-wide presence test would survive the exact half-edit this catches.
+    """
+    problems: list[str] = []
+    if scoring_text is None:
+        scoring_text = SCORING_PROMPT_PATH.read_text(encoding="utf-8")
+
+    section = _extract_factor1_section(scoring_text)
+    if section is None:
+        return ["private-school tier: could not locate the '### Factor 1' section"]
+
+    tier_row = None
+    for line in section.splitlines():
+        if line.lstrip().startswith("| 20 |"):
+            tier_row = line
+            break
+    if tier_row is None:
+        return ["private-school tier: could not locate the F1 20-tier table row"]
+
+    if not re.search(r"private/independent K–12 school", tier_row):
+        problems.append(
+            "private-school tier: the F1 20-tier row no longer admits "
+            "'private/independent K–12 school' -- Patch 59 put private/"
+            "independent K-12 schools on the district (20) tier as a student-"
+            "enrolling institution; re-stranding them is a silent ICP change"
+        )
+
+    # Anchor to the BOLDED heading, not the bare phrase: the 20-tier row above
+    # carries an inline cross-reference ("see Private/independent school note,
+    # Patch 59"), so a bare-phrase test would pass on that reference alone even
+    # after the defining note itself was deleted.
+    if "**Private/independent school note" not in section:
+        problems.append(
+            "private-school tier: the 'Private/independent school note' "
+            "(Patch 59) heading is gone from Factor 1 -- the 20-tier admission "
+            "has lost the note that defines its scope and default-closed handling"
+        )
     return problems
 
 
@@ -2068,6 +2138,7 @@ def check_surfaces() -> list[str]:
     problems += check_version_pins()
     problems += check_scoring_version_pins()
     problems += check_private_school_rule_absent()
+    problems += check_private_school_tier_present()
     problems += check_geography_scope_parity()
     problems += check_verifier_identity()
     problems += check_banned_vocab_parity()

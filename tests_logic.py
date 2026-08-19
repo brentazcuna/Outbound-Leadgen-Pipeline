@@ -698,7 +698,7 @@ check("MODEL_KEYS_CONSUMED and MODEL_KEYS_INTENTIONALLY_DROPPED are disjoint "
 # test rather than leaving it asserting a stale 21.
 from pathlib import Path as _UMK_Path
 _umk_rub = (_UMK_Path(__file__).parent / "rubrics"
-            / "HuddleUp_Claude_Scoring_Prompt_v7_patched58.md").read_text(encoding="utf-8")
+            / "HuddleUp_Claude_Scoring_Prompt_v7_patched59.md").read_text(encoding="utf-8")
 _umk_schema_at = _umk_rub.find("### Output Schema")
 _umk_block = _umk_rub[_umk_schema_at:_umk_rub.find("```", _umk_rub.find("```json", _umk_schema_at) + 7)]
 _umk_declared = set(_umk_re.findall(r'^\s*"([A-Za-z0-9_]+)":', _umk_block, _umk_re.MULTILINE))
@@ -732,7 +732,7 @@ check("unmapped_model_keys: a non-dict never raises, yields []",
 # holds the sentence that replaced it.
 import pathlib as _p54_pathlib
 _p54_text = (_p54_pathlib.Path(__file__).parent / "rubrics"
-             / "HuddleUp_Claude_Scoring_Prompt_v7_patched58.md").read_text(encoding="utf-8")
+             / "HuddleUp_Claude_Scoring_Prompt_v7_patched59.md").read_text(encoding="utf-8")
 check("Patch 54 states that a concurrent-employer conflict never changes ACTION",
       "NEVER changes `ACTION`" in _p54_text and "NEVER a reason to skip" in _p54_text)
 
@@ -6645,6 +6645,7 @@ try:
         check_banned_vocab_parity, check_closer_family_names,
         check_rubric_substitution, check_scoring_input_contract,
         check_geography_scope_parity, check_private_school_rule_absent,
+        check_private_school_tier_present,
         check_scoring_calibration_heading, check_scoring_version_pins,
         check_surfaces,
         check_threshold_parity, check_verifier_identity, check_version_pins,
@@ -6784,6 +6785,74 @@ try:
     check("surface_preflight private_school_absent: live rubric has no private-school rule",
           check_private_school_rule_absent() == [],
           str(check_private_school_rule_absent()))
+
+    # --- check_private_school_tier_present (Patch 59, POSITIVE counterpart) ---
+    # Guards an ADMISSION: private/independent K–12 schools sit on the F1
+    # district (20) tier. The mirror of the INVERTED absence check above --
+    # private-school handling has drifted in BOTH directions, so both the
+    # deletion (no auto-skip) and the admission (the 20-tier) need a guard.
+    _PST_CLEAN = (
+        "### Factor 1 — Author ICP Fit `/20 pts`\n\n"
+        "| Score | Who qualifies |\n|-------|--------------|\n"
+        "| 20 | Superintendent, principal — at a public K–12 district, "
+        "**a public charter school/charter network**, **or a private/"
+        "independent K–12 school** (see Private/independent school note, "
+        "Patch 59). |\n"
+        "| 0 | Classroom teacher. |\n\n"
+        "**Private/independent school note [Patch 59]:** score by function.\n\n"
+        "### Factor 2 — Topic Relevance `/20 pts`\n\n"
+        "Patch log later restates 'private/independent K–12 school' verbatim.\n"
+    )
+    check("surface_preflight private_school_tier: clean F1 section passes",
+          check_private_school_tier_present(_PST_CLEAN) == [],
+          str(check_private_school_tier_present(_PST_CLEAN)))
+
+    # THE discrimination that matters: strip the admission from the 20-tier ROW
+    # while the phrase survives in the note's cross-reference and in the
+    # patch-log line after Factor 2. A file-wide presence test passes on those;
+    # this one is anchored to the row, so it fires.
+    _PST_ROW_STRIPPED = _PST_CLEAN.replace(
+        ", **or a private/independent K–12 school** (see Private/independent "
+        "school note, Patch 59)", "")
+    _r_pst1 = check_private_school_tier_present(_PST_ROW_STRIPPED)
+    check("surface_preflight private_school_tier: admission struck from 20-row detected",
+          any("20-tier row no longer admits" in p for p in _r_pst1),
+          str(_r_pst1))
+    check("surface_preflight private_school_tier: phrase still present elsewhere in fixture",
+          "private/independent K–12 school" in _PST_ROW_STRIPPED,
+          "the anchoring test is only meaningful if the phrase survives outside the row")
+
+    # Deleting the defining note heading fires even though the tier row still
+    # carries the inline 'see ... note' cross-reference (bolded-heading anchor).
+    _PST_NO_NOTE = _PST_CLEAN.replace(
+        "**Private/independent school note [Patch 59]:**", "**Other note:**")
+    check("surface_preflight private_school_tier: missing note heading detected",
+          any("heading is gone" in p for p in check_private_school_tier_present(_PST_NO_NOTE)),
+          str(check_private_school_tier_present(_PST_NO_NOTE)))
+
+    # A missing Factor 1 section is reported, not silently passed.
+    check("surface_preflight private_school_tier: missing F1 section reported",
+          any("could not locate the '### Factor 1' section" in p
+              for p in check_private_school_tier_present("no factor headings here")),
+          str(check_private_school_tier_present("no factor headings here")))
+
+    # An F1 section that exists but has no 20-tier row is reported distinctly
+    # from a missing section -- the tier_row-is-None branch, so it is not a
+    # defensive dead end.
+    _PST_NO_20ROW = (
+        "### Factor 1 — Author ICP Fit `/20 pts`\n\n"
+        "| Score | Who qualifies |\n|-------|--------------|\n"
+        "| 0 | Classroom teacher. |\n\n"
+        "**Private/independent school note [Patch 59]:** score by function.\n\n"
+        "### Factor 2 — Topic Relevance\n")
+    check("surface_preflight private_school_tier: F1 without a 20-tier row reported",
+          any("could not locate the F1 20-tier table row" in p
+              for p in check_private_school_tier_present(_PST_NO_20ROW)),
+          str(check_private_school_tier_present(_PST_NO_20ROW)))
+
+    check("surface_preflight private_school_tier: live rubric admits private schools",
+          check_private_school_tier_present() == [],
+          str(check_private_school_tier_present()))
 
     # --- check_geography_scope_parity (Patch 56) ---
     check("surface_preflight geography_scope: clean section passes",

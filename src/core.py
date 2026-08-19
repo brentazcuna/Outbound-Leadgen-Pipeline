@@ -447,7 +447,7 @@ PS_SKIPPED_EXPIRED = "Skipped: expired before posting"  # Phase B guard
                                       # toward B2's consecutive-failure streak.
 
 RUBRIC_VERSION = "v1.30"
-SCORING_RUBRIC_VERSION = "v7_patched58"
+SCORING_RUBRIC_VERSION = "v7_patched59"
 
 # ---- scoring-rubric rule invariants -------------------------------------
 # NEITHER of these constants is read on the runtime path, and that is not an
