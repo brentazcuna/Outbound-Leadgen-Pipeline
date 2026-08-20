@@ -11093,6 +11093,20 @@ check("run_log.posted_days: one ET-day per counts_as_posted row (status OR "
       "evidence); non-ISO and missing Posted_At dropped; unposted excluded",
       _pd281 == ["2026-08-20", "2026-08-20"], _pd281)
 
+# ET day-bucketing at the midnight boundary: Posted_At is written ET-ISO by
+# the poster, so posted_days takes the DATE PREFIX directly with NO timezone
+# conversion. Two posts one minute either side of ET midnight must land on
+# their OWN ET calendar days -- 23:59 stays on the earlier day, 00:01 on the
+# later one. Discriminates any accidental UTC re-timezoning (which would shift
+# the late-evening ET post forward a day).
+_pd_mid281 = _rl.posted_days([
+    {"Posted_Status": _PS_POSTED_281, "Posted_At": "2026-08-20T23:59:00"},
+    {"Posted_Status": _PS_POSTED_281, "Posted_At": "2026-08-21T00:01:00"},
+])
+check("run_log.posted_days: buckets by the ET-ISO date prefix as written -- a "
+      "post either side of ET midnight lands on its own ET day, no conversion",
+      _pd_mid281 == ["2026-08-20", "2026-08-21"], _pd_mid281)
+
 # recent_cost_totals: reads (run_date, cost_total) from Run_Log; cost_total is
 # the DERIVED column (#280) at its RUN_LOG_COST_COLUMNS-index; blank/unparseable
 # cost_total rows are skipped (the forward-only cold-start history).

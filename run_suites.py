@@ -160,7 +160,13 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2071), # 2060 -> 2071: +11 for #281 (cost_per_post, the
+    ("tests_logic.py", 2072), # 2071 -> 2072: +1 for #281 follow-up -- an
+    # explicit ET-midnight day-bucketing test for run_log.posted_days (a post
+    # 23:59 vs 00:01 either side of ET midnight lands on its own ET day, no UTC
+    # conversion), closing a /code-review gap: the trailing-window edge was
+    # tested but the ET-ISO-prefix bucketing the docstring claims was not.
+    # RECOUNTED from `python tests_logic.py | grep -c '^PASS'` = 2072. [2026-08-21]
+    # 2060 -> 2071: +11 for #281 (cost_per_post, the
     # trailing-7-ET-day headline rate -- the LAST blank cost cell). Pure
     # run_log.cost_per_post_rate (6 checks): full 7-day window = sum(cost_total)
     # / posts-in-same-window; cold start includes THIS cycle's own cost_total
