@@ -17,11 +17,11 @@ this repo, including scripts that are deliberately forbidden from importing
 the sheets module (e.g. score_roster_sample.py) -- importing this module
 cannot drag sheets in behind it.
 
-Confirmed unchanged 2026-08-20 (ticket #271) against
-https://platform.claude.com/docs/en/about-claude/pricing; the full check is
-docs/research/pricing_confirmation_2026-08-20.md. Verify there again before
-trusting these figures for an actual go/no-go spend decision if much time has
-passed. Anthropic's pricing can change; this file does not watch for that.
+Confirmed unchanged 2026-08-20 under ticket #271 against
+https://platform.claude.com/docs/en/about-claude/pricing (that ticket carries
+the full research write-up). Verify there again before trusting these figures
+for an actual go/no-go spend decision if much time has passed. Anthropic's
+pricing can change; this file does not watch for that.
 """
 from __future__ import annotations
 

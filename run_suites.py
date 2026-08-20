@@ -169,13 +169,14 @@ SUITES = [
     # before this module existed. +8 single-declaration guard (4 rates x
     # "declared in pricing.py ONLY, importers import" + 4 rates x "all
     # readers resolve to the same object"), +1 pinning the four rates to the
-    # EXACT figures the issue specifies, +2 for COST_PER_POST_USD moving on
-    # from its P89 home (scrape_probe.py) to src/pricing.py -- same "one
-    # home" shape, one hop further down the chain -- +4 for price_snapshot:
+    # EXACT figures the issue specifies, and +4 for price_snapshot:
     # a fixture that DISCRIMINATES per-class pricing from a lump-all-input
     # implementation (the two must disagree, or the fixture proves nothing),
     # the correct-not-lumped result, a partial delta dict defaulting missing
-    # classes to 0, and an empty snapshot pricing to 0.0.
+    # classes to 0, and an empty snapshot pricing to 0.0. The two pre-existing
+    # P89 COST_PER_POST_USD checks were UPDATED in place for the
+    # scrape_probe.py -> src/pricing.py move (net 0), not added -- so the
+    # breakdown is 8+1+4=13.
     # Mutation-verified: collapsing price_snapshot's four terms into one
     # blended INPUT_PER_M rate fails the discriminating test by name;
     # reverted. RECOUNTED from `python tests_logic.py | grep -c '^PASS'` =
