@@ -160,7 +160,33 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2045), # 2037 -> 2045: +8 for #279 (Apify actual cost ->
+    ("tests_logic.py", 2060), # 2045 -> 2060: +15 for #280 (Anthropic per-stage
+    # costs -> cost_scoring/cost_generation/cost_verifier/cost_total).
+    # claude_api.cache_stats_delta (5 checks): subtracts each of the four
+    # priced classes class-by-class; drops "calls"/"prefixes" from the
+    # result (a per-prefix subtraction would go negative for any prefix not
+    # touched this span); identical before/after prices to an all-zero
+    # delta; missing keys on either side default to 0; and it composes
+    # correctly with pricing.price_snapshot end-to-end. run_log.append's
+    # three new stage-cost keywords plus the DERIVED cost_total (10 checks,
+    # driven the same way #278/#279's tests already drive append()):
+    # cost_scoring/cost_generation/cost_verifier land at their
+    # RUN_LOG_COST_COLUMNS-derived indices; cost_apify (#279's cell) is
+    # untouched; cost_total == apify + the three stage costs; cost_per_post
+    # stays blank (that's #281's job); a stage cost of 0.0 (a stage that
+    # made no calls) is WRITTEN not left blank, and passing only ONE of the
+    # three still fires cost_total with the other two defaulted to 0; and
+    # passing NONE of the four cost keywords leaves all six cells blank,
+    # restated explicitly rather than only relied on from the #279 block.
+    # Mutation-verified: swapping cache_stats_delta's read/write subtraction
+    # order fails the class-by-class check; writing scoring_cost into the
+    # cost_generation cell fails "lands at its derived index"; summing
+    # cost_total without apify_cost fails the derived-total check; gating
+    # cost_total on "apify_cost is not None" instead of the three stage
+    # costs fails the apify-only regression (#279's own test); each
+    # reverted. RECOUNTED from `python tests_logic.py | grep -c '^PASS'` =
+    # 2060, not derived by addition. [2026-08-21]
+    # 2037 -> 2045: +8 for #279 (Apify actual cost ->
     # cost_apify): apify_client.total_usage_usd -- a PURE sum of
     # ScrapeRun.usage_total_usd across a lane's runs, treating a None reading
     # as 0 rather than skipping the sum (3 checks: multi-run sum incl. a None
@@ -1728,7 +1754,40 @@ SUITES = [
                               # below reads 905 -> 914 (author_profile wired)
                               # -> 926 (stratify quota fix + candidate-key
                               # guard) -> 937 (this).
-    ("tests_main_integration.py", 96),  # 78 -> 96: +18 for the wiring-hardening
+    ("tests_main_integration.py", 103),  # 96 -> 103: +7 for #280's Scenarios
+                              # P/Q, driving the REAL main.daily() control
+                              # flow (not just run_log.append in isolation).
+                              # The harness gained inject_scoring/
+                              # inject_generation, mirroring the existing
+                              # `inject` (verifier-only) hook, so a test can
+                              # seed a DISTINCT claude_api token profile
+                              # inside each stage's own fake. Scenario P (5
+                              # checks): scoring_cost/generation_cost/
+                              # verifier_cost each attribute ONLY their own
+                              # stage's tokens (three distinct expected
+                              # values, proven distinct so a mutation that
+                              # swapped two stage deltas fails rather than
+                              # passing by coincidence); apify_cost reads 0.0
+                              # in this harness (no vendor usage on the fake
+                              # transport). Scenario Q (2 checks): the
+                              # generation_enabled gate leaves
+                              # generation_cost at 0.0 (a stage that made no
+                              # calls really did cost $0), while scoring_cost
+                              # and verifier_cost are undisturbed by the
+                              # gate. Mutation-verified: bracketing the
+                              # scoring snapshot around the WHOLE try block
+                              # instead of tightly around scoring.run() fails
+                              # the cross-stage-bleed check (generation_cost
+                              # picks up scoring's tokens too); dropping the
+                              # per-stage snapshot before generation.run()
+                              # (leaving cost_generation stuck at the 0.0
+                              # default) fails Scenario P's generation
+                              # assertion even with the gate ON; each
+                              # reverted. RECOUNTED from
+                              # `python tests_main_integration.py |
+                              # grep -c '^PASS'` = 103, not derived by
+                              # addition. [2026-08-21]
+    # 78 -> 96: +18 for the wiring-hardening
                               # pass (scenarios M/N/O + one D check). M gives
                               # preflight() its first whole-cycle coverage --
                               # both SystemExit gates, asserting the ABSENCE of a

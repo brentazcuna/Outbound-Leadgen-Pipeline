@@ -10883,6 +10883,133 @@ try:
 finally:
     sheets.append_rows = _o_ar_rl3
 
+# --- claude_api.cache_stats_delta (#280) ------------------------------------
+# PURE: subtracts two snapshot_cache_stats() dicts class by class, ignoring
+# "calls" and "prefixes" -- see the docstring for why a per-prefix
+# subtraction would be meaningless. This is what main.daily() uses to
+# attribute Anthropic spend to a STAGE (a span of calls) rather than the
+# whole cycle, without adding any instrumentation inside claude_api itself.
+_before280 = {"calls": 3, "read": 100, "write": 10, "uncached": 5, "out": 20,
+              "prefixes": {"abc123": {"chars": 50, "calls": 3, "read": 100}}}
+_after280 = {"calls": 5, "read": 250, "write": 10, "uncached": 9, "out": 44,
+             "prefixes": {"abc123": {"chars": 50, "calls": 5, "read": 250}}}
+check("cache_stats_delta: subtracts each of the four priced classes, "
+      "class by class",
+      _api.cache_stats_delta(_before280, _after280) ==
+      {"read": 150, "write": 0, "uncached": 4, "out": 24},
+      _api.cache_stats_delta(_before280, _after280))
+check("cache_stats_delta: drops 'calls' and 'prefixes' from the result -- "
+      "pricing.price_snapshot only reads the four priced classes",
+      set(_api.cache_stats_delta(_before280, _after280)) ==
+      {"read", "write", "uncached", "out"})
+check("cache_stats_delta: identical before/after (no calls in the span) "
+      "prices to an all-zero delta",
+      _api.cache_stats_delta(_before280, _before280) ==
+      {"read": 0, "write": 0, "uncached": 0, "out": 0})
+check("cache_stats_delta: missing keys on either side default to 0, same "
+      "contract as price_snapshot itself",
+      _api.cache_stats_delta({}, {"read": 10}) ==
+      {"read": 10, "write": 0, "uncached": 0, "out": 0})
+# End-to-end: the delta feeds pricing.price_snapshot directly and prices to
+# the SAME figure as pricing a hand-built delta of the same shape -- proves
+# the two functions' contracts actually compose, not just that each is
+# internally consistent. Imported locally (src.pricing's shared `_pricing277`
+# alias is not bound until further down this file) -- same module, no
+# functional difference.
+from src import pricing as _pricing280
+check("cache_stats_delta -> pricing.price_snapshot: composes correctly",
+      abs(_pricing280.price_snapshot(_api.cache_stats_delta(_before280, _after280))
+          - _pricing280.price_snapshot({"read": 150, "write": 0, "uncached": 4, "out": 24}))
+      < 1e-12)
+
+# --- run_log.append: scoring_cost / generation_cost / verifier_cost /
+#     cost_total (#280, 2026-08-21) --------------------------------------
+# Three per-stage Anthropic costs plus a DERIVED cost_total (apify + the
+# three stage costs) -- derived inside append(), not passed in, so it can
+# never disagree with its own parts (see append()'s docstring). #279's
+# apify-only test above must still pass unmodified: that is the load-bearing
+# regression this section is not allowed to break.
+_o_ar_rl4 = sheets.append_rows
+_rl_captured4 = {}
+try:
+    sheets.append_rows = lambda tab, rows, expected_width: (
+        _rl_captured4.update(tab=tab, rows=rows, expected_width=expected_width), 1)[1]
+    _rl.append(
+        run_date="2026-08-21", cycle_status="OK", lanes="A: test lane",
+        counts=_rl_counts, breakers="none", verifier_version="verifier_v8",
+        offenders="", notes="test notes",
+        apify_cost=0.00525,
+        scoring_cost=0.105, generation_cost=0.13375, verifier_cost=0.03875,
+    )
+    _rl_row4 = _rl_captured4["rows"][0]
+    _idx280 = {c: 26 + _RLCC.index(c) for c in _RLCC}
+    check("run_log.append(stage costs): cost_scoring lands at its derived index",
+          _rl_row4[_idx280["cost_scoring"]] == str(round(0.105, 6)), _rl_row4)
+    check("run_log.append(stage costs): cost_generation lands at its derived index",
+          _rl_row4[_idx280["cost_generation"]] == str(round(0.13375, 6)), _rl_row4)
+    check("run_log.append(stage costs): cost_verifier lands at its derived index",
+          _rl_row4[_idx280["cost_verifier"]] == str(round(0.03875, 6)), _rl_row4)
+    check("run_log.append(stage costs): cost_apify is untouched (#279's cell, "
+          "still written the same way)",
+          _rl_row4[_idx280["cost_apify"]] == str(round(0.00525, 6)), _rl_row4)
+    check("run_log.append(stage costs): cost_total == apify + the three stage "
+          "costs, DERIVED inside append() -- 0.00525+0.105+0.13375+0.03875",
+          _rl_row4[_idx280["cost_total"]] == str(round(0.00525 + 0.105 + 0.13375 + 0.03875, 6)),
+          _rl_row4[_idx280["cost_total"]])
+    check("run_log.append(stage costs): cost_per_post STAYS BLANK -- that's "
+          "#281's job, not #280's",
+          _rl_row4[_idx280["cost_per_post"]] == "", _rl_row4[_idx280["cost_per_post"]])
+finally:
+    sheets.append_rows = _o_ar_rl4
+
+# A stage cost of 0.0 (a stage that genuinely made no calls, e.g. Stage 3
+# gated off) must still be WRITTEN, not left blank -- 0.0 is a real
+# measurement, not "unknown". Passing only ONE of the three non-None (the
+# other two default None -> treated as 0) still fires cost_total.
+_o_ar_rl5 = sheets.append_rows
+_rl_captured5 = {}
+try:
+    sheets.append_rows = lambda tab, rows, expected_width: (
+        _rl_captured5.update(tab=tab, rows=rows, expected_width=expected_width), 1)[1]
+    _rl.append(
+        run_date="2026-08-21", cycle_status="OK", lanes="A: test lane",
+        counts=_rl_counts, breakers="none", verifier_version="verifier_v8",
+        offenders="", notes="test notes",
+        scoring_cost=0.02,
+    )
+    _rl_row5 = _rl_captured5["rows"][0]
+    check("run_log.append(scoring_cost only): cost_scoring is written",
+          _rl_row5[_idx280["cost_scoring"]] == str(round(0.02, 6)), _rl_row5)
+    check("run_log.append(scoring_cost only): cost_generation/cost_verifier "
+          "default to 0.0 (WRITTEN, not left blank) -- a None stage cost "
+          "means 'no measurement', but main.daily() always measures all three",
+          _rl_row5[_idx280["cost_generation"]] == "0.0"
+          and _rl_row5[_idx280["cost_verifier"]] == "0.0", _rl_row5)
+    check("run_log.append(scoring_cost only): cost_total derives from the "
+          "same defaults (apify absent -> 0)",
+          _rl_row5[_idx280["cost_total"]] == str(round(0.02, 6)), _rl_row5)
+finally:
+    sheets.append_rows = _o_ar_rl5
+
+# The negative case, restated explicitly here (not just relied on from the
+# #279 block above): passing NONE of apify_cost/scoring_cost/generation_cost
+# /verifier_cost leaves ALL SIX cost cells blank, unchanged from pre-#280.
+_o_ar_rl6 = sheets.append_rows
+_rl_captured6 = {}
+try:
+    sheets.append_rows = lambda tab, rows, expected_width: (
+        _rl_captured6.update(tab=tab, rows=rows, expected_width=expected_width), 1)[1]
+    _rl.append(
+        run_date="2026-08-21", cycle_status="OK", lanes="A: test lane",
+        counts=_rl_counts, breakers="none", verifier_version="verifier_v8",
+        offenders="", notes="test notes",
+    )
+    _rl_row6 = _rl_captured6["rows"][0]
+    check("run_log.append(no cost kwargs at all): all six cost cells blank",
+          _rl_row6[26:32] == [""] * 6, _rl_row6[26:32])
+finally:
+    sheets.append_rows = _o_ar_rl6
+
 # --- run_log.recent_scraped_counts / check_scrape_volume -------------------
 # The scrape volume floor: B7 (apify_client) is a CEILING with no floor, so a
 # cycle that loses a large fraction of its supply exits green with no alert.

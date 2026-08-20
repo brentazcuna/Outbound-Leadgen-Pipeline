@@ -40,7 +40,7 @@ from __future__ import annotations
 import sys
 from datetime import datetime
 
-from . import account_monitor, apify_client, claude_api, config as config_mod, detection, generation, inbound_generation, poster, queue_sync, run_log, scoring, sheets, verifier
+from . import account_monitor, apify_client, claude_api, config as config_mod, detection, generation, inbound_generation, poster, pricing, queue_sync, run_log, scoring, sheets, verifier
 
 
 def preflight(cfg) -> None:
@@ -72,6 +72,27 @@ def daily() -> None:
     # partway through. A run whose usage_total_usd came back None (the vendor
     # did not report it) contributes 0, not a crash -- see the loop below.
     apify_cost_total = 0.0
+    # Anthropic per-stage USD (#280, 2026-08-21). Declared here for the same
+    # reason as apify_cost_total: a lane or stage that raises mid-cycle must
+    # still leave whatever was measured before the raise available to the
+    # finally block's run_log.append call. 0.0, not None -- a stage that
+    # never ran (or ran and made no calls) genuinely cost $0, and 0.0 is
+    # what makes run_log.append's "any stage cost given" gate fire so
+    # cost_total gets written rather than left blank.
+    cost_scoring = cost_generation = cost_verifier = 0.0
+
+    def _stage_cost(before: dict) -> float:
+        """Prices everything the Anthropic client billed BETWEEN `before`
+        (a claude_api.snapshot_cache_stats() taken right before the stage
+        call) and right now. Bracketing tightly around each of the three
+        stage calls -- not around larger spans of daily() -- is what keeps
+        a call from one stage off another stage's bill; nothing else in
+        daily()'s try block calls claude_api (queue_sync and apify_client do
+        not import it), so there is no non-stage call to accidentally
+        attribute here."""
+        after = claude_api.snapshot_cache_stats()
+        return pricing.price_snapshot(claude_api.cache_stats_delta(before, after))
+
     try:
         # Pre-generation sync (v1.7: automatic first step).
         pre_sync = queue_sync.run()
@@ -204,7 +225,9 @@ def daily() -> None:
             run_log.alert("Scrape volume below floor", "\n".join(volume_problems))
 
         # Stage 2.
+        _snap = claude_api.snapshot_cache_stats()
         score_summary = scoring.run(records, scrape_time, cfg)
+        cost_scoring = _stage_cost(_snap)
         counts.update(score_summary)
         counts.pop("rows", None)
         sbf = counts.pop("score_batches_failed", "")
@@ -246,7 +269,9 @@ def daily() -> None:
             notes.append("Stage 3 SKIPPED: generation_enabled=FALSE (operator pause, "
                          "not a breaker). Scrape and scoring ran normally.")
         else:
+            _snap = claude_api.snapshot_cache_stats()
             gen_summary = generation.run(cfg)
+            cost_generation = _stage_cost(_snap)
             counts["generated"] = gen_summary["generated"]
             if gen_summary.get("expired_marked"):
                 # Routine bookkeeping (#2B), noted for the audit trail: these rows
@@ -284,7 +309,9 @@ def daily() -> None:
         # pause. kill_rate 0.0 from a paused verifier is indistinguishable
         # from a healthy batch it approved in full, so the pause has to say
         # so explicitly here rather than trusting the number to read as absence.
+        _snap = claude_api.snapshot_cache_stats()
         ver_summary = verifier.run(cfg)
+        cost_verifier = _stage_cost(_snap)
         counts["verifier_approved"] = ver_summary["approved"]
         counts["verifier_rejected"] = ver_summary["rejected"]
         counts["kill_rate"] = ver_summary["kill_rate"]
@@ -372,6 +399,9 @@ def daily() -> None:
             offenders="",  # P43 offender words: populated by verifier notes review, Phase B item
             notes=" | ".join(notes)[:2000],
             apify_cost=apify_cost_total,
+            scoring_cost=cost_scoring,
+            generation_cost=cost_generation,
+            verifier_cost=cost_verifier,
         )
 
     # Notification lever (runs only on a non-crashing cycle; a crash already

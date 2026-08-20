@@ -39,6 +39,32 @@ def snapshot_cache_stats() -> dict:
                 prefixes={k: dict(v) for k, v in _cache_stats["prefixes"].items()})
 
 
+def cache_stats_delta(before: dict, after: dict) -> dict:
+    """PURE: subtract two snapshot_cache_stats() dicts, class by class (#280).
+
+    Lets a caller attribute Anthropic spend to a SPAN of calls (one pipeline
+    stage) rather than the whole cycle, without adding any instrumentation
+    inside this module -- the accumulator stays a single process-global
+    counter, reset once per cycle by main.daily(). A caller snapshots before a
+    stage, runs it, snapshots after, and passes both here; the result feeds
+    straight into pricing.price_snapshot(), which reads exactly this shape
+    ("read"/"write"/"uncached"/"out").
+
+    Only the four PRICED classes are subtracted. "calls" and "prefixes" are
+    dropped, not subtracted -- "prefixes" is keyed by content hash and a
+    per-key subtraction would go negative for any prefix seen before the
+    span and not during it (e.g. a repeated system prompt whose count didn't
+    move this stage), which is meaningless. Nothing downstream needs a
+    per-stage prefix breakdown; the cycle-level note (format_cache_note)
+    already covers that from the un-diffed snapshot."""
+    return {
+        "read": after.get("read", 0) - before.get("read", 0),
+        "write": after.get("write", 0) - before.get("write", 0),
+        "uncached": after.get("uncached", 0) - before.get("uncached", 0),
+        "out": after.get("out", 0) - before.get("out", 0),
+    }
+
+
 def _usage_field(usage, name: str) -> int:
     """Absent or None on some response paths. Crashing a cycle to collect a
     diagnostic would be strictly worse than the missing diagnostic."""

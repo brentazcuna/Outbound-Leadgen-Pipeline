@@ -64,7 +64,8 @@ _DEFAULT_LANES = [("A: test lane", ["q"], {"authorsIndustryId": ["67"]},
 
 def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
                          ver_enabled=True, undecided=0, pipeline_on=True,
-                         breaker="", gen_summary=None):
+                         breaker="", gen_summary=None,
+                         inject_scoring=None, inject_generation=None):
     """Run main.daily() with all stages mocked. `inject` (or None) is called
     inside a mocked stage to simulate Sheets retry pressure. `b1=True` makes the
     mocked verifier trip B1 (a breaker that latches without crashing).
@@ -73,6 +74,12 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
     run BEFORE the try/finally: either raises SystemExit and NO Run_Log is
     written, so a preflight scenario reads `appended` for the ABSENCE of
     cycle_status, not for its value.
+
+    `inject_scoring` / `inject_generation` (#280) mirror `inject` (which runs
+    inside the verifier fake) but run inside the scoring / generation fakes
+    instead -- so a test can seed a DISTINCT claude_api token usage per
+    stage and prove main.daily()'s three snapshot boundaries are actually
+    tight around each stage's own call, not smeared across stages.
 
     `gen_summary` (a dict) overrides what the mocked generation.run() returns,
     merged over the default contract. It is how the Stage-3 observability notes
@@ -221,6 +228,8 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
 
     def fake_scoring_run(records, scrape_time, cfg):
         spy.update(called=True, records=len(records), scrape_time=scrape_time)
+        if inject_scoring:
+            inject_scoring()
         return {}
 
     main.scoring.run = fake_scoring_run
@@ -235,6 +244,8 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
 
     def fake_generation_run(cfg):
         gen_calls.append(cfg)
+        if inject_generation:
+            inject_generation()
         summary = {"generated": 7, "dropped": [], "gist_flagged": 0,
                    "inflight_skipped": [], "mirror_exceptions": [],
                    "expired_marked": 3}
@@ -711,6 +722,96 @@ check("O apify retries: the SHEETS note is silent (this is the apify branch)",
 check("O apify retries: retries alone do not exit non-zero (no breaker)",
       exit_code is None, str(exit_code))
 main.apify_client.reset_retry_stats()
+
+# --- Scenario P (#280): Anthropic per-stage costs. main.daily() snapshots
+#     claude_api's accumulator TIGHTLY around each of the three model-calling
+#     stages (scoring, generation, verifier) and prices the delta. Proving
+#     this needs a DISTINCT token profile seeded inside each stage's own
+#     fake -- if the snapshot boundaries were not tight (e.g. one snapshot
+#     taken too early/late, or a stage's tokens leaking into the next
+#     stage's delta), the wrong stage's cost would move and this scenario
+#     would catch it; a single shared profile across all three stages could
+#     not distinguish "attributed correctly" from "attributed to the wrong
+#     stage but the total came out the same by coincidence".
+from src import pricing as _pricing_mi  # noqa: E402
+
+
+def _mk_usage(read, write, uncached, out):
+    class _U:
+        cache_read_input_tokens = read
+        cache_creation_input_tokens = write
+        input_tokens = uncached
+        output_tokens = out
+    return _U()
+
+
+_P_SCORING = {"read": 100_000, "write": 0, "uncached": 1_000, "out": 2_000}
+_P_GEN = {"read": 200_000, "write": 1_000, "uncached": 500, "out": 1_000}
+_P_VERIFIER = {"read": 50_000, "write": 0, "uncached": 250, "out": 500}
+
+
+def _p_inject_scoring():
+    _ca._note_usage("P280-SCORING-SYS", _mk_usage(**_P_SCORING))
+
+
+def _p_inject_generation():
+    _ca._note_usage("P280-GENERATION-SYS", _mk_usage(**_P_GEN))
+
+
+def _p_inject_verifier():
+    _ca._note_usage("P280-VERIFIER-SYS", _mk_usage(**_P_VERIFIER))
+
+
+_expect_scoring = _pricing_mi.price_snapshot(_P_SCORING)
+_expect_generation = _pricing_mi.price_snapshot(_P_GEN)
+_expect_verifier = _pricing_mi.price_snapshot(_P_VERIFIER)
+
+appended, alerts, exit_code = run_daily_capturing(
+    inject=_p_inject_verifier, inject_scoring=_p_inject_scoring,
+    inject_generation=_p_inject_generation)
+check("P per-stage costs: scoring_cost attributes ONLY the scoring-stage "
+      "tokens, priced through the real pricing.price_snapshot",
+      abs(appended.get("scoring_cost", -1) - _expect_scoring) < 1e-9,
+      appended.get("scoring_cost"))
+check("P per-stage costs: generation_cost attributes ONLY the "
+      "generation-stage tokens (repair shares this call site, no separate "
+      "boundary to snapshot)",
+      abs(appended.get("generation_cost", -1) - _expect_generation) < 1e-9,
+      appended.get("generation_cost"))
+check("P per-stage costs: verifier_cost attributes ONLY the verifier-stage "
+      "tokens",
+      abs(appended.get("verifier_cost", -1) - _expect_verifier) < 1e-9,
+      appended.get("verifier_cost"))
+check("P per-stage costs: no cross-stage bleed -- each cost differs from "
+      "the OTHER two stages' expected figures, so a mutation that swapped "
+      "two deltas would fail this, not pass it by coincidence",
+      len({round(appended.get("scoring_cost", 0), 6),
+           round(appended.get("generation_cost", 0), 6),
+           round(appended.get("verifier_cost", 0), 6)}) == 3,
+      (appended.get("scoring_cost"), appended.get("generation_cost"),
+       appended.get("verifier_cost")))
+check("P per-stage costs: apify_cost is 0.0 in this harness (the fake Apify "
+      "transport reports no vendor usage) -- proves cost_total below is not "
+      "silently absorbing an apify figure into a stage cost",
+      appended.get("apify_cost") == 0.0, appended.get("apify_cost"))
+_ca.reset_cache_stats()
+
+# --- Scenario Q: the generation_enabled gate leaves cost_generation at 0.0,
+#     not None/blank -- a stage that made no calls this cycle genuinely cost
+#     $0 (see run_log.append's docstring), and the OTHER two stages' costs
+#     are undisturbed by the gate. ---
+appended, alerts, exit_code = run_daily_capturing(
+    inject=_p_inject_verifier, inject_scoring=_p_inject_scoring,
+    gen_enabled=False)
+check("Q gen gate OFF: generation_cost is 0.0 (stage never ran, real $0 -- "
+      "not None, not left for run_log.append to guess at)",
+      appended.get("generation_cost") == 0.0, appended.get("generation_cost"))
+check("Q gen gate OFF: scoring_cost and verifier_cost are unaffected by the "
+      "gate -- still attribute their own tokens normally",
+      abs(appended.get("scoring_cost", -1) - _expect_scoring) < 1e-9
+      and abs(appended.get("verifier_cost", -1) - _expect_verifier) < 1e-9,
+      (appended.get("scoring_cost"), appended.get("verifier_cost")))
+_ca.reset_cache_stats()
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

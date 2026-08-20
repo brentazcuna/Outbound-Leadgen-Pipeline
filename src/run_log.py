@@ -89,17 +89,38 @@ SCRAPE_VOLUME_TRIP_FRACTION = 0.5
 
 def append(run_date: str, cycle_status: str, lanes: str, counts: dict,
            breakers: str, verifier_version: str, offenders: str, notes: str,
-           apify_cost: float | None = None) -> None:
+           apify_cost: float | None = None, scoring_cost: float | None = None,
+           generation_cost: float | None = None,
+           verifier_cost: float | None = None) -> None:
     """`apify_cost` (#279, 2026-08-21) is the cycle's summed ACTUAL Apify
     vendor USD -- the caller sums `ScrapeRun.usage_total_usd` across every
     run in the cycle (see main.daily's lane loop) and hands the total here.
     `None` (the default) means "not measured this cycle" and writes a blank
-    cell, same as every other cost column still does -- #280/#281 fill
-    `cost_scoring`/`cost_generation`/`cost_verifier`/`cost_total`/
+    cell, same as every other cost column still does -- #281 fills
     `cost_per_post` the same way, through the same seam, later. This keyword
     stays backward compatible on purpose: every existing caller (and every
     #278 regression test) that does not pass it gets the identical all-blank
-    six-cell tail it got before this ticket."""
+    six-cell tail it got before this ticket.
+
+    `scoring_cost` / `generation_cost` / `verifier_cost` (#280, 2026-08-21)
+    are the cycle's Anthropic spend for each of the three stages that call
+    the model, in USD -- the caller (main.daily()) snapshots
+    claude_api.snapshot_cache_stats() before and after each stage, diffs the
+    two with claude_api.cache_stats_delta(), and prices the delta with
+    pricing.price_snapshot(). `generation_cost` covers repair too: repair is
+    the SAME call site as generation (src/generation.py:696, only the system
+    prompt swaps), so there is no separate boundary to snapshot around.
+
+    `cost_total` is DERIVED here, not passed in, and only when at least one
+    of the three stage costs is given -- so it can never disagree with its
+    own parts the way a caller-summed value could drift from them. None
+    stage costs are treated as 0 in the sum (not "unknown"): a stage that
+    genuinely made no calls this cycle (e.g. generation_enabled=FALSE) truly
+    cost $0, and reporting that is more honest than leaving cost_total blank
+    over a stage that was deliberately skipped. Passing `apify_cost` alone,
+    with none of the three stage costs, leaves cost_total (and the other
+    four cost cells) blank exactly as before #280 -- the #279 regression
+    test pins this and must keep passing."""
     actions = counts.get("actions", {})
     row = [
         run_date, cycle_status, lanes,
@@ -130,6 +151,20 @@ def append(run_date: str, cycle_status: str, lanes: str, counts: dict,
         # ScrapeRun.usage_total_usd) without trailing float noise. #280/#281
         # should format their USD cells the same way for a consistent column.
         costs["cost_apify"] = str(round(apify_cost, 6))
+    # #280: the three Anthropic stage costs, and cost_total derived from them
+    # (see the docstring above for why derived rather than caller-summed).
+    # Gated on "any of the three stage costs given" so an #279-only caller
+    # (apify_cost alone, no stage kwargs -- still exercised by the #279
+    # regression test) keeps writing all five OTHER cells blank, unchanged.
+    if scoring_cost is not None or generation_cost is not None or verifier_cost is not None:
+        scoring_cost = scoring_cost or 0.0
+        generation_cost = generation_cost or 0.0
+        verifier_cost = verifier_cost or 0.0
+        costs["cost_scoring"] = str(round(scoring_cost, 6))
+        costs["cost_generation"] = str(round(generation_cost, 6))
+        costs["cost_verifier"] = str(round(verifier_cost, 6))
+        costs["cost_total"] = str(round(
+            (apify_cost or 0.0) + scoring_cost + generation_cost + verifier_cost, 6))
     row.extend(costs[col] for col in RUN_LOG_COST_COLUMNS)
     sheets.append_rows(RUN_LOG_TAB, [row], expected_width=RUN_LOG_WIDTH)
 
