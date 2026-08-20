@@ -125,6 +125,10 @@ def append(run_date: str, cycle_status: str, lanes: str, counts: dict,
     # discipline as RUN_LOG_WIDTH above.
     costs = {col: "" for col in RUN_LOG_COST_COLUMNS}
     if apify_cost is not None:
+        # round(..., 6): six decimals resolves the vendor's per-call
+        # granularity (a zero-result Apify run bills $0.00105 -- see
+        # ScrapeRun.usage_total_usd) without trailing float noise. #280/#281
+        # should format their USD cells the same way for a consistent column.
         costs["cost_apify"] = str(round(apify_cost, 6))
     row.extend(costs[col] for col in RUN_LOG_COST_COLUMNS)
     sheets.append_rows(RUN_LOG_TAB, [row], expected_width=RUN_LOG_WIDTH)
