@@ -1,45 +1,74 @@
 # Cost visibility spec — per-cycle Apify + Anthropic spend
 
-**Status:** decided, ready for `/to-spec` → `/to-tickets` → `/implement`.
-**Source:** wayfinder map [#270](https://github.com/brentazcuna/huddleup-pipeline/issues/270) (tickets #271–#275), decided 2026-08-20/21 with Brent.
-**Scope guard:** this is cost *visibility* (see the pipeline getting expensive / cost per posted comment), not cost *control*.
+**Status:** ready-for-agent. Produced by `/to-spec` from wayfinder map [#270](https://github.com/brentazcuna/huddleup-pipeline/issues/270) (tickets #271–#275), decided 2026-08-20/21 with Brent. Seams verified against the live tree 2026-08-21.
+**Scope guard:** this is cost *visibility* (watch the pipeline get expensive / know the cost per posted comment), **not** cost *control*.
 
 ---
 
-## 1. Goal
+## Problem Statement
 
-Surface, per daily generate cycle, the cost of every **Apify** scrape and every **Anthropic** call (scoring, generation+repair, verifier), plus a headline **cost-per-posted-comment**. Primary consumer: ops monitoring. Reconciliation against the Console Cost page ($94.80 MTD at spec time) stays a **manual eyeball** — an org account (which would unlock the programmatic Cost API) was declined; even with it, the Cost API can't attribute to a pipeline stage, isn't per-cycle, and can't see posted comments, so the in-code capture is required regardless.
+As the operator of the HuddleUp pipeline, I can see that money is going out the door — the Anthropic Console shows an MTD figure (~$94.80 at spec time) and Apify has its own dashboard — but I have **no per-cycle, per-stage breakdown and no unit cost**. When a daily generate cycle runs, I can't tell how much the scrape cost versus scoring versus generation versus verification, I can't see a single "cost per posted comment" number, and I can't tell whether a spend spike came from Apify or Anthropic, or from which stage. The raw data to answer all of this is *already produced inside the run* — Anthropic token counts are accumulated every cycle, and Apify's actual USD is captured per run — but both are **discarded** without ever reaching a durable, chartable surface.
 
-## 2. Capture (the data already exists; today it's discarded)
+## Solution
 
-- **Anthropic — one central client.** Every model call funnels through `_send()` at `src/claude_api.py:135`. `_note_usage()` (`:48-66`) already accumulates cache-read / cache-write / uncached-in / output tokens per cycle. Multiply by the rate table (§3) and attribute to the calling stage. Stages and their call sites: scoring `src/scoring.py:277`; generation+repair `src/generation.py:696` (same call site — repair only swaps the system prompt); verifier `src/verifier.py:160`. Repair is folded into `cost_generation`.
-- **Apify — actual vendor cost.** `usageTotalUsd` is already captured per run into `ScrapeRun.usage_total_usd` (`src/apify_client.py:959`) and surfaced on `ScrapeResult.runs` — but has **no consumer**. Sum `run.usage_total_usd for run in result.runs` where the lane result is consumed (`src/main.py:84`). Confirmed all-in for the owning account (proxy + compute + transfer included), so it is genuine actual cost, not a floor.
-- **Asymmetry to preserve:** Apify = actual USD; Anthropic = token × rate proxy. Only the Anthropic total is subject to Console drift.
+Surface, on every daily generate cycle's Run_Log row, the USD cost of each Apify scrape and each Anthropic stage (scoring, generation+repair, verifier), a cycle total, and a headline **cost-per-posted-comment** rate. The token and USD data already exists in the run; this spec prices it, attributes it to the calling stage, and writes it to columns that can be charted and joined. Reconciliation against the Anthropic Console stays a deliberate **manual eyeball** — the org account that would unlock the programmatic Cost API was declined, and even with it the Cost API cannot attribute to a pipeline stage, is not per-cycle, and cannot see posted comments, so the in-code capture is required regardless.
 
-## 3. Pricing home — `src/pricing.py` (new)
+The design lands on **two new pure, unit-testable seams** (`src/pricing.py`; a `cost_per_post` join function). Everything else is wiring at points that already exist — no new instrumentation in the Anthropic client, no new workflow, no second sheet write.
 
-One code-owned module holds **all** prices — not Config-tab keys (prices are vendor facts, not runtime knobs; a stale Config cell would silently mis-cost fail-open, the exact failure `CLAUDE.md` warns against). A price change is a reviewed PR — correct friction for something that moves ~twice a year.
+## User Stories
 
-- **Anthropic `claude-opus-4-8`, per M tokens (confirmed 2026-08-20, ticket #271):** input $5.00, output $25.00, 5-min cache-write $6.25, cache-read $0.50. **Price all four classes exactly** — the accumulator already holds them (free accuracy), and simplifying would systematically overstate the heavily-cached verifier/scoring stages and break reconciliation for a non-real reason.
+1. As the operator, I want each daily cycle's Run_Log row to show the Anthropic **scoring** spend in USD, so that I can see what candidate scoring costs per day.
+2. As the operator, I want each row to show the **generation+repair** spend (folded together — repair only swaps the system prompt at the same call site), so that I can see what drafting comments costs.
+3. As the operator, I want each row to show the **verifier** spend, so that I can see what the advisory verification stage costs.
+4. As the operator, I want each row to show the **Apify** spend as *actual* vendor USD (not an estimate), so that scrape cost is exact and not a floor.
+5. As the operator, I want a **cycle total** cost cell, so that I can chart total daily spend without summing four columns by hand.
+6. As the operator, I want a **cost-per-posted-comment** cell, so that I have a single unit-economics number that survives backlog drains.
+7. As the operator, I want the cost-per-post number computed over a **trailing 7-ET-day window**, so that it isn't distorted by the routine mismatch between spend-today and post-today during backlog drains.
+8. As the operator, I want the cost-per-post **denominator to count only posted comments**, so that the number is genuinely cost-per-*posted*-comment and not diluted by drops/expiries.
+9. As the operator, I want per-stage granularity rather than one lumped number, so that "which vendor and which stage spiked" is answerable from the sheet for free.
+10. As the operator, I want all prices to live in **one code-owned module** rather than the Config tab, so that a stale sheet cell can never silently mis-cost fail-open (the exact failure `CLAUDE.md` warns against), and a price change is a reviewed PR.
+11. As the operator, I want all four Anthropic token classes (uncached input, output, cache-write, cache-read) priced **exactly** at their distinct rates, so that heavily-cached stages (verifier, scoring) aren't systematically overstated and Console reconciliation stays possible.
+12. As a developer, I want the three existing estimation scripts to import their rates from the one pricing module instead of re-declaring them, so that prices can't drift across copies.
+13. As a developer, I want a single-declaration guard test on the pricing module (mirroring the existing `COST_PER_POST_USD` one), so that a re-declared rate fails the suite.
+14. As the operator, I want the cost columns to exist **forward-only** with a sensible cold-start behavior, so that the metric is usable from day one and converges to a full 7-day window without a historical backfill.
+15. As the operator, I want the whole thing computed **at the daily-cycle write** with no new workflow, so that operational surface area doesn't grow.
+16. As the operator, I want reconciliation against the Console to be a documented **manual** step, so that I know the intended check without expecting a programmatic pull that was deliberately declined.
+17. As a developer, I want `CONTEXT.md` glossary entries for the new concepts (with resolvable `binds:` lines) added at implement time, so that the domain model stays honest and `check_domain_glossary` passes.
+18. As the operator, I want inbound reply-generation cost explicitly noted as a **deferred wrinkle**, so that the "room to grow" path is recorded rather than silently missing.
+
+## Implementation Decisions
+
+### Capture — the data already exists; today it's discarded
+
+- **Anthropic per-stage tokens come from a snapshot-diff in `main.daily()`, not from the client.** Every model call funnels through `complete_json` → `_send()` → `_note_usage()` in `src/claude_api.py`, which accumulates cache-read / cache-write / uncached-in / output tokens into a process-global `_cache_stats`. **Crucially, `_note_usage` is keyed by content hash and cannot self-attribute to a calling stage.** Per-stage attribution is therefore done at the **single highest orchestration seam**: `main.daily()` runs the stages strictly sequentially (score → generate+repair → verify) and already calls `reset_cache_stats()` at cycle start and `snapshot_cache_stats()` at the end. Taking a `snapshot_cache_stats()` **delta at each stage boundary** yields per-stage token counts with **zero new instrumentation in `claude_api`**. Stage call sites for reference: scoring `src/scoring.py:277`; generation+repair `src/generation.py:696` (one call site — repair swaps only the system prompt); verifier `src/verifier.py:160`.
+- **Apify cost is actual vendor USD.** `usageTotalUsd` is already captured per run into `ScrapeRun.usage_total_usd` (`src/apify_client.py:824/959`) and surfaced on `ScrapeResult.runs`, but has **no consumer**. Sum `run.usage_total_usd for run in result.runs` where the lane result is consumed (`src/main.py:84`). Confirmed all-in for the owning account (proxy + compute + transfer included) — genuine actual cost, not a floor.
+- **Asymmetry to preserve:** Apify = actual USD; Anthropic = token × rate proxy. Only the Anthropic total is subject to Console drift. Document this at the surface.
+
+### Pricing home — new module `src/pricing.py`
+
+- One code-owned module holds **all** prices — **not** Config-tab keys. Prices are vendor facts, not runtime knobs; a stale Config cell would silently mis-cost fail-open. A price change is a reviewed PR — correct friction for something that moves ~twice a year.
+- **Anthropic `claude-opus-4-8`, per M tokens (confirmed 2026-08-20, ticket #271):** input $5.00, output $25.00, 5-min cache-write $6.25, cache-read $0.50. **Price all four classes exactly** — the accumulator already holds them (free accuracy); simplifying would systematically overstate the heavily-cached stages and break reconciliation for a non-real reason.
 - **Apify:** `COST_PER_POST_USD = 0.004` moves here from `scrape_probe.py:119` as the **fallback/estimation** figure; live runs use actual `usageTotalUsd`.
-- **Guard:** one single-declaration test (mirror the existing Apify one). **De-triplicate** the three estimation scripts (`estimate_stage3_5_cost.py`, `score_roster_sample.py`, `rescore_sample.py`) to import from `pricing.py` — no redeclaration; the test covers them.
+- **De-triplication:** the three estimation scripts that currently hardcode the rates (`estimate_stage3_5_cost.py`, `score_roster_sample.py`, `rescore_sample.py`) import from `pricing.py`. No redeclaration.
+- **Interface shape:** pure functions, `token-snapshot-delta → USD` and the price constants — no I/O, no sheet reads.
 
-## 4. Surface — six new Run_Log columns
+### Surface — six new Run_Log columns
 
 New columns on the Run_Log row (`src/run_log.py:84` `append()`), written by the daily generate cycle:
 
 | column | value |
 |---|---|
-| `cost_scoring` | Stage-4 scoring spend |
+| `cost_scoring` | Stage-4 scoring spend (USD) |
 | `cost_generation` | generation + repair (same call site) |
 | `cost_verifier` | verifier spend |
 | `cost_apify` | actual `usageTotalUsd` summed over the cycle's runs |
 | `cost_total` | sum of the above |
-| `cost_per_post` | trailing-window rate — see §5 |
+| `cost_per_post` | trailing-window rate — see the metric decision below |
 
-`RUN_LOG_WIDTH` 26 → **32** (`src/run_log.py:23`); add the six cells in `append()`; update the header via `sheets.ensure_columns` / `verify_header`; extend the header-parity tests in `tests_logic.py`. Chosen over a prose notes-cell (not chartable/joinable) and a dedicated tab (2nd write + cross-tab join); per-stage granularity gives "which vendor/stage spiked" for free.
+- `RUN_LOG_WIDTH` 26 → **32** (`src/run_log.py:23`); add the six cells in `append()`; update the header via `sheets.ensure_columns` / `verify_header`; extend the header-parity tests in `tests_logic.py`.
+- Chosen over a prose notes-cell (not chartable/joinable) and a dedicated cost tab (a 2nd write + a cross-tab join). Per-stage granularity gives "which vendor/stage spiked" for free.
 
-## 5. Headline metric — `cost_per_post`
+### Headline metric — `cost_per_post`
 
 **A trailing-7-ET-day ratio, computed at daily-cycle write, posted-only denominator.**
 
@@ -48,30 +77,39 @@ cost_per_post[day D] = ( Σ cost_total over Run_Log rows in the trailing 7 ET da
                        ÷ ( count of queue rows whose Posted_At falls in that same 7-ET-day span )
 ```
 
-**Grounding fact (ticket #274):** the daily Run_Log row's `posted` cell is **blank** — `counts['posted']` is never set in `main.py`, and the poster runs in separate wakes that write no Run_Log row (posts live only in the queue `Posted_At`). So `cost_per_post` is a **join**, not an in-row division: spend from Run_Log cost columns, posts from the queue via `ledger.counts_as_posted` day-bucketing (the census logic).
-
-- **Why trailing-window, not same-day:** same-day divides today's spend (comments post later) by today's posts (paid earlier) — misleading during the backlog drains this pipeline regularly has. Attribute-at-generation (true unit cost) was rejected: needs a new per-queue-row cost field + a sunk-cost rule, more build than a monitoring metric warrants.
-- **Denominator = posted only** (the metric is cost-per-*posted*-comment). Drops/expiries are real sunk cost but belong to a separate future metric, not this column.
+- **It is a JOIN, not an in-row division.** Grounding fact (ticket #274): the daily Run_Log row's `posted` cell is **blank** — `counts['posted']` is never set in `main.py`, and the poster runs in separate wakes that write no Run_Log row (posts live only in the queue `Posted_At`). So the numerator is Run_Log cost columns and the denominator is the queue via `ledger.counts_as_posted` day-bucketing (the census logic).
+- **Trailing-window, not same-day:** same-day divides today's spend (comments post later) by today's posts (paid earlier) — misleading during the backlog drains this pipeline regularly has. Attribute-at-generation (true unit cost) was **rejected**: needs a new per-queue-row cost field + a sunk-cost rule — more build than a monitoring metric warrants.
+- **Denominator = posted only** (metric is cost-per-*posted*-comment). Drops/expiries are real sunk cost but belong to a separate future metric.
 - **Window includes today** (7-day smoother; partial-today artifact self-corrects next day; numerator and denominator use the same day span).
 - **Cold start:** cost columns exist forward-only (no backfill), so for the first 7 days compute over available days-with-cost-data (a 1-day window on day 1, converging to 7), marked partial in the notes string.
 - **Computed at daily-cycle write** — both inputs are already read by the cycle (trailing `cost_total` from prior Run_Log rows, like `run_log.recent_scraped_counts`; trailing posts from the queue). One division, no new workflow.
 
-## 6. Reconciliation
+### Domain model
 
-Manual: periodically compare summed `cost_total` (Anthropic portion) against the Console Cost page. No programmatic pull (org account declined). If a cheap in-sheet sanity note is wanted later, it's an additive follow-up, not part of this spec.
+At implement time, add to `CONTEXT.md`: `cost_per_post` (the trailing-window rate) and "cost capture" / "pricing home", each with the `<!-- binds: verb:target -->` line `check_domain_glossary` resolves. These **can't** be added before the code exists (the binding must import/call a real symbol), so they land in `/implement`, not earlier.
 
-## 7. Domain model
+## Testing Decisions
 
-At implement time, add to `CONTEXT.md`: `cost_per_post` (the trailing-window rate) and "cost capture" / "pricing home", each with the `<!-- binds: verb:target -->` line `check_domain_glossary` resolves. These can't be added before the code exists (the binding must import/call a real symbol), so they land in `/implement`, not earlier.
+**A good test here asserts external behavior — a USD number out for known tokens/runs in, a rate out for known cost rows and post dates in — never the shape of the accumulator or the column order for its own sake.** The two new seams are pure functions, which is exactly where the discriminating tests go; the Sheets I/O is covered by parity, not by mocking the network.
 
-## 8. Explicitly out of scope
+- **`src/pricing.py` (new) — the primary tested seam.**
+  - Cost-of-tokens: given a token snapshot delta with all four classes populated, assert the returned USD equals the hand-computed `Σ class × rate`. Include a case that would pass under a "lump all input together" simplification but fail under exact per-class pricing, so the four-rate decision is discriminated (not merely asserted in prose — per `CLAUDE.md`, a boundary in prose isn't tested until a test discriminates it).
+  - **Single-declaration guard:** mirror the existing `COST_PER_POST_USD` test (`tests_logic.py:11554`, P89) — assert each rate is declared in `pricing.py` **only**, that the three estimation scripts import rather than redeclare, and that all readers resolve to the *same* object.
+- **`cost_per_post` join function — the second tested seam.** Pure `(cost_rows, post_dates, day) → rate`. Cases: full 7-day window; cold-start partial windows (1-day on day 1, converging); a backlog-drain shape where same-day would mislead but the trailing window doesn't; zero-posts denominator (define and assert the guard, e.g. blank/NA rather than a divide error); ET day-bucketing boundary (a `Posted_At` either side of the ET midnight lands in the right day).
+- **Run_Log surface — parity, not mocks.** Extend the existing header-parity tests in `tests_logic.py` for the 26→32 width and the six new column names/positions. Prior art: the current `RUN_LOG_WIDTH` / header-parity checks.
+- **Mutation-verify every new check** (per `CLAUDE.md`): break each deliberately, confirm a *named* test fails, verify by diffing — a rename-based mutation reports a false SURVIVED. Raise the `run_suites.py` floors when adding tests.
 
-- Spend **control** / cost breaker / gate (`src/spend_gate.py` exists; building a cap is a separate effort).
-- Unipile posting, Google Sheets API, Cloudflare Worker cost — known-flat / ~$0, don't vary with activity.
-- Finance reconciliation to the cent against Console; org-account setup for the programmatic Cost API (declined).
-- Backfilling historical cost.
-- **Wrinkle, not out of scope but deferred:** inbound reply generation (`src/inbound_generation.py`) is a separate workflow (`generate_replies`), so it has no column in the daily-cycle row. A `cost_inbound` column (or inbound cost row) is the "room to grow" path if inbound is later folded in.
+## Out of Scope
 
-## 9. Confirmed pricing reference
+- **Spend control** / cost breaker / gate. `src/spend_gate.py` exists; building a cap is a separate effort.
+- **Unipile posting, Google Sheets API, Cloudflare Worker cost** — known-flat / ~$0, don't vary with activity.
+- **Finance-grade reconciliation** to the cent against the Console; **org-account setup** for the programmatic Cost API (declined).
+- **Backfilling historical cost** — cost columns are forward-only.
+- **Individual → Admin/Cost API path** — out (token proxy stands in).
 
-Ticket #271 research: `docs/research/pricing_confirmation_2026-08-20.md` on branch `research/confirm-pricing`. Bonus (out of scope, for a later cost-*reduction* effort): 1-hour cache tier ($10/M write) and batch tier (50% off, stacks with caching) both exist.
+## Further Notes
+
+- **Deferred wrinkle (not a gap):** inbound reply generation (`src/inbound_generation.py`) is a separate workflow (`generate_replies`), so it has **no column** in the daily-cycle row. A `cost_inbound` column (or inbound cost row) is the "room to grow" path if inbound is later folded in.
+- **Confirmed pricing reference:** ticket #271 research — `docs/research/pricing_confirmation_2026-08-20.md` on branch `research/confirm-pricing`. Bonus, out of scope, for a later cost-*reduction* effort: a 1-hour cache tier ($10/M write) and a batch tier (50% off, stacks with caching) both exist.
+- **Estimated build:** ~half a day (per the effort memo).
+- **Seam count:** two new pure seams (`pricing.py`, the `cost_per_post` join); all capture points reuse existing accumulators/fields. This is the intended minimum.
