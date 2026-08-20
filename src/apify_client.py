@@ -869,6 +869,16 @@ class ScrapeResult:
     retried: bool
 
 
+def total_usage_usd(runs: "tuple[ScrapeRun, ...]") -> float:
+    """Sum `usage_total_usd` across `runs` -- the ACTUAL Apify vendor USD for
+    every actor call a lane made, first-pass batches and retries alike (#279,
+    2026-08-21). A run whose usage_total_usd is None (the vendor did not
+    report it for that call) contributes 0, not a skip and not a crash: one
+    unreported run must not silently swallow every other run's real cost.
+    Pure and total -- an empty `runs` sums to 0.0, never raises."""
+    return sum(r.usage_total_usd for r in runs if r.usage_total_usd is not None)
+
+
 def scrape_lane(queries: list[str], overrides: dict | None = None,
                  timeout_s: int = 1800, raw: bool = False) -> ScrapeResult:
     """Run one lane end-to-end -- start, fetch, detect and recover per-query

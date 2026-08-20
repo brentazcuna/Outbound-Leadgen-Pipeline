@@ -10809,6 +10809,80 @@ try:
 finally:
     sheets.append_rows = _o_ar_rl
 
+# --- apify_client.total_usage_usd + run_log.append(apify_cost=...) (#279) --
+# #279 (Apify actual cost -> cost_apify): the summed ACTUAL vendor USD for a
+# cycle. total_usage_usd is the PURE sum over ScrapeRun.usage_total_usd
+# (None treated as 0, never skipped/crashed); run_log.append's new
+# `apify_cost` keyword places that sum at the `cost_apify` cell -- DERIVED
+# from RUN_LOG_COST_COLUMNS's own index, not a hardcoded position -- while
+# the other five cost cells (#280/#281's job) stay blank.
+_ac_runs = (
+    _ap.ScrapeRun(run_id="r1", dataset_id="d1", usage_total_usd=0.00105),
+    _ap.ScrapeRun(run_id="r2", dataset_id="d2", usage_total_usd=None),
+    _ap.ScrapeRun(run_id="r3", dataset_id="d3", usage_total_usd=0.0042),
+)
+check("_ap.total_usage_usd: sums usage_total_usd across multiple runs, "
+      "treating a None reading as 0 rather than skipping the whole sum",
+      abs(_ap.total_usage_usd(_ac_runs) - 0.00525) < 1e-9,
+      _ap.total_usage_usd(_ac_runs))
+check("_ap.total_usage_usd: an all-None runs tuple sums to 0.0, not a crash",
+      _ap.total_usage_usd((
+          _ap.ScrapeRun(run_id="r", dataset_id="d", usage_total_usd=None),
+      )) == 0.0)
+check("_ap.total_usage_usd: an empty runs tuple sums to 0.0",
+      _ap.total_usage_usd(()) == 0.0)
+
+_cost_apify_idx = 26 + _RLCC.index("cost_apify")
+
+_o_ar_rl2 = sheets.append_rows
+_rl_captured2 = {}
+try:
+    sheets.append_rows = lambda tab, rows, expected_width: (
+        _rl_captured2.update(tab=tab, rows=rows, expected_width=expected_width), 1)[1]
+    _rl.append(
+        run_date="2026-08-21", cycle_status="OK", lanes="A: test lane",
+        counts=_rl_counts, breakers="none", verifier_version="verifier_v8",
+        offenders="", notes="test notes",
+        apify_cost=_ap.total_usage_usd(_ac_runs),
+    )
+    _rl_row2 = _rl_captured2["rows"][0]
+    check("run_log.append(apify_cost=...): the row is still exactly 32 cells wide",
+          len(_rl_row2) == 32, len(_rl_row2))
+    check("run_log.append(apify_cost=...): cost_apify cell (index derived from "
+          "RUN_LOG_COST_COLUMNS, not hardcoded) holds the summed value",
+          _rl_row2[_cost_apify_idx] == str(round(0.00525, 6)), _rl_row2[_cost_apify_idx])
+    _other_five = [c for c in _rl.RUN_LOG_COST_COLUMNS if c != "cost_apify"]
+    _other_five_vals = [_rl_row2[26 + _RLCC.index(c)] for c in _other_five]
+    check("run_log.append(apify_cost=...): the OTHER FIVE cost cells "
+          "(cost_scoring/cost_generation/cost_verifier/cost_total/cost_per_post) "
+          "stay blank -- only cost_apify is #279's job",
+          _other_five_vals == [""] * 5, _other_five_vals)
+    check("run_log.append(apify_cost=...): the original 26 cells are still "
+          "untouched by adding a cost value",
+          _rl_row2[:26] == _rl_expected_head, _rl_row2[:26])
+finally:
+    sheets.append_rows = _o_ar_rl2
+
+# apify_cost=None (the default, unchanged callers) still writes all six cells
+# blank -- same contract as before #279, proven explicitly rather than only
+# by omission.
+_o_ar_rl3 = sheets.append_rows
+_rl_captured3 = {}
+try:
+    sheets.append_rows = lambda tab, rows, expected_width: (
+        _rl_captured3.update(tab=tab, rows=rows, expected_width=expected_width), 1)[1]
+    _rl.append(
+        run_date="2026-08-21", cycle_status="OK", lanes="A: test lane",
+        counts=_rl_counts, breakers="none", verifier_version="verifier_v8",
+        offenders="", notes="test notes", apify_cost=None,
+    )
+    _rl_row3 = _rl_captured3["rows"][0]
+    check("run_log.append(apify_cost=None): all six trailing cost cells stay "
+          "blank, same as a caller that omits the keyword entirely",
+          _rl_row3[26:32] == [""] * 6, _rl_row3[26:32])
+finally:
+    sheets.append_rows = _o_ar_rl3
+
 # --- run_log.recent_scraped_counts / check_scrape_volume -------------------
 # The scrape volume floor: B7 (apify_client) is a CEILING with no floor, so a
 # cycle that loses a large fraction of its supply exits green with no alert.

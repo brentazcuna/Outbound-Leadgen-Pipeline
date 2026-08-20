@@ -88,7 +88,18 @@ SCRAPE_VOLUME_TRIP_FRACTION = 0.5
 
 
 def append(run_date: str, cycle_status: str, lanes: str, counts: dict,
-           breakers: str, verifier_version: str, offenders: str, notes: str) -> None:
+           breakers: str, verifier_version: str, offenders: str, notes: str,
+           apify_cost: float | None = None) -> None:
+    """`apify_cost` (#279, 2026-08-21) is the cycle's summed ACTUAL Apify
+    vendor USD -- the caller sums `ScrapeRun.usage_total_usd` across every
+    run in the cycle (see main.daily's lane loop) and hands the total here.
+    `None` (the default) means "not measured this cycle" and writes a blank
+    cell, same as every other cost column still does -- #280/#281 fill
+    `cost_scoring`/`cost_generation`/`cost_verifier`/`cost_total`/
+    `cost_per_post` the same way, through the same seam, later. This keyword
+    stays backward compatible on purpose: every existing caller (and every
+    #278 regression test) that does not pass it gets the identical all-blank
+    six-cell tail it got before this ticket."""
     actions = counts.get("actions", {})
     row = [
         run_date, cycle_status, lanes,
@@ -106,11 +117,16 @@ def append(run_date: str, cycle_status: str, lanes: str, counts: dict,
         breakers, f"{SCORING_RUBRIC_VERSION} / {RUBRIC_VERSION}",
         verifier_version, offenders, notes,
     ]
-    # Six trailing cost cells (#278, 2026-08-21): blank placeholders for now,
-    # one per RUN_LOG_COST_COLUMNS, in that order. Values arrive in #279-281;
-    # this prefactor only reserves the positions so those tickets never touch
-    # the width or the ordering, only the "" at an already-settled index.
-    row.extend("" for _ in RUN_LOG_COST_COLUMNS)
+    # Six trailing cost cells (#278, 2026-08-21): one per RUN_LOG_COST_COLUMNS,
+    # in that order, blank unless a value is supplied. #279 is the first
+    # ticket to fill one in (cost_apify); #280/#281 will extend this same
+    # `costs` dict the same way -- DERIVED from RUN_LOG_COST_COLUMNS so the
+    # write order can never drift from the column list, same anti-drift
+    # discipline as RUN_LOG_WIDTH above.
+    costs = {col: "" for col in RUN_LOG_COST_COLUMNS}
+    if apify_cost is not None:
+        costs["cost_apify"] = str(round(apify_cost, 6))
+    row.extend(costs[col] for col in RUN_LOG_COST_COLUMNS)
     sheets.append_rows(RUN_LOG_TAB, [row], expected_width=RUN_LOG_WIDTH)
 
 

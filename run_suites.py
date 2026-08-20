@@ -160,7 +160,29 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2037), # 2031 -> 2037: +6 for #278, the Run_Log cost-column
+    ("tests_logic.py", 2045), # 2037 -> 2045: +8 for #279 (Apify actual cost ->
+    # cost_apify): apify_client.total_usage_usd -- a PURE sum of
+    # ScrapeRun.usage_total_usd across a lane's runs, treating a None reading
+    # as 0 rather than skipping the sum (3 checks: multi-run sum incl. a None
+    # entry, an all-None tuple sums to 0.0, an empty tuple sums to 0.0); and
+    # run_log.append's new `apify_cost` keyword, driven the same way #278's
+    # tests already drive append() (sheets.append_rows stubbed to capture
+    # tab/rows/expected_width): the row stays 32 cells wide, the cost_apify
+    # cell (index DERIVED from RUN_LOG_COST_COLUMNS.index, not hardcoded)
+    # holds the summed value, the other five cost cells stay blank, the
+    # original 26 cells stay untouched (4 checks), and apify_cost=None still
+    # writes all six cells blank, same as a caller that omits the keyword (1
+    # check). Mutation-verified: making total_usage_usd skip the None-checking
+    # `if` (crash on None) fails the None-tolerant tests; summing without the
+    # None guard silently drops the case; writing apify_cost at a hardcoded
+    # index 29 instead of RUN_LOG_COST_COLUMNS.index("cost_apify") passes today
+    # but is exactly the drift #278's own note warns against -- caught by
+    # re-deriving _cost_apify_idx from the same source of truth as
+    # run_log.append() itself; writing the sum into a wrong cell (e.g.
+    # cost_total) fails the "other five stay blank" test. RECOUNTED from
+    # `python tests_logic.py | grep -c '^PASS'` = 2045, not derived by
+    # addition. [2026-08-21]
+    # 2031 -> 2037: +6 for #278, the Run_Log cost-column
     # PREFACTOR: RUN_LOG_WIDTH 26 -> 32 and core.RUN_LOG_COST_COLUMNS (the six
     # trailing names, DERIVED into the width rather than a second literal --
     # the same drift the PR #54 note above warns about). Checks: the six

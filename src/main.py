@@ -63,6 +63,15 @@ def daily() -> None:
     # Declared out here so the finally block can name the lanes that actually
     # produced this cycle's numbers even when a lane raised mid-scrape.
     lanes_run: list[str] = []
+    # Summed ACTUAL Apify vendor USD across every run this cycle (#279,
+    # 2026-08-21) -- every ScrapeRun.usage_total_usd from every lane's
+    # ScrapeResult.runs, first-pass batches AND retries alike. Declared here,
+    # same as lanes_run, so a lane that raises mid-scrape still leaves the
+    # partial total available to the finally block's run_log.append call --
+    # partial cost data is strictly better than none for a cycle that failed
+    # partway through. A run whose usage_total_usd came back None (the vendor
+    # did not report it) contributes 0, not a crash -- see the loop below.
+    apify_cost_total = 0.0
     try:
         # Pre-generation sync (v1.7: automatic first step).
         pre_sync = queue_sync.run()
@@ -82,6 +91,9 @@ def daily() -> None:
             # calls; see scrape_lane()'s docstring for why an earlier clock
             # is never allowed to win.
             result = apify_client.scrape_lane(queries, overrides=overrides)
+            # Sum this lane's actual vendor cost (#279) -- see
+            # apify_client.total_usage_usd's docstring for the None handling.
+            apify_cost_total += apify_client.total_usage_usd(result.runs)
             # MAX across lanes, not the last one seen. scrape_time is NOT what
             # anchors Engage_Before -- Patch 50 anchors that on POST_DATE
             # (scoring.compute_times) -- but it does set two things that an
@@ -359,6 +371,7 @@ def daily() -> None:
             verifier_version=cfg.verifier_version,
             offenders="",  # P43 offender words: populated by verifier notes review, Phase B item
             notes=" | ".join(notes)[:2000],
+            apify_cost=apify_cost_total,
         )
 
     # Notification lever (runs only on a non-crashing cycle; a crash already
