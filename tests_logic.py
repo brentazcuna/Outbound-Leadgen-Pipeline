@@ -11010,6 +11010,146 @@ try:
 finally:
     sheets.append_rows = _o_ar_rl6
 
+# --- run_log.cost_per_post_rate + posted_days + append(cost_per_post) (#281) -
+# The headline unit cost: a trailing-7-ET-day JOIN, spend over posted
+# comments. It is NOT an in-row division -- the daily row's own `posted` cell
+# is blank (posts land in the queue's Posted_At via separate poster wakes), so
+# the numerator sums cost_total over the window's Run_Log rows and the
+# denominator counts queue rows posted in the SAME window. The pure
+# cost_per_post_rate owns the one window both share.
+from src.core import PS_POSTED as _PS_POSTED_281
+
+# Full window: seven consecutive ET days, each carrying a cost_total of 1.0
+# (7.0 total), against 14 posts spread over the window -> 0.5 USD/post. Today
+# (D) is included in cost_by_day by the caller because the daily row is not
+# appended yet; days_with_cost == 7 so it is NOT partial.
+_days281 = [f"2026-08-{d:02d}" for d in range(15, 22)]  # D-6 .. D (D=2026-08-21)
+_cost_full281 = [(d, 1.0) for d in _days281]
+_posts_full281 = [d for d in _days281 for _ in range(2)]  # 2 posts/day = 14
+_rate_full281, _dwc_full281 = _rl.cost_per_post_rate(_cost_full281, _posts_full281, "2026-08-21")
+check("cost_per_post_rate: full 7-day window = (sum cost_total) / (posts in "
+      "same window)", _rate_full281 == 7.0 / 14 and _dwc_full281 == 7,
+      (_rate_full281, _dwc_full281))
+
+# Cold start, day 1: only today's cost row exists (forward-only history), one
+# post today. Rate = 3.0/2 = 1.5; days_with_cost == 1 (< 7 -> caller marks
+# partial). This ALSO discriminates "drop today from the numerator": with
+# today omitted the in-window cost would be 0.0, not 3.0.
+_rate_cold281, _dwc_cold281 = _rl.cost_per_post_rate(
+    [("2026-08-21", 3.0)], ["2026-08-21", "2026-08-21"], "2026-08-21")
+check("cost_per_post_rate: cold start includes TODAY's own cost_total (not "
+      "yet an appended row) and reports days_with_cost=1",
+      _rate_cold281 == 1.5 and _dwc_cold281 == 1, (_rate_cold281, _dwc_cold281))
+
+# Zero posts in the window -> (None, days_with_cost). The metric is UNDEFINED,
+# not zero: the caller writes a blank cell, never a 0 (which reads as free)
+# and never a divide-by-zero crash. Discriminates removing the guard.
+_rate_zero281, _dwc_zero281 = _rl.cost_per_post_rate(
+    [("2026-08-21", 5.0)], [], "2026-08-21")
+check("cost_per_post_rate: zero posts in window -> (None, days_with_cost), "
+      "never 0 and never a crash",
+      _rate_zero281 is None and _dwc_zero281 == 1, (_rate_zero281, _dwc_zero281))
+
+# Backlog-drain discriminator: TODAY cost is high (10.0) but zero posts landed
+# TODAY -- a naive SAME-DAY ratio would divide by today's 0 and mislead. The
+# TRAILING window still has posts from prior days, so the 7-day rate is a real
+# number. Proves the metric is trailing, not same-day.
+_cost_drain281 = [("2026-08-19", 2.0), ("2026-08-20", 2.0), ("2026-08-21", 10.0)]
+_posts_drain281 = ["2026-08-19", "2026-08-19", "2026-08-20", "2026-08-20"]  # 0 today
+_rate_drain7, _ = _rl.cost_per_post_rate(_cost_drain281, _posts_drain281, "2026-08-21")
+_rate_drain1, _ = _rl.cost_per_post_rate(_cost_drain281, _posts_drain281, "2026-08-21", window=1)
+check("cost_per_post_rate: TRAILING window gives a rate on a drain day (spend "
+      "today, posts earlier) where a SAME-DAY window is undefined",
+      _rate_drain7 == 14.0 / 4 and _rate_drain1 is None, (_rate_drain7, _rate_drain1))
+
+# Window boundary (off-by-one guard): with D=2026-08-21 and window=7 the span
+# is [2026-08-15 .. 2026-08-21] inclusive. A post on D-6 (08-15) is IN; a post
+# on D-7 (08-14) is OUT; a post on D (08-21) is IN. Same bound governs cost.
+_posts_edge281 = ["2026-08-14", "2026-08-15", "2026-08-21"]  # out, in, in
+_cost_edge281 = [("2026-08-14", 9.0), ("2026-08-15", 1.0), ("2026-08-21", 1.0)]
+_rate_edge281, _dwc_edge281 = _rl.cost_per_post_rate(_cost_edge281, _posts_edge281, "2026-08-21")
+check("cost_per_post_rate: window is [D-6 .. D] inclusive -- D-7 excluded from "
+      "BOTH numerator and denominator (off-by-one guard)",
+      _rate_edge281 == 2.0 / 2 and _dwc_edge281 == 2, (_rate_edge281, _dwc_edge281))
+
+# An unparseable `day` yields (None, 0) rather than raising -- the metric is
+# best-effort and must never take down the cycle's Run_Log write.
+check("cost_per_post_rate: unparseable day -> (None, 0), never raises",
+      _rl.cost_per_post_rate([("2026-08-21", 1.0)], ["2026-08-21"], "not-a-date")
+      == (None, 0))
+
+# posted_days: the ET-day of every queue row that counts as posted (status OR
+# evidence), one entry per posted row; non-ISO / missing Posted_At dropped;
+# a not-posted row excluded. This is the denominator source.
+_qrows281 = [
+    {"Posted_Status": _PS_POSTED_281, "Posted_At": "2026-08-20T10:00:00"},  # by status
+    {"Posted_Comment_ID": "urn:li:comment:9", "Posted_At": "2026-08-20T11:00:00"},  # by evidence
+    {"Posted_Status": "", "Posted_At": "2026-08-20T12:00:00"},  # NOT posted -> excluded
+    {"Posted_Status": _PS_POSTED_281, "Posted_At": "garbage"},  # non-ISO -> dropped
+    {"Posted_Status": _PS_POSTED_281, "Posted_At": ""},  # missing -> dropped
+]
+_pd281 = _rl.posted_days(_qrows281)
+check("run_log.posted_days: one ET-day per counts_as_posted row (status OR "
+      "evidence); non-ISO and missing Posted_At dropped; unposted excluded",
+      _pd281 == ["2026-08-20", "2026-08-20"], _pd281)
+
+# recent_cost_totals: reads (run_date, cost_total) from Run_Log; cost_total is
+# the DERIVED column (#280) at its RUN_LOG_COST_COLUMNS-index; blank/unparseable
+# cost_total rows are skipped (the forward-only cold-start history).
+_cost_total_col281 = 26 + _RLCC.index("cost_total")
+def _rlrow281(day, total):
+    r = [""] * (_cost_total_col281 + 1)
+    r[0] = day
+    r[_cost_total_col281] = total
+    return r
+_o_gv281 = sheets.get_values
+try:
+    sheets.get_values = lambda rng: [
+        _rlrow281("2026-08-19", "0.5"),
+        _rlrow281("2026-08-20", ""),      # blank cost_total -> skipped
+        _rlrow281("2026-08-21", "1.25"),
+    ]
+    _rct281 = _rl.recent_cost_totals()
+    check("run_log.recent_cost_totals: parses (run_date, cost_total) and skips "
+          "rows whose cost_total is blank/unparseable (cold-start history)",
+          _rct281 == [("2026-08-19", 0.5), ("2026-08-21", 1.25)], _rct281)
+finally:
+    sheets.get_values = _o_gv281
+
+# append(cost_per_post=...) fills ONLY the cost_per_post cell, at its derived
+# index; None (default) leaves it blank. Reuses the #279/#280 stub-append seam.
+_cpp_idx281 = 26 + _RLCC.index("cost_per_post")
+_o_ar_281 = sheets.append_rows
+_cap281 = {}
+try:
+    sheets.append_rows = lambda tab, rows, expected_width: (
+        _cap281.update(rows=rows), 1)[1]
+    _rl.append(
+        run_date="2026-08-21", cycle_status="OK", lanes="A: test lane",
+        counts=_rl_counts, breakers="none", verifier_version="verifier_v8",
+        offenders="", notes="test notes", cost_per_post=0.123456789,
+    )
+    _row_cpp281 = _cap281["rows"][0]
+    check("run_log.append(cost_per_post=...): writes the rounded rate to the "
+          "cost_per_post cell (index derived from RUN_LOG_COST_COLUMNS)",
+          _row_cpp281[_cpp_idx281] == str(round(0.123456789, 6)), _row_cpp281[_cpp_idx281])
+    check("run_log.append(cost_per_post=...): the other five cost cells stay "
+          "blank -- cost_per_post is independent of the stage-cost gate",
+          [_row_cpp281[26 + _RLCC.index(c)] for c in _RLCC if c != "cost_per_post"]
+          == [""] * 5,
+          [_row_cpp281[26 + _RLCC.index(c)] for c in _RLCC if c != "cost_per_post"])
+    # None default -> blank cell, backward compatible.
+    _cap281.clear()
+    _rl.append(
+        run_date="2026-08-21", cycle_status="OK", lanes="A: test lane",
+        counts=_rl_counts, breakers="none", verifier_version="verifier_v8",
+        offenders="", notes="test notes", cost_per_post=None,
+    )
+    check("run_log.append(cost_per_post=None): cost_per_post cell stays blank",
+          _cap281["rows"][0][_cpp_idx281] == "", _cap281["rows"][0][_cpp_idx281])
+finally:
+    sheets.append_rows = _o_ar_281
+
 # --- run_log.recent_scraped_counts / check_scrape_volume -------------------
 # The scrape volume floor: B7 (apify_client) is a CEILING with no floor, so a
 # cycle that loses a large fraction of its supply exits green with no alert.

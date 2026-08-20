@@ -40,7 +40,7 @@ from __future__ import annotations
 import sys
 from datetime import datetime
 
-from . import account_monitor, apify_client, claude_api, config as config_mod, detection, generation, inbound_generation, poster, pricing, queue_sync, run_log, scoring, sheets, verifier
+from . import account_monitor, apify_client, claude_api, config as config_mod, core, detection, generation, inbound_generation, poster, pricing, queue_sync, run_log, scoring, sheets, verifier
 
 
 def preflight(cfg) -> None:
@@ -386,6 +386,29 @@ def daily() -> None:
                 f"max {rstats['max_single_call']}/{sheets.MAX_RETRIES} retries on one "
                 f"call; batching (#3) is now load-bearing. by_status={rstats['by_status']}",
             )
+        # cost_per_post (#281): a trailing-7-ET-day JOIN, NOT an in-row
+        # division -- the daily row's `posted` cell is blank because posts land
+        # in the queue's Posted_At (written by separate poster wakes), not here.
+        # Numerator = this cycle's own cost_total (the daily row is not appended
+        # yet, so it is added by hand) + prior Run_Log cost_totals in the
+        # window; denominator = queue rows posted in the SAME window. Wrapped
+        # end to end: a headline monitoring number must NEVER cost the cycle its
+        # Run_Log row, so any Sheets read or parse failure degrades to a blank
+        # cell (None), exactly what a zero denominator or cold start also write.
+        cost_per_post = None
+        try:
+            today_et = datetime.now(core.ET).date().isoformat()
+            today_total = (apify_cost_total + cost_scoring
+                           + cost_generation + cost_verifier)
+            cost_rows = run_log.recent_cost_totals() + [(today_et, today_total)]
+            queue_rows = core.rows_to_dicts(
+                sheets.get_values(core.QUEUE.all()), core.QUEUE_COLUMNS)
+            cost_per_post, days_with_cost = run_log.cost_per_post_rate(
+                cost_rows, run_log.posted_days(queue_rows), today_et)
+            if cost_per_post is not None and days_with_cost < run_log.COST_PER_POST_WINDOW_DAYS:
+                notes.append(f"cost_per_post partial ({days_with_cost}-day window)")
+        except Exception:  # noqa: BLE001 -- monitoring metric, never fail the cycle log
+            cost_per_post = None
         run_log.append(
             run_date=datetime.now().date().isoformat(),
             cycle_status=status,
@@ -402,6 +425,7 @@ def daily() -> None:
             scoring_cost=cost_scoring,
             generation_cost=cost_generation,
             verifier_cost=cost_verifier,
+            cost_per_post=cost_per_post,
         )
 
     # Notification lever (runs only on a non-crashing cycle; a crash already

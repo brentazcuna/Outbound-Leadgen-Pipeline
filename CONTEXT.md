@@ -225,6 +225,31 @@ call that ever touches the cache, which in this pipeline is nearly all of
 them after the first call in a batch.
 <!-- binds: callable:src.pricing.price_snapshot -->
 
+**Cost Capture** — how a daily cycle's Anthropic spend is attributed to a
+STAGE without instrumenting the client (#280). `src/claude_api.py` accumulates
+token counts into one process-global counter, reset once per cycle and
+hash-keyed so it cannot say which stage a call belonged to. `main.daily()`
+runs the three model stages (scoring, generation+repair, verifier) in
+sequence, so a `snapshot_cache_stats()` DELTA taken tightly around each stage
+call — `cache_stats_delta(before, after)`, fed to `pricing.price_snapshot` —
+is that stage's spend, with no new state inside the client. Apify's side needs
+no proxy: `ScrapeRun.usage_total_usd` is the vendor's ACTUAL charge (#279), so
+`cost_apify` is real dollars while the three Anthropic cells are a token×rate
+estimate — only the latter can drift from the Console.
+<!-- binds: callable:src.claude_api.cache_stats_delta -->
+
+**`cost_per_post`** — the headline unit cost: a trailing-7-ET-day rate, spend
+over posted comments (#281). It is a JOIN, not an in-row division — the daily
+Run_Log row's own `posted` cell is blank, because posts land in the queue's
+`Posted_At` (written by separate poster wakes), so the numerator is a sum of
+`cost_total` over the window's Run_Log rows and the denominator is a count of
+queue rows posted in the SAME window (`ledger.counts_as_posted`, bucketed by
+ET day). `cost_per_post_rate` owns the one window both share. Blank — never 0 —
+when no post falls in the window (undefined, not free) and marked partial in
+the notes during the forward-only cold start, when fewer than seven days of
+cost history exist yet.
+<!-- binds: callable:src.run_log.cost_per_post_rate -->
+
 **Spend Gate** — a named environment variable one billed harness refuses to run
 without. Seven scripts in this repo can spend real money (Apify credit or
 Anthropic tokens) and each owns its own gate; the registry is

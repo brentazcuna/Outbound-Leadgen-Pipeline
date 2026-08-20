@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import os
 import statistics
+from datetime import date, timedelta
 
 import requests
 
-from . import sheets
+from . import ledger, sheets
 from .core import (RUN_LOG_TAB, RUBRIC_VERSION, SCORING_RUBRIC_VERSION,
                     RUN_LOG_COST_COLUMNS)
 
@@ -37,6 +38,15 @@ ALERT_TIMEOUT = 30
 # A (run_date) and D (scraped) are ever looked at.
 _SCRAPED_RANGE = "A2:D"
 _RUN_DATE_IDX, _SCRAPED_IDX = 0, 3
+
+# #281 cost_per_post: the trailing window, in ET days, over which spend is
+# divided by posted comments. A:AE is read so both column A (run_date) and
+# the derived cost_total cell (#280) are available; _COST_TOTAL_IDX is the
+# 0-based sheet column of cost_total, derived from RUN_LOG_COST_COLUMNS the
+# same anti-drift way RUN_LOG_WIDTH is (never a hardcoded index).
+COST_PER_POST_WINDOW_DAYS = 7
+_COST_ROWS_RANGE = "A2:AE"
+_COST_TOTAL_IDX = 26 + RUN_LOG_COST_COLUMNS.index("cost_total")
 
 # Cycles before this date are NOT COMPARABLE and are excluded from the volume
 # baseline. On 2026-08-05 `postedLimit` went month -> 24h (see
@@ -91,13 +101,13 @@ def append(run_date: str, cycle_status: str, lanes: str, counts: dict,
            breakers: str, verifier_version: str, offenders: str, notes: str,
            apify_cost: float | None = None, scoring_cost: float | None = None,
            generation_cost: float | None = None,
-           verifier_cost: float | None = None) -> None:
+           verifier_cost: float | None = None,
+           cost_per_post: float | None = None) -> None:
     """`apify_cost` (#279, 2026-08-21) is the cycle's summed ACTUAL Apify
     vendor USD -- the caller sums `ScrapeRun.usage_total_usd` across every
     run in the cycle (see main.daily's lane loop) and hands the total here.
     `None` (the default) means "not measured this cycle" and writes a blank
-    cell, same as every other cost column still does -- #281 fills
-    `cost_per_post` the same way, through the same seam, later. This keyword
+    cell -- the same seam `cost_per_post` (#281) is filled through. This keyword
     stays backward compatible on purpose: every existing caller (and every
     #278 regression test) that does not pass it gets the identical all-blank
     six-cell tail it got before this ticket.
@@ -165,6 +175,15 @@ def append(run_date: str, cycle_status: str, lanes: str, counts: dict,
         costs["cost_verifier"] = str(round(verifier_cost, 6))
         costs["cost_total"] = str(round(
             (apify_cost or 0.0) + scoring_cost + generation_cost + verifier_cost, 6))
+    # #281: cost_per_post is INDEPENDENT of the stage-cost gate above -- it is
+    # a trailing-window JOIN the caller computes (see cost_per_post_rate), not
+    # a function of this row's own costs, so it can be present when they are
+    # not and vice versa. None (default) writes a blank cell: the metric is
+    # undefined with no posts in the window (zero denominator) and during the
+    # forward-only cold start, and a blank is the honest value for both --
+    # never 0, which would read as "free".
+    if cost_per_post is not None:
+        costs["cost_per_post"] = str(round(cost_per_post, 6))
     row.extend(costs[col] for col in RUN_LOG_COST_COLUMNS)
     sheets.append_rows(RUN_LOG_TAB, [row], expected_width=RUN_LOG_WIDTH)
 
@@ -204,6 +223,113 @@ def recent_scraped_counts(limit: int = SCRAPE_VOLUME_WINDOW) -> list[int]:
         except (ValueError, TypeError):
             continue
     return values[-limit:] if limit > 0 else []
+
+
+def recent_cost_totals(limit: int = COST_PER_POST_WINDOW_DAYS) -> list[tuple[str, float]]:
+    """READ-ONLY: up to `limit` trailing (run_date, cost_total) pairs from the
+    Run_Log tab, oldest first / most recent last. run_date is column A; the
+    derived per-cycle cost_total (#280) is at _COST_TOTAL_IDX. A row whose
+    cost_total is blank or unparseable is SKIPPED -- cost columns exist
+    forward-only (#278), so pre-#278 history simply carries none and
+    contributes nothing; that is the cold start, not an error. Mirrors
+    recent_scraped_counts' fail-open tolerance: never writes, never raises on
+    malformed CONTENT (a transport failure from sheets.get_values still
+    propagates, and cost_per_post's caller catches it -- a monitoring metric
+    must not lose the cycle its Run_Log row).
+
+    NOTE the caller must ADD this cycle's own (day, cost_total) before pricing:
+    the daily row is not appended when cost_per_post is computed, so it is not
+    in this reader's output yet."""
+    rows = sheets.get_values(f"{RUN_LOG_TAB}!{_COST_ROWS_RANGE}")
+    out: list[tuple[str, float]] = []
+    for row in rows:
+        if len(row) <= _COST_TOTAL_IDX:
+            continue
+        run_date = str(row[_RUN_DATE_IDX]).strip() if row else ""
+        try:
+            out.append((run_date, float(str(row[_COST_TOTAL_IDX]).strip())))
+        except (ValueError, TypeError):
+            continue
+    return out[-limit:] if limit > 0 else []
+
+
+def posted_days(rows: list[dict]) -> list[str]:
+    """PURE: the ET-day ('YYYY-MM-DD') of every queue row that counts as posted
+    (ledger.counts_as_posted -- a row counts if its status OR its posting
+    evidence says so) and carries an ISO Posted_At. One entry PER posted row,
+    so the number of entries for a day IS that day's posted count -- the
+    denominator cost_per_post divides by.
+
+    A row with a missing or non-ISO Posted_At is DROPPED: it cannot be
+    bucketed to a day, exactly as census_discrepancies handles it, and is a
+    reporting gap rather than a reason to mis-bucket. Posted_At is written
+    ET-ISO by the poster, so its date prefix IS the ET day -- no timezone
+    conversion, no chance to repeat the UTC/ET mix-up this codebase has hit
+    before."""
+    out: list[str] = []
+    for row in rows:
+        if not ledger.counts_as_posted(row):
+            continue
+        day = (row.get("Posted_At") or "")[:10]
+        try:
+            date.fromisoformat(day)
+        except ValueError:
+            continue
+        out.append(day)
+    return out
+
+
+def cost_per_post_rate(cost_by_day: list[tuple[str, float]], post_days: list[str],
+                       day: str, window: int = COST_PER_POST_WINDOW_DAYS
+                       ) -> tuple[float | None, int]:
+    """PURE: the trailing-`window`-ET-day cost-per-posted-comment rate for
+    `day` (ISO 'YYYY-MM-DD'), as (rate, days_with_cost).
+
+    Numerator: sum of cost_total over `cost_by_day` -- (iso_day, cost) pairs
+    that MUST already include THIS cycle's own cost_total keyed to `day` (the
+    daily row is not appended when this runs, so the caller adds it by hand;
+    see recent_cost_totals) -- whose day falls in the window
+    [day-window+1 .. day] inclusive.
+    Denominator: count of `post_days` (one ISO day per posted queue row, from
+    posted_days) in the SAME window. Numerator and denominator share the one
+    window computed here, so 'same span' is structural, not two parallel
+    filters that could drift apart.
+
+    Returns (rate, days_with_cost):
+    - `rate` is USD per post, or None when NO post falls in the window. A None
+      denominator is a real state (a quiet stretch, or the very first cycles),
+      not an error: the caller writes a blank cell, never a 0 (which reads as
+      'free') and never a divide-by-zero crash.
+    - `days_with_cost` is how many DISTINCT in-window days carry a cost row.
+      < window means the forward-only cost history (#278) is still filling in
+      -- the caller marks the row 'partial' so a 3-day average is not read as
+      a 7-day one. On the first live day this is 1 and converges to `window`.
+
+    A `day` that will not parse yields (None, 0) rather than raising -- the
+    metric is best-effort and must never take down the cycle's Run_Log write.
+
+    PROXY, stated per the project rule: Run_Log run_date is written in the
+    runner's LOCAL (UTC on CI) day, while post_days are ET. Over a `window`-day
+    span the at-most-one-day boundary skew between the two bases moves the
+    average negligibly; the alternative (re-timezoning historical run_dates)
+    is not worth it for a monitoring number. `day` itself should be passed as
+    the ET day so the window and the posts agree at the recent edge."""
+    try:
+        end = date.fromisoformat(day)
+    except (ValueError, TypeError):
+        return (None, 0)
+    lo = (end - timedelta(days=window - 1)).isoformat()
+    hi = end.isoformat()
+    cost_sum = 0.0
+    cost_days: set[str] = set()
+    for d, cost in cost_by_day:
+        if lo <= d <= hi:
+            cost_sum += cost
+            cost_days.add(d)
+    posts = sum(1 for d in post_days if lo <= d <= hi)
+    if posts == 0:
+        return (None, len(cost_days))
+    return (cost_sum / posts, len(cost_days))
 
 
 def _scrape_volume_problems(this_cycle: int, history: list[int],

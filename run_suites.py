@@ -160,7 +160,26 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2060), # 2045 -> 2060: +15 for #280 (Anthropic per-stage
+    ("tests_logic.py", 2071), # 2060 -> 2071: +11 for #281 (cost_per_post, the
+    # trailing-7-ET-day headline rate -- the LAST blank cost cell). Pure
+    # run_log.cost_per_post_rate (6 checks): full 7-day window = sum(cost_total)
+    # / posts-in-same-window; cold start includes THIS cycle's own cost_total
+    # (the daily row is not appended yet) and reports days_with_cost=1; zero
+    # posts -> (None, n) never 0 and never a crash; a TRAILING window prices a
+    # drain day (spend today, posts earlier) where SAME-DAY (window=1) is
+    # undefined; window is [D-6 .. D] inclusive so D-7 is excluded from BOTH
+    # numerator and denominator; an unparseable day -> (None, 0) not a raise.
+    # run_log.posted_days (1): one ET-day per counts_as_posted row, non-ISO /
+    # missing Posted_At dropped, unposted excluded. run_log.recent_cost_totals
+    # (1): parses (run_date, cost_total), skips blank/unparseable cost_total.
+    # run_log.append(cost_per_post=...) (3): writes the rounded rate at the
+    # RUN_LOG_COST_COLUMNS-derived index, other five cells stay blank
+    # (independent of the stage-cost gate), None -> blank. Mutation-verified by
+    # diffing: numerator excluding today, window default 7->1 (same-day),
+    # removing the zero-denom guard, and off-by-one window each fail a named
+    # check; each reverted. RECOUNTED from `python tests_logic.py | grep -c
+    # '^PASS'` = 2071, not derived by addition. [2026-08-21]
+    # 2045 -> 2060: +15 for #280 (Anthropic per-stage
     # costs -> cost_scoring/cost_generation/cost_verifier/cost_total).
     # claude_api.cache_stats_delta (5 checks): subtracts each of the four
     # priced classes class-by-class; drops "calls"/"prefixes" from the
