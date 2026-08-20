@@ -198,6 +198,21 @@ CONFIG_TAB = "Config"
 RUN_LOG_TAB = "Run_Log"
 ACCOUNTS_TAB = "Accounts"
 
+# Run_Log's SIX trailing cost columns, added by #278 (2026-08-21) as a
+# deliberate PREFACTOR: width goes 26 -> 32 now, every cell written blank,
+# so the value tickets that follow (#279-281) never have to re-touch the
+# width or the column order -- only the write-time value at an already-
+# settled index. This is NOT a Schema (see the note above: Run_Log still
+# has no column-name list and this deliberately does not "fix" that gap --
+# no live tab has this header yet, and nothing here calls verify_header
+# against it). It exists purely so run_log.append's trailing six literals
+# and RUN_LOG_WIDTH share one order-of-truth instead of two lists that can
+# drift apart the way the four model-facing surfaces already warn about.
+RUN_LOG_COST_COLUMNS = (
+    "cost_scoring", "cost_generation", "cost_verifier",
+    "cost_apify", "cost_total", "cost_per_post",
+)
+
 # Scored Posts: 27 columns, A-AA, exact order (verified live 2026-07-18;
 # F1_Reason and F2_Reason APPENDED as columns Y/Z on 2026-08-06; Query
 # APPENDED as column AA at P80, 2026-08-09).
