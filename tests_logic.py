@@ -11551,19 +11551,106 @@ finally:
         else:
             _os_p89.environ[_k] = _v
 
-# COST_PER_POST_USD has ONE declaration [P89]. It moved to scrape_probe because
-# that module now needs it too and the dependency runs keyword_yield ->
-# scrape_probe, so the constant has to live in the lower one.
-check("COST_PER_POST_USD: declared in scrape_probe.py ONLY, and keyword_yield "
-      "imports it rather than redeclaring (one home, three readers)",
-      "COST_PER_POST_USD = " in _pl70.Path(__file__).parent
-      .joinpath("scrape_probe.py").read_text(encoding="utf-8")
+# --- src/pricing.py: ONE home for every dollar-cost figure in this repo,
+# #277. Generalizes the P89 COST_PER_POST_USD fix below to the four
+# Anthropic per-token rates, which were declared three times over
+# (estimate_stage3_5_cost.py, score_roster_sample.py, rescore_sample.py)
+# before this module existed -- agreeing today only by hand-kept discipline,
+# the same drift shape CLAUDE.md already warns about for the pacing keys.
+import src.pricing as _pricing277           # noqa: E402
+_pricing_src = _pl70.Path(__file__).parent.joinpath(
+    "src", "pricing.py").read_text(encoding="utf-8")
+_es_src = _pl70.Path(__file__).parent.joinpath(
+    "estimate_stage3_5_cost.py").read_text(encoding="utf-8")
+_sp_src = _pl70.Path(__file__).parent.joinpath(
+    "scrape_probe.py").read_text(encoding="utf-8")
+
+for _rate_name in ("INPUT_PER_M", "OUTPUT_PER_M", "CACHE_WRITE_PER_M", "CACHE_READ_PER_M"):
+    check(f"{_rate_name}: declared in src/pricing.py ONLY -- "
+          "estimate_stage3_5_cost.py, score_roster_sample.py and "
+          "rescore_sample.py each import it rather than redeclaring "
+          "(#277 -- one home, three importers)",
+          f"{_rate_name} = " in _pricing_src
+          and f"{_rate_name} = " not in _es_src
+          and f"{_rate_name} = " not in _ros_src
+          and f"{_rate_name} = " not in _rs_src
+          and "from src.pricing import" in _es_src and _rate_name in _es_src
+          and "from src.pricing import" in _ros_src and _rate_name in _ros_src
+          and "from src.pricing import" in _rs_src and _rate_name in _rs_src,
+          f"pricing.py has it: {_rate_name + ' = ' in _pricing_src}, "
+          f"es has it: {_rate_name + ' = ' in _es_src}, "
+          f"ros has it: {_rate_name + ' = ' in _ros_src}, "
+          f"rs has it: {_rate_name + ' = ' in _rs_src}")
+
+_es_mod = _gate_importlib.import_module("estimate_stage3_5_cost")
+_ros_mod = _gate_importlib.import_module("score_roster_sample")
+_rs_mod = _gate_importlib.import_module("rescore_sample")
+for _rate_name in ("INPUT_PER_M", "OUTPUT_PER_M", "CACHE_WRITE_PER_M", "CACHE_READ_PER_M"):
+    check(f"{_rate_name}: all four readers (src.pricing itself plus the "
+          "three importers) resolve to the SAME object",
+          getattr(_es_mod, _rate_name) is getattr(_pricing277, _rate_name)
+          and getattr(_ros_mod, _rate_name) is getattr(_pricing277, _rate_name)
+          and getattr(_rs_mod, _rate_name) is getattr(_pricing277, _rate_name))
+
+check("src/pricing.py rates match the EXACT figures issue #277 specifies: "
+      "input $5.00, output $25.00, 5-min cache-write $6.25, cache-read $0.50",
+      _pricing277.INPUT_PER_M == 5.00 and _pricing277.OUTPUT_PER_M == 25.00
+      and _pricing277.CACHE_WRITE_PER_M == 6.25 and _pricing277.CACHE_READ_PER_M == 0.50)
+
+# COST_PER_POST_USD has ONE declaration [P89, moved on again by #277]. It
+# first moved to scrape_probe.py because that module needed it too and the
+# dependency ran keyword_yield -> scrape_probe. #277 moves it one hop
+# further, to src/pricing.py, alongside the per-token rates; scrape_probe.py
+# now imports it instead of declaring it, and keyword_yield.py is
+# UNCHANGED -- it still imports COST_PER_POST_USD FROM scrape_probe.py, so
+# the chain is keyword_yield -> scrape_probe -> src/pricing.
+check("COST_PER_POST_USD: declared in src/pricing.py ONLY -- scrape_probe.py "
+      "imports it (no longer redeclares) and keyword_yield.py is unchanged, "
+      "still importing it from scrape_probe.py",
+      "COST_PER_POST_USD = " in _pricing_src
+      and "COST_PER_POST_USD = " not in _sp_src
       and "COST_PER_POST_USD = " not in _ky_src
+      and "from src.pricing import" in _sp_src and "COST_PER_POST_USD" in _sp_src
       and "from scrape_probe import" in _ky_src and "COST_PER_POST_USD" in _ky_src)
-check("COST_PER_POST_USD: all three readers resolve to the SAME object",
+check("COST_PER_POST_USD: all readers (src.pricing, scrape_probe, "
+      "keyword_yield, measure_keyword_candidates) resolve to the SAME object",
       _gate_importlib.import_module("keyword_yield").COST_PER_POST_USD
-      == _gate_importlib.import_module("measure_keyword_candidates").ky.COST_PER_POST_USD
-      == _sp89.COST_PER_POST_USD == 0.004)
+      is _pricing277.COST_PER_POST_USD
+      is _gate_importlib.import_module("measure_keyword_candidates").ky.COST_PER_POST_USD
+      is _sp89.COST_PER_POST_USD
+      and _pricing277.COST_PER_POST_USD == 0.004)
+
+# --- price_snapshot: prices EACH token class at its OWN rate, never lumped --
+# Discriminating case (CLAUDE.md: a boundary asserted in prose is not tested
+# until a test discriminates it): an implementation that lumps the three
+# INPUT classes (read/write/uncached) into one blended "input" rate gives a
+# DIFFERENT answer than one that prices each class separately, whenever
+# those three counts are not all equal -- which is every real call after the
+# first in a batch, since a cache write costs 1.25x uncached input and a
+# cache read costs 0.1x.
+_snap277 = {"read": 1_000_000, "write": 1_000_000, "uncached": 1_000_000, "out": 1_000_000}
+_correct277 = (1_000_000 * _pricing277.CACHE_READ_PER_M
+               + 1_000_000 * _pricing277.CACHE_WRITE_PER_M
+               + 1_000_000 * _pricing277.INPUT_PER_M
+               + 1_000_000 * _pricing277.OUTPUT_PER_M) / 1_000_000
+# A "lump all input together at INPUT_PER_M" implementation would instead
+# price all 3,000,000 input-class tokens at the single INPUT_PER_M rate.
+_lumped277 = (3_000_000 * _pricing277.INPUT_PER_M
+              + 1_000_000 * _pricing277.OUTPUT_PER_M) / 1_000_000
+check("price_snapshot: the correct per-class total DIFFERS from what a "
+      "lump-all-input-together implementation would return on this fixture "
+      "-- the fixture actually discriminates the two implementations",
+      abs(_correct277 - _lumped277) > 0.01, f"correct={_correct277} lumped={_lumped277}")
+check("price_snapshot: returns the CORRECT per-class total, not the lumped one",
+      abs(_pricing277.price_snapshot(_snap277) - _correct277) < 1e-9
+      and abs(_pricing277.price_snapshot(_snap277) - _lumped277) > 0.01,
+      f"got {_pricing277.price_snapshot(_snap277)}")
+check("price_snapshot: a delta dict naming only ONE moved class (missing "
+      "keys default to 0, not crash / stale reuse) prices that class alone",
+      _pricing277.price_snapshot({"read": 1_000_000})
+      == 1_000_000 * _pricing277.CACHE_READ_PER_M / 1_000_000)
+check("price_snapshot: an all-zero / empty snapshot prices to exactly 0.0",
+      _pricing277.price_snapshot({}) == 0.0)
 
 # --- measure_keyword_candidates.resolve_candidates / _parse_custom_queries --
 # KEYWORD_CANDIDATES_QUERIES overrides CANDIDATES_ARMS with an arbitrary set

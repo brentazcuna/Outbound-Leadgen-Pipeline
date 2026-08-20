@@ -206,6 +206,25 @@ future session should not reopen it as an untested alternative. See
 
 ## Spending
 
+**Pricing Home** — the one place every dollar-cost figure this pipeline uses
+is declared: `src/pricing.py` (#277). The four `claude-opus-4-8` per-M-token
+rates (input, output, 5-minute cache write, cache read) and the flat Apify
+`COST_PER_POST_USD` used to be declared repeatedly across the billed-estimate
+scripts — the same drift shape `daily_post_cap`'s sheet-vs-code doubling
+warns about in CLAUDE.md, agreeing today only because someone kept three
+copies in sync by hand. Every caller now imports from here instead. Pure: no
+I/O, no sheet reads, safe to import from a script that is itself forbidden
+from importing the sheets module.
+
+`price_snapshot` prices a `src.claude_api` token-usage snapshot (or delta)
+by summing each of the four token classes — cache-read, cache-write,
+uncached-input, output — at its OWN rate. It never lumps the three input
+classes into a single blended rate: a cache write costs 1.25x uncached
+input and a cache read costs 0.1x, so averaging them would misprice any
+call that ever touches the cache, which in this pipeline is nearly all of
+them after the first call in a batch.
+<!-- binds: callable:src.pricing.price_snapshot -->
+
 **Spend Gate** — a named environment variable one billed harness refuses to run
 without. Seven scripts in this repo can spend real money (Apify credit or
 Anthropic tokens) and each owns its own gate; the registry is

@@ -88,6 +88,7 @@ sys.path.insert(0, ".")
 from src import apify_client, scoring, spend_gate
 from src.apify_client import _token
 from src.core import extract_activity_id, normalize_url
+from src.pricing import COST_PER_POST_USD
 from calibrate_icp_proxy import ORDER, tier_of
 
 NEW_TOPIC_QUERIES = [
@@ -110,13 +111,13 @@ LANE_A_QUERIES = list(apify_client.LANES[0][1])
 LANE_A_OVERRIDES = dict(apify_client.LANES[0][2])
 
 # Vendor pay-per-event schedule, confirmed 2026-08-12: post $0.002 + main
-# profile $0.002. THE ONLY DECLARATION -- keyword_yield.py imports it from here
-# (it already imports RATES and tier_of from this module), and
-# measure_keyword_candidates reads it through keyword_yield. It lived in
-# keyword_yield until P89, which could not work once this module needed it too:
-# the dependency runs keyword_yield -> scrape_probe, so the constant has to
-# sit in the lower one.
-COST_PER_POST_USD = 0.004
+# profile $0.002. IMPORTED, not declared here, as of #277 -- it moved on to
+# src/pricing.py, the one home for every dollar-cost figure in this repo.
+# keyword_yield.py imports it from THIS module (it already imports RATES and
+# tier_of from here too), and measure_keyword_candidates reads it through
+# keyword_yield -- so the import chain is keyword_yield -> scrape_probe ->
+# src/pricing, unchanged in shape from the P89 scrape_probe -> keyword_yield
+# leg, just one hop longer at the bottom.
 
 # Spend gate [P89]. Every OTHER billed harness in this repo refuses to spend
 # without an explicit per-script confirmation; this one had none. budget_ok()

@@ -50,12 +50,9 @@ import sys
 sys.path.insert(0, ".")
 from src import generation
 from src.claude_api import DEFAULT_MODEL, _client, _system_blocks
-
-# ---- pricing, standard tier, per million tokens (verify before trusting) ----
-INPUT_PER_M = 5.00
-OUTPUT_PER_M = 25.00
-CACHE_WRITE_PER_M = 6.25
-CACHE_READ_PER_M = 0.50
+# ---- pricing: ONE declaration, src/pricing.py (#277) -- see its own module
+# docstring for the confirmation date and where to re-verify it ----
+from src.pricing import CACHE_READ_PER_M, CACHE_WRITE_PER_M, INPUT_PER_M, OUTPUT_PER_M
 
 # The 5 real, human-reviewed generated comments from calibrate_verifier.py --
 # the only ground-truth sample of this pipeline's actual comment length.

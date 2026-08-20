@@ -45,11 +45,12 @@ rejected alternative (every consumer is a root harness, and it would match the
 existing keyword_yield -> scrape_probe import chain). Recorded so it is not
 re-proposed.
 
-WHAT THIS MODULE DELIBERATELY DOES NOT OWN. `COST_PER_POST_USD` stays in
-`scrape_probe.py`, where P89 gave it exactly one home. It is a VENDOR PRICE,
-not a gate; the pricing question belongs to candidate 6 of
-`docs/architecture_review_2026-08-13_claims_surface.md`. Moving it here as a
-drive-by would give it a second home the day after it got its first.
+WHAT THIS MODULE DELIBERATELY DOES NOT OWN. `COST_PER_POST_USD` lives in
+`src/pricing.py` as of #277 (P89 first gave it its one home in
+`scrape_probe.py`; #277 generalized that fix to every dollar-cost figure in
+the repo and moved it one hop further, alongside the Anthropic per-token
+rates). It is a VENDOR PRICE, not a gate. Moving it here as a drive-by would
+give it a second home.
 """
 from __future__ import annotations
 

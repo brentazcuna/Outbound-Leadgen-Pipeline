@@ -75,6 +75,10 @@ sys.path.insert(0, ".")
 from src.apify_client import fetch_items, map_record
 from src.core import normalize_url
 from src.scoring import build_system_prompt, score_batch
+# ONE declaration, src/pricing.py (#277) -- a pure module, safe to import
+# here despite the no-sheets-module constraint above (see that constant's
+# own comment): src.pricing has no import of src.config or sheets.
+from src.pricing import CACHE_READ_PER_M, CACHE_WRITE_PER_M, INPUT_PER_M, OUTPUT_PER_M
 
 # --- config from env ---------------------------------------------------------
 # Default two datasets: 25-item roster-only mixed-topic set, and a 9-item
@@ -108,15 +112,6 @@ MAX_ROSTER_MAX = 60
 # sheet at all (it only reads two free Apify
 # datasets and calls the scoring model directly).
 BATCH_SIZE = 12
-
-# --- pricing (standard tier, per million tokens; verify against
-# https://platform.claude.com/docs/en/about-claude/pricing before trusting
-# this for an actual go/no-go spend decision -- copied from rescore_sample.py,
-# confirmed current as of this repo)
-INPUT_PER_M = 5.00
-OUTPUT_PER_M = 25.00
-CACHE_WRITE_PER_M = 6.25
-CACHE_READ_PER_M = 0.50
 
 # Rough, UNMEASURED heuristic (~4 chars/token for English prose), used ONLY
 # for the dry-run estimate, which must make ZERO Anthropic calls -- so it

@@ -161,6 +161,7 @@ from src import author_profile, sheets
 from src.apify_client import APIFY_BASE, fetch_items, map_record
 from src.core import (REMOVED_PRIVATE_SCHOOL_KEYWORDS, SCORED,
                       normalize_url, rows_to_dicts)
+from src.pricing import CACHE_READ_PER_M, CACHE_WRITE_PER_M, INPUT_PER_M, OUTPUT_PER_M
 from src.scoring import _post_block, build_system_prompt, score_batch
 
 # --- config from env ---------------------------------------------------------
@@ -190,15 +191,6 @@ MAX_RESCORE_N = 120
 
 SAMPLE_SEED = 20260804  # reproducibility: the same dataset + baseline always
                          # produces the same random_remainder draw.
-
-# --- pricing (standard tier, per million tokens; verify against
-# https://platform.claude.com/docs/en/about-claude/pricing before trusting
-# this for an actual go/no-go spend decision -- same caveat
-# estimate_stage3_5_cost.py states for the same numbers, confirmed 2026-07-20)
-INPUT_PER_M = 5.00
-OUTPUT_PER_M = 25.00
-CACHE_WRITE_PER_M = 6.25
-CACHE_READ_PER_M = 0.50
 
 # Rough, UNMEASURED heuristic (~4 chars/token for English prose) used ONLY for
 # the dry-run estimate, which must make ZERO Anthropic calls -- so it cannot
