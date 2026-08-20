@@ -18,9 +18,15 @@ import statistics
 import requests
 
 from . import sheets
-from .core import RUN_LOG_TAB, RUBRIC_VERSION, SCORING_RUBRIC_VERSION
+from .core import (RUN_LOG_TAB, RUBRIC_VERSION, SCORING_RUBRIC_VERSION,
+                    RUN_LOG_COST_COLUMNS)
 
-RUN_LOG_WIDTH = 26
+# 26 original columns + the six cost columns (#278, 2026-08-21) -- DERIVED
+# from RUN_LOG_COST_COLUMNS, not a second literal, so the width and the
+# column list cannot drift apart the way PR #54 let a pacing default and
+# the sheet's own value drift. Value tickets #279-281 fill these in; this
+# prefactor only reserves the positions and writes them blank.
+RUN_LOG_WIDTH = 26 + len(RUN_LOG_COST_COLUMNS)
 
 ALERT_TITLE_PREFIX = "[HuddleUp pipeline]"
 ALERT_TIMEOUT = 30
@@ -100,6 +106,11 @@ def append(run_date: str, cycle_status: str, lanes: str, counts: dict,
         breakers, f"{SCORING_RUBRIC_VERSION} / {RUBRIC_VERSION}",
         verifier_version, offenders, notes,
     ]
+    # Six trailing cost cells (#278, 2026-08-21): blank placeholders for now,
+    # one per RUN_LOG_COST_COLUMNS, in that order. Values arrive in #279-281;
+    # this prefactor only reserves the positions so those tickets never touch
+    # the width or the ordering, only the "" at an already-settled index.
+    row.extend("" for _ in RUN_LOG_COST_COLUMNS)
     sheets.append_rows(RUN_LOG_TAB, [row], expected_width=RUN_LOG_WIDTH)
 
 

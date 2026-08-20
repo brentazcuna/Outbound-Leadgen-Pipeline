@@ -10745,6 +10745,70 @@ check("alert: a failed POST also degrades to a print, and still logs the body",
 
 _rl = _al_rl  # same run_log module already imported above for alert() tests
 
+# --- run_log.append: the six trailing cost columns (#278, 2026-08-21) ------
+# A deliberate PREFACTOR: width 26 -> 32, six blank placeholder cells
+# appended, values arrive in #279-281. This is a REGRESSION suite for the
+# widening itself -- the existing 26 cells must not move, RUN_LOG_WIDTH and
+# core.RUN_LOG_COST_COLUMNS must not drift apart (they are DERIVED from each
+# other, not two independent literals -- the PR #54 failure mode), and the
+# six new cells must land blank, in order, at the tail.
+from src.core import RUN_LOG_COST_COLUMNS as _RLCC
+
+check("RUN_LOG_COST_COLUMNS: exactly the six names, in the order #278 specifies",
+      _RLCC == ("cost_scoring", "cost_generation", "cost_verifier",
+                "cost_apify", "cost_total", "cost_per_post"),
+      _RLCC)
+check("RUN_LOG_WIDTH is 32 (26 original + the six cost columns), DERIVED not "
+      "a second literal that could drift from RUN_LOG_COST_COLUMNS",
+      _rl.RUN_LOG_WIDTH == 32 == 26 + len(_RLCC), _rl.RUN_LOG_WIDTH)
+
+_o_ar_rl = sheets.append_rows
+_rl_captured = {}
+try:
+    sheets.append_rows = lambda tab, rows, expected_width: (
+        _rl_captured.update(tab=tab, rows=rows, expected_width=expected_width), 1)[1]
+    _rl_counts = {
+        "scraped": 100, "xquery_dupes": 1, "xrun_dupes": 2, "null_content": 3,
+        "scored": 90,
+        "actions": {"Engage": 4, "Usually Engage": 5, "Monitor": 6, "Skip": 7},
+        "author_suppressed": 8, "competitor_suppressed": 0,
+        "generated": 20, "verifier_approved": 18, "verifier_rejected": 2,
+        "kill_rate": 0.1, "synced": 18, "posted": 15, "post_failures": 1,
+    }
+    _rl.append(
+        run_date="2026-08-21", cycle_status="OK", lanes="A: test lane",
+        counts=_rl_counts, breakers="none", verifier_version="verifier_v8",
+        offenders="", notes="test notes",
+    )
+    _rl_row = _rl_captured["rows"][0]
+    check("run_log.append: writes to Run_Log with expected_width == RUN_LOG_WIDTH (32)",
+          _rl_captured["tab"] == "Run_Log" and _rl_captured["expected_width"] == 32,
+          _rl_captured)
+    check("run_log.append: the row is exactly 32 cells wide",
+          len(_rl_row) == 32, len(_rl_row))
+    # Regression: the ORIGINAL 26 cells, unchanged and in order.
+    _rl_expected_head = [
+        "2026-08-21", "OK", "A: test lane",
+        100, 1, 2, 3, 90,
+        4, 5, 6, 7,
+        8, 0,
+        20,
+        18, 2,
+        "10%",
+        18, 15,
+        1,
+        "none", f"{_rl.SCORING_RUBRIC_VERSION} / {_rl.RUBRIC_VERSION}",
+        "verifier_v8", "", "test notes",
+    ]
+    check("run_log.append: the original 26 cells are byte-for-byte unchanged by the widening",
+          _rl_row[:26] == _rl_expected_head, _rl_row[:26])
+    check("run_log.append: the six trailing cells are blank placeholders, one per "
+          "RUN_LOG_COST_COLUMNS, in order",
+          _rl_row[26:32] == [""] * 6 and len(_rl_row[26:32]) == len(_RLCC),
+          _rl_row[26:32])
+finally:
+    sheets.append_rows = _o_ar_rl
+
 # --- run_log.recent_scraped_counts / check_scrape_volume -------------------
 # The scrape volume floor: B7 (apify_client) is a CEILING with no floor, so a
 # cycle that loses a large fraction of its supply exits green with no alert.

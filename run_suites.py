@@ -160,7 +160,22 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2031), # 2018 -> 2031: +13 for src/pricing.py (#277), the ONE
+    ("tests_logic.py", 2037), # 2031 -> 2037: +6 for #278, the Run_Log cost-column
+    # PREFACTOR: RUN_LOG_WIDTH 26 -> 32 and core.RUN_LOG_COST_COLUMNS (the six
+    # trailing names, DERIVED into the width rather than a second literal --
+    # the same drift the PR #54 note above warns about). Checks: the six
+    # names/order pinned against core.py; RUN_LOG_WIDTH == 32 == 26 +
+    # len(RUN_LOG_COST_COLUMNS); a driven run_log.append() call (sheets.
+    # append_rows stubbed to capture tab/rows/expected_width) proving
+    # expected_width == 32, the written row is exactly 32 cells, the original
+    # 26 cells are byte-for-byte unchanged by the widening, and the six new
+    # cells are blank placeholders in order. Mutation-verified: reordering
+    # RUN_LOG_COST_COLUMNS in core.py fails the order-pin test; truncating
+    # append()'s trailing extend() to 5 cells fails the width and blank-cells
+    # tests; hardcoding RUN_LOG_WIDTH back to the literal 26 fails the
+    # width-pin and expected_width tests -- each killed by a named test, each
+    # reverted by diff. [2026-08-21]
+    # 2018 -> 2031: +13 for src/pricing.py (#277), the ONE
     # home for every dollar-cost figure in this repo. Generalizes the P89
     # COST_PER_POST_USD single-declaration fix to the four Anthropic
     # per-token rates (INPUT_PER_M/OUTPUT_PER_M/CACHE_WRITE_PER_M/
