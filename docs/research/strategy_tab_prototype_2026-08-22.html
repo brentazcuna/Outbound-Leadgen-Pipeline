@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Strategy tab prototype — 3 variants</title>
+<!--
+  PROTOTYPE — throwaway, answers wayfinder ticket #285 (map #284).
+  Question: what should Derek's cost & scraping Strategy tab LOOK like?
+  3 structurally-different layouts of the same split-zone tab, switch with ?variant=A|B|C,
+  the floating bar, or the arrow keys. Data is REAL where noted (cost cols 2026-08-21,
+  dead-query list from Run_Log Notes) and ILLUSTRATIVE elsewhere. Not production code.
+-->
+<style>
+  :root{
+    --line:#d0d7de; --line2:#b7c0c9; --ink:#1f2328; --mut:#656d76; --hdr:#f6f8fa;
+    --band:#eef1f4; --read:#fff7e6; --readln:#e8c86a;
+    --g:#d6f0d8; --gink:#1a7f37; --a:#fdf0cf; --aink:#9a6700; --r:#ffe0e0; --rink:#b3261e;
+    --keep:#1a7f37; --cut:#b3261e; --add:#0a5aa8; --accent:#5a3fb3;
+    --spark:#5a3fb3;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#eaecef;color:var(--ink);
+    font:13px/1.45 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;padding:20px 16px 90px}
+  .sheet{max-width:1120px;margin:0 auto;background:#fff;border:1px solid var(--line2);
+    box-shadow:0 1px 3px rgba(0,0,0,.12)}
+  .tabbar{display:flex;gap:0;background:#f2f3f5;border-bottom:1px solid var(--line2);font-size:12px}
+  .tabbar .t{padding:6px 14px;border-right:1px solid var(--line);color:var(--mut)}
+  .tabbar .t.on{background:#fff;color:var(--ink);font-weight:600;border-top:2px solid #188038}
+  .note{max-width:1120px;margin:0 auto 10px;font-size:12px;color:#57606a}
+  .note b{color:#b3261e}
+  h1.dh{margin:0;padding:12px 16px 4px;font-size:17px;letter-spacing:.2px}
+  .sub{padding:0 16px 12px;color:var(--mut);font-size:12px}
+  /* generic sheet grid */
+  table{border-collapse:collapse;width:100%;font-size:12.5px}
+  td,th{border:1px solid var(--line);padding:5px 8px;vertical-align:top;text-align:left}
+  th{background:var(--hdr);font-weight:600;color:#424a53;white-space:nowrap}
+  .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .band td{background:var(--band);font-weight:700;letter-spacing:.4px;color:#3d444d;font-size:11.5px;text-transform:uppercase}
+  .g{background:var(--g)} .a{background:var(--a)} .r{background:var(--r)}
+  .pill{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;font-weight:700}
+  .p-keep{color:#fff;background:var(--keep)} .p-cut{color:#fff;background:var(--cut)} .p-add{color:#fff;background:var(--add)}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:middle}
+  .dg{background:#1a7f37}.da{background:#d4a017}.dr{background:#d3392a}
+  .read{background:var(--read);border:1px solid var(--readln);border-left:4px solid var(--readln)}
+  .read .lbl{font-weight:700;color:#8a6d1a;font-size:11px;text-transform:uppercase;letter-spacing:.4px}
+  .zone-cap{font-size:11px;color:#8a6d1a;background:#fff7e6;border:1px dashed var(--readln);
+    display:inline-block;padding:1px 8px;border-radius:3px;margin-bottom:6px}
+  .writ{font-size:11px;color:#9198a1;font-style:italic}
+  .wrap{padding:16px}
+  /* sparkline */
+  .spark{display:inline-block;vertical-align:middle}
+  /* Variant B tiles */
+  .tiles{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:16px}
+  .tile{border:1px solid var(--line2);border-radius:8px;padding:12px 14px;position:relative;overflow:hidden}
+  .tile .tl{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--mut);font-weight:700}
+  .tile .big{font-size:30px;font-weight:800;margin:4px 0 2px;font-variant-numeric:tabular-nums}
+  .tile .sub2{font-size:12px;color:#424a53}
+  .tile.gt{background:linear-gradient(180deg,#eafaec,#fff)} .tile.at{background:linear-gradient(180deg,#fdf6e0,#fff)}
+  .tile .flag{position:absolute;top:12px;right:14px;font-size:11px;font-weight:800}
+  .stack{display:flex;height:20px;border-radius:4px;overflow:hidden;margin:8px 0 4px;border:1px solid var(--line2)}
+  .stack i{display:block}
+  .legend{font-size:11px;color:var(--mut);display:flex;gap:12px;flex-wrap:wrap;margin-top:4px}
+  .legend span{white-space:nowrap}
+  .swatch{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:middle}
+  .cardnote{border:1px solid var(--readln);background:var(--read);border-radius:8px;padding:10px 12px;margin:16px 16px 0}
+  /* bottom bar */
+  #bar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:#1f2328;color:#fff;
+    border-radius:999px;display:flex;align-items:center;gap:4px;padding:6px 8px;
+    box-shadow:0 6px 20px rgba(0,0,0,.35);z-index:50;font-size:13px}
+  #bar button{background:#333a42;color:#fff;border:0;width:30px;height:30px;border-radius:50%;
+    font-size:16px;cursor:pointer}
+  #bar button:hover{background:#4a525b}
+  #bar .lab{padding:0 12px;min-width:220px;text-align:center}
+  #bar .lab b{color:#7ee2a8}
+  .hl{color:var(--accent);font-weight:700}
+</style>
+</head>
+<body>
+<div class="note">
+  <b>PROTOTYPE — throwaway.</b> Ticket #285, map #284. Three structurally-different layouts of the same
+  <b>split-zone Strategy tab</b>. Switch with the bar below or ← → keys. Cost figures &amp; the dead-query list are
+  <b>real</b> (Run_Log, 2026-08-21); per-query yields are illustrative. This mocks a <b>Google Sheet tab</b> — only what a sheet can actually render (cell fills, in-cell sparklines, R/A/G).
+</div>
+<div class="sheet">
+  <div class="tabbar" id="tabs"></div>
+  <div id="stage"></div>
+</div>
+
+<div id="bar">
+  <button id="prev" title="Previous (←)">‹</button>
+  <div class="lab" id="lab"></div>
+  <button id="next" title="Next (→)">›</button>
+</div>
+
+<script>
+// ---- shared illustrative + real data ----------------------------------------
+const SPARK = (vals,w=64,h=16,color='var(--spark)')=>{
+  const mn=Math.min(...vals),mx=Math.max(...vals),rng=(mx-mn)||1;
+  const pts=vals.map((v,i)=>`${(i/(vals.length-1)*w).toFixed(1)},${(h-2-((v-mn)/rng)*(h-4)).toFixed(1)}`).join(' ');
+  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><polyline fill="none" stroke="${color}" stroke-width="1.5" points="${pts}"/></svg>`;
+};
+const READ = {
+  strat:"Holding the line on <b>literacy code 67</b>. We are supply-bound, not budget-bound — ~11 eligible/day against a 25 cap — so the money question is efficiency, not spend. Cost is a non-issue at 6¢/comment; the lever is the query list.",
+  changed:"Cut nothing yet. Flagged the whole LETRS cluster + 3 others below for the axe — 0 returns for 6 straight cycles. Added ‘IREAD’ + ‘MTSS Tier 2’ as trials.",
+  watch:"Whether trimming dead queries lets the live ones breathe (Apify bills per query even on 0). And the F4 re-anchor’s effect on eligible/day."
+};
+// unit-economics headline metrics (real cost, illustrative trend/supply)
+const KPI = [
+  {k:"Spend / posted comment", v:"$0.060", st:"g", one:"Well under any concern line. Cost is not the constraint.", tr:[.071,.068,.064,.059,.061,.060]},
+  {k:"Eligible supply / day",   v:"≈ 11",   st:"a", one:"Below the 25 posting cap — supply is the bottleneck.", tr:[9,12,10,11,11,11]},
+  {k:"Posted / day",            v:"12",     st:"g", one:"Steady; draws down a small approved backlog.", tr:[15,12,5,12,12,12]},
+  {k:"Cost / cycle",            v:"$2.96",  st:"g", one:"One daily run. ~$0.31 Apify + ~$2.65 Anthropic.", tr:[2.4,2.7,2.8,3.1,2.9,2.96]}
+];
+const STAGE = [
+  {n:"Anthropic · Scoring",   v:1.404, pct:47, c:"#5a3fb3"},
+  {n:"Anthropic · Generation",v:1.188, pct:40, c:"#0a5aa8"},
+  {n:"Apify · Scrape",        v:0.306, pct:10, c:"#188038"},
+  {n:"Anthropic · Verifier",  v:0.060, pct:2,  c:"#9a6700"}
+];
+// per-query keep/cut/add — dead queries are REAL (Run_Log Notes, repeat 0-returns)
+const Q = [
+  {q:"literacy code 67 (core)", ret:"41/wk", el:"7.1", ce:"$0.04", rec:"KEEP", d:"✓"},
+  {q:"structured literacy",     ret:"18/wk", el:"3.2", ce:"$0.05", rec:"KEEP", d:"✓"},
+  {q:"science of reading",      ret:"22/wk", el:"2.8", ce:"$0.06", rec:"KEEP", d:"✓"},
+  {q:"LETRS training",          ret:"0/wk",  el:"0",   ce:"—",     rec:"CUT",  d:""},
+  {q:"#LETRS / LETRS Vol 2 / facilitator", ret:"0/wk", el:"0", ce:"—", rec:"CUT", d:""},
+  {q:"dyslexia screening",      ret:"0/wk",  el:"0",   ce:"—",     rec:"CUT",  d:""},
+  {q:"sustaining implementation schools", ret:"0/wk", el:"0", ce:"—", rec:"CUT", d:"✗"},
+  {q:"IREAD (trial)",           ret:"—",     el:"—",   ce:"—",     rec:"ADD",  d:""},
+  {q:"MTSS Tier 2 (trial)",     ret:"—",     el:"—",   ce:"—",     rec:"ADD",  d:""}
+];
+const stCls={g:"g",a:"a",r:"r"}, stDot={g:"dg",a:"da",r:"dr"}, stWord={g:"OK",a:"Watch",r:"Act"};
+
+function qTable(showDerek=true){
+  let h=`<table><thead><tr><th>Query</th><th class="num">Returns</th><th class="num">Eligible</th><th class="num">$ / eligible</th><th>Brent’s call</th>${showDerek?'<th>Derek ✓</th>':''}</tr></thead><tbody>`;
+  for(const r of Q){
+    const pc = r.rec==="KEEP"?"p-keep":r.rec==="CUT"?"p-cut":"p-add";
+    const dcell = r.d==="✓"?'<td style="color:#1a7f37;font-weight:700">✓ agree</td>'
+      : r.d==="✗"?'<td style="color:#b3261e;font-weight:700">✗ keep it</td>'
+      : '<td class="writ">— pending —</td>';
+    h+=`<tr><td>${r.q}</td><td class="num">${r.ret}</td><td class="num">${r.el}</td><td class="num">${r.ce}</td>`
+      +`<td><span class="pill ${pc}">${r.rec}</span></td>${showDerek?dcell:''}</tr>`;
+  }
+  h+=`</tbody></table>`;
+  return h;
+}
+function stageBar(){
+  let bars=STAGE.map(s=>`<i style="width:${s.pct}%;background:${s.c}"></i>`).join('');
+  let leg=STAGE.map(s=>`<span><span class="swatch" style="background:${s.c}"></span>${s.n} — $${s.v.toFixed(2)} (${s.pct}%)</span>`).join('');
+  return `<div class="stack">${bars}</div><div class="legend">${leg}</div>`;
+}
+
+// ---- Variant A : weekly briefing (narrative-first memo) ----------------------
+function A(){
+  let kpi = KPI.slice(0,3).map(m=>`<td class="${stCls[m.st]}"><div style="font-size:11px;color:#424a53;text-transform:uppercase;letter-spacing:.4px">${m.k}</div>
+     <div style="font-size:22px;font-weight:800;margin:2px 0">${m.v} <span class="dot ${stDot[m.st]}"></span></div>
+     ${SPARK(m.tr)} <span class="writ">${m.one}</span></td>`).join('');
+  return `<h1 class="dh">HuddleUp — Strategy</h1><div class="sub">Week of Aug 15–21, 2026 · auto-updated each cycle · ET</div>
+  <div class="wrap" style="padding-top:0">
+    <span class="zone-cap">✎ Brent’s read — hand-typed, the pipeline never overwrites this block</span>
+    <table><tbody>
+      <tr class="read"><td style="width:130px"><span class="lbl">Strategy</span></td><td>${READ.strat}</td></tr>
+      <tr class="read"><td><span class="lbl">What changed</span></td><td>${READ.changed}</td></tr>
+      <tr class="read"><td><span class="lbl">Watching</span></td><td>${READ.watch}</td></tr>
+    </tbody></table>
+    <div style="height:14px"></div>
+    <table><tbody><tr>${kpi}</tr></tbody></table>
+    <div style="height:14px"></div>
+    <div style="font-weight:700;margin-bottom:6px">The lever — keep / cut / add queries <span class="writ">(you recommend, Derek ratifies)</span></div>
+    ${qTable(true)}
+    <div style="height:12px"></div>
+    <div class="writ">Where the money goes this cycle ($2.96 total): scoring 47% · generation 40% · scrape 10% · verifier 2%</div>
+  </div>`;
+}
+
+// ---- Variant B : cockpit (tile dashboard) -----------------------------------
+function B(){
+  let tiles = KPI.map(m=>{
+    if(m.k.startsWith("Cost / cycle")){
+      return `<div class="tile"><div class="tl">Where the money goes · $2.96/cycle</div>
+        <div class="big" style="font-size:22px">$2.96</div>${stageBar()}</div>`;
+    }
+    const tc = m.st==="g"?"gt":m.st==="a"?"at":"";
+    return `<div class="tile ${tc}"><span class="flag" style="color:${m.st==='g'?'#1a7f37':m.st==='a'?'#9a6700':'#b3261e'}">${stWord[m.st].toUpperCase()}</span>
+      <div class="tl">${m.k}</div><div class="big">${m.v}</div>
+      <div>${SPARK(m.tr,90,22)}</div><div class="sub2">${m.one}</div></div>`;
+  }).join('');
+  return `<h1 class="dh">HuddleUp — Strategy</h1><div class="sub">Live cockpit · trailing 7 ET days · auto-updated each cycle</div>
+  <div class="cardnote"><span class="zone-cap" style="margin-bottom:4px">✎ Brent’s read (hand-typed)</span>
+    <div><b>Supply-bound, not budget-bound.</b> ${READ.strat}</div></div>
+  <div class="tiles">${tiles}</div>
+  <div class="wrap" style="padding-top:0">
+    <div style="font-weight:700;margin-bottom:6px">Queries — keep / cut / add <span class="writ">(Brent recommends · Derek ratifies)</span></div>
+    ${qTable(true)}
+  </div>`;
+}
+
+// ---- Variant C : flat ledger (single sheet-native table) --------------------
+function C(){
+  let rows='';
+  rows+=`<tr class="band"><td colspan="6">▸ Brent’s read — hand-typed, never overwritten</td></tr>`;
+  rows+=`<tr><td style="font-weight:600;width:150px">Strategy</td><td colspan="5">${READ.strat}</td></tr>`;
+  rows+=`<tr><td style="font-weight:600">What changed</td><td colspan="5">${READ.changed}</td></tr>`;
+  rows+=`<tr><td style="font-weight:600">Watching</td><td colspan="5">${READ.watch}</td></tr>`;
+  rows+=`<tr class="band"><td colspan="6">▸ Unit economics — trailing 7 ET days</td></tr>`;
+  rows+=`<tr><th>Metric</th><th class="num">This week</th><th class="num">6-wk trend</th><th class="num" colspan="2">read</th><th>Status</th></tr>`;
+  for(const m of KPI){
+    rows+=`<tr class="${stCls[m.st]}"><td>${m.k}</td><td class="num" style="font-weight:700">${m.v}</td>
+      <td class="num">${SPARK(m.tr,70,15)}</td><td colspan="2" class="writ">${m.one}</td>
+      <td><span class="dot ${stDot[m.st]}"></span>${stWord[m.st]}</td></tr>`;
+  }
+  rows+=`<tr class="band"><td colspan="6">▸ Where the money goes — $2.96 / cycle</td></tr>`;
+  for(const s of STAGE){
+    rows+=`<tr><td>${s.n}</td><td class="num">$${s.v.toFixed(3)}</td><td class="num">${s.pct}%</td>
+      <td colspan="3"><div class="stack" style="margin:0;height:14px"><i style="width:${s.pct}%;background:${s.c}"></i><i style="width:${100-s.pct}%;background:#eef1f4"></i></div></td></tr>`;
+  }
+  rows+=`<tr class="band"><td colspan="6">▸ Queries — keep / cut / add · Brent recommends, Derek ratifies</td></tr>`;
+  rows+=`<tr><th>Query</th><th class="num">Returns</th><th class="num">Eligible</th><th class="num">$/elig</th><th>Brent’s call</th><th>Derek ✓</th></tr>`;
+  for(const r of Q){
+    const pc = r.rec==="KEEP"?"p-keep":r.rec==="CUT"?"p-cut":"p-add";
+    const d = r.d==="✓"?'<span style="color:#1a7f37;font-weight:700">✓ agree</span>':r.d==="✗"?'<span style="color:#b3261e;font-weight:700">✗ keep it</span>':'<span class="writ">pending</span>';
+    rows+=`<tr><td>${r.q}</td><td class="num">${r.ret}</td><td class="num">${r.el}</td><td class="num">${r.ce}</td><td><span class="pill ${pc}">${r.rec}</span></td><td>${d}</td></tr>`;
+  }
+  return `<h1 class="dh">HuddleUp — Strategy</h1><div class="sub">One flat ledger · closest to a real sheet · auto-updated each cycle</div>
+    <div class="wrap"><table><tbody>${rows}</tbody></table></div>`;
+}
+
+const VAR = {A:{f:A,name:"Weekly briefing (narrative-first)"},
+             B:{f:B,name:"Cockpit (tiles)"},
+             C:{f:C,name:"Flat ledger (sheet-native)"}};
+const ORDER=["A","B","C"];
+function cur(){const v=new URLSearchParams(location.search).get('variant');return VAR[v]?v:'A';}
+function render(){
+  const v=cur();
+  document.getElementById('stage').innerHTML=VAR[v].f();
+  document.getElementById('lab').innerHTML=`<b>${v}</b> — ${VAR[v].name}`;
+  document.getElementById('tabs').innerHTML=
+    `<div class="t">Data Dashboard</div><div class="t">Run_Log</div><div class="t on">Strategy</div><div class="t">Notes: B &amp; D</div><div class="t">Config</div>`;
+}
+function go(step){const i=ORDER.indexOf(cur());const n=ORDER[(i+step+ORDER.length)%ORDER.length];
+  const u=new URL(location);u.searchParams.set('variant',n);history.replaceState({},'',u);render();}
+document.getElementById('prev').onclick=()=>go(-1);
+document.getElementById('next').onclick=()=>go(1);
+addEventListener('keydown',e=>{if(/^(INPUT|TEXTAREA)$/.test(e.target.tagName)||e.target.isContentEditable)return;
+  if(e.key==='ArrowLeft')go(-1);if(e.key==='ArrowRight')go(1);});
+render();
+</script>
+</body>
+</html>
