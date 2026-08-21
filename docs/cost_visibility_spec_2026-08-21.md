@@ -3,6 +3,8 @@
 **Status:** ready-for-agent. Produced by `/to-spec` from wayfinder map [#270](https://github.com/brentazcuna/huddleup-pipeline/issues/270) (tickets #271–#275), decided 2026-08-20/21 with Brent. Seams verified against the live tree 2026-08-21.
 **Scope guard:** this is cost *visibility* (watch the pipeline get expensive / know the cost per posted comment), **not** cost *control*.
 
+> **Revision — 2026-08-22 (column UX):** the six cost columns already shipped (tickets #277–#282, live on master). This revision is a **follow-up UX change to the existing columns**, not a greenfield build — implementers *modify* what's live. The changes: (1) reorder the columns to read Apify → Scoring → Generation → Verifier → Cost/post → Cost total; (2) display each cost as currency (`$`); (3) name the biller in each header (Anthropic vs Apify). It also records one clarification: `cost_per_post` **already includes Apify** (see below). The canonical column table in *Surface* below has been updated in place; the new **Revision — column UX** section at the end holds the delta, the two implementation constraints, and the manual sheet step.
+
 ---
 
 ## Problem Statement
@@ -54,19 +56,21 @@ The design lands on **two new pure, unit-testable seams** (`src/pricing.py`; a `
 
 ### Surface — six new Run_Log columns
 
-New columns on the Run_Log row (`src/run_log.py:84` `append()`), written by the daily generate cycle:
+New columns on the Run_Log row (`src/run_log.py:84` `append()`), written by the daily generate cycle. **Order and header labels revised 2026-08-22** — biller-first reading, Apify leading, `cost_total` last:
 
-| column | value |
-|---|---|
-| `cost_scoring` | Stage-4 scoring spend (USD) |
-| `cost_generation` | generation + repair (same call site) |
-| `cost_verifier` | verifier spend |
-| `cost_apify` | actual `usageTotalUsd` summed over the cycle's runs |
-| `cost_total` | sum of the above |
-| `cost_per_post` | trailing-window rate — see the metric decision below |
+| position | key (`RUN_LOG_COST_COLUMNS`) | sheet header label | value | cell display |
+|---|---|---|---|---|
+| 1 | `cost_apify` | Apify · Scrape $ | actual `usageTotalUsd` summed over the cycle's runs | `$0.05` |
+| 2 | `cost_scoring` | Anthropic · Scoring $ | Stage-4 scoring spend | `$0.42` |
+| 3 | `cost_generation` | Anthropic · Generation $ | generation + repair (same call site) | `$1.80` |
+| 4 | `cost_verifier` | Anthropic · Verifier $ | verifier spend | `$0.31` |
+| 5 | `cost_per_post` | Cost / post $ | trailing-window rate — see the metric decision below | `$0.29` |
+| 6 | `cost_total` | Cost total $ | sum of the four stage costs (Apify + scoring + generation + verifier) | `$2.58` |
 
-- `RUN_LOG_WIDTH` 26 → **32** (`src/run_log.py:23`); add the six cells in `append()`; update the header via `sheets.ensure_columns` / `verify_header`; extend the header-parity tests in `tests_logic.py`.
+- `RUN_LOG_WIDTH` 26 → **32** (`src/run_log.py:23`, derived from `len(RUN_LOG_COST_COLUMNS)` — already live); the six cells are written in `append()`; header verified via `sheets` parity and the header-parity tests in `tests_logic.py`.
 - Chosen over a prose notes-cell (not chartable/joinable) and a dedicated cost tab (a 2nd write + a cross-tab join). Per-stage granularity gives "which vendor/stage spiked" for free.
+- **Biller in the header** so a spend spike is attributable to a vendor at a glance: the three Anthropic stages carry an `Anthropic ·` prefix, the scrape carries `Apify ·`. `cost_per_post` and `cost_total` are cross-vendor rollups and carry no biller prefix.
+- **`$` is a sheet currency number-format, applied to the six cost cells — NOT a literal `$` written into the stored value.** The stored cell stays a bare float (`2.58`); the sheet *displays* `$2.58`. This is load-bearing: `cost_per_post_rate` reads and `float()`-parses the `cost_total` column (`_COST_TOTAL_IDX`), and a `"$"` prefix in the stored string would raise on parse and silently break the trailing-window join. Apply the format at the grid level (the manual sheet step), leave `append()` writing bare `round(x, 6)` strings.
 
 ### Headline metric — `cost_per_post`
 
@@ -113,3 +117,14 @@ At implement time, add to `CONTEXT.md`: `cost_per_post` (the trailing-window rat
 - **Confirmed pricing reference:** ticket #271 research — `docs/research/pricing_confirmation_2026-08-20.md` on branch `research/confirm-pricing`. Bonus, out of scope, for a later cost-*reduction* effort: a 1-hour cache tier ($10/M write) and a batch tier (50% off, stacks with caching) both exist.
 - **Estimated build:** ~half a day (per the effort memo).
 - **Seam count:** two new pure seams (`pricing.py`, the `cost_per_post` join); all capture points reuse existing accumulators/fields. This is the intended minimum.
+
+## Revision — column UX (2026-08-22)
+
+Small follow-up to the shipped columns. Three user-facing wants (reorder, `$`, biller labels) plus one clarification. Keep it minimal — no new seams, no new logic.
+
+- **`cost_per_post` already includes Apify — no change.** It divides trailing-7-day Σ `cost_total` by posted comments, and `cost_total = apify + scoring + generation + verifier` (`run_log.append`). Apify is already in the rate. This spec now just says so.
+- **Reorder** `RUN_LOG_COST_COLUMNS` (`src/core.py:211`) to `("cost_apify", "cost_scoring", "cost_generation", "cost_verifier", "cost_per_post", "cost_total")`. `RUN_LOG_WIDTH`, `_COST_TOTAL_IDX`, and the `costs`-dict write in `append()` are all derived from this tuple, so they follow automatically — the only hand-edit is the tuple.
+- **One non-derived spot to fix:** `_COST_ROWS_RANGE = "A2:AE"` (`src/run_log.py`) is a hardcoded range. With `cost_total` now last (col AF), widen it to `"A2:AF"` or the join stops reading `cost_total`. This is the single easy-to-miss edit.
+- **`$` = sheet currency number-format on the six cost cells, not a stored literal** (see the *Surface* note above for why: the float parse in `cost_per_post_rate` would break on a `"$"` string). `append()` keeps writing bare floats.
+- **Tests:** update the header-parity test to the new column order/labels; the width test is unchanged (still 32). Mutation-verify per `CLAUDE.md`.
+- **Manual sheet step** (live grid, done by hand as with the original #278 grid widen): physically reorder columns AA–AF to match the new tuple, set the six header labels (`Apify · Scrape $`, `Anthropic · Scoring $`, `Anthropic · Generation $`, `Anthropic · Verifier $`, `Cost / post $`, `Cost total $`), and apply currency format to the six cost columns. Existing rows' values move with their columns.
