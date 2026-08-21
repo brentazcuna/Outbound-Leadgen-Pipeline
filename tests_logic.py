@@ -11133,9 +11133,10 @@ finally:
     sheets.get_values = _o_gv281
 
 # _COST_ROWS_RANGE must actually REACH cost_total's column (column-UX revision,
-# 2026-08-22). This is the one spot that does NOT follow RUN_LOG_COST_COLUMNS
-# automatically: the range end is a literal ("A2:AF"). If cost_total's derived
-# index ever outruns the literal end column, recent_cost_totals reads a row too
+# 2026-08-22). The range end is now DERIVED from _COST_TOTAL_IDX via col_letter,
+# not a literal -- but the derivation itself (the +1 for col_letter's 1-based
+# index, the split parsing) is exactly the kind of off-by-one that ships green:
+# if it ever outran cost_total's column, recent_cost_totals reads a row too
 # short to hold cost_total and the whole trailing-window join silently returns
 # nothing. The mocks above cannot catch this (they ignore the range arg), so
 # this discriminates the boundary directly: end-column index >= _COST_TOTAL_IDX.

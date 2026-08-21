@@ -161,8 +161,8 @@ SUITES = [
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
     ("tests_logic.py", 2078), # 2077 -> 2078: +1 for the column-UX revision
-    # (2026-08-22) -- run_log._COST_ROWS_RANGE must reach cost_total's derived
-    # column (the one non-derived spot when RUN_LOG_COST_COLUMNS is reordered).
+    # (2026-08-22) -- guards that run_log._COST_ROWS_RANGE (now derived from
+    # _COST_TOTAL_IDX via col_letter) always reaches cost_total's column.
     # 2072 -> 2077: +5 for #282 -- run_log.compose_notes,
     # the pure notes-cell assembler that PINS a required note (the cost_per_post
     # partial marker) past the 2000-char cap that used to truncate it. Checks:

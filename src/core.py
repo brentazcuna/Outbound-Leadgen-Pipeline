@@ -212,9 +212,9 @@ RUN_LOG_COST_COLUMNS = (
     # Biller-first reading order (column-UX revision, 2026-08-22): Apify
     # leads, then the three Anthropic stages, then the two rollups with
     # cost_total LAST. Everything positional -- RUN_LOG_WIDTH, run_log's
-    # _COST_TOTAL_IDX and the append() write -- is DERIVED from this tuple,
-    # so reordering here is the single edit. The ONE non-derived spot is
-    # run_log._COST_ROWS_RANGE, which must reach cost_total's new tail column.
+    # _COST_TOTAL_IDX, its _COST_ROWS_RANGE end, and the append() write -- is
+    # DERIVED from this tuple, so reordering here is the single edit and no
+    # cost_total read can fall short of the new tail column.
     "cost_apify", "cost_scoring", "cost_generation",
     "cost_verifier", "cost_per_post", "cost_total",
 )
