@@ -10754,9 +10754,11 @@ _rl = _al_rl  # same run_log module already imported above for alert() tests
 # six new cells must land blank, in order, at the tail.
 from src.core import RUN_LOG_COST_COLUMNS as _RLCC
 
-check("RUN_LOG_COST_COLUMNS: exactly the six names, in the order #278 specifies",
-      _RLCC == ("cost_scoring", "cost_generation", "cost_verifier",
-                "cost_apify", "cost_total", "cost_per_post"),
+check("RUN_LOG_COST_COLUMNS: exactly the six names, in the biller-first order "
+      "the 2026-08-22 column-UX revision specifies (Apify, then the three "
+      "Anthropic stages, then the two rollups with cost_total LAST)",
+      _RLCC == ("cost_apify", "cost_scoring", "cost_generation",
+                "cost_verifier", "cost_per_post", "cost_total"),
       _RLCC)
 check("RUN_LOG_WIDTH is 32 (26 original + the six cost columns), DERIVED not "
       "a second literal that could drift from RUN_LOG_COST_COLUMNS",
@@ -11129,6 +11131,26 @@ try:
           _rct281 == [("2026-08-19", 0.5), ("2026-08-21", 1.25)], _rct281)
 finally:
     sheets.get_values = _o_gv281
+
+# _COST_ROWS_RANGE must actually REACH cost_total's column (column-UX revision,
+# 2026-08-22). The range end is now DERIVED from _COST_TOTAL_IDX via col_letter,
+# not a literal -- but the derivation itself (the +1 for col_letter's 1-based
+# index, the split parsing) is exactly the kind of off-by-one that ships green:
+# if it ever outran cost_total's column, recent_cost_totals reads a row too
+# short to hold cost_total and the whole trailing-window join silently returns
+# nothing. The mocks above cannot catch this (they ignore the range arg), so
+# this discriminates the boundary directly: end-column index >= _COST_TOTAL_IDX.
+def _a1_col_to_idx(letters):
+    n = 0
+    for ch in letters:
+        n = n * 26 + (ord(ch) - ord("A") + 1)
+    return n - 1
+_cost_range_end = "".join(c for c in _rl._COST_ROWS_RANGE.split(":")[-1] if c.isalpha())
+check("run_log._COST_ROWS_RANGE reaches cost_total: end column ("
+      f"{_cost_range_end}) index >= _COST_TOTAL_IDX ({_rl._COST_TOTAL_IDX}) -- "
+      "the read must include the derived cost_total cell or the join reads none",
+      _a1_col_to_idx(_cost_range_end) >= _rl._COST_TOTAL_IDX,
+      (_cost_range_end, _a1_col_to_idx(_cost_range_end), _rl._COST_TOTAL_IDX))
 
 # append(cost_per_post=...) fills ONLY the cost_per_post cell, at its derived
 # index; None (default) leaves it blank. Reuses the #279/#280 stub-append seam.

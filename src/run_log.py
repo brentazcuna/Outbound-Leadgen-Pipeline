@@ -20,7 +20,7 @@ import requests
 
 from . import ledger, sheets
 from .core import (RUN_LOG_TAB, RUBRIC_VERSION, SCORING_RUBRIC_VERSION,
-                    RUN_LOG_COST_COLUMNS)
+                    RUN_LOG_COST_COLUMNS, col_letter)
 
 # 26 original columns + the six cost columns (#278, 2026-08-21) -- DERIVED
 # from RUN_LOG_COST_COLUMNS, not a second literal, so the width and the
@@ -46,13 +46,18 @@ _SCRAPED_RANGE = "A2:D"
 _RUN_DATE_IDX, _SCRAPED_IDX = 0, 3
 
 # #281 cost_per_post: the trailing window, in ET days, over which spend is
-# divided by posted comments. A:AE is read so both column A (run_date) and
-# the derived cost_total cell (#280) are available; _COST_TOTAL_IDX is the
-# 0-based sheet column of cost_total, derived from RUN_LOG_COST_COLUMNS the
-# same anti-drift way RUN_LOG_WIDTH is (never a hardcoded index).
+# divided by posted comments. The read must reach column A (run_date) AND the
+# derived cost_total cell (#280). Both bounds are DERIVED from
+# RUN_LOG_COST_COLUMNS -- never a hardcoded index or A1 literal, the same
+# anti-drift discipline as RUN_LOG_WIDTH. _COST_TOTAL_IDX is cost_total's
+# 0-based sheet column; the range end is its 1-based A1 letter (col_letter,
+# which +1s for the base-26 index). The 2026-08-22 column-UX revision moved
+# cost_total to the LAST position, and because the end follows the tuple this
+# range widened from AE to AF with no edit here -- a future reorder can never
+# leave the read short of cost_total.
 COST_PER_POST_WINDOW_DAYS = 7
-_COST_ROWS_RANGE = "A2:AE"
 _COST_TOTAL_IDX = 26 + RUN_LOG_COST_COLUMNS.index("cost_total")
+_COST_ROWS_RANGE = f"A2:{col_letter(_COST_TOTAL_IDX + 1)}"
 
 # Cycles before this date are NOT COMPARABLE and are excluded from the volume
 # baseline. On 2026-08-05 `postedLimit` went month -> 24h (see
