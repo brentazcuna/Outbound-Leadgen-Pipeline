@@ -46,12 +46,16 @@ _SCRAPED_RANGE = "A2:D"
 _RUN_DATE_IDX, _SCRAPED_IDX = 0, 3
 
 # #281 cost_per_post: the trailing window, in ET days, over which spend is
-# divided by posted comments. A:AE is read so both column A (run_date) and
-# the derived cost_total cell (#280) are available; _COST_TOTAL_IDX is the
-# 0-based sheet column of cost_total, derived from RUN_LOG_COST_COLUMNS the
-# same anti-drift way RUN_LOG_WIDTH is (never a hardcoded index).
+# divided by posted comments. The read must reach column A (run_date) AND the
+# derived cost_total cell (#280); _COST_TOTAL_IDX is cost_total's 0-based sheet
+# column, derived from RUN_LOG_COST_COLUMNS the same anti-drift way
+# RUN_LOG_WIDTH is (never a hardcoded index). The range end, however, IS a
+# literal and is the one spot that does not follow the tuple automatically:
+# the 2026-08-22 column-UX revision moved cost_total to the LAST position
+# (index 31 -> column AF), so the range is A2:AF. If cost_total's index ever
+# changes again, widen this to reach it or the join silently stops reading it.
 COST_PER_POST_WINDOW_DAYS = 7
-_COST_ROWS_RANGE = "A2:AE"
+_COST_ROWS_RANGE = "A2:AF"
 _COST_TOTAL_IDX = 26 + RUN_LOG_COST_COLUMNS.index("cost_total")
 
 # Cycles before this date are NOT COMPARABLE and are excluded from the volume

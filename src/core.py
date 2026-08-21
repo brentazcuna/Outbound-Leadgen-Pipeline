@@ -209,8 +209,14 @@ ACCOUNTS_TAB = "Accounts"
 # and RUN_LOG_WIDTH share one order-of-truth instead of two lists that can
 # drift apart the way the four model-facing surfaces already warn about.
 RUN_LOG_COST_COLUMNS = (
-    "cost_scoring", "cost_generation", "cost_verifier",
-    "cost_apify", "cost_total", "cost_per_post",
+    # Biller-first reading order (column-UX revision, 2026-08-22): Apify
+    # leads, then the three Anthropic stages, then the two rollups with
+    # cost_total LAST. Everything positional -- RUN_LOG_WIDTH, run_log's
+    # _COST_TOTAL_IDX and the append() write -- is DERIVED from this tuple,
+    # so reordering here is the single edit. The ONE non-derived spot is
+    # run_log._COST_ROWS_RANGE, which must reach cost_total's new tail column.
+    "cost_apify", "cost_scoring", "cost_generation",
+    "cost_verifier", "cost_per_post", "cost_total",
 )
 
 # Scored Posts: 27 columns, A-AA, exact order (verified live 2026-07-18;
