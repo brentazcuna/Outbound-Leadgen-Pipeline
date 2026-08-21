@@ -396,6 +396,12 @@ def daily() -> None:
         # Run_Log row, so any Sheets read or parse failure degrades to a blank
         # cell (None), exactly what a zero denominator or cold start also write.
         cost_per_post = None
+        # #282: the partial-window marker is PINNED (see compose_notes below),
+        # not appended to `notes` -- notes routinely overflows the 2000-char cap
+        # (Apify/F4/P59 diagnostics), and a trailing append() was silently
+        # truncated away, losing exactly the "this rate is still a partial
+        # window" signal on the days it matters most.
+        cost_note = ""
         try:
             today_et = datetime.now(core.ET).date().isoformat()
             today_total = (apify_cost_total + cost_scoring
@@ -406,7 +412,7 @@ def daily() -> None:
             cost_per_post, days_with_cost = run_log.cost_per_post_rate(
                 cost_rows, run_log.posted_days(queue_rows), today_et)
             if cost_per_post is not None and days_with_cost < run_log.COST_PER_POST_WINDOW_DAYS:
-                notes.append(f"cost_per_post partial ({days_with_cost}-day window)")
+                cost_note = f"cost_per_post partial ({days_with_cost}-day window)"
         except Exception:  # noqa: BLE001 -- monitoring metric, never fail the cycle log
             cost_per_post = None
         run_log.append(
@@ -420,7 +426,7 @@ def daily() -> None:
             breakers="; ".join(breakers) or "none",
             verifier_version=cfg.verifier_version,
             offenders="",  # P43 offender words: populated by verifier notes review, Phase B item
-            notes=" | ".join(notes)[:2000],
+            notes=run_log.compose_notes(notes, cost_note),
             apify_cost=apify_cost_total,
             scoring_cost=cost_scoring,
             generation_cost=cost_generation,

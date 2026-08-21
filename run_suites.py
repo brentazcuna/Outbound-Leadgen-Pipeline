@@ -160,7 +160,16 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2072), # 2071 -> 2072: +1 for #281 follow-up -- an
+    ("tests_logic.py", 2077), # 2072 -> 2077: +5 for #282 -- run_log.compose_notes,
+    # the pure notes-cell assembler that PINS a required note (the cost_per_post
+    # partial marker) past the 2000-char cap that used to truncate it. Checks:
+    # a pinned note survives when the diagnostics alone overflow the cap (the
+    # #282 defect); no pinned note -> the old ' | '-join-then-truncate exactly;
+    # everything-fits -> diagnostics + pinned in order; empty diagnostics ->
+    # pinned alone, no leading separator; a pinned note over the cap is trimmed
+    # not raised. RECOUNTED from `python tests_logic.py | grep -c '^PASS'` = 2077.
+    # [2026-08-21]
+    # 2071 -> 2072: +1 for #281 follow-up -- an
     # explicit ET-midnight day-bucketing test for run_log.posted_days (a post
     # 23:59 vs 00:01 either side of ET midnight lands on its own ET day, no UTC
     # conversion), closing a /code-review gap: the trailing-window edge was
@@ -1779,7 +1788,15 @@ SUITES = [
                               # below reads 905 -> 914 (author_profile wired)
                               # -> 926 (stratify quota fix + candidate-key
                               # guard) -> 937 (this).
-    ("tests_main_integration.py", 103),  # 96 -> 103: +7 for #280's Scenarios
+    ("tests_main_integration.py", 106),  # 103 -> 106: +3 for #282 Scenario R --
+                              # drives REAL main.daily() with a partial
+                              # cost_per_post and a >2000-char diagnostic note,
+                              # proving the partial marker is PINNED into the
+                              # written notes cell (survives the cap) instead of
+                              # being truncated as a trailing append. RECOUNTED
+                              # via `python tests_main_integration.py | grep -c
+                              # '^PASS'` = 106.
+                              # 96 -> 103: +7 for #280's Scenarios
                               # P/Q, driving the REAL main.daily() control
                               # flow (not just run_log.append in isolation).
                               # The harness gained inject_scoring/

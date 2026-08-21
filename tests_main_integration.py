@@ -813,6 +813,41 @@ check("Q gen gate OFF: scoring_cost and verifier_cost are unaffected by the "
       (appended.get("scoring_cost"), appended.get("verifier_cost")))
 _ca.reset_cache_stats()
 
+# --- Scenario R (#282): the cost_per_post PARTIAL marker survives the notes
+#     cap. main.daily() no longer appends the marker to the notes list (where a
+#     verbose cycle's diagnostics overflow 2000 chars and truncate it away); it
+#     PINS the marker via run_log.compose_notes. This drives a partial-window
+#     result together with a >2000-char diagnostic note and proves the marker
+#     lands in the WRITTEN row. ---
+_r_o_rate = main.run_log.cost_per_post_rate
+_r_o_recent = main.run_log.recent_cost_totals
+_r_o_gv = main.sheets.get_values
+try:
+    # Force the partial branch: a rate is present, days_with_cost=1 (< window).
+    main.run_log.cost_per_post_rate = lambda *a, **k: (0.05, 1)
+    main.run_log.recent_cost_totals = lambda *a, **k: []
+    main.sheets.get_values = lambda *a, **k: []  # queue read succeeds, empty
+    # A single mirror-exceptions note far larger than the cap, so the marker
+    # would be truncated away under the old " | ".join(notes)[:2000].
+    _r_gs = {"mirror_exceptions": ["x" * 100 for _ in range(40)]}
+    appended, alerts, exit_code = run_daily_capturing(inject=None, gen_summary=_r_gs)
+finally:
+    main.run_log.cost_per_post_rate = _r_o_rate
+    main.run_log.recent_cost_totals = _r_o_recent
+    main.sheets.get_values = _r_o_gv
+_r_notes = appended.get("notes", "")
+check("R #282: the diagnostics alone overflow the cap in this cycle (so the "
+      "old trailing-append marker WOULD have been truncated)",
+      len("P35 mirror exceptions: " + str(_r_gs["mirror_exceptions"])) > main.run_log.NOTES_CAP)
+check("R #282: the cost_per_post partial marker SURVIVES to the written notes "
+      "cell, pinned past the overflowing diagnostics",
+      _r_notes.endswith("cost_per_post partial (1-day window)")
+      and len(_r_notes) <= main.run_log.NOTES_CAP, (len(_r_notes), _r_notes[-70:]))
+check("R #282: the diagnostic notes are still present (truncated), not "
+      "replaced by the marker",
+      "P35 mirror exceptions:" in _r_notes
+      and not _r_notes.startswith("cost_per_post partial"), _r_notes[:40])
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

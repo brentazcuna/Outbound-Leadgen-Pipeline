@@ -11164,6 +11164,41 @@ try:
 finally:
     sheets.append_rows = _o_ar_281
 
+# --- run_log.compose_notes: pinned note survives the cap (#282) -------------
+# #282 (found in production, Run_Log row 67 / 2026-08-21): the cost_per_post
+# "partial (N-day window)" marker was appended LAST to a notes list that
+# routinely overflows the 2000-char cap (Apify empty-query lists, F4, P59
+# closers, ...), so " | ".join(notes)[:2000] silently dropped exactly the
+# signal it was meant to carry. compose_notes reserves room for a `pinned`
+# note so it is always written, even when the diagnostics alone would overflow.
+_NC = _rl.NOTES_CAP
+# The failure case that #282 is about: diagnostics ALONE exceed the cap, and a
+# pinned marker still survives at the tail.
+_big281 = ["x" * (_NC + 500)]
+_pin281 = "cost_per_post partial (1-day window)"
+_composed = _rl.compose_notes(_big281, _pin281)
+check("compose_notes: a pinned note survives even when the diagnostics alone "
+      "overflow the cap (the #282 defect)",
+      _composed.endswith(_pin281) and len(_composed) <= _NC, (len(_composed), _composed[-60:]))
+# No pinned note -> identical to the old " | ".join(parts)[:cap] behaviour.
+check("compose_notes: no pinned note -> plain ' | '-join truncated to the cap, "
+      "unchanged from pre-#282",
+      _rl.compose_notes(["a", "b", "c"]) == "a | b | c" and
+      _rl.compose_notes(_big281) == ("x" * (_NC + 500))[:_NC])
+# Short case: diagnostics + pinned both fit -> both present, in order, joined.
+check("compose_notes: when everything fits, diagnostics and the pinned note "
+      "are both present, pinned last",
+      _rl.compose_notes(["diag one", "diag two"], _pin281)
+      == "diag one | diag two | " + _pin281)
+# Empty parts + a pinned note -> just the pinned note (no leading separator).
+check("compose_notes: empty diagnostics + a pinned note -> the pinned note "
+      "alone, no leading separator",
+      _rl.compose_notes([], _pin281) == _pin281)
+# Pinned note itself longer than the cap -> trimmed to the cap, never raises.
+check("compose_notes: a pinned note longer than the cap is trimmed to the cap, "
+      "not raised",
+      _rl.compose_notes([], "y" * (_NC + 10)) == "y" * _NC)
+
 # --- run_log.recent_scraped_counts / check_scrape_volume -------------------
 # The scrape volume floor: B7 (apify_client) is a CEILING with no floor, so a
 # cycle that loses a large fraction of its supply exits green with no alert.

@@ -32,6 +32,12 @@ RUN_LOG_WIDTH = 26 + len(RUN_LOG_COST_COLUMNS)
 ALERT_TITLE_PREFIX = "[HuddleUp pipeline]"
 ALERT_TIMEOUT = 30
 
+# Max characters the Run_Log `notes` cell holds. A single literal here (was an
+# inline `[:2000]` at main.daily's append call) so compose_notes and any future
+# caller share one number. #282: the cap silently ate the cost_per_post partial
+# marker; compose_notes now reserves room for a pinned note under this cap.
+NOTES_CAP = 2000
+
 # Run_Log column D is `scraped` -- see append()'s row order, index 3 of the
 # 26-column row (A=run_date, B=cycle_status, C=lanes, D=scraped, ...).
 # A:D is read (not D alone) so the regime cutoff below can be applied; only
@@ -186,6 +192,33 @@ def append(run_date: str, cycle_status: str, lanes: str, counts: dict,
         costs["cost_per_post"] = str(round(cost_per_post, 6))
     row.extend(costs[col] for col in RUN_LOG_COST_COLUMNS)
     sheets.append_rows(RUN_LOG_TAB, [row], expected_width=RUN_LOG_WIDTH)
+
+
+def compose_notes(parts: list[str], pinned: str = "", cap: int = NOTES_CAP) -> str:
+    """PURE: assemble the Run_Log `notes` cell -- ' | '-join the non-empty
+    `parts`, capped at `cap` chars -- but ALWAYS keep a non-empty `pinned`
+    note, appended after (a truncated) diagnostics so it survives even when
+    the diagnostics alone would overflow.
+
+    #282, found in production: the cost_per_post 'partial (N-day window)'
+    marker was appended LAST to a `parts` list that routinely overflows 2000
+    chars (Apify empty-query lists, F4, P59 closers, ...), so a plain
+    ' | '.join(parts)[:cap] silently dropped exactly the signal it carried.
+    Reserving room for `pinned` fixes that at the root for the cost marker.
+
+    With `pinned` empty this is exactly the old behaviour -- ' | '-join then
+    truncate -- so callers that pin nothing are unchanged. A `pinned` longer
+    than `cap` is trimmed to `cap` (never raises); when it fits, the
+    diagnostics are trimmed to leave room for it plus one ' | ' separator."""
+    body = " | ".join(p for p in parts if p)
+    if not pinned:
+        return body[:cap]
+    sep = " | "
+    room = cap - len(pinned) - len(sep)
+    if room <= 0:
+        return pinned[:cap]
+    body = body[:room]
+    return body + sep + pinned if body else pinned
 
 
 def recent_scraped_counts(limit: int = SCRAPE_VOLUME_WINDOW) -> list[int]:
