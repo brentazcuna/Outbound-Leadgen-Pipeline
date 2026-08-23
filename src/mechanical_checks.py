@@ -77,6 +77,7 @@ MAX_QUESTIONS = 2         # [P59] raised from 1. Whether the second question
 BANNED_VOCAB = [
     "mechanism", "cohere", "coherence", "byproduct", "efficacy",
     "leverage", "utilize", "modality", "pedagogy", "pedagogical",
+    "edge case",
 ]  # non-exhaustive by design (P43). The mirror exception is the GENERATOR's
    # call to declare and, as of P70, the code's to verify against the post --
    # see _mirror_honored(). Judgment stays upstream; the checkable half is
@@ -86,6 +87,12 @@ BANNED_VOCAB = [
    # it was never a legal blind substring ban per _extract_banned_words'
    # own exclusion rule (P43). "framework" was checked and was never on
    # this list either, for the identical reason.
+   # "edge case" added at P103: the rubric's 3i Check 1 table has listed it
+   # as an UNqualified hard ban (no mirror `*`, no sense parenthetical) and
+   # the P35.4 FAIL anchor is built on it, but this enforced list had fallen
+   # behind -- surface_preflight.check_banned_vocab_parity flagged the gap.
+   # The two-word phrase is enforced by the same `\b{w}\b` search as any
+   # one-word entry; nothing here requires single words.
 
 HU_NAME_RE = re.compile(r"huddle\s*up|huddleup", re.IGNORECASE)
 # [C8] prompts/repair_system.md line 10 names "our work" explicitly as

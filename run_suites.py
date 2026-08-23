@@ -160,7 +160,15 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2160), # 2146 -> 2160: +14 for the #298 V2 go-live wiring
+    ("tests_logic.py", 2168), # 2160 -> 2168: +8 for P103 surface-parity close
+    # (2026-08-24) -- 5 banned-vocab tests (multi-word "edge case" flagged when
+    # missing / passes when present / live rubric+BANNED_VOCAB agree / "edge
+    # case" is in the live list / mutation: dropping it re-fires against the
+    # live rubric) and 3 threshold tests (inconsistent share detected, share
+    # over the ceiling detected, a reverted "~35-40%" range reported as a
+    # missing single-value statement). KNOWN_SURFACE_PROBLEMS emptied; net
+    # count from `grep -c '^PASS'`.
+    # 2146 -> 2160: +14 for the #298 V2 go-live wiring
     # -- the V2 lane declared as DATA but INERT (V2_LANE not in LANES; live count
     # and B7 bound untouched), its lane id "V2" bound to the V2 rubric with the
     # fail-safe intact, its overrides (postedLimit 48h + code 67, NO actor

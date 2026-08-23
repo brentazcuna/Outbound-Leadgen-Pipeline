@@ -7309,6 +7309,29 @@ try:
     _r4 = check_banned_vocab_parity(_broken_table, ["mechanism"])
     check("surface_preflight banned_vocab_parity: missing word detected",
           bool(_r4) and "rubric bans 'newword'" in _r4[0], str(_r4))
+    # [P103] a MULTI-WORD unqualified table entry (like "edge case") is a real
+    # parity target -- mechanical_checks enforces it with the same \\bword\\b
+    # search -- so it must be flagged when absent from BANNED_VOCAB.
+    _multiword_table = "| Banned | Use instead |\n|---|---|\n| edge case | exception |\n"
+    _r4b = check_banned_vocab_parity(_multiword_table, ["mechanism"])
+    check("surface_preflight banned_vocab_parity [P103]: missing multi-word phrase detected",
+          bool(_r4b) and "rubric bans 'edge case'" in _r4b[0], str(_r4b))
+    check("surface_preflight banned_vocab_parity [P103]: multi-word phrase present in vocab passes",
+          check_banned_vocab_parity(_multiword_table, ["edge case"]) == [],
+          str(check_banned_vocab_parity(_multiword_table, ["edge case"])))
+    # [P103] LIVE parity: the real rubric + real BANNED_VOCAB now agree
+    # (this is the gap P103 closed -- "edge case" was added to BANNED_VOCAB).
+    check("surface_preflight banned_vocab_parity [P103]: live rubric and BANNED_VOCAB agree",
+          check_banned_vocab_parity() == [], str(check_banned_vocab_parity()))
+    # [P103] mutation guard, executed: dropping "edge case" from the live
+    # BANNED_VOCAB re-fires the parity problem against the live rubric.
+    from src.mechanical_checks import BANNED_VOCAB as _P103_BANNED_VOCAB
+    check("surface_preflight banned_vocab_parity [P103]: 'edge case' is in the live BANNED_VOCAB",
+          "edge case" in _P103_BANNED_VOCAB, str(_P103_BANNED_VOCAB))
+    _vocab_minus_edge = [w for w in _P103_BANNED_VOCAB if w != "edge case"]
+    check("surface_preflight banned_vocab_parity [P103]: removing 'edge case' from vocab re-fires against live rubric",
+          any("rubric bans 'edge case'" in p for p in check_banned_vocab_parity(banned_vocab=_vocab_minus_edge)),
+          str(check_banned_vocab_parity(banned_vocab=_vocab_minus_edge)))
 
     # --- check_scoring_calibration_heading ---
     check("surface_preflight scoring_calibration_heading: clean",
@@ -7325,10 +7348,15 @@ try:
     # STATING a cap as its own interim problem, unconditionally, since code
     # enforces none. "Clean" is therefore the ABSENCE of that prose now, not
     # its agreement with a number.
+    # [P103] Both closer-family share sites now state a SINGLE ~N% ceiling
+    # (the Step 4 checklist's soft "~35-40%" range was reconciled to the ~40%
+    # 3e/CLOSER_FAMILY_MAX_SHARE ceiling). The clean fixture states them
+    # consistently at 40; the check compares them to each other and to the
+    # constant.
     _no_cap_thresholds = (
         "Up to **two** questions are allowed when genuinely connected.\n"
         "no single family exceeds ~40% of a run\n"
-        "no closer family over ~40-40% of the batch\n"
+        "no closer family over ~40% of the batch\n"
     )
     check("surface_preflight threshold_parity: clean (no sentence-cap prose at all -- the fully-resolved state)",
           check_threshold_parity(_no_cap_thresholds, 2, 0.40) == [],
@@ -7340,6 +7368,38 @@ try:
     check("surface_preflight threshold_parity [P65 INTERIM]: rubric still stating a sentence-cap "
           "is reported even though code enforces none",
           bool(_r6) and any("P65 INTERIM" in p and "30" in p for p in _r6), str(_r6))
+    # [P103] the two closer-family share statements disagreeing is reported --
+    # the exact drift that sat in KNOWN_SURFACE_PROBLEMS through v1.30 (the
+    # mutation is a body edit that makes the checklist read a different number).
+    _share_inconsistent = (
+        "Up to **two** questions are allowed when genuinely connected.\n"
+        "no single family exceeds ~40% of a run\n"
+        "no closer family over ~35% of the batch\n"
+    )
+    _r6b = check_threshold_parity(_share_inconsistent, 2, 0.40)
+    check("surface_preflight threshold_parity [P103]: inconsistent closer-family share detected",
+          any("stated inconsistently" in p and "~40%" in p and "~35%" in p for p in _r6b), str(_r6b))
+    # [P103] a share stated LOOSER than the ceiling (a value over the constant)
+    # is a real problem -- the rubric would be promising Derek a bigger share
+    # than the code enforces. Both statements at 50 vs a 0.40 ceiling.
+    _share_over_ceiling = (
+        "Up to **two** questions are allowed when genuinely connected.\n"
+        "no single family exceeds ~50% of a run\n"
+        "no closer family over ~50% of the batch\n"
+    )
+    _r6c = check_threshold_parity(_share_over_ceiling, 2, 0.40)
+    check("surface_preflight threshold_parity [P103]: closer-family share over the ceiling detected",
+          sum("exceeds CLOSER_FAMILY_MAX_SHARE" in p for p in _r6c) == 2, str(_r6c))
+    # [P103] a checklist that lost the single-value wording (e.g. a reverted
+    # range) is reported as a missing statement, not silently skipped.
+    _share_missing_check = (
+        "Up to **two** questions are allowed when genuinely connected.\n"
+        "no single family exceeds ~40% of a run\n"
+        "no closer family over ~35-40% of the batch\n"
+    )
+    _r6d = check_threshold_parity(_share_missing_check, 2, 0.40)
+    check("surface_preflight threshold_parity [P103]: reverted-range checklist wording reported as missing",
+          any("could not locate" in p and "family over ~N%" in p for p in _r6d), str(_r6d))
 
     # --- check_closer_family_names ---
     # Synthetic three-surface fixtures in each surface's real format, so
@@ -8109,16 +8169,19 @@ try:
     # The assertion is equality, not subset, so it fails BOTH ways -- a NEW
     # drift fails the build, and a problem that has been fixed but left
     # listed here also fails, so the list cannot rot.
-    KNOWN_SURFACE_PROBLEMS = frozenset({
-        "banned-vocab parity: rubric bans 'edge case' but BANNED_VOCAB does not",
-        "threshold parity: closer-family share stated inconsistently in rubric ('~40%' vs '~35-40%')",
-        # [P65 stage 2] The stage-1 INTERIM entry ("threshold parity [P65
-        # INTERIM]: rubric still states a sentence-word cap...") is gone: this
-        # patch removed the rubric's "sentence over **30 words**" prose (3i
-        # Check 2, Hard Rule 17), so check_threshold_parity no longer finds
-        # anything to report there. Back to exactly the two long-standing
-        # entries above.
-    })
+    # [P103] EMPTY. The two long-standing entries were closed on 2026-08-24:
+    #   - "banned-vocab parity: rubric bans 'edge case' but BANNED_VOCAB does
+    #     not" -> "edge case" added to mechanical_checks.BANNED_VOCAB (the code
+    #     caught up to the rubric table it already agreed with in prose).
+    #   - "threshold parity: closer-family share stated inconsistently in
+    #     rubric ('~40%' vs '~35-40%')" -> the Step 4 checklist wording was
+    #     reconciled to the single "~40%" ceiling, and check_threshold_parity's
+    #     second anchor became a single-value regex to match.
+    # This set is DEBT, not a pass mark: the equality assertion below fails
+    # BOTH ways, so an empty baseline means check_surfaces() must return []. A
+    # NEW drift will fail the build here -- do NOT re-add an entry to make it
+    # green; fix the surface instead.
+    KNOWN_SURFACE_PROBLEMS = frozenset()
     _actual = set(check_surfaces())
     _new = sorted(_actual - KNOWN_SURFACE_PROBLEMS)
     _stale = sorted(KNOWN_SURFACE_PROBLEMS - _actual)
