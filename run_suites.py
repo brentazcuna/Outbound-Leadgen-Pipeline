@@ -160,7 +160,16 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2146), # 2125 -> 2146: +21 for V2 rubric ROUTING + the
+    ("tests_logic.py", 2160), # 2146 -> 2160: +14 for the #298 V2 go-live wiring
+    # -- the V2 lane declared as DATA but INERT (V2_LANE not in LANES; live count
+    # and B7 bound untouched), its lane id "V2" bound to the V2 rubric with the
+    # fail-safe intact, its overrides (postedLimit 48h + code 67, NO actor
+    # geography key -- geography is a rubric rule), the 86-query pool derived from
+    # Derek's ratified taxonomy (active lanes only, deduped), the P1/P2/P3/Inactive
+    # tiers pinned, and an activation probe proving theoretical_max/B7 read the V2
+    # lane's per-lane override when it is switched on. RECOUNTED from
+    # `python tests_logic.py | grep -c '^PASS'` = 2160. [#298, 2026-08-24]
+    # 2125 -> 2146: +21 for V2 rubric ROUTING + the
     # dual-output SCHEMA (tickets #296 + #293). Schema (#293): the four appended
     # Scored Posts fields pinned as an exact suffix + as the last four (append,
     # never insert) and the width bumped 27->31; the queue's distinct

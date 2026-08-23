@@ -5112,6 +5112,89 @@ check("B7: shipped bound is unchanged by the override cases",
       _ap.theoretical_max_records() == 620 and _ap.b7_ceiling() == 837,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
+# --- V2 MULTI-TOPIC LANE, WIRED BUT INERT [#298 go-live] -------------------
+# The go-live flip lands the V2 arm as DATA and leaves it OFF (Brent, 2026-08-24:
+# land the wiring, keep V2 inert until its queries are settled). These pin that
+# the wiring is complete AND that it changes nothing live until activated.
+
+# INERT: the live config is exactly lane A. If V2_LANE ever leaks into LANES,
+# theoretical_max/live_queries jump and these fail loudly.
+check("V2 inert: V2_LANE is NOT in the live LANES list",
+      _ap.V2_LANE not in _ap.LANES and len(_ap.LANES) == 1, str(len(_ap.LANES)))
+check("V2 inert: the live query count and B7 bound are untouched",
+      _ap.theoretical_max_records() == 620 and _ap.b7_ceiling() == 837,
+      f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
+
+# BINDING: the lane id "V2" routes to the V2 rubric; the fail-safe still holds
+# for anything unmapped. This is present even while the lane is inert.
+check("V2 binding: V2_LANE's id is 'V2' and routes to the V2 rubric",
+      _ap.lane_id_of(_ap.V2_LANE[0]) == "V2"
+      and _ap.rubric_id_for_lane("V2") == _ap.RUBRIC_V2, str(_ap.LANE_RUBRICS))
+check("V2 binding: an unmapped lane still fails safe to V1 (never V2)",
+      _ap.rubric_id_for_lane("nonesuch") == _ap.RUBRIC_V1
+      and _ap.rubric_id_for_lane("") == _ap.RUBRIC_V1,
+      str(_ap.rubric_id_for_lane("nonesuch")))
+
+# OVERRIDES: freshness is a real actor key (48h); geography is NOT an actor key
+# here (it lives in the V2 rubric), so the third tuple must carry no country/geo
+# field -- only postedLimit + the industry code.
+_v2_ov = _ap.V2_LANE[2]
+check("V2 overrides: postedLimit 48h + code 67, and NO actor geography key",
+      _v2_ov == {"authorsIndustryId": ["67"], "postedLimit": "48h"}, str(_v2_ov))
+
+# QUERY POOL: derived from the ratified taxonomy, active lanes only, deduped.
+check("V2 queries: 86, unique, and every one comes from an ACTIVE lane's terms",
+      len(_ap.V2_QUERIES) == 86
+      and len(set(_ap.V2_QUERIES)) == 86
+      and set(_ap.V2_QUERIES) == {t for _n, p, terms in _ap.V2_CONVERSATION_LANES
+                                  if p != _ap.LANE_PRIORITY_INACTIVE for t in terms},
+      str(len(_ap.V2_QUERIES)))
+check("V2 queries: the Inactive 'Other' lane contributes nothing to the pool",
+      all(t not in _ap.V2_QUERIES
+          for _n, p, terms in _ap.V2_CONVERSATION_LANES
+          if p == _ap.LANE_PRIORITY_INACTIVE for t in terms), "Other leaked terms")
+
+# TAXONOMY: Derek's ratified priority tiers (2026-08-23), pinned so a silent
+# re-tiering is caught. Priority adds zero points to Core and nothing sorts by
+# it yet (phase-2 Prioritize); this pins the DATA, not any behavior.
+_by_pri: dict[str, set[str]] = {}
+for _n, _p, _terms in _ap.V2_CONVERSATION_LANES:
+    _by_pri.setdefault(_p, set()).add(_n)
+check("V2 taxonomy: P1 = Strategic Planning + Accreditation",
+      _by_pri.get(_ap.LANE_PRIORITY_P1) == {"Strategic Planning", "Accreditation"},
+      str(_by_pri.get(_ap.LANE_PRIORITY_P1)))
+check("V2 taxonomy: P2 = Literacy + School Improvement + Curriculum",
+      _by_pri.get(_ap.LANE_PRIORITY_P2) == {
+          "Literacy / Science of Reading", "School Improvement / Change",
+          "Curriculum / Initiative Implementation"},
+      str(_by_pri.get(_ap.LANE_PRIORITY_P2)))
+check("V2 taxonomy: P3 = the four cap-5 lanes",
+      _by_pri.get(_ap.LANE_PRIORITY_P3) == {
+          "Professional Learning / Coaching", "Stakeholder Engagement",
+          "Culture / Collaboration", "Leadership / Organizational Learning"},
+      str(_by_pri.get(_ap.LANE_PRIORITY_P3)))
+check("V2 taxonomy: Other is the only Inactive lane",
+      _by_pri.get(_ap.LANE_PRIORITY_INACTIVE) == {"Other"},
+      str(_by_pri.get(_ap.LANE_PRIORITY_INACTIVE)))
+
+# ACTIVATION PROOF: appending V2_LANE to LANES makes theoretical_max_records /
+# B7 read its per-lane override (this is #298's "B7 reads the V2 lane's
+# overrides" criterion), and the ceiling still clears the raised bound. Proven
+# without going live -- the lane is restored immediately.
+_o_lanes_v2 = list(_ap.LANES)
+try:
+    _ap.LANES.append(_ap.V2_LANE)
+    check("V2 activation: theoretical_max reads BOTH lanes' queries at maxPosts 20",
+          _ap.theoretical_max_records() == (31 + 86) * 20, str(_ap.theoretical_max_records()))
+    check("V2 activation: B7 ceiling still clears the raised bound",
+          _ap.b7_ceiling() > _ap.theoretical_max_records(),
+          f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
+finally:
+    _ap.LANES[:] = _o_lanes_v2
+check("V2 activation: LANES restored to the single inert lane after the probe",
+      len(_ap.LANES) == 1 and _ap.theoretical_max_records() == 620,
+      str(len(_ap.LANES)))
+
 # The lane's overrides must reach the ACTOR PAYLOAD, and must not touch
 # BASE_INPUT. Driven through the REAL _run_scrape with the fake-requests harness,
 # rather than re-implementing the override loop in the test -- production passes

@@ -1780,6 +1780,10 @@ def _derived_counts() -> dict[str, int]:
         "tier2_queries": len(ac.TIER2_QUERIES),
         "mandate_queries": len(ac.MANDATE_QUERIES),
         "candidate_queries": len(ac.CANDIDATE_QUERIES),
+        # The V2 arm's provisional query pool (#298). Counted even while V2_LANE
+        # is inert (commented out of LANES) so the marker beside V2_QUERIES stays
+        # honest; it is NOT part of live_queries until the lane is activated.
+        "v2_queries": len(ac.V2_QUERIES),
         "live_queries": sum(len(queries) for _, queries, _ in ac.LANES),
         "lanes": len(ac.LANES),
         "max_posts": ac.BASE_INPUT["maxPosts"],
