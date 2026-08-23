@@ -833,14 +833,16 @@ def check_threshold_parity(rubric_text: str | None = None,
     sentence cap (20 -> 30) and the question cap (1 -> 2) by hand in both
     places; a patch that updates the constant but not the prose (or vice
     versa) leaves the rubric lying to whoever reads it about what the code
-    actually does. The closer-family share is worse: the rubric states it in
-    two places (3d's run-level rule and the 3f Check 2 checklist) with
-    different wording -- "~40%" vs "~35-40%" -- which are not numerically
-    contradictory but are not the same claim either, and neither has ever
-    been machine-checked against CLOSER_FAMILY_MAX_SHARE. A silent regex-miss
-    here is worse than a false positive, so every threshold that cannot be
-    located in the prose is itself reported as a problem rather than
-    skipped.
+    actually does. The closer-family share is stated in two places (3e's
+    run-level rule and the Step 4 checklist); through v1.30 they disagreed
+    in wording -- "~40%" vs a soft "~35-40%" range -- which are not
+    numerically contradictory but are not the same claim either, and that
+    inconsistency sat in KNOWN_SURFACE_PROBLEMS as debt. [P103] reconciled the
+    checklist to the single "~40%" ceiling that 3e and CLOSER_FAMILY_MAX_SHARE
+    already use, so both legs now anchor on a single-value statement and are
+    compared to each other and to the constant. A silent regex-miss here is
+    worse than a false positive, so every threshold that cannot be located in
+    the prose is itself reported as a problem rather than skipped.
 
     [P65] MAX_SENTENCE_WORDS no longer exists -- the sentence-word cap was
     removed from check_comment entirely (Derek's decision), not just moved.
@@ -899,50 +901,52 @@ def check_threshold_parity(rubric_text: str | None = None,
             )
 
     # --- closer-family max share, stated twice in the rubric ---
+    # [P103] Both prose sites now state a SINGLE `~N%` ceiling. Until v1.31 the
+    # 3e run-level rule read "~40%" while the Step 4 checklist read a soft
+    # "~35-40%" range -- not numerically contradictory but not the same claim,
+    # and carried in KNOWN_SURFACE_PROBLEMS as debt. P103 reconciled the
+    # checklist to the ~40% ceiling that 3e and CLOSER_FAMILY_MAX_SHARE already
+    # use, so this leg now anchors on two single-value statements and compares
+    # them to each other and to the constant. A regex miss on either is
+    # reported, never silently skipped: a false negative (a surface dropped
+    # from comparison) is worse than a false positive here. If a future edit
+    # reintroduces the range wording, `family over ~N%` stops matching and this
+    # reports the checklist statement as missing -- a true drift signal, since
+    # the canonical single form would be gone.
     share_pct = int(round(closer_family_max_share * 100))
-    m_single = re.search(r"family exceeds ~(\d+)%", rubric_text)
-    m_range = re.search(r"family over ~(\d+)[–\-](\d+)%", rubric_text)
+    m_rule = re.search(r"family exceeds ~(\d+)%", rubric_text)
+    m_check = re.search(r"family over ~(\d+)%", rubric_text)
 
-    if m_single is None:
+    if m_rule is None:
         problems.append(
             "threshold parity: could not locate closer-family share "
             "('family exceeds ~N%') in the rubric"
         )
-    if m_range is None:
+    if m_check is None:
         problems.append(
-            "threshold parity: could not locate closer-family share range "
-            "('family over ~N-N%') in the rubric"
+            "threshold parity: could not locate closer-family share "
+            "('family over ~N%') in the rubric"
         )
 
-    if m_single is not None and m_range is not None:
-        single_val = m_single.group(1)
-        range_low, range_high = m_range.group(1), m_range.group(2)
-        if not (single_val == range_low == range_high):
+    if m_rule is not None and m_check is not None:
+        rule_val, check_val = m_rule.group(1), m_check.group(1)
+        if rule_val != check_val:
             problems.append(
                 f"threshold parity: closer-family share stated inconsistently "
-                f"in rubric ('~{single_val}%' vs '~{range_low}-{range_high}%')"
+                f"in rubric ('~{rule_val}%' vs '~{check_val}%')"
             )
         # CLOSER_FAMILY_MAX_SHARE is a ceiling, not a target value, so a
-        # rubric number only disagrees with it when the rubric describes a
-        # LOOSER cap -- i.e. a number that exceeds the ceiling. A
-        # single-value statement or the UPPER bound of a soft prose range
-        # exceeding the constant means the rubric is telling Derek a
-        # bigger share is fine than the code actually enforces, which is a
-        # real problem. The range's LOWER bound is not compared: "~35-40%"
-        # is a soft prose description of the same ceiling, and reading its
-        # lower bound as if it must equal the max is a false positive --
-        # a range that ends at the ceiling is not in conflict with it.
-        if int(single_val) > share_pct:
-            problems.append(
-                f"threshold parity: rubric closer-family share (~{single_val}%) "
-                f"exceeds CLOSER_FAMILY_MAX_SHARE ({share_pct}%) ceiling"
-            )
-        if int(range_high) > share_pct:
-            problems.append(
-                f"threshold parity: rubric closer-family share range upper "
-                f"bound (~{range_high}%) exceeds CLOSER_FAMILY_MAX_SHARE "
-                f"({share_pct}%) ceiling"
-            )
+        # rubric number only disagrees with it when the prose describes a
+        # LOOSER cap -- a value that EXCEEDS the ceiling. Either statement
+        # over the constant means the rubric is telling Derek a bigger share
+        # is fine than the code actually enforces, which is a real problem.
+        for phrase, val in (("family exceeds", rule_val), ("family over", check_val)):
+            if int(val) > share_pct:
+                problems.append(
+                    f"threshold parity: rubric closer-family share (~{val}%, "
+                    f"'{phrase}') exceeds CLOSER_FAMILY_MAX_SHARE "
+                    f"({share_pct}%) ceiling"
+                )
 
     return problems
 
