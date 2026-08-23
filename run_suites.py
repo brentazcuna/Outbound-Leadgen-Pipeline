@@ -160,7 +160,26 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2125), # 2111 -> 2125: +14 for the V2 scoring rubric
+    ("tests_logic.py", 2146), # 2125 -> 2146: +21 for V2 rubric ROUTING + the
+    # dual-output SCHEMA (tickets #296 + #293). Schema (#293): the four appended
+    # Scored Posts fields pinned as an exact suffix + as the last four (append,
+    # never insert) and the width bumped 27->31; the queue's distinct
+    # Scoring_Rubric_Version pinned last (30 wide) and carried per-row from the
+    # source row (V1 vs V2 stamp, legacy blank not KeyError); assemble_row stamps
+    # the arm on both V1 and V2 rows and blanks V2 metadata on V1; the
+    # Schema/col_letter/dump_rows range literals moved to AE (Scored) / AD
+    # (Queue); map_record's key set 17->18 (LANE). Routing (#296): _verify_scores
+    # branches on rubric_id -- six V2 cases (Core recompute, derived qual immune
+    # to a wrong model label, unqualified forced Skip, Exceptional path, auto-skip
+    # forced Skip, V1 guards NOT applied) + the branch-is-real discriminator; and
+    # the COMPOSED routing seam -- a mixed V1+V2 batch through the real
+    # score/assemble/write chain asserts per-row stamp, the V2 row's derived
+    # ACTION overriding a mislabelled model Skip, a V2 batch and V1 batch scored
+    # with DIFFERENT prompts, the extended written shape, and V1 rows untouched
+    # by the V2 arm alongside. The unmapped-key union-parity now spans BOTH
+    # rubric schemas (V1 21 + V2 25), with the V2-only drops pinned. RECOUNTED
+    # from `python tests_logic.py | grep -c '^PASS'` = 2146. [#293/#296, 2026-08-23]
+    # 2111 -> 2125: +14 for the V2 scoring rubric
     # FILE port + drift guards (ticket #295, the #292 go-live gate). Two new
     # surface_preflight checks over the new rubric FILE
     # (HuddleUp_Claude_Scoring_Prompt_V2_multitopic_v2_patched0.md):

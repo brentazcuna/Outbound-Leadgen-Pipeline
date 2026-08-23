@@ -519,6 +519,51 @@ LANES = [
      {"authorsIndustryId": ["67"]}),
 ]
 
+
+# LANE -> SCORING-RUBRIC BINDING, as DATA (#296). Which scoring rubric a lane's
+# posts are scored on is a property OF THE LANE, declared here beside LANES
+# rather than branched in scoring.run(). Keyed by LANE ID -- the part of a
+# LANES label before the first ":" (lane_id_of below), the same id main.py
+# already stamps into every record's QUERY fallback and now onto record["LANE"]
+# (map_record's lane_id arg). scoring resolves record -> lane -> rubric id ->
+# rubric FILE + version pin.
+#
+# TWO RUBRIC IDS today. "v1" is the live literacy /80 rubric every current lane
+# scores on; "v2" is the multi-topic /100 arm (#294/#295). They are strings, not
+# the rubric FILES, so this module stays free of scoring's file paths -- scoring
+# owns the id->path registry (RUBRIC_PATHS).
+RUBRIC_V1 = "v1"
+RUBRIC_V2 = "v2"
+
+# FAIL-SAFE DEFAULT (#296 acceptance): an unmapped or unknown lane resolves to
+# the V1 rubric, never V2. A lane added without a LANE_RUBRICS entry scores as
+# V1 -- the live, trusted arm -- so a wiring slip can never silently route real
+# supply through the experimental rubric. Making V2 the default would invert
+# that risk; do not.
+DEFAULT_RUBRIC_ID = RUBRIC_V1
+
+# The binding itself. Lane A is on V1 explicitly (it would default there anyway;
+# stated so the live arm's rubric is legible, not inferred). A V2 lane is added
+# here as `"<lane id>": RUBRIC_V2` when the trial's V2 Topic-Discovery lane
+# lands (#298 go-live) -- a DATA edit, no control-flow change in scoring.run().
+LANE_RUBRICS: dict[str, str] = {
+    "A": RUBRIC_V1,
+}
+
+
+def lane_id_of(label: str) -> str:
+    """The lane id: the label up to its first ':' , stripped. Pure. main.py
+    computes this inline for the QUERY fallback; shared here so the id that
+    keys LANE_RUBRICS is derived exactly one way."""
+    return label.split(":", 1)[0].strip()
+
+
+def rubric_id_for_lane(lane_id: str) -> str:
+    """Resolve a lane id to its scoring-rubric id. The small pure function the
+    #296 spec calls for: LANE_RUBRICS lookup with the fail-safe DEFAULT_RUBRIC_ID
+    for any unmapped/blank/unknown lane (never V2). No I/O."""
+    return LANE_RUBRICS.get((lane_id or "").strip(), DEFAULT_RUBRIC_ID)
+
 # B7 (volume anomaly) ceiling, DERIVED from the configuration it bounds rather
 # than written down. A literal just moves the trap: 31 queries x 20 maxPosts is
 # 620, so a literal 400 would trip on the first run of this lane, and a
@@ -1014,10 +1059,16 @@ def scrape_lane(queries: list[str], overrides: dict | None = None,
     )
 
 
-def map_record(item: dict, query_fallback: str = "") -> dict:
+def map_record(item: dict, query_fallback: str = "", lane_id: str = "") -> dict:
     """Apify record -> rubric fields per field_map.md. POST_TEXT_FULL and
     POST_TEXT_SCORING are created here as two distinct values and must never
-    be collapsed (the gist-in-sheet bug this pipeline already paid for once)."""
+    be collapsed (the gist-in-sheet bug this pipeline already paid for once).
+
+    `lane_id` (#296) stamps record["LANE"] with the lane the post was scraped
+    from, so scoring.run() can group records by their lane's scoring rubric
+    (rubric_id_for_lane). Defaults to "" -- an unstamped record resolves to the
+    fail-safe V1 rubric, which keeps every existing caller and test that omits
+    it scoring exactly as before."""
     content = item.get("content")  # may be None: null-content guard downstream
     full = content if isinstance(content, str) else None
     scoring = None
@@ -1046,6 +1097,9 @@ def map_record(item: dict, query_fallback: str = "") -> dict:
         "POST_URL": item.get("linkedinUrl", ""),
         "QUERY": _dig(item, "query", "search", default=query_fallback),
         "TYPE": item.get("type", ""),
+        # LANE (#296): the scrape lane this post came from. Scoring resolves it
+        # to a rubric id via rubric_id_for_lane(); blank -> fail-safe V1.
+        "LANE": lane_id,
     }
     # The 7 author fields come from author_profile.build(), not _dig(): _dig
     # is dict-only and author.experience is a LIST (see module docstring),

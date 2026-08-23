@@ -229,6 +229,13 @@ SCORED_POSTS_COLUMNS = [
     "F4_Score", "F5_Score", "F4_Reason", "Comment_Suggestion",
     "Auto_Skip_Triggered", "Auto_Skip_Reason", "Actioned", "Comment_Status",
     "Suppression_Reason", "F1_Reason", "F2_Reason", "Query",
+    # V2 dual-output schema [#293], APPENDED (never inserted) for the same
+    # append-never-insert reason F1_Reason/F2_Reason/Query were: every A1 range
+    # for this tab is DERIVED from list order via Schema, so anything but the
+    # end silently shifts Comment_Status/Suppression_Reason out from under every
+    # reader. See the block comment below.
+    "Scoring_Rubric_Version", "Conversation_Lane", "Lane_Priority",
+    "Qualification_Type",
 ]
 # F1_Reason (Y) and F2_Reason (Z) APPENDED 2026-08-06, obeying the same
 # append-never-insert rule as QUEUE_COLUMNS below: every A1 range for this
@@ -269,15 +276,39 @@ SCORED_POSTS_COLUMNS = [
 # of discarding the losers' values along with the rest of their record. The
 # joined string is sorted and deduplicated so the same underlying set of
 # queries always produces the same cell text.
+#
+# V2 DUAL-OUTPUT FIELDS (AB-AE) APPENDED at #293, obeying that same
+# append-never-insert rule. They exist so a V2 multi-topic arm and the V1
+# literacy arm can score concurrently and each row self-describes which rubric
+# produced it (the go-live gate for the V2 yield trial, spec #292):
+#   Scoring_Rubric_Version (AB) -- the SCORING rubric that produced this row
+#     (SCORING_RUBRIC_VERSION for V1, SCORING_RUBRIC_VERSION_V2 for V2). This is
+#     a DIFFERENT axis from the queue's comment-rubric Rubric_Version -- one
+#     names the scorer, the other the comment writer; they are never overloaded.
+#   Conversation_Lane (AC), Lane_Priority (AD) -- V2 conversation-lane taxonomy
+#     and its selection-priority tier. Blank on the V1 path. Declared now (cheap)
+#     so no later migration is needed; populated only once a V2 lane carries
+#     that metadata (a go-live wiring, #298), NA/blank until then.
+#   Qualification_Type (AE) -- the V2 qualification path DERIVED in code from the
+#     factor gates (action_tier.v2_tier), never the model's own label (Patch-46
+#     lesson). Blank on the V1 path, which has no qualification concept.
+# LIVE-SHEET COUPLING: appending here changes the header scoring.write_rows
+# expects. The Scored Posts tab's header row must carry these four names (in
+# this order, on the end) before this code scores in production, or
+# sheets.verify_header aborts the write. Trailing header cells are safe to add
+# ahead of the merge: old readers read only their own prefix.
 
-# Comment_Review_Queue: 29 columns, A-AC, header at ROW 1 (normalized
+# Comment_Review_Queue: 30 columns, A-AD, header at ROW 1 (normalized
 # 2026-07-18; Date_Added appended 2026-07-22 per Derek — the date the queue row
 # was CREATED, which is NOT always the Scrape_Date: backlog/reset rows generate
 # days later. Closer_Move appended at P59, Human_Review_Notes at P71,
-# Assigned_Account and Posted_By_Account appended 2026-08-05).
-# Every reader's range must be A2:AC — generation.py (x2), verifier.py,
+# Assigned_Account and Posted_By_Account appended 2026-08-05,
+# Scoring_Rubric_Version appended at #293).
+# Every reader's range must be A2:AD — generation.py (x2), verifier.py,
 # poster.py and queue_sync.py all read it, and a range narrower than the schema
 # silently truncates the last columns to "" via rows_to_dicts' padding.
+# LIVE-SHEET COUPLING: the queue tab's header row must carry Scoring_Rubric_Version
+# on the end before generation writes in production, or verify_header aborts.
 QUEUE_COLUMNS = [
     "Queue_ID", "Post_URL", "Author_Name", "Author_Headline",
     "Generated_Comment", "F1", "F2", "F3", "F4", "F5", "Total", "ACTION",
@@ -286,6 +317,14 @@ QUEUE_COLUMNS = [
     "Reviewed_At", "Posted_Status", "Posted_At", "Sync_Status",
     "Posted_Comment_ID", "Date_Added", "Closer_Move", "Human_Review_Notes",
     "Assigned_Account", "Posted_By_Account",
+    # Scoring_Rubric_Version (AD) APPENDED at #293 -- the SCORING arm stamp
+    # carried from the Scored Posts row when generation creates the queue row,
+    # so the V2-vs-V1 trial can be sliced by arm at the live queue from day one
+    # (no phase-2 re-migration). DISTINCT from Rubric_Version (M) above, which
+    # holds the COMMENT rubric version (RUBRIC_VERSION, e.g. v1.30) -- the two
+    # are never overloaded: M names the comment writer, this names the scorer.
+    # Appended, never inserted, for the same reason every column above is.
+    "Scoring_Rubric_Version",
 ]
 # Closer_Move APPENDED as column Z at v1.7 [P59]: the closer family 1-8 the
 # generator declared (0 = deliberate no-closer). Appended, never inserted --
