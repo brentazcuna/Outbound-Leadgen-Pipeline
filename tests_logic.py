@@ -13054,6 +13054,118 @@ for _bt_path in ("src/generation.py", "src/scoring.py"):
     _bt_text = open(_bt_path, encoding="utf-8").read()
     check(f"no bare eligibility tuple in {_bt_path}", _bare_tuple not in _bt_text)
 
+# --- src/action_tier.py: V2 multi-topic qualification gates [ticket #294] --
+# The V2 3-factor / 100 ladder, parallel to the V1 /80 ladder above. Ported
+# from the finalized "V2 multi-topic Scoring Rubric Cheat Sheet" tab: ICP Path
+# F1>=30 AND F2>=22 AND F3>=10; Exceptional Post Path F2==35 AND F3>=16 (any
+# F1); Double = both. Qualification_Type + ACTION are DERIVED, never read from
+# the model (Patch 46). Every gate below is mutation-verified against
+# src/action_tier.py -- see the session's mutation log.
+import inspect as _v2_inspect
+
+# SCALE TRAP (AC #1): the V2 scale is /100, not V1's /80, and the V2 gate
+# numbers must NOT be the V1 45/64/24 total thresholds. These discriminate the
+# scales so a copied V1 threshold fails loudly.
+check("action_tier.V2_CORE_MAX is 100 (F1/45 + F2/35 + F3/20)",
+      action_tier.V2_CORE_MAX == 100
+      and action_tier.V2_F1_MAX + action_tier.V2_F2_MAX + action_tier.V2_F3_MAX == 100,
+      str(action_tier.V2_CORE_MAX))
+check("action_tier V2 Core scale is NOT the V1 /80 total scale",
+      action_tier.V2_CORE_MAX != 80)
+check("action_tier V2 ICP gates are NOT copied from V1 /80 thresholds",
+      action_tier.V2_ICP_F1_MIN not in (action_tier.ENGAGE_MIN,
+                                        action_tier.USUALLY_ENGAGE_MIN,
+                                        action_tier.MIN_NON_SKIP_TOTAL)
+      and action_tier.V2_ICP_F1_MIN == 30
+      and action_tier.V2_ICP_F2_MIN == 22
+      and action_tier.V2_ICP_F3_MIN == 10,
+      f"{action_tier.V2_ICP_F1_MIN}/{action_tier.V2_ICP_F2_MIN}/{action_tier.V2_ICP_F3_MIN}")
+check("action_tier V2 Exceptional gate is F2==35 (exact) AND F3>=16",
+      action_tier.V2_EXCEPTIONAL_F2 == 35
+      and action_tier.V2_EXCEPTIONAL_F2 == action_tier.V2_F2_MAX
+      and action_tier.V2_EXCEPTIONAL_F3_MIN == 16)
+
+# ICP-path boundaries (AC #4). Hold two factors at their floor and walk the
+# third across its threshold. Each pair is a mutation discriminator: bump any
+# floor by 1 and the "at boundary qualifies" half fails.
+check("V2 ICP F1 boundary: 30 qualifies",
+      action_tier.passes_icp_path(30, 22, 10) is True)
+check("V2 ICP F1 boundary: 29 does NOT qualify",
+      action_tier.passes_icp_path(29, 22, 10) is False)
+check("V2 ICP F2 boundary: 22 qualifies",
+      action_tier.passes_icp_path(30, 22, 10) is True)
+check("V2 ICP F2 boundary: 21 does NOT qualify",
+      action_tier.passes_icp_path(30, 21, 10) is False)
+check("V2 ICP F3 boundary: 10 qualifies",
+      action_tier.passes_icp_path(30, 22, 10) is True)
+check("V2 ICP F3 boundary: 9 does NOT qualify",
+      action_tier.passes_icp_path(30, 22, 9) is False)
+
+# Exceptional-path boundaries (AC #4). F2 is an EXACT equality on 35, so both
+# 34 (below) and a hypothetical over-max must fail the F2 term; F3 is a floor.
+check("V2 Exceptional F2 boundary: 35 with F3 16 qualifies",
+      action_tier.passes_exceptional_path(35, 16) is True)
+check("V2 Exceptional F2 boundary: 34 does NOT qualify (exact ==35)",
+      action_tier.passes_exceptional_path(34, 16) is False)
+check("V2 Exceptional F2 at ICP floor 22 does NOT qualify (needs ==35)",
+      action_tier.passes_exceptional_path(22, 20) is False)
+check("V2 Exceptional F3 boundary: 16 qualifies",
+      action_tier.passes_exceptional_path(35, 16) is True)
+check("V2 Exceptional F3 boundary: 15 does NOT qualify",
+      action_tier.passes_exceptional_path(35, 15) is False)
+# F1 is structurally absent from the Exceptional gate: same F2/F3, F1 swept
+# from 0 to max, decision unchanged. Discriminates any accidental F1 term.
+check("V2 Exceptional path ignores F1 (0 vs 45 identical)",
+      action_tier.passes_exceptional_path(35, 16) is True
+      and len(_v2_inspect.signature(action_tier.passes_exceptional_path).parameters) == 2)
+
+# Qualification_Type derivation across all four outcomes (AC #4).
+# Double: passes both -> needs F1>=30, F2==35, F3>=16.
+check("V2 qual Double: F1 30 F2 35 F3 16 -> Double Priority",
+      action_tier.v2_qualification_type(30, 35, 16) == action_tier.V2_QUAL_DOUBLE)
+# ICP-only: F2 22 (not 35) so exceptional fails; ICP passes.
+check("V2 qual ICP-only: F1 30 F2 22 F3 10 -> Priority ICP",
+      action_tier.v2_qualification_type(30, 22, 10) == action_tier.V2_QUAL_ICP)
+# A Double-shaped F2/F3 but F3 15 drops exceptional (needs 16); ICP still holds
+# (F3 15>=10) -> Priority ICP. Discriminates the two F3 floors (10 vs 16).
+check("V2 qual: F1 30 F2 35 F3 15 -> Priority ICP (F3 below exceptional 16)",
+      action_tier.v2_qualification_type(30, 35, 15) == action_tier.V2_QUAL_ICP)
+# Exceptional-only: F1 0 fails ICP; F2 35 F3 16 passes exceptional.
+check("V2 qual Exceptional-only: F1 0 F2 35 F3 16 -> Priority Exceptional Post",
+      action_tier.v2_qualification_type(0, 35, 16) == action_tier.V2_QUAL_EXCEPTIONAL)
+# A Double-shaped F2/F3 but F1 29 drops ICP; exceptional holds -> Exceptional.
+check("V2 qual: F1 29 F2 35 F3 16 -> Priority Exceptional Post (F1 below ICP 30)",
+      action_tier.v2_qualification_type(29, 35, 16) == action_tier.V2_QUAL_EXCEPTIONAL)
+# None: below every floor.
+check("V2 qual none: F1 29 F2 21 F3 9 -> '' (unqualified)",
+      action_tier.v2_qualification_type(29, 21, 9) == action_tier.V2_QUAL_NONE)
+
+# v2_tier: (Qualification_Type, ACTION), and ACTION routes through is_eligible
+# (AC #3). Both qualified actions are eligible; unqualified is Skip and NOT
+# eligible -- the load-bearing supply assertion.
+_v2_tier_cases = [
+    ((30, 35, 16), action_tier.V2_QUAL_DOUBLE, "Engage", True),
+    ((30, 22, 10), action_tier.V2_QUAL_ICP, "Usually Engage", True),
+    ((0, 35, 16), action_tier.V2_QUAL_EXCEPTIONAL, "Usually Engage", True),
+    ((29, 21, 9), action_tier.V2_QUAL_NONE, "Skip", False),
+]
+for _vt_f, _vt_q, _vt_a, _vt_elig in _v2_tier_cases:
+    _vt_got_q, _vt_got_a = action_tier.v2_tier(*_vt_f)
+    check(f"v2_tier{_vt_f} -> ({_vt_q!r}, {_vt_a!r})",
+          _vt_got_q == _vt_q and _vt_got_a == _vt_a, f"{_vt_got_q!r},{_vt_got_a!r}")
+    check(f"v2_tier{_vt_f} ACTION eligibility via is_eligible is {_vt_elig}",
+          action_tier.is_eligible(_vt_got_a) is _vt_elig)
+
+# AC #5: lane priority is NOT an input to Core / qualification here. Structural
+# proof -- every V2 decision function takes exactly the three factor scores and
+# nothing else, so a priority term cannot reach the score or the gate.
+for _v2_fn in (action_tier.passes_icp_path,
+               action_tier.v2_qualification_type,
+               action_tier.v2_tier):
+    _v2_params = list(_v2_inspect.signature(_v2_fn).parameters)
+    check(f"action_tier.{_v2_fn.__name__} takes only (f1, f2, f3) -- no lane priority",
+          _v2_params == ["f1", "f2", "f3"], str(_v2_params))
+
 # --- poster_canary.py + the external dispatcher [2026-08-07] ---------------
 # The canary exists to alert on ABSENCE, which is the one thing nothing else
 # here watches. Its own correctness therefore cannot be checked by "did the

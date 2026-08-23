@@ -160,7 +160,26 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2078), # 2077 -> 2078: +1 for the column-UX revision
+    ("tests_logic.py", 2111), # 2078 -> 2111: +33 for the V2 multi-topic
+    # qualification gates in src/action_tier.py (ticket #294) -- a SECOND ladder
+    # parallel to V1's /80 one, on the /100 Core scale (F1/45 + F2/35 + F3/20).
+    # Scale-trap guards (+4: Core==100!=80, V2 ICP gates not copied from V1's
+    # 45/64/24, Exceptional F2 exact ==35==F2_MAX). ICP-path boundaries (+6:
+    # F1 30/29, F2 22/21, F3 10/9). Exceptional-path boundaries (+6: F2 35/34,
+    # F2 at ICP-floor 22 fails the ==35 term, F3 16/15, and F1 structurally
+    # absent -- passes_exceptional_path has 2 params). Qualification_Type over
+    # all four outcomes (+6) incl. the two discriminators that separate the F3
+    # floors (10 vs 16) and the F1 floor: F2/F3 double-shaped but F3 15 -> ICP,
+    # F1 29 -> Exceptional. v2_tier (Qualification_Type, ACTION) x4 cases with
+    # the load-bearing is_eligible routing (+8: both qualified actions eligible,
+    # unqualified Skip NOT eligible). Signature pins (+3): every V2 decision fn
+    # takes only (f1,f2,f3) so lane priority cannot reach Core (AC #5). All six
+    # meaningful mutations verified against src/action_tier.py -- F1 floor,
+    # F3 floor, Exceptional ==->>, Double conjunction weakened, ACTION map,
+    # and an added lane param -- each killed by a NAMED test, file restored by
+    # diff. RECOUNTED from `python tests_logic.py | grep -c '^PASS'` = 2111.
+    # [ticket #294, 2026-08-23]
+    # 2077 -> 2078: +1 for the column-UX revision
     # (2026-08-22) -- guards that run_log._COST_ROWS_RANGE (now derived from
     # _COST_TOTAL_IDX via col_letter) always reaches cost_total's column.
     # 2072 -> 2077: +5 for #282 -- run_log.compose_notes,
