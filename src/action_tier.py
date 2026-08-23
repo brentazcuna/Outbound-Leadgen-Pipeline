@@ -128,3 +128,114 @@ def is_eligible(action: str) -> bool:
     """True iff `action` makes a comment. THE comment-supply gate -- see
     "A STATED PROXY" above."""
     return action in ELIGIBLE_ACTIONS
+
+
+# ===========================================================================
+# V2 MULTI-TOPIC RUBRIC (3 factors / 100) -- qualification gates [ticket #294]
+# ===========================================================================
+# A SECOND, PARALLEL ladder, NOT a replacement for the V1 one above. The V1
+# constants are on the literacy /80 scale (F1/20+F2/20+F3/10+F4/20+F5/10, with
+# Total thresholds 64/45/24). These V2 constants are on the multi-topic /100
+# scale (F1/45 + F2/35 + F3/20). Ported from the finalized "V2 multi-topic
+# Scoring Rubric Cheat Sheet" tab (sheetId 1519081656); the rubric FILE (#295)
+# is the runtime authority those numbers must agree with.
+#
+# THE SCALE TRAP IS THE WHOLE POINT: do NOT reach for 45 / 64 / 24 here. Those
+# are V1 /80 numbers and mean nothing on this scale. `V2_ICP_F1_MIN` happens to
+# collide with no V1 constant on purpose, and a test discriminates the scales so
+# a copied V1 threshold fails loudly.
+
+# Per-factor maxima on the /100 Core scale. Named so the scale is greppable and
+# a test can assert the sum is 100 (not 80).
+V2_F1_MAX = 45
+V2_F2_MAX = 35
+V2_F3_MAX = 20
+V2_CORE_MAX = V2_F1_MAX + V2_F2_MAX + V2_F3_MAX  # 100
+
+# ICP PATH gate (rubric Stage 1 · QUALIFY): F1 >= 30 AND F2 >= 22 AND F3 >= 10.
+V2_ICP_F1_MIN = 30
+V2_ICP_F2_MIN = 22
+V2_ICP_F3_MIN = 10
+
+# EXCEPTIONAL POST PATH gate: F2 == 35 AND F3 >= 16, REGARDLESS OF F1. The F2
+# term is an exact equality on the F2 maximum (35), not a `>=` -- the rubric
+# reserves this path for posts that max out use-case relevance. F1 is
+# deliberately absent from this gate; `passes_exceptional_path` takes only
+# (f2, f3) to make that structural, and a test pins that F1 cannot move it.
+V2_EXCEPTIONAL_F2 = 35
+V2_EXCEPTIONAL_F3_MIN = 16
+
+# Qualification_Type labels -- the tab's exact analytics strings (they are
+# written verbatim into the Scored Posts / queue Qualification_Type column and
+# read by Derek, so they match the design tab, not the ticket's shorthand).
+V2_QUAL_DOUBLE = "Double Priority"
+V2_QUAL_ICP = "Priority ICP"
+V2_QUAL_EXCEPTIONAL = "Priority Exceptional Post"
+# The unqualified sentinel. Empty string == "no qualification"; a V2 row that
+# does not pass either gate carries a blank Qualification_Type and a Skip ACTION.
+V2_QUAL_NONE = ""
+
+# Qualified -> eligible ACTION. BOTH mapped actions are eligible (is_eligible
+# True), so this split carries NO supply consequence and NO sort consequence
+# (the shared Total_Score, not ACTION, keys the queue sort). It exists only to
+# reuse the existing ACTION vocabulary as the single supply gate: it mirrors the
+# tab's own ranking -- "Double Priority is highest-value inventory", ranked
+# above the single-path qualifications -- onto the two eligible labels, and so
+# exercises both. If a future decision wants all-qualified -> "Engage", this is
+# the one dict to change; nothing about supply depends on it.
+V2_ACTION_BY_QUAL = {
+    V2_QUAL_DOUBLE: "Engage",
+    V2_QUAL_ICP: "Usually Engage",
+    V2_QUAL_EXCEPTIONAL: "Usually Engage",
+    V2_QUAL_NONE: "Skip",
+}
+
+
+def passes_icp_path(f1: int, f2: int, f3: int) -> bool:
+    """ICP Path gate: F1 >= 30 AND F2 >= 22 AND F3 >= 10. Pure; no lane
+    priority, no Core sum -- three independent factor floors."""
+    return (
+        f1 >= V2_ICP_F1_MIN
+        and f2 >= V2_ICP_F2_MIN
+        and f3 >= V2_ICP_F3_MIN
+    )
+
+
+def passes_exceptional_path(f2: int, f3: int) -> bool:
+    """Exceptional Post Path gate: F2 == 35 AND F3 >= 16, regardless of F1.
+    F1 is not a parameter, on purpose -- this path rescues a maximal-use-case
+    post from a lower-ICP author, so an F1 term would defeat its reason to
+    exist."""
+    return f2 == V2_EXCEPTIONAL_F2 and f3 >= V2_EXCEPTIONAL_F3_MIN
+
+
+def v2_qualification_type(f1: int, f2: int, f3: int) -> str:
+    """The Qualification_Type derived PURELY from the three factor gates --
+    never from a model-supplied label (the Patch 46 lesson: a mechanical
+    conjunction the model gets wrong ~30% of the time belongs in code). One of
+    V2_QUAL_DOUBLE / V2_QUAL_ICP / V2_QUAL_EXCEPTIONAL / V2_QUAL_NONE."""
+    icp = passes_icp_path(f1, f2, f3)
+    exceptional = passes_exceptional_path(f2, f3)
+    if icp and exceptional:
+        return V2_QUAL_DOUBLE
+    if icp:
+        return V2_QUAL_ICP
+    if exceptional:
+        return V2_QUAL_EXCEPTIONAL
+    return V2_QUAL_NONE
+
+
+def v2_tier(f1: int, f2: int, f3: int) -> tuple[str, str]:
+    """The whole V2 qualification decision as a pair: (Qualification_Type,
+    ACTION). Both are derived in code from the factor gates; the caller
+    (`scoring._verify_scores`, a later ticket) writes them over whatever the
+    model produced. ACTION is routed so `is_eligible` stays the single
+    supply gate -- a qualified row maps to an eligible ACTION, an unqualified
+    row to Skip.
+
+    Lane priority is deliberately NOT a parameter: it is a selection-order
+    input only and adds ZERO points to Core, so it cannot reach this decision.
+    A test pins the signature to (f1, f2, f3) so a priority term cannot be
+    smuggled in later."""
+    qual = v2_qualification_type(f1, f2, f3)
+    return qual, V2_ACTION_BY_QUAL[qual]

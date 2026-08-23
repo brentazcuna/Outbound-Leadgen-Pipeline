@@ -141,9 +141,10 @@ def daily() -> None:
             # joined query list -- it does not rescue attribution on its own,
             # it just makes the column noisy; a short marker makes the column
             # honest about the loss instead.
-            lane_id = label.split(":", 1)[0].strip()
+            lane_id = apify_client.lane_id_of(label)
             query_fallback = f"lane:{lane_id} (unattributed, {len(queries)} queries)"
-            records.extend(apify_client.map_record(i, query_fallback) for i in result.items)
+            records.extend(
+                apify_client.map_record(i, query_fallback, lane_id) for i in result.items)
             lanes_run.append(label)
             still_missing_all.extend(result.still_missing)
             # Surface the empty-query recovery so a cycle that lost supply is

@@ -503,6 +503,119 @@ CANDIDATE_QUERIES = [
     "curriculum rollout", "sustaining professional learning",
 ]
 
+# === V2 MULTI-TOPIC ARM (#298 go-live wiring) ===============================
+#
+# Derek's RATIFIED conversation-lane taxonomy (2026-08-23), captured as DATA.
+# Each entry is (lane name, priority, concept terms). Priority is P1/P2/P3 or
+# INACTIVE, exactly as Derek confirmed: P1 = Strategic Planning, Accreditation;
+# P2 = Literacy, School Improvement, Curriculum; P3 = Prof Learning, Stakeholder,
+# Culture, Leadership; Inactive = Other. Priority is a SELECTION-ORDER input
+# only -- it adds zero points to Core (spec #292) -- and the code that consumes
+# it (the Classify -> Prioritize -> Select steps) is DEFERRED to a phase-2 effort
+# (see the 2026-08-24 handoff): today nothing sorts by it, so V2 rows carry a
+# BLANK Lane_Priority / Conversation_Lane (a scrape lane spans every topic; only
+# per-post classification -- the model output that is currently dropped -- could
+# fill them honestly). The taxonomy lives here so the query pool below is derived
+# from it and so the ratified structure is pinned by a test, not so anything
+# routes on it yet.
+#
+# THE "terms" ARE CONCEPTS, NOT TUNED QUERIES. Derek's column is headed "typical
+# terms / concepts"; many entries ("standards", "evidence", "culture",
+# "leadership") are far too broad to scrape as-is and would pull noise. They are
+# recorded verbatim, not curated by this session -- query curation is a
+# measurement/Derek call (the literacy lane took P81-P86 to settle its 31), and
+# is explicitly left open (Brent, 2026-08-24: "flip on once queries are settled").
+LANE_PRIORITY_P1 = "P1"
+LANE_PRIORITY_P2 = "P2"
+LANE_PRIORITY_P3 = "P3"
+LANE_PRIORITY_INACTIVE = "Inactive"
+
+# (name, priority, terms). Verbatim from Derek's ratified table.
+V2_CONVERSATION_LANES: list[tuple[str, str, tuple[str, ...]]] = [
+    ("Strategic Planning", LANE_PRIORITY_P1, (
+        "strategic plan", "strategic planning", "institutional priorities",
+        "mission/vision", "future priorities", "planning process",
+        "strategy retreat", "board/community input tied to future direction",
+        "schoolwide goals", "action planning")),
+    ("Accreditation", LANE_PRIORITY_P1, (
+        "WASC", "Middle States / MSA-CESS", "Cognia", "NEASC", "CIS",
+        "accreditation", "re-accreditation", "self-study", "visiting team",
+        "visiting committee", "accreditation review", "standards", "criteria",
+        "recommendations", "commendations", "evidence", "action plan",
+        "progress report")),
+    ("Literacy / Science of Reading", LANE_PRIORITY_P2, (
+        "literacy", "Science of Reading", "SoR", "structured literacy",
+        "phonics", "LETRS", "reading implementation", "literacy coaching",
+        "reading improvement")),
+    ("School Improvement / Change", LANE_PRIORITY_P2, (
+        "school improvement", "continuous improvement", "organizational change",
+        "improvement plan", "schoolwide initiative", "implementation",
+        "change management", "evidence of progress")),
+    ("Curriculum / Initiative Implementation", LANE_PRIORITY_P2, (
+        "curriculum adoption", "curriculum implementation", "new initiative",
+        "instructional framework", "program rollout", "implementation fidelity",
+        "putting plans into practice")),
+    ("Professional Learning / Coaching", LANE_PRIORITY_P3, (
+        "professional development", "PD", "professional learning", "coaching",
+        "instructional coaching", "workshops", "PLCs",
+        "follow-through after training", "leadership development")),
+    ("Stakeholder Engagement", LANE_PRIORITY_P3, (
+        "stakeholder voice", "faculty voice", "student voice", "parent input",
+        "community consultation", "board engagement", "surveys", "focus groups",
+        "shared decision-making")),
+    ("Culture / Collaboration", LANE_PRIORITY_P3, (
+        "culture", "collaboration", "ownership", "silos", "teamwork",
+        "cross-team learning", "shared accountability", "collective efficacy",
+        "knowledge sharing")),
+    ("Leadership / Organizational Learning", LANE_PRIORITY_P3, (
+        "leadership", "organizational learning", "innovation", "decision-making",
+        "leadership teams", "learning organizations", "capacity building")),
+    # Inactive: not scraped, not selected for comments unless manually activated.
+    # No concrete terms -- it is the catch-all bucket, so it contributes nothing
+    # to the query pool.
+    ("Other", LANE_PRIORITY_INACTIVE, ()),
+]
+
+
+def _v2_query_pool() -> list[str]:
+    """The V2 lane's scrape queries: every term of every ACTIVE (non-Inactive)
+    conversation lane, deduped and order-preserved. Pure, derived from the
+    taxonomy so the two cannot drift. PROVISIONAL -- see V2_CONVERSATION_LANES:
+    these are Derek's concept terms verbatim, NOT a measured query set, and must
+    be curated before V2_LANE is activated in LANES."""
+    seen: dict[str, None] = {}
+    for _name, priority, terms in V2_CONVERSATION_LANES:
+        if priority == LANE_PRIORITY_INACTIVE:
+            continue
+        for term in terms:
+            seen.setdefault(term, None)
+    return list(seen)
+
+
+# count: v2_queries = 86
+V2_QUERIES = _v2_query_pool()
+
+# The V2 lane, ready to activate. Same keyword actor and same industry code (67)
+# as literacy so the trial is not confounded by a new data source at first (spec
+# #292 user story 3); a broader/different code is a later sourcing decision.
+#
+# OVERRIDES (third tuple), per spec #298:
+#   postedLimit 48h -- V2 freshness (literacy stays BASE_INPUT's 24h). A REAL
+#     actor input, applied by _run_scrape and read by theoretical_max_records.
+#   authorsIndustryId ["67"] -- same population as lane A, stated explicitly so
+#     the lane is self-describing.
+#
+# GEOGRAPHY IS NOT AN OVERRIDE HERE, and #298's wording is corrected on this
+# point: this actor has no country input (BASE_INPUT never had one). Geography
+# has always been a SCORING-RUBRIC auto-skip reading AUTHOR_LOCATION. V2's
+# geography (Topic Discovery = US/CA) is encoded in the V2 rubric FILE, so it is
+# handled by the lane->rubric binding (#296), not by a third-tuple key. Nothing
+# to add on the actor side.
+V2_LANE = ("V2: multi-topic Topic Discovery",
+           V2_QUERIES,
+           {"authorsIndustryId": ["67"], "postedLimit": "48h"})
+# === end V2 wiring =========================================================
+
 # Scrape lanes as DATA, so main.py's control flow does not change when a lane is
 # added. Each entry is (label, queries, overrides): the label goes to Run_Log's
 # lanes column, and the overrides go to _run_scrape() per lane.
@@ -513,11 +626,70 @@ CANDIDATE_QUERIES = [
 # ICP 02.2 consultants) lands on a different code. Both are measured and pending
 # -- B needs the replenishment measurement, C needs the F1=4 rubric question
 # settled -- so neither is here yet.
+#
+# V2 GO-LIVE FLIP (#298): the V2 arm is WIRED but INERT by decision (Brent,
+# 2026-08-24: land the wiring, keep V2 off until its queries are settled).
+# Uncommenting `V2_LANE` below turns it on -- a one-line, control-flow-free
+# flip: main.py scrapes it exactly like lane A, records carry LANE "V2",
+# rubric_id_for_lane routes them to the V2 rubric (LANE_RUBRICS), and scoring
+# stamps every row V2. When it goes live it ADDS 86 queries at maxPosts 20, so
+# re-check the B7 count markers (theoretical_max_records rises to (31+86)*20) and
+# the paid-scrape cost before flipping.
 LANES = [
     ("A: code 67, literacy + mandate",
      TIER1_QUERIES + TIER2_QUERIES + MANDATE_QUERIES + CANDIDATE_QUERIES,
      {"authorsIndustryId": ["67"]}),
+    # V2_LANE,   # <-- uncomment to activate the V2 multi-topic arm (see above)
 ]
+
+
+# LANE -> SCORING-RUBRIC BINDING, as DATA (#296). Which scoring rubric a lane's
+# posts are scored on is a property OF THE LANE, declared here beside LANES
+# rather than branched in scoring.run(). Keyed by LANE ID -- the part of a
+# LANES label before the first ":" (lane_id_of below), the same id main.py
+# already stamps into every record's QUERY fallback and now onto record["LANE"]
+# (map_record's lane_id arg). scoring resolves record -> lane -> rubric id ->
+# rubric FILE + version pin.
+#
+# TWO RUBRIC IDS today. "v1" is the live literacy /80 rubric every current lane
+# scores on; "v2" is the multi-topic /100 arm (#294/#295). They are strings, not
+# the rubric FILES, so this module stays free of scoring's file paths -- scoring
+# owns the id->path registry (RUBRIC_PATHS).
+RUBRIC_V1 = "v1"
+RUBRIC_V2 = "v2"
+
+# FAIL-SAFE DEFAULT (#296 acceptance): an unmapped or unknown lane resolves to
+# the V1 rubric, never V2. A lane added without a LANE_RUBRICS entry scores as
+# V1 -- the live, trusted arm -- so a wiring slip can never silently route real
+# supply through the experimental rubric. Making V2 the default would invert
+# that risk; do not.
+DEFAULT_RUBRIC_ID = RUBRIC_V1
+
+# The binding itself. Lane A is on V1 explicitly (it would default there anyway;
+# stated so the live arm's rubric is legible, not inferred). The V2 Topic-
+# Discovery lane (V2_LANE, lane id "V2") is bound to RUBRIC_V2 here (#298 go-live)
+# -- a DATA edit, no control-flow change in scoring.run(). This binding is
+# present even while V2_LANE is commented out of LANES: it is harmless when the
+# lane never runs (no record ever carries LANE "V2"), and it means the arm is
+# fully routed the instant the lane is uncommented -- one flip, not two.
+LANE_RUBRICS: dict[str, str] = {
+    "A": RUBRIC_V1,
+    "V2": RUBRIC_V2,
+}
+
+
+def lane_id_of(label: str) -> str:
+    """The lane id: the label up to its first ':' , stripped. Pure. main.py
+    computes this inline for the QUERY fallback; shared here so the id that
+    keys LANE_RUBRICS is derived exactly one way."""
+    return label.split(":", 1)[0].strip()
+
+
+def rubric_id_for_lane(lane_id: str) -> str:
+    """Resolve a lane id to its scoring-rubric id. The small pure function the
+    #296 spec calls for: LANE_RUBRICS lookup with the fail-safe DEFAULT_RUBRIC_ID
+    for any unmapped/blank/unknown lane (never V2). No I/O."""
+    return LANE_RUBRICS.get((lane_id or "").strip(), DEFAULT_RUBRIC_ID)
 
 # B7 (volume anomaly) ceiling, DERIVED from the configuration it bounds rather
 # than written down. A literal just moves the trap: 31 queries x 20 maxPosts is
@@ -1014,10 +1186,16 @@ def scrape_lane(queries: list[str], overrides: dict | None = None,
     )
 
 
-def map_record(item: dict, query_fallback: str = "") -> dict:
+def map_record(item: dict, query_fallback: str = "", lane_id: str = "") -> dict:
     """Apify record -> rubric fields per field_map.md. POST_TEXT_FULL and
     POST_TEXT_SCORING are created here as two distinct values and must never
-    be collapsed (the gist-in-sheet bug this pipeline already paid for once)."""
+    be collapsed (the gist-in-sheet bug this pipeline already paid for once).
+
+    `lane_id` (#296) stamps record["LANE"] with the lane the post was scraped
+    from, so scoring.run() can group records by their lane's scoring rubric
+    (rubric_id_for_lane). Defaults to "" -- an unstamped record resolves to the
+    fail-safe V1 rubric, which keeps every existing caller and test that omits
+    it scoring exactly as before."""
     content = item.get("content")  # may be None: null-content guard downstream
     full = content if isinstance(content, str) else None
     scoring = None
@@ -1046,6 +1224,9 @@ def map_record(item: dict, query_fallback: str = "") -> dict:
         "POST_URL": item.get("linkedinUrl", ""),
         "QUERY": _dig(item, "query", "search", default=query_fallback),
         "TYPE": item.get("type", ""),
+        # LANE (#296): the scrape lane this post came from. Scoring resolves it
+        # to a rubric id via rubric_id_for_lane(); blank -> fail-safe V1.
+        "LANE": lane_id,
     }
     # The 7 author fields come from author_profile.build(), not _dig(): _dig
     # is dict-only and author.experience is a LIST (see module docstring),

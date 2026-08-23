@@ -213,10 +213,11 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
         request=_fake_request, get=_fake_get)
     main.apify_client.time = _NoSleep
     os.environ.setdefault("APIFY_TOKEN", "test-token")
-    # main.py now calls map_record(i, query_fallback) with a lane-derived
-    # fallback string (P80) -- accept the extra arg without using it, since
-    # no scenario here asserts on the fallback value itself.
-    main.apify_client.map_record = lambda i, query_fallback="": i
+    # main.py now calls map_record(i, query_fallback, lane_id) with a
+    # lane-derived fallback string (P80) and the lane id (#296) -- accept both
+    # extra args without using them, since no scenario here asserts on the
+    # fallback value or the lane routing.
+    main.apify_client.map_record = lambda i, query_fallback="", lane_id="": i
 
     # trip_breaker writes to the Config tab via sheets. It was previously
     # unmocked and safe only because B7 never fired at 0 records; the moment a

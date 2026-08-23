@@ -24,16 +24,45 @@ from pathlib import Path
 
 import anthropic
 
-from . import action_tier, sheets
+from . import action_tier, apify_client, sheets
 from .claude_api import complete_json
 from .config import Config
 from .core import (
     CS_NOT_QUEUED, CS_SUPPRESSED_AUTHOR, SCORED,
-    SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB, extract_activity_id, iso_week_key,
+    SCORED_POSTS_COLUMNS, SCORED_POSTS_TAB, SCORING_RUBRIC_VERSION,
+    SCORING_RUBRIC_VERSION_V2, extract_activity_id, iso_week_key,
     normalize_url, parse_date, rows_to_dicts,
 )
 
 RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_v7_patched59.md"
+# The V2 multi-topic scoring rubric FILE (#295). Same directory / naming as V1;
+# surface_preflight.SCORING_PROMPT_PATH_V2 is the parity-checked twin of this
+# path, and check_scoring_version_pins_v2 guards its version pin against drift.
+RUBRIC_PATH_V2 = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_V2_multitopic_v2_patched0.md"
+
+# RUBRIC ROUTING REGISTRIES (#296), keyed by the rubric id apify_client resolves
+# a lane to (rubric_id_for_lane). One id -> one FILE and one version STAMP. Kept
+# as data here, beside the paths, so run()'s grouping is a dict lookup and adding
+# an arm is an entry, not a branch. apify_client.DEFAULT_RUBRIC_ID (v1) is the
+# fail-safe every unmapped lane resolves to, so RUBRIC_PATHS must define it.
+RUBRIC_PATHS = {
+    apify_client.RUBRIC_V1: RUBRIC_PATH,
+    apify_client.RUBRIC_V2: RUBRIC_PATH_V2,
+}
+# The Scoring_Rubric_Version cell each arm stamps onto its rows. V1's pin is the
+# comment-rubric-adjacent SCORING_RUBRIC_VERSION; V2's is SCORING_RUBRIC_VERSION_V2.
+RUBRIC_STAMPS = {
+    apify_client.RUBRIC_V1: SCORING_RUBRIC_VERSION,
+    apify_client.RUBRIC_V2: SCORING_RUBRIC_VERSION_V2,
+}
+
+
+def rubric_id_for_record(record: dict) -> str:
+    """The scoring-rubric id a scorable record routes to, resolved PURELY from
+    its lane (record["LANE"], stamped by map_record). Any unstamped/unmapped
+    lane falls to the fail-safe V1 rubric via apify_client.rubric_id_for_lane --
+    a record can never route to V2 by accident."""
+    return apify_client.rubric_id_for_lane(record.get("LANE", ""))
 POST_TEXT_SHEET_CAP = 5000
 F4_REASON_CAP = 2000
 # Marker written in place of the model prose this orchestrator cut to keep an
@@ -44,13 +73,19 @@ PROSE_ELIDED = " [... prose truncated by orchestrator to preserve the audit trai
 BRACKET_SUMMARY_RE = re.compile(r"\[Post about", re.IGNORECASE)
 
 
-def build_system_prompt() -> str:
+def build_system_prompt(rubric_path: Path = RUBRIC_PATH) -> str:
     """Rubric file with the Calibration Reference stripped (Patch 29:
-    anchors are validation-only, never in the live scoring prompt)."""
+    anchors are validation-only, never in the live scoring prompt).
+
+    Parameterized by rubric path (#296) so run() can build a distinct system
+    prompt per arm. Defaults to the V1 file, so the single existing caller and
+    every test that called it bare are unchanged. The Calibration-Reference
+    strip below is a no-op on any rubric that has no such section (the V2 file),
+    so one code path serves both arms."""
     # RAW-RUBRIC-OK: this is the SCORING rubric, a different file from the
     # comment rubric P72's MODEL-SKIP stripper governs, and it does its own
     # Patch-29 strip of the Calibration Reference two lines below.
-    text = RUBRIC_PATH.read_text(encoding="utf-8")
+    text = rubric_path.read_text(encoding="utf-8")
     start = text.find("### Calibration Reference")
     if start >= 0:
         end = text.find("---", start)
@@ -269,7 +304,13 @@ def _post_block(i: int, r: dict, scrape_time_iso: str) -> str:
     return "\n".join(f"{k}: {json.dumps(v) if isinstance(v, str) else v}" for k, v in fields.items())
 
 
-def score_batch(batch: list[dict], scrape_time: datetime, system_prompt: str) -> list[dict]:
+def score_batch(batch: list[dict], scrape_time: datetime, system_prompt: str,
+                rubric_id: str = apify_client.RUBRIC_V1) -> list[dict]:
+    """Score one batch with ONE system prompt. `rubric_id` names the arm the
+    prompt is for (#296): the batch is homogeneous by construction -- run()
+    groups records by rubric id ABOVE this loop, so one prompt scores a coherent
+    set -- and every object is verified against that arm's rules. Defaults to V1
+    so bare callers are unchanged."""
     scrape_iso = scrape_time.strftime("%Y-%m-%d %H:%M UTC")
     user = "Score the following posts. Return ONLY the JSON array.\n\n" + "\n\n---\n\n".join(
         _post_block(i + 1, r, scrape_iso) for i, r in enumerate(batch)
@@ -281,7 +322,7 @@ def score_batch(batch: list[dict], scrape_time: datetime, system_prompt: str) ->
             f"objects for a batch of {len(batch)}"
         )
     for obj in result:
-        _verify_scores(obj)
+        _verify_scores(obj, rubric_id)
     return result
 
 
@@ -327,8 +368,55 @@ def _fit_with_audit(prose: str, trail: str, cap: int = F4_REASON_CAP) -> str:
     return prose[:budget] + PROSE_ELIDED + trail
 
 
-def _verify_scores(obj: dict) -> None:
-    """FIVE correction rules, enforced in code and applied in this order:
+def _verify_scores_v2(obj: dict) -> None:
+    """The V2 multi-topic arm's post-scoring correction (#296), the counterpart
+    to the V1 five-guard path below. Two things, both in code, never trusting
+    the model's own label (the Patch-46 lesson generalized to the whole V2
+    qualification decision):
+
+    1. ARITHMETIC. Core = F1 + F2 + F3, written into the reused `Total_Score`
+       field (the V2 rubric outputs `Core_Score`; the pipeline carries it in
+       Total_Score so every existing sort/count/reader keeps WORKING -- see the
+       rubric's field notes). A model Core_Score is advisory and discarded.
+       Carrying a /100 Core in a field V1 fills on a /80 scale introduces a
+       known, DEFERRED cross-arm sort bias (a raw Total_Score sort ranks V2
+       above V1); it is documented and owned by phase 2 at the one sort site
+       that matters -- see generation.read_eligible. Not a defect here.
+
+    2. DERIVE Qualification_Type AND ACTION from the factor gates
+       (action_tier.v2_tier), overwriting whatever the model produced. A
+       mislabelled gate can neither admit nor drop a row.
+
+    AUTO-SKIP is honored, exception default CLOSED: if the model fired an
+    auto-skip (Auto_Skip_Reason set), the row is Skip with a blank
+    Qualification_Type REGARDLESS of the derived gates -- an auto-skip zeroes
+    the factors per the rubric, so the gates already fail, but forcing it here
+    means a contradictory model output (auto-skip flagged yet nonzero factors)
+    can never qualify. The V1 /80 guards (Patch 41/30/46, invalid-Skip,
+    band-mismatch) are NOT applied -- they are shaped for the /80 scale and
+    would corrupt a /100 row."""
+    f1 = int(obj.get("F1_Score", 0) or 0)
+    f2 = int(obj.get("F2_Score", 0) or 0)
+    f3 = int(obj.get("F3_Score", 0) or 0)
+    obj["Total_Score"] = f1 + f2 + f3
+
+    if (obj.get("Auto_Skip_Reason") or "").strip():
+        obj["Qualification_Type"] = action_tier.V2_QUAL_NONE
+        obj["ACTION"] = "Skip"
+        return
+
+    qual, action = action_tier.v2_tier(f1, f2, f3)
+    obj["Qualification_Type"] = qual
+    obj["ACTION"] = action
+
+
+def _verify_scores(obj: dict, rubric_id: str = apify_client.RUBRIC_V1) -> None:
+    """Post-scoring correction, branched by arm (#296). V2 rows go to
+    _verify_scores_v2 (arithmetic Core + derived qualification); everything
+    below is the V1 literacy /80 path, unchanged. `rubric_id` defaults to V1 so
+    every existing bare caller and unit test keeps the V1 behavior verbatim.
+
+    V1 -- FIVE correction rules, enforced in code and applied in this order:
     (1) Patch 41 arithmetic, (2) the invalid-Skip invariant, (3) the
     band-mismatch guard, (4) Patch 46 content-maximal promotion, (5) Patch 30
     ICP downgrade.
@@ -346,6 +434,9 @@ def _verify_scores(obj: dict) -> None:
     Each rule appends to `notes`, keyed by the field it belongs in, rather
     than writing straight into obj: the composition at the bottom is what
     keeps the trail inside the write-boundary cap. See _fit_with_audit."""
+    if rubric_id == apify_client.RUBRIC_V2:
+        _verify_scores_v2(obj)
+        return
     notes: dict[str, list[str]] = {"F1_Reason": [], "F4_Reason": []}
 
     factors = sum(int(obj.get(f"F{i}_Score", 0) or 0) for i in range(1, 6))
@@ -653,6 +744,12 @@ MODEL_KEYS_CONSUMED = frozenset({
     "F1_Score", "F2_Score", "F3_Score", "F4_Score", "F5_Score",
     "F1_Reason", "F2_Reason", "F4_Reason",
     "Auto_Skip_Triggered", "Auto_Skip_Reason",
+    # Qualification_Type [#296] -- assemble_row reads it (scored.get). On a V2
+    # row it is what _verify_scores_v2 DERIVED (the model's own is overwritten);
+    # on a V1 row the key is absent and assemble_row's default "" is written.
+    # Arm-independent: these registries account for what assemble_row consumes,
+    # not for which arm produced it.
+    "Qualification_Type",
 })
 
 # Model keys we KNOWINGLY throw away, with the reason for each. Being on this
@@ -675,10 +772,28 @@ MODEL_KEYS_CONSUMED = frozenset({
 #                   SCORED_POSTS_COLUMNS -- append, never insert, which is what
 #                   broke the probe tab at P67 -- exactly as F1_Reason and
 #                   F2_Reason did on 2026-08-06.
+# V2 multi-topic model output keys [#296] this orchestrator KNOWINGLY discards.
+# The V2 rubric's Output Schema declares more fields than the pipeline writes;
+# each below is dropped for a stated reason so a genuinely NOVEL V2 key (real
+# schema drift) still surfaces in the unmapped report:
+#   Core_Score           recomputed by _verify_scores_v2 into Total_Score (the
+#                        reused carry field); the model's own value is advisory.
+#   Primary_Conversation_Lane, Secondary_Lane, Lane_Priority, Lane_Reason
+#                        conversation-lane CLASSIFICATION -- descriptive only,
+#                        never changes score/qualification. Conversation_Lane /
+#                        Lane_Priority COLUMNS ride from the lane's own metadata
+#                        (a go-live wiring), not from these advisory model keys.
+#   Primary_HU_Signal, Comment_Angle
+#                        advisory generation hints; no column consumes them yet.
+#   Missing_Timing_Data  a model self-report; the orchestrator computes timing.
+MODEL_KEYS_INTENTIONALLY_DROPPED_V2 = frozenset({
+    "Core_Score", "Primary_Conversation_Lane", "Secondary_Lane", "Lane_Priority",
+    "Lane_Reason", "Primary_HU_Signal", "Comment_Angle", "Missing_Timing_Data",
+})
 MODEL_KEYS_INTENTIONALLY_DROPPED = frozenset({
     "Post_Number", "Org_Account", "Scraped_At", "Post_Age_Hours",
     "F3_Reason", "F5_Reason",
-})
+}) | MODEL_KEYS_INTENTIONALLY_DROPPED_V2
 
 
 def unmapped_model_keys(scored: dict) -> list[str]:
@@ -703,10 +818,12 @@ def unmapped_model_keys(scored: dict) -> list[str]:
     return sorted(set(scored) - MODEL_KEYS_CONSUMED - MODEL_KEYS_INTENTIONALLY_DROPPED)
 
 
-def assemble_row(record: dict, scored: dict, scrape_time: datetime) -> dict:
+def assemble_row(record: dict, scored: dict, scrape_time: datetime,
+                 rubric_id: str = apify_client.RUBRIC_V1) -> dict:
     """Merge Apify record + model output into a Scored Posts row dict.
     Field provenance: URL/headline/LI URL/location/Post_Text come from the
-    Apify record, never from the model's JSON.
+    Apify record, never from the model's JSON. `rubric_id` (#296) names the arm
+    that produced this row and defaults to V1 so bare callers are unchanged.
 
     Deliberately a hand-written dict and NOT derived from
     SCORED_POSTS_COLUMNS: the provenance rule above is why. Deriving the
@@ -761,16 +878,29 @@ def assemble_row(record: dict, scored: dict, scrape_time: datetime) -> dict:
         # model's JSON -- direct indexing, not .get(), matching Post_URL/
         # Author_Location above: map_record() always sets this key.
         "Query": record["QUERY"],
+        # V2 dual-output fields [#293/#296]. The arm stamp is ALWAYS written,
+        # keyed by rubric_id (V1 rows carry the V1 pin, V2 rows the V2 pin), so
+        # every row self-describes its scorer. Conversation_Lane/Lane_Priority
+        # ride from the record's lane metadata when a V2 lane supplies it (blank
+        # today, blank on V1 -- see core.SCORED_POSTS_COLUMNS). Qualification_Type
+        # is what _verify_scores_v2 DERIVED (blank on V1, which never sets it).
+        "Scoring_Rubric_Version": RUBRIC_STAMPS[rubric_id],
+        "Conversation_Lane": record.get("CONVERSATION_LANE", ""),
+        "Lane_Priority": record.get("LANE_PRIORITY", ""),
+        "Qualification_Type": scored.get("Qualification_Type", ""),
     }
 
 
 def null_content_row(record: dict, scrape_time: datetime) -> dict:
-    """field_map v1.1 null-content guard: audit-trail Skip, empty Post_Text."""
+    """field_map v1.1 null-content guard: audit-trail Skip, empty Post_Text.
+    The arm stamp still rides along (#296): a null-content record from a V2 lane
+    is stamped V2, resolved from its own lane exactly as a scorable one would be,
+    so the arm slice stays complete even for rows that never reached the model."""
     row = assemble_row(record, {
         "Total_Score": 0, "ACTION": "Skip", "Auto_Skip_Triggered": "Yes",
         "Auto_Skip_Reason": "Null post content — no text to score or comment on",
         "ICP_Unverified": "No",
-    }, scrape_time)
+    }, scrape_time, rubric_id_for_record(record))
     row["Post_Text"] = ""
     return row
 
@@ -823,7 +953,24 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
     null_rows = [null_content_row(r, scrape_time) for r in fresh if not r["POST_TEXT_FULL"]]
     scorable = [r for r in fresh if r["POST_TEXT_FULL"]]
 
-    system_prompt = build_system_prompt()
+    # RUBRIC ROUTING (#296): group scorable records by their lane's scoring
+    # rubric BEFORE the batch loop, so one arm's V2 records and another's V1
+    # records score through the same loop with DIFFERENT system prompts, and no
+    # batch ever mixes rubrics. Grouping is above the loop; the existing
+    # scoring_batch_size slicing runs WITHIN each group, unchanged. A record's
+    # rubric id is resolved purely from record["LANE"] (fail-safe V1); every
+    # record with no LANE -- which is every record in the pre-#296 world and in
+    # every test that omits it -- falls into the V1 group, so with one arm this
+    # is byte-identical to the old single-prompt loop. dict preserves first-seen
+    # order, so a V1-first record stream still writes V1 rows first.
+    groups: dict[str, list[dict]] = {}
+    for rec in scorable:
+        groups.setdefault(rubric_id_for_record(rec), []).append(rec)
+    # One system prompt per arm, built once (not per batch): a group of many
+    # batches pays the file read + strip a single time. Built here, before the
+    # loop, so a rubric-file read error surfaces before any paid model call.
+    prompts = {rid: build_system_prompt(RUBRIC_PATHS[rid]) for rid in groups}
+
     rows: list[dict] = []
     size = cfg.scoring_batch_size
     # Per-batch isolation [2026-07-22]: one bad batch must not abort its
@@ -831,6 +978,10 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
     # cross-sheet dedup only checks written rows, so tomorrow's scrape re-fetches
     # and re-scores them for free (deferral without deferral state). The SDK
     # already retried each call twice, so anything caught here failed hard.
+    # Isolation and the FM-2 tripwire count across ALL arms' batches (below): a
+    # V2 batch failing must not abort a sibling V1 batch's paid work, and vice
+    # versa -- the same property the isolation block always had, now spanning
+    # arms as well as batches.
     failed: list[str] = []
     deferred = 0
     total_batches = 0
@@ -838,20 +989,23 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
     # across every batch, REPORTED and never acted on -- see
     # unmapped_model_keys. A junk key from the model must not kill a paid run.
     unmapped: set[str] = set()
-    for start in range(0, len(scorable), size):
-        batch = scorable[start : start + size]
-        total_batches += 1
-        try:
-            scored = score_batch(batch, scrape_time, system_prompt)
-        except (anthropic.APIError, ValueError, RuntimeError) as exc:
-            failed.append(f"{type(exc).__name__}: {str(exc)[:120]}")
-            deferred += len(batch)
-            print(f"scoring batch {start // size} FAILED, {len(batch)} records "
-                  f"deferred to tomorrow's scrape: {exc}")
-            continue
-        for s in scored:
-            unmapped.update(unmapped_model_keys(s))
-        rows.extend(assemble_row(rec, s, scrape_time) for rec, s in zip(batch, scored))
+    for rubric_id, recs in groups.items():
+        system_prompt = prompts[rubric_id]
+        for start in range(0, len(recs), size):
+            batch = recs[start : start + size]
+            total_batches += 1
+            try:
+                scored = score_batch(batch, scrape_time, system_prompt, rubric_id)
+            except (anthropic.APIError, ValueError, RuntimeError) as exc:
+                failed.append(f"{type(exc).__name__}: {str(exc)[:120]}")
+                deferred += len(batch)
+                print(f"scoring {rubric_id} batch {start // size} FAILED, {len(batch)} "
+                      f"records deferred to tomorrow's scrape: {exc}")
+                continue
+            for s in scored:
+                unmapped.update(unmapped_model_keys(s))
+            rows.extend(assemble_row(rec, s, scrape_time, rubric_id)
+                        for rec, s in zip(batch, scored))
 
     prior_author_weeks: dict[tuple[str, str], str] = {}
     prior_index_note = ""

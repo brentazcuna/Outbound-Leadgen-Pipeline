@@ -40,9 +40,11 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
+from . import action_tier
 from .config import Config
 from .core import (IN_SCOPE_COUNTRY_CODES, REMOVED_PRIVATE_SCHOOL_KEYWORDS,
-                    RUBRIC_VERSION, SCORING_RUBRIC_VERSION)
+                    RUBRIC_VERSION, SCORING_RUBRIC_VERSION,
+                    SCORING_RUBRIC_VERSION_V2)
 from .generation import GEN_SYSTEM_PATH, RUBRIC_PATH, _rubric_for_model
 from .mechanical_checks import (
     BANNED_VOCAB, CLOSER_FAMILY_MAX_SHARE, MAX_QUESTIONS,
@@ -59,6 +61,12 @@ INBOUND_DM_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "inbound_dm_
 SCORING_PROMPT_PATH = (
     Path(__file__).parent.parent / "rubrics"
     / "HuddleUp_Claude_Scoring_Prompt_v7_patched59.md"
+)
+# The V2 multi-topic scoring rubric FILE (#295) -- runtime-authoritative for the
+# V2 arm, guarded against drift the same way SCORING_PROMPT_PATH is for V1.
+SCORING_PROMPT_PATH_V2 = (
+    Path(__file__).parent.parent / "rubrics"
+    / "HuddleUp_Claude_Scoring_Prompt_V2_multitopic_v2_patched0.md"
 )
 FIELD_MAP_PATH = Path(__file__).parent.parent / "rubrics" / "field_map.md"
 
@@ -294,6 +302,141 @@ def check_scoring_version_pins(pin: str | None = None,
             f"scoring version pins: scoring rubric header ({header_version}) "
             f"disagrees with scoring rubric filename ({filename_version})"
         )
+    return problems
+
+
+def check_scoring_version_pins_v2(pin: str | None = None,
+                                  header_text: str | None = None,
+                                  filename: str | None = None) -> list[str]:
+    """The V2 multi-topic scoring rubric declares its version in the same three
+    independent places the V1 scoring rubric does -- SCORING_RUBRIC_VERSION_V2
+    in src/core.py, the `**Rubric version:**` line in the rubric's own header,
+    and the version baked into the filename -- and this is the leg that guards
+    them, mirroring check_scoring_version_pins for the V1 file (#295).
+
+    The V2 line uses its OWN version format, deliberately simpler and more
+    robust than V1's prose patch-range: the token `v2_patchedN` appears
+    VERBATIM in all three places with no normalization. V1's header spells its
+    version in prose ("v9 Patched (Patches 1-42)") that has to be reassembled
+    from two capture groups; V2 does not, so this check shares no parsing with
+    check_scoring_version_pins on purpose (the two rubrics' formats do not
+    agree -- the same reasoning that kept the V1 check separate from the
+    comment-rubric one). A fresh base port sits at Patch 0 (`v2_patched0`); a
+    future V2 patch bumps the trailing integer in all three places at once.
+
+    Mutation contract: revert the pin one patch behind a correctly-named,
+    correctly-headed rubric (e.g. pin `v2_patched0` against a
+    `..._v2_patched1.md` file) and this check reports the disagreement while
+    the rest of the suite stays green -- the exact drift the V1 leg was written
+    for, now covered for V2."""
+    problems: list[str] = []
+    if pin is None:
+        pin = SCORING_RUBRIC_VERSION_V2
+    if header_text is None:
+        header_text = SCORING_PROMPT_PATH_V2.read_text(encoding="utf-8")
+    if filename is None:
+        filename = SCORING_PROMPT_PATH_V2.name
+
+    header_match = re.search(
+        r"\*\*Rubric version:\*\*\s*(v2_patched\d+)", header_text)
+    header_version = header_match.group(1) if header_match else None
+
+    name_match = re.search(r"(v2_patched\d+)", filename)
+    filename_version = name_match.group(1) if name_match else None
+
+    if header_version is None:
+        problems.append(
+            "V2 scoring version pins: could not locate a **Rubric version:** "
+            "v2_patchedN line in the V2 scoring rubric header"
+        )
+    if filename_version is None:
+        problems.append(
+            "V2 scoring version pins: could not parse a v2_patchedN version "
+            "out of the V2 scoring rubric filename"
+        )
+
+    if header_version is not None and header_version != pin:
+        problems.append(
+            f"V2 scoring version pins: SCORING_RUBRIC_VERSION_V2 ({pin}) "
+            f"disagrees with V2 scoring rubric header ({header_version})"
+        )
+    if filename_version is not None and filename_version != pin:
+        problems.append(
+            f"V2 scoring version pins: SCORING_RUBRIC_VERSION_V2 ({pin}) "
+            f"disagrees with V2 scoring rubric filename ({filename_version})"
+        )
+    if (header_version is not None and filename_version is not None
+            and header_version != filename_version):
+        problems.append(
+            f"V2 scoring version pins: V2 scoring rubric header "
+            f"({header_version}) disagrees with V2 scoring rubric filename "
+            f"({filename_version})"
+        )
+    return problems
+
+
+def check_scoring_v2_gate_parity(rubric_text: str | None = None) -> list[str]:
+    """The V2 rubric FILE states its numeric qualification gates and factor
+    maxima in prose; src/action_tier.py enforces the SAME numbers in code
+    (#294). This check ties the two together so they cannot drift -- the
+    #292 scale trap made concrete: if someone edits an action_tier V2 constant
+    without editing the file (or vice versa), the build fails here.
+
+    It is deliberately built the mutation-safe way round: every required
+    substring is CONSTRUCTED from the action_tier constant, then searched for
+    in the file. So reverting a constant in code makes the constructed string
+    stop matching the (unchanged) file, and this check fires by name -- exactly
+    the '#294 thresholds and the file agree' acceptance criterion, verifiable
+    by reverting either side.
+
+    It also asserts the file does NOT state a Core /100 QUALIFY gate using
+    V1's /80 threshold numbers (45 / 64 as a Core threshold), so a copied V1
+    threshold fails loudly rather than passing silently."""
+    problems: list[str] = []
+    if rubric_text is None:
+        rubric_text = SCORING_PROMPT_PATH_V2.read_text(encoding="utf-8")
+
+    at = action_tier
+    # (label, required substring built from the code constant)
+    required = [
+        ("F1 max", f"max {at.V2_F1_MAX}"),
+        ("F2 max", f"max {at.V2_F2_MAX}"),
+        ("F3 max", f"max {at.V2_F3_MAX}"),
+        ("Core max", f"max {at.V2_CORE_MAX}"),
+        ("ICP Path F1", f"F1 ≥ {at.V2_ICP_F1_MIN}"),
+        ("ICP Path F2", f"F2 ≥ {at.V2_ICP_F2_MIN}"),
+        ("ICP Path F3", f"F3 ≥ {at.V2_ICP_F3_MIN}"),
+        ("Exceptional Post F2", f"F2 = {at.V2_EXCEPTIONAL_F2}"),
+        ("Exceptional Post F3", f"F3 ≥ {at.V2_EXCEPTIONAL_F3_MIN}"),
+    ]
+    for label, needle in required:
+        if needle not in rubric_text:
+            problems.append(
+                f"V2 gate parity: the V2 rubric file does not state the "
+                f"{label} gate '{needle}' that src/action_tier.py enforces"
+            )
+
+    # The Qualification types must all be named verbatim, so the file's labels
+    # and the code's analytics strings cannot diverge.
+    for label in (at.V2_QUAL_DOUBLE, at.V2_QUAL_ICP, at.V2_QUAL_EXCEPTIONAL):
+        if label not in rubric_text:
+            problems.append(
+                f"V2 gate parity: the V2 rubric file does not name the "
+                f"Qualification_Type '{label}' used in src/action_tier.py"
+            )
+
+    # Scale-trap guard: the V2 Core scale is /100, so a QUALIFY gate must never
+    # be stated against V1's /80 total thresholds. These are the two that would
+    # signal a copied V1 rule (Engage 64 / Usually 45 as a Core cutoff).
+    for trap in ("Core_Score ≥ 64", "Core_Score ≥ 45",
+                 "Core ≥ 64", "Core ≥ 45"):
+        if trap in rubric_text:
+            problems.append(
+                f"V2 gate parity: the V2 rubric file states a Core threshold "
+                f"'{trap}' -- that is a V1 /80 number on the /100 scale (the "
+                f"scale trap); V2 qualifies on per-factor gates, not a Core "
+                f"total threshold"
+            )
     return problems
 
 
@@ -1637,6 +1780,10 @@ def _derived_counts() -> dict[str, int]:
         "tier2_queries": len(ac.TIER2_QUERIES),
         "mandate_queries": len(ac.MANDATE_QUERIES),
         "candidate_queries": len(ac.CANDIDATE_QUERIES),
+        # The V2 arm's provisional query pool (#298). Counted even while V2_LANE
+        # is inert (commented out of LANES) so the marker beside V2_QUERIES stays
+        # honest; it is NOT part of live_queries until the lane is activated.
+        "v2_queries": len(ac.V2_QUERIES),
         "live_queries": sum(len(queries) for _, queries, _ in ac.LANES),
         "lanes": len(ac.LANES),
         "max_posts": ac.BASE_INPUT["maxPosts"],
@@ -2137,6 +2284,8 @@ def check_surfaces() -> list[str]:
     problems += check_rubric_substitution()
     problems += check_version_pins()
     problems += check_scoring_version_pins()
+    problems += check_scoring_version_pins_v2()
+    problems += check_scoring_v2_gate_parity()
     problems += check_private_school_rule_absent()
     problems += check_private_school_tier_present()
     problems += check_geography_scope_parity()

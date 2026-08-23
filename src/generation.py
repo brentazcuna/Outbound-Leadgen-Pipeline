@@ -112,6 +112,16 @@ def read_eligible() -> list[dict]:
         and str(r["Actioned"]).strip().upper() != "TRUE"
         and r["Comment_Status"].strip() in ("", CS_NOT_QUEUED)
     ]
+    # MIXED-SCALE SORT BIAS, DEFERRED [#292/#296]. Total_Score carries V1 Core on
+    # a /80 scale and V2 Core on a /100 scale (the reused field -- see
+    # scoring.assemble_row). This sort is raw-descending, so once V2-armed rows
+    # enter this pool they systematically outrank V1 /80 rows regardless of true
+    # relative quality: a mediocre V2 60/100 sorts above a strong V1 55/80. This
+    # is a KNOWN deferred issue for cross-arm posting order, NOT an accident --
+    # phase 2 owns it, and the cheap fix when it matters is to normalize
+    # (Total_Score / max_for_version) before comparing. It is harmless during the
+    # trial while the two arms are read/measured by Scoring_Rubric_Version rather
+    # than raced against each other for a single posting slot.
     eligible.sort(key=lambda r: -int(float(r["Total_Score"] or 0)))
     return eligible
 
@@ -858,7 +868,10 @@ def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> li
     it has no basis on which to pick an account and does not guess. Blank means
     "no preference -- the poster picks."
     Posted_By_Account [2026-08-05] = column AC, always blank here: it is written
-    by the poster on a successful post and by nothing else. The literal
+    by the poster on a successful post and by nothing else.
+    Scoring_Rubric_Version [#293] = column AD, the SCORING arm stamp carried from
+    the source Scored Posts row (row["Scoring_Rubric_Version"]) so the live queue
+    can be sliced by arm without a phase-2 re-migration. The literal
     row below must stay in step with QUEUE_COLUMNS — write_queue passes
     expected_width=len(QUEUE_COLUMNS) to append_rows, so a mismatch raises at
     append time rather than shifting a column silently."""
@@ -883,6 +896,11 @@ def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> li
             "",                         # Human_Review_Notes [P71] — human-only
             "",                         # Assigned_Account [2026-08-05] — poster picks
             "",                         # Posted_By_Account [2026-08-05] — poster writes
+            # Scoring_Rubric_Version [#293] — the SCORING arm stamp, carried from
+            # the Scored Posts row so the queue can be sliced by arm from day one.
+            # DISTINCT from RUBRIC_VERSION (col M above), which is the COMMENT
+            # rubric. Blank if the source row predates the stamp (legacy rows).
+            row.get("Scoring_Rubric_Version", ""),
         ])
         qid += 1
     return out_rows

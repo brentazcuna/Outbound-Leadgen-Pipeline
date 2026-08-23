@@ -593,6 +593,69 @@ check("band mismatch -> still ends at Usually Engage with Patch 30 in play (orde
       and "Band mismatch" in _bm_order["F1_Reason"]
       and "downgraded" in _bm_order["F1_Reason"], _bm_order["ACTION"])
 
+# ---- _verify_scores V2 branch [#296]: arithmetic Core + derived qualification -
+# The V2 arm (rubric_id="v2") re-derives everything from the factor gates, never
+# the model's label. action_tier.v2_tier is unit-tested at #294; these pin the
+# WIRING through _verify_scores and its branch on rubric_id.
+import src.action_tier as _at296
+# 1. Core = F1+F2+F3 into the reused Total_Score, model's own Core_Score/Total
+#    discarded; Qualification_Type/ACTION DERIVED and immune to a wrong label.
+_v2 = {"F1_Score": 30, "F2_Score": 22, "F3_Score": 10, "Core_Score": 99,
+       "Total_Score": 99, "ACTION": "Skip", "Qualification_Type": "model-lied"}
+_verify_scores(_v2, "v2")
+check("_verify_scores v2: Core recomputed as F1+F2+F3 into Total_Score "
+      "(model's 99 discarded)", _v2["Total_Score"] == 62, str(_v2["Total_Score"]))
+check("_verify_scores v2: Qualification_Type DERIVED from the gates, not the "
+      "model's label", _v2["Qualification_Type"] == _at296.V2_QUAL_ICP
+      and _v2["ACTION"] == "Usually Engage",
+      str((_v2["Qualification_Type"], _v2["ACTION"])))
+# 2. A wrong model ACTION cannot admit a row: below both gates -> Skip, blank type.
+_v2_none = {"F1_Score": 40, "F2_Score": 20, "F3_Score": 5, "ACTION": "Engage",
+            "Qualification_Type": "Double Priority"}
+_verify_scores(_v2_none, "v2")
+check("_verify_scores v2: an unqualified row is forced to Skip / blank type even "
+      "if the model said Engage/Double",
+      _v2_none["ACTION"] == "Skip" and _v2_none["Qualification_Type"] == "",
+      str((_v2_none["ACTION"], _v2_none["Qualification_Type"])))
+# 3. Exceptional path (F2==35 AND F3>=16, F1 irrelevant).
+_v2_exc = {"F1_Score": 0, "F2_Score": 35, "F3_Score": 16, "ACTION": "Skip"}
+_verify_scores(_v2_exc, "v2")
+check("_verify_scores v2: Exceptional path qualifies regardless of F1",
+      _v2_exc["Qualification_Type"] == _at296.V2_QUAL_EXCEPTIONAL
+      and _v2_exc["ACTION"] == "Usually Engage", str(_v2_exc["Qualification_Type"]))
+# 4. Auto-skip forces Skip even with qualifying factors (exception default closed).
+_v2_as = {"F1_Score": 30, "F2_Score": 22, "F3_Score": 10, "ACTION": "Engage",
+          "Auto_Skip_Reason": "Hiring post — excluded from engagement"}
+_verify_scores(_v2_as, "v2")
+check("_verify_scores v2: an auto-skipped row is Skip / blank type despite "
+      "qualifying factors", _v2_as["ACTION"] == "Skip"
+      and _v2_as["Qualification_Type"] == "", str((_v2_as["ACTION"], _v2_as["Qualification_Type"])))
+# 5. The V1 /80 guards are NOT applied to a V2 row. A V2 row with a "Skip" and a
+#    Total >= 24 and no Auto_Skip_Reason would trip V1's invalid-Skip guard and
+#    be promoted; on the V2 path it stays Skip because its factors don't qualify.
+#    (F1+F2+F3 = 20+20+20 = 60, below the ICP gate's F1>=30/F2>=22 -> none.)
+_v2_noguard = {"F1_Score": 20, "F2_Score": 20, "F3_Score": 20, "ACTION": "Skip",
+               "Auto_Skip_Reason": None}
+_verify_scores(_v2_noguard, "v2")
+check("_verify_scores v2: the V1 invalid-Skip promotion does NOT fire on a V2 row "
+      "(different scale, different rules)",
+      _v2_noguard["ACTION"] == "Skip" and _v2_noguard["Total_Score"] == 60
+      and "F1_Reason" not in _v2_noguard,
+      str((_v2_noguard["ACTION"], _v2_noguard.get("F1_Reason"))))
+# 6. The branch is on rubric_id: the SAME object scored as V1 vs V2 diverges. A
+#    30/22/10 row: V1 sums to 62 and the band-mismatch/plain-tier logic applies;
+#    V2 derives Priority ICP. This discriminates that the branch is real.
+_v2_branch_a = {"F1_Score": 30, "F2_Score": 22, "F3_Score": 10, "ACTION": "Skip",
+                "Auto_Skip_Reason": None, "F1_Reason": ""}
+_v2_branch_b = dict(_v2_branch_a)
+_verify_scores(_v2_branch_a, "v1")
+_verify_scores(_v2_branch_b, "v2")
+check("_verify_scores: the rubric_id branch is real -- one object diverges when "
+      "scored V1 vs V2 (V1 has no Qualification_Type; V2 derives one)",
+      "Qualification_Type" not in _v2_branch_a
+      and _v2_branch_b["Qualification_Type"] == _at296.V2_QUAL_ICP,
+      str((_v2_branch_a.get("Qualification_Type"), _v2_branch_b["Qualification_Type"])))
+
 # ---- F1_Reason/F2_Reason: the override audit trail reaching the sheet ----
 # Appended 2026-08-06. SCORED_POSTS_COLUMNS grew from 24 to 26 columns
 # (A-X -> A-Z) so assemble_row can copy _verify_scores' correction notes
@@ -615,12 +678,20 @@ check("F4_REASON_CAP is 2000 -- shared by F1/F2/F4_Reason, so widening it is "
       "a three-column change and never the fix for a truncation defect",
       _F4CAP == 2000, str(_F4CAP))
 
-check("F1_Reason is the third-from-last column of SCORED_POSTS_COLUMNS",
-      _asm_spc[-3] == "F1_Reason", _asm_spc[-3])
-check("F2_Reason is the second-from-last column of SCORED_POSTS_COLUMNS",
-      _asm_spc[-2] == "F2_Reason", _asm_spc[-2])
-check("Query is the last column of SCORED_POSTS_COLUMNS",
-      _asm_spc[-1] == "Query", _asm_spc[-1])
+# [#293] The four V2 dual-output fields are APPENDED on the end, in this order,
+# so F1_Reason/F2_Reason/Query keep their positions RELATIVE to each other and
+# only the tail grew. Pinned as an exact suffix so a reorder or an insert (which
+# would shift Comment_Status/Suppression_Reason out from under every reader)
+# fails here.
+check("SCORED_POSTS_COLUMNS ends with F1_Reason, F2_Reason, Query, then the four "
+      "appended V2 dual-output fields, in order",
+      _asm_spc[-7:] == ["F1_Reason", "F2_Reason", "Query",
+                        "Scoring_Rubric_Version", "Conversation_Lane",
+                        "Lane_Priority", "Qualification_Type"], _asm_spc[-7:])
+check("Scoring_Rubric_Version, Conversation_Lane, Lane_Priority, Qualification_Type "
+      "are APPENDED (the last four columns), never inserted",
+      _asm_spc[-4:] == ["Scoring_Rubric_Version", "Conversation_Lane",
+                        "Lane_Priority", "Qualification_Type"], _asm_spc[-4:])
 
 _asm_record = {
     "POST_DATE": "2026-07-20", "POST_URL": "https://x/asm/1",
@@ -665,6 +736,37 @@ check("assemble_row: row dict projected through SCORED_POSTS_COLUMNS has the "
       len([_asm_row_out[c] for c in _asm_spc]) == len(_asm_spc),
       len(_asm_spc))
 
+# ---- V2 dual-output stamping [#293/#296]: the arm stamp reaches the row ------
+# assemble_row defaults to V1, so the row above (assembled with no rubric_id)
+# carries the V1 SCORING pin and blanks the V2-only metadata. A V2-armed row
+# carries the V2 pin and the DERIVED Qualification_Type. Both are pinned to the
+# core constants, not literals, so a version bump moves them together.
+from src.core import (SCORING_RUBRIC_VERSION as _SRV,
+                      SCORING_RUBRIC_VERSION_V2 as _SRV2)
+check("assemble_row: a V1 row (default arm) stamps Scoring_Rubric_Version with "
+      "the V1 scoring pin",
+      _asm_row_out["Scoring_Rubric_Version"] == _SRV, _asm_row_out["Scoring_Rubric_Version"])
+check("assemble_row: a V1 row leaves the V2-only metadata blank "
+      "(Conversation_Lane, Lane_Priority, Qualification_Type)",
+      _asm_row_out["Conversation_Lane"] == ""
+      and _asm_row_out["Lane_Priority"] == ""
+      and _asm_row_out["Qualification_Type"] == "",
+      str((_asm_row_out["Conversation_Lane"], _asm_row_out["Lane_Priority"],
+           _asm_row_out["Qualification_Type"])))
+_asm_v2_scored = {"F1_Score": 30, "F2_Score": 22, "F3_Score": 10,
+                  "ACTION": "Skip", "Qualification_Type": "model-said-wrong"}
+_verify_scores(_asm_v2_scored, "v2")   # derives Total/ACTION/Qualification_Type
+_asm_v2_row = _asm_row(_asm_record, _asm_v2_scored, _asm_scrape_time, "v2")
+check("assemble_row: a V2 row stamps Scoring_Rubric_Version with the V2 pin",
+      _asm_v2_row["Scoring_Rubric_Version"] == _SRV2, _asm_v2_row["Scoring_Rubric_Version"])
+check("assemble_row: a V2 row carries the DERIVED Qualification_Type "
+      "(_verify_scores_v2 overwrote the model's label)",
+      _asm_v2_row["Qualification_Type"] == "Priority ICP", _asm_v2_row["Qualification_Type"])
+check("assemble_row: the V2 pin differs from the V1 pin (the two arms are "
+      "legible apart on the row)",
+      _asm_v2_row["Scoring_Rubric_Version"] != _asm_row_out["Scoring_Rubric_Version"],
+      str((_asm_v2_row["Scoring_Rubric_Version"], _asm_row_out["Scoring_Rubric_Version"])))
+
 # ---- unmapped model keys: name the silent drop [2026-08-06] ----------------
 # assemble_row is a hand-written dict and SCORED_POSTS_COLUMNS is a separate
 # statement of the same schema, so a key the model produces and the row omits
@@ -693,22 +795,44 @@ check("MODEL_KEYS_CONSUMED and MODEL_KEYS_INTENTIONALLY_DROPPED are disjoint "
       "-- a key is consumed or dropped, never both",
       not (_UMK_CONSUMED & _UMK_DROPPED), str(sorted(_UMK_CONSUMED & _UMK_DROPPED)))
 
-# Union parity against the rubric's declared Output Schema. Parsed from the
+# Union parity against the rubrics' declared Output Schemas. Parsed from each
 # rubric's own ```json block rather than retyped, so a schema change moves this
-# test rather than leaving it asserting a stale 21.
+# test rather than leaving it asserting a stale count. [#296] the registries now
+# serve BOTH arms (assemble_row is shared; the unmapped report is arm-independent
+# by design), so accounting is checked against the UNION of the V1 and V2 output
+# schemas: every key EITHER rubric declares must be consumed or knowingly
+# dropped, and nothing claimed is undeclared by both.
 from pathlib import Path as _UMK_Path
-_umk_rub = (_UMK_Path(__file__).parent / "rubrics"
-            / "HuddleUp_Claude_Scoring_Prompt_v7_patched59.md").read_text(encoding="utf-8")
-_umk_schema_at = _umk_rub.find("### Output Schema")
-_umk_block = _umk_rub[_umk_schema_at:_umk_rub.find("```", _umk_rub.find("```json", _umk_schema_at) + 7)]
-_umk_declared = set(_umk_re.findall(r'^\s*"([A-Za-z0-9_]+)":', _umk_block, _umk_re.MULTILINE))
-check("rubric Output Schema parsed non-trivially (guards the regex itself)",
-      len(_umk_declared) == 21, f"{len(_umk_declared)}: {sorted(_umk_declared)}")
-check("every declared model output key is either consumed or knowingly dropped "
-      "-- nothing falls through unaccounted for",
+
+def _umk_schema_keys(fname):
+    text = (_UMK_Path(__file__).parent / "rubrics" / fname).read_text(encoding="utf-8")
+    at = text.find("### Output Schema")
+    block = text[at:text.find("```", text.find("```json", at) + 7)]
+    return set(_umk_re.findall(r'^\s*"([A-Za-z0-9_]+)":', block, _umk_re.MULTILINE))
+
+_umk_declared_v1 = _umk_schema_keys("HuddleUp_Claude_Scoring_Prompt_v7_patched59.md")
+_umk_declared_v2 = _umk_schema_keys(
+    "HuddleUp_Claude_Scoring_Prompt_V2_multitopic_v2_patched0.md")
+_umk_declared = _umk_declared_v1 | _umk_declared_v2
+check("V1 rubric Output Schema parsed non-trivially (guards the regex itself)",
+      len(_umk_declared_v1) == 21, f"{len(_umk_declared_v1)}: {sorted(_umk_declared_v1)}")
+check("V2 rubric Output Schema parsed non-trivially (guards the regex itself)",
+      len(_umk_declared_v2) == 25, f"{len(_umk_declared_v2)}: {sorted(_umk_declared_v2)}")
+check("every declared model output key (V1 or V2) is either consumed or knowingly "
+      "dropped -- nothing falls through unaccounted for",
       _umk_declared == (_UMK_CONSUMED | _UMK_DROPPED),
       f"unaccounted: {sorted(_umk_declared - _UMK_CONSUMED - _UMK_DROPPED)}; "
       f"claimed but undeclared: {sorted((_UMK_CONSUMED | _UMK_DROPPED) - _umk_declared)}")
+# The V2-only drops are exactly the V2 schema keys neither arm consumes and V1
+# never declared -- pinned so adding a V2 output field without accounting for it
+# fails here (the silent-drop defect this whole block exists to catch, now for
+# the V2 arm too).
+from src.scoring import MODEL_KEYS_INTENTIONALLY_DROPPED_V2 as _UMK_DROPPED_V2
+check("MODEL_KEYS_INTENTIONALLY_DROPPED_V2 are all declared by the V2 schema and "
+      "none by V1 (they are the net-new V2 drops)",
+      _UMK_DROPPED_V2 <= _umk_declared_v2 and not (_UMK_DROPPED_V2 & _umk_declared_v1),
+      f"not in V2: {sorted(_UMK_DROPPED_V2 - _umk_declared_v2)}; "
+      f"also in V1: {sorted(_UMK_DROPPED_V2 & _umk_declared_v1)}")
 
 check("unmapped_model_keys: empty dict -> []", _umk({}) == [])
 check("unmapped_model_keys: only consumed keys -> []",
@@ -1569,13 +1693,14 @@ finally:
 from src import generation as _gen
 from src.core import QUEUE_COLUMNS as _QCOLS
 
-def _entry(sheet_row, qurl):
+def _entry(sheet_row, qurl, scoring_rubric_version="v7_patched59"):
     return {"row": {"_sheet_row": sheet_row, "Post_URL": qurl, "Author_Name": "A",
                     "Author_Headline": "H", "F1_Score": 4, "F2_Score": 20, "F3_Score": 7,
                     "F4_Score": 14, "F5_Score": 8, "Total_Score": 53, "ACTION": "Engage",
-                    "ICP_Unverified": "No"},
+                    "ICP_Unverified": "No",
+                    "Scoring_Rubric_Version": scoring_rubric_version},
             "comment": "c"}
-_entries = [_entry(10, "u1"), _entry(25, "u2")]
+_entries = [_entry(10, "u1"), _entry(25, "u2", "v2_patched0")]
 
 _rows = _gen._plan_queue_rows(_entries, 41, "2026-07-22")
 check("generation plan: one queue row per entry", len(_rows) == 2, str(len(_rows)))
@@ -1598,6 +1723,27 @@ check("generation plan: Posted_By_Account (AC) leaves generation blank -- "
       "only a successful post writes it",
       _QCOLS[28] == "Posted_By_Account" and all(r[28] == "" for r in _rows),
       str((_QCOLS[28], _rows[0][28])))
+# [#293] The SCORING arm stamp (AD, index 29) is CARRIED from the source Scored
+# Posts row, not fixed -- so a V1 source row stamps v7_patched59 and a V2 source
+# row stamps v2_patched0 on its queue row. This is a DIFFERENT column from
+# Rubric_Version (M, index 12), which is the comment rubric; the two must not be
+# conflated.
+check("generation plan: Scoring_Rubric_Version (AD) is carried per-row from the "
+      "source Scored Posts row, distinct from the comment Rubric_Version (M)",
+      _QCOLS[29] == "Scoring_Rubric_Version" and _QCOLS[12] == "Rubric_Version"
+      and _rows[0][29] == "v7_patched59" and _rows[1][29] == "v2_patched0"
+      and _rows[0][12] != _rows[0][29],
+      str((_QCOLS[29], _rows[0][29], _rows[1][29], _rows[0][12])))
+# A source row with no arm stamp (a legacy Scored Posts row from before #293)
+# leaves the queue cell blank rather than raising.
+_legacy = {"row": {"_sheet_row": 5, "Post_URL": "uL", "Author_Name": "A",
+                   "Author_Headline": "H", "F1_Score": 4, "F2_Score": 20,
+                   "F3_Score": 7, "F4_Score": 14, "F5_Score": 8, "Total_Score": 53,
+                   "ACTION": "Engage", "ICP_Unverified": "No"}, "comment": "c"}
+check("generation plan: a legacy source row (no Scoring_Rubric_Version) leaves "
+      "the queue stamp blank, never KeyError",
+      _gen._plan_queue_rows([_legacy], 41, "2026-07-22")[0][29] == "",
+      _gen._plan_queue_rows([_legacy], 41, "2026-07-22")[0][29])
 
 _sw = _gen._plan_status_writes(_entries)
 check("generation plan: one status write-back per entry", len(_sw) == 2, str(len(_sw)))
@@ -2881,15 +3027,20 @@ def _iso_setup(script, obj=None):
     _iso_events.clear()
     q = list(script)
     _sc.read_existing_urls = lambda: (set(), set())
-    _sc.build_system_prompt = lambda: "SYS"
+    # #296: build_system_prompt is now parameterized by rubric path and run()
+    # calls score_batch/assemble_row with a trailing rubric_id. These stubs
+    # accept and ignore the new args -- these cases are single-arm (no LANE, so
+    # every record routes to V1), which is exactly the byte-identical-to-old
+    # behavior the routing must preserve.
+    _sc.build_system_prompt = lambda path=None: "SYS"
     _payload = {"ok": 1} if obj is None else obj
-    def _sb(batch, st, sys):
+    def _sb(batch, st, sys, rubric_id=None):
         item = q.pop(0)
         if isinstance(item, BaseException):
             raise item
         return [dict(_payload)] * len(batch)
     _sc.score_batch = _sb
-    _sc.assemble_row = lambda rec, s, st: {"ACTION": "Skip", "u": rec["POST_URL"]}
+    _sc.assemble_row = lambda rec, s, st, rubric_id=None: {"ACTION": "Skip", "u": rec["POST_URL"]}
     # Accepts the optional prior_author_weeks positional arg run() now passes
     # -- P78. Untouched otherwise: still ignores it and reports 0, same as before.
     _sc.apply_weekly_cap = lambda rows, prior=None: 0
@@ -3050,7 +3201,7 @@ def _comp_setup(model_objs):
     """model_objs: what complete_json returns, i.e. what the MODEL said.
     Nothing between that and the sheet is stubbed."""
     _comp_appended.clear()
-    _sc.build_system_prompt = lambda: "SYS"
+    _sc.build_system_prompt = lambda path=None: "SYS"
     _sc._load_prior_author_weeks = lambda: {}
     _sc.complete_json = lambda system, user, max_tokens=12000: [
         dict(o) for o in model_objs]
@@ -3229,6 +3380,86 @@ try:
           and _comp_row4["Post_Text"].startswith("Full post text"),
           str({_k: _comp_row4[_k] for _k in
                ("Post_URL", "Author_Headline", "Author_Location", "Query")}))
+
+    # --- RUBRIC ROUTING, COMPOSED [#296] -----------------------------------
+    # THE #296 integration seam: feed run() a MIXED batch of V1-lane and
+    # V2-lane records through the real routing/grouping/score/assemble/write
+    # chain (only complete_json and sheets faked), and assert the external
+    # behavior: each row carries the right arm STAMP, the V2 rows carry a
+    # DERIVED ACTION, the V2 batch and the V1 batch are scored with DIFFERENT
+    # system prompts, and the written row shape matches the extended
+    # SCORED_POSTS_COLUMNS. Never asserts the internal grouping mechanics.
+    import src.apify_client as _ac296
+    _o_lanerub = dict(_ac296.LANE_RUBRICS)
+    _prompts_seen = []          # (system_prompt) captured per model call
+    try:
+        _ac296.LANE_RUBRICS["V2T"] = _ac296.RUBRIC_V2   # a V2 lane, as data
+        # Distinct prompt per rubric FILE, so the two arms are separable by the
+        # system string the model receives.
+        _sc.build_system_prompt = lambda path=None: (
+            "V2-PROMPT" if path is not None and "V2" in str(path) else "V1-PROMPT")
+        _sc._load_prior_author_weeks = lambda: {}
+        _mix_appended = []
+        def _mix_complete(system, user, max_tokens=12000):
+            _prompts_seen.append(system)
+            n = user.count("POST_NUMBER")
+            if system == "V2-PROMPT":
+                # A model that MISLABELS: says Skip/blank while the factors
+                # qualify, to prove the code re-derives and overwrites.
+                return [{"ACTION": "Skip", "Qualification_Type": "",
+                         "F1_Score": 30, "F2_Score": 22, "F3_Score": 10,
+                         "Core_Score": 62} for _ in range(n)]
+            return [{"ACTION": "Monitor", "Total_Score": 30, "F1_Score": 6,
+                     "F2_Score": 6, "F3_Score": 6, "F4_Score": 6, "F5_Score": 6,
+                     "ICP_Unverified": "No"} for _ in range(n)]
+        _sc.complete_json = _mix_complete
+        _sc.sheets = _NS2(
+            get_values=lambda rng: [["https://existing/1"]],
+            verify_header=lambda tab, cols: None,
+            row_count=lambda tab: 1 + len(_mix_appended),
+            append_rows=lambda tab, data, expected_width=None: (
+                _mix_appended.extend(data), len(data))[1],
+        )
+        # Two V1-lane records (LANE "A") and one V2-lane record (LANE "V2T").
+        _r_v1a = dict(_comp_record(11, url="https://li/v1a"), LANE="A")
+        _r_v1b = dict(_comp_record(12, url="https://li/v1b"), LANE="A")
+        _r_v2 = dict(_comp_record(13, url="https://li/v2"), LANE="V2T")
+        _mix_sum = _sc.run([_r_v1a, _r_v2, _r_v1b], _iso_t, _NS2(scoring_batch_size=12))
+        _by_url = {r["Post_URL"]: r for r in _mix_sum["rows"]}
+        check("routing: all three mixed-arm records scored and written",
+              _mix_sum["scored"] == 3 and _mix_sum["written"] == 3, str(_mix_sum["scored"]))
+        check("routing: each row carries the correct Scoring_Rubric_Version stamp "
+              "(V1 rows -> V1 pin, V2 row -> V2 pin)",
+              _by_url["https://li/v1a"]["Scoring_Rubric_Version"] == _SRV
+              and _by_url["https://li/v1b"]["Scoring_Rubric_Version"] == _SRV
+              and _by_url["https://li/v2"]["Scoring_Rubric_Version"] == _SRV2,
+              str({u: r["Scoring_Rubric_Version"] for u, r in _by_url.items()}))
+        check("routing: the V2 row carries a COMPUTED ACTION derived from its "
+              "factor gates, overriding the model's mislabelled Skip",
+              _by_url["https://li/v2"]["ACTION"] == "Usually Engage"
+              and _by_url["https://li/v2"]["Qualification_Type"] == "Priority ICP"
+              and _by_url["https://li/v2"]["Total_Score"] == 62,
+              str((_by_url["https://li/v2"]["ACTION"],
+                   _by_url["https://li/v2"]["Qualification_Type"])))
+        check("routing: a V2 batch and a V1 batch are scored with DIFFERENT "
+              "system prompts (one per arm, never mixed in a batch)",
+              set(_prompts_seen) == {"V1-PROMPT", "V2-PROMPT"}, str(set(_prompts_seen)))
+        check("routing: the written row shape matches the extended "
+              "SCORED_POSTS_COLUMNS on every row",
+              all(len(r) == len(_core92.SCORED_POSTS_COLUMNS) for r in _mix_appended)
+              and len(_mix_appended) == 3,
+              f"{len(_mix_appended)} rows, widths "
+              f"{[len(r) for r in _mix_appended]}")
+        check("routing: the V1 rows keep V1 scoring (Monitor/30), untouched by "
+              "the V2 arm running alongside",
+              _by_url["https://li/v1a"]["ACTION"] == "Monitor"
+              and _by_url["https://li/v1a"]["Qualification_Type"] == ""
+              and _by_url["https://li/v1a"]["Total_Score"] == 30,
+              str((_by_url["https://li/v1a"]["ACTION"],
+                   _by_url["https://li/v1a"]["Total_Score"])))
+    finally:
+        _ac296.LANE_RUBRICS.clear()
+        _ac296.LANE_RUBRICS.update(_o_lanerub)
 finally:
     (_sc.complete_json, _sc.sheets, _sc.build_system_prompt,
      _sc._load_prior_author_weeks) = _o_comp
@@ -4303,11 +4534,13 @@ check("P71: Human_Review_Notes stays column AA (index 26) -- 2026-08-05 appended
       _QC.index("Human_Review_Notes") == 26, str(_QC.index("Human_Review_Notes")))
 check("2026-08-05: Assigned_Account is column AB (index 27)",
       _QC.index("Assigned_Account") == 27, str(_QC.index("Assigned_Account")))
-check("2026-08-05: Posted_By_Account appended last (column AC, index 28)",
-      _QC[-1] == "Posted_By_Account" and len(_QC) == 29, f"{_QC[-1]} len={len(_QC)}")
-check("2026-08-05: the two account columns are the LAST two, in that order -- "
-      "intent (AB) before fact (AC)",
-      _QC[-2:] == ["Assigned_Account", "Posted_By_Account"], str(_QC[-2:]))
+check("2026-08-05: Posted_By_Account is column AC (index 28)",
+      _QC.index("Posted_By_Account") == 28, str(_QC.index("Posted_By_Account")))
+check("2026-08-05: the two account columns are adjacent, in that order -- "
+      "intent (AB) before fact (AC) -- now followed by the #293 arm stamp (AD)",
+      _QC[27:29] == ["Assigned_Account", "Posted_By_Account"]
+      and _QC[-1] == "Scoring_Rubric_Version" and len(_QC) == 30,
+      str((_QC[27:29], _QC[-1], len(_QC))))
 
 # 9. Malformed declarations degrade to None, never to a real family.
 check("P59: malformed closer_move -> None, not family 0",
@@ -4878,6 +5111,89 @@ finally:
 check("B7: shipped bound is unchanged by the override cases",
       _ap.theoretical_max_records() == 620 and _ap.b7_ceiling() == 837,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
+
+# --- V2 MULTI-TOPIC LANE, WIRED BUT INERT [#298 go-live] -------------------
+# The go-live flip lands the V2 arm as DATA and leaves it OFF (Brent, 2026-08-24:
+# land the wiring, keep V2 inert until its queries are settled). These pin that
+# the wiring is complete AND that it changes nothing live until activated.
+
+# INERT: the live config is exactly lane A. If V2_LANE ever leaks into LANES,
+# theoretical_max/live_queries jump and these fail loudly.
+check("V2 inert: V2_LANE is NOT in the live LANES list",
+      _ap.V2_LANE not in _ap.LANES and len(_ap.LANES) == 1, str(len(_ap.LANES)))
+check("V2 inert: the live query count and B7 bound are untouched",
+      _ap.theoretical_max_records() == 620 and _ap.b7_ceiling() == 837,
+      f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
+
+# BINDING: the lane id "V2" routes to the V2 rubric; the fail-safe still holds
+# for anything unmapped. This is present even while the lane is inert.
+check("V2 binding: V2_LANE's id is 'V2' and routes to the V2 rubric",
+      _ap.lane_id_of(_ap.V2_LANE[0]) == "V2"
+      and _ap.rubric_id_for_lane("V2") == _ap.RUBRIC_V2, str(_ap.LANE_RUBRICS))
+check("V2 binding: an unmapped lane still fails safe to V1 (never V2)",
+      _ap.rubric_id_for_lane("nonesuch") == _ap.RUBRIC_V1
+      and _ap.rubric_id_for_lane("") == _ap.RUBRIC_V1,
+      str(_ap.rubric_id_for_lane("nonesuch")))
+
+# OVERRIDES: freshness is a real actor key (48h); geography is NOT an actor key
+# here (it lives in the V2 rubric), so the third tuple must carry no country/geo
+# field -- only postedLimit + the industry code.
+_v2_ov = _ap.V2_LANE[2]
+check("V2 overrides: postedLimit 48h + code 67, and NO actor geography key",
+      _v2_ov == {"authorsIndustryId": ["67"], "postedLimit": "48h"}, str(_v2_ov))
+
+# QUERY POOL: derived from the ratified taxonomy, active lanes only, deduped.
+check("V2 queries: 86, unique, and every one comes from an ACTIVE lane's terms",
+      len(_ap.V2_QUERIES) == 86
+      and len(set(_ap.V2_QUERIES)) == 86
+      and set(_ap.V2_QUERIES) == {t for _n, p, terms in _ap.V2_CONVERSATION_LANES
+                                  if p != _ap.LANE_PRIORITY_INACTIVE for t in terms},
+      str(len(_ap.V2_QUERIES)))
+check("V2 queries: the Inactive 'Other' lane contributes nothing to the pool",
+      all(t not in _ap.V2_QUERIES
+          for _n, p, terms in _ap.V2_CONVERSATION_LANES
+          if p == _ap.LANE_PRIORITY_INACTIVE for t in terms), "Other leaked terms")
+
+# TAXONOMY: Derek's ratified priority tiers (2026-08-23), pinned so a silent
+# re-tiering is caught. Priority adds zero points to Core and nothing sorts by
+# it yet (phase-2 Prioritize); this pins the DATA, not any behavior.
+_by_pri: dict[str, set[str]] = {}
+for _n, _p, _terms in _ap.V2_CONVERSATION_LANES:
+    _by_pri.setdefault(_p, set()).add(_n)
+check("V2 taxonomy: P1 = Strategic Planning + Accreditation",
+      _by_pri.get(_ap.LANE_PRIORITY_P1) == {"Strategic Planning", "Accreditation"},
+      str(_by_pri.get(_ap.LANE_PRIORITY_P1)))
+check("V2 taxonomy: P2 = Literacy + School Improvement + Curriculum",
+      _by_pri.get(_ap.LANE_PRIORITY_P2) == {
+          "Literacy / Science of Reading", "School Improvement / Change",
+          "Curriculum / Initiative Implementation"},
+      str(_by_pri.get(_ap.LANE_PRIORITY_P2)))
+check("V2 taxonomy: P3 = the four cap-5 lanes",
+      _by_pri.get(_ap.LANE_PRIORITY_P3) == {
+          "Professional Learning / Coaching", "Stakeholder Engagement",
+          "Culture / Collaboration", "Leadership / Organizational Learning"},
+      str(_by_pri.get(_ap.LANE_PRIORITY_P3)))
+check("V2 taxonomy: Other is the only Inactive lane",
+      _by_pri.get(_ap.LANE_PRIORITY_INACTIVE) == {"Other"},
+      str(_by_pri.get(_ap.LANE_PRIORITY_INACTIVE)))
+
+# ACTIVATION PROOF: appending V2_LANE to LANES makes theoretical_max_records /
+# B7 read its per-lane override (this is #298's "B7 reads the V2 lane's
+# overrides" criterion), and the ceiling still clears the raised bound. Proven
+# without going live -- the lane is restored immediately.
+_o_lanes_v2 = list(_ap.LANES)
+try:
+    _ap.LANES.append(_ap.V2_LANE)
+    check("V2 activation: theoretical_max reads BOTH lanes' queries at maxPosts 20",
+          _ap.theoretical_max_records() == (31 + 86) * 20, str(_ap.theoretical_max_records()))
+    check("V2 activation: B7 ceiling still clears the raised bound",
+          _ap.b7_ceiling() > _ap.theoretical_max_records(),
+          f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
+finally:
+    _ap.LANES[:] = _o_lanes_v2
+check("V2 activation: LANES restored to the single inert lane after the probe",
+      len(_ap.LANES) == 1 and _ap.theoretical_max_records() == 620,
+      str(len(_ap.LANES)))
 
 # The lane's overrides must reach the ACTOR PAYLOAD, and must not touch
 # BASE_INPUT. Driven through the REAL _run_scrape with the fake-requests harness,
@@ -5859,10 +6175,10 @@ check("col_letter: rejects 0 rather than returning ''",
       _raises(lambda: _cl(0), ValueError))
 check("col_letter: rejects negatives", _raises(lambda: _cl(-1), ValueError))
 # The two real call sites, so a schema change that crosses Z fails HERE.
-check("col_letter: the QUEUE's real width lands on AC", _cl(len(_QC)) == "AC",
+check("col_letter: the QUEUE's real width lands on AD", _cl(len(_QC)) == "AD",
       f"{len(_QC)} cols -> {_cl(len(_QC))}")
-check("col_letter: Scored Posts' real width lands on AA",
-      _cl(len(_SPC)) == "AA", f"{len(_SPC)} cols -> {_cl(len(_SPC))}")
+check("col_letter: Scored Posts' real width lands on AE",
+      _cl(len(_SPC)) == "AE", f"{len(_SPC)} cols -> {_cl(len(_SPC))}")
 
 # The pure function being right is not the same as main() USING it. A mutant
 # restoring chr(ord("A") + n - 1) at the call site survived every test above,
@@ -5877,12 +6193,12 @@ try:
     _os.environ.update({"DUMP_TAB": _dr.QUEUE_TAB, "DUMP_FROM": "215", "DUMP_TO": "234"})
     _dr.main()
     check("dump_rows.main asks for the QUEUE range with a real A1 column (not '[')",
-          _asked == [f"'{_dr.QUEUE_TAB}'!A215:AC234"], str(_asked))
+          _asked == [f"'{_dr.QUEUE_TAB}'!A215:AD234"], str(_asked))
     _asked.clear()
     _os.environ.update({"DUMP_TAB": _dr.SCORED_POSTS_TAB, "DUMP_FROM": "957", "DUMP_TO": "966"})
     _dr.main()
-    check("dump_rows.main asks for the SCORED POSTS range (27 cols -> AA)",
-          _asked == [f"'{_dr.SCORED_POSTS_TAB}'!A957:AA966"], str(_asked))
+    check("dump_rows.main asks for the SCORED POSTS range (31 cols -> AE)",
+          _asked == [f"'{_dr.SCORED_POSTS_TAB}'!A957:AE966"], str(_asked))
     # DUMP_FROM=1 used to succeed (row 1 IS the header, so 'Scored Posts'!A1:X10
     # was a real, if useless, request). Schema.rect refuses lo < 2 and raises
     # ValueError -- uncaught, that is a traceback and a nonzero exit from an
@@ -6647,10 +6963,12 @@ try:
         check_geography_scope_parity, check_private_school_rule_absent,
         check_private_school_tier_present,
         check_scoring_calibration_heading, check_scoring_version_pins,
+        check_scoring_version_pins_v2, check_scoring_v2_gate_parity,
         check_surfaces,
         check_threshold_parity, check_verifier_identity, check_version_pins,
-        SCORING_PROMPT_PATH,
+        SCORING_PROMPT_PATH, SCORING_PROMPT_PATH_V2,
     )
+    from src import action_tier as _at_v2
 
     # --- check_rubric_substitution ---
     check("surface_preflight rubric_substitution: clean",
@@ -6721,6 +7039,91 @@ try:
     # The live files must agree with each other right now, argument-free.
     check("surface_preflight scoring_version_pins: live repo is consistent",
           check_scoring_version_pins() == [], str(check_scoring_version_pins()))
+
+    # --- check_scoring_version_pins_v2 (#295) ---
+    # The V2 multi-topic rubric versions as a VERBATIM `v2_patchedN` token in
+    # pin, header and filename -- no prose reassembly, unlike V1's leg. These
+    # fixtures use a SYNTHETIC bumped version so they test the parsing contract,
+    # not today's number; the live tree is asserted separately, argument-free.
+    _V2P_HEADER = "**Rubric version:** v2_patched7"
+    _V2P_NAME = "HuddleUp_Claude_Scoring_Prompt_V2_multitopic_v2_patched7.md"
+    _V2P_PIN = "v2_patched7"
+    check("surface_preflight scoring_version_pins_v2: clean",
+          check_scoring_version_pins_v2(_V2P_PIN, _V2P_HEADER, _V2P_NAME) == [],
+          str(check_scoring_version_pins_v2(_V2P_PIN, _V2P_HEADER, _V2P_NAME)))
+
+    # The drift this leg exists to catch: pin one patch behind a correctly
+    # named + headed rubric. Must fire against BOTH the header and the filename.
+    _r2v = check_scoring_version_pins_v2("v2_patched6", _V2P_HEADER, _V2P_NAME)
+    check("surface_preflight scoring_version_pins_v2: stale pin vs header detected",
+          bool(_r2v) and any("disagrees with V2 scoring rubric header" in p for p in _r2v),
+          str(_r2v))
+    check("surface_preflight scoring_version_pins_v2: stale pin vs filename detected",
+          bool(_r2v) and any("disagrees with V2 scoring rubric filename" in p for p in _r2v),
+          str(_r2v))
+
+    # Filename bumped, header forgotten -- the shape a rename invites.
+    _r3v = check_scoring_version_pins_v2(
+        _V2P_PIN, "**Rubric version:** v2_patched6", _V2P_NAME)
+    check("surface_preflight scoring_version_pins_v2: header/filename disagreement detected",
+          bool(_r3v) and any("header" in p and "filename" in p for p in _r3v),
+          str(_r3v))
+
+    _r4v = check_scoring_version_pins_v2(_V2P_PIN, "no header line at all", _V2P_NAME)
+    check("surface_preflight scoring_version_pins_v2: missing header line reported",
+          bool(_r4v) and any("could not locate" in p for p in _r4v), str(_r4v))
+    _r5v = check_scoring_version_pins_v2(_V2P_PIN, _V2P_HEADER, "some_unversioned_file.md")
+    check("surface_preflight scoring_version_pins_v2: unparseable filename reported",
+          bool(_r5v) and any("could not parse" in p for p in _r5v), str(_r5v))
+
+    # The live V2 files must agree with each other right now, argument-free.
+    check("surface_preflight scoring_version_pins_v2: live repo is consistent",
+          check_scoring_version_pins_v2() == [], str(check_scoring_version_pins_v2()))
+
+    # --- check_scoring_v2_gate_parity (#295 / #294 scale trap) ---
+    # The V2 rubric file's numeric gates and factor maxima must equal the
+    # src/action_tier.py V2 constants digit-for-digit. Needles are built from
+    # the constants exactly as the check does, so a fixture missing one proves
+    # the check discriminates that gate rather than passing on file presence.
+    check("surface_preflight scoring_v2_gate_parity: live repo is clean",
+          check_scoring_v2_gate_parity() == [], str(check_scoring_v2_gate_parity()))
+
+    _v2_live = SCORING_PROMPT_PATH_V2.read_text(encoding="utf-8")
+    # Remove the ICP-Path F1 gate from an otherwise-live copy -> must fire, and
+    # name the F1 gate specifically (not just "something is wrong").
+    _f1_needle = f"F1 ≥ {_at_v2.V2_ICP_F1_MIN}"
+    _v2_no_f1 = _v2_live.replace(_f1_needle, "F1 (gate removed)")
+    _rg1 = check_scoring_v2_gate_parity(_v2_no_f1)
+    check("surface_preflight scoring_v2_gate_parity: missing ICP F1 gate detected",
+          bool(_rg1) and any("ICP Path F1" in p for p in _rg1), str(_rg1))
+
+    # Remove the Exceptional-Post F2 exact-equality gate -> must fire.
+    _f2x_needle = f"F2 = {_at_v2.V2_EXCEPTIONAL_F2}"
+    _rg2 = check_scoring_v2_gate_parity(_v2_live.replace(_f2x_needle, "F2 (removed)"))
+    check("surface_preflight scoring_v2_gate_parity: missing Exceptional F2 gate detected",
+          bool(_rg2) and any("Exceptional Post F2" in p for p in _rg2), str(_rg2))
+
+    # Drop a Qualification_Type label the code writes verbatim -> must fire.
+    _rg3 = check_scoring_v2_gate_parity(
+        _v2_live.replace(_at_v2.V2_QUAL_DOUBLE, "DoubleX"))
+    check("surface_preflight scoring_v2_gate_parity: missing qual label detected",
+          bool(_rg3) and any("Qualification_Type" in p for p in _rg3), str(_rg3))
+
+    # Scale trap: a Core /100 rubric must never state a V1 /80 total threshold
+    # as a QUALIFY cutoff. Inject one and confirm the guard names it.
+    _rg4 = check_scoring_v2_gate_parity(
+        _v2_live + "\nCore ≥ 64 means Engage\n")
+    check("surface_preflight scoring_v2_gate_parity: V1 /80 Core threshold (scale trap) detected",
+          bool(_rg4) and any("scale trap" in p for p in _rg4), str(_rg4))
+
+    # Both new checks must be wired into check_surfaces() -- a check the suite
+    # cannot see is a check that does not guard the build (the P70 lesson).
+    import inspect as _i_v2
+    _cs_src = _i_v2.getsource(check_surfaces)
+    check("surface_preflight: check_scoring_version_pins_v2 is wired into check_surfaces()",
+          "check_scoring_version_pins_v2()" in _cs_src, _cs_src[:0])
+    check("surface_preflight: check_scoring_v2_gate_parity is wired into check_surfaces()",
+          "check_scoring_v2_gate_parity()" in _cs_src, _cs_src[:0])
 
     # --- check_private_school_rule_absent (Patch 57, INVERTED) ---
     # Guards a DELETED rule. Derek's 7/5/26 note took six days and a direct
@@ -7914,10 +8317,10 @@ except Exception as _sm_exc:  # noqa: BLE001
 # the SAME ranges the call sites currently hardcode by hand.
 from src.core import SCORED as _SCORED, QUEUE as _QUEUE, ENGAGEMENT as _ENGAGEMENT
 
-check("Schema: SCORED_POSTS_COLUMNS is the live 27-column width",
-      len(_SPC) == 27, len(_SPC))
-check("Schema: QUEUE_COLUMNS is the live 29-column width",
-      len(_QC) == 29, len(_QC))
+check("Schema: SCORED_POSTS_COLUMNS is the live 31-column width",
+      len(_SPC) == 31, len(_SPC))
+check("Schema: QUEUE_COLUMNS is the live 30-column width",
+      len(_QC) == 30, len(_QC))
 
 # Full-list ORDER assertions. The equivalence table below pins the A1
 # FORMATTING (that Schema quotes, joins, and letters correctly) but only for
@@ -7937,6 +8340,8 @@ check("Schema: SCORED_POSTS_COLUMNS full order is exactly the live header row",
           "F4_Score", "F5_Score", "F4_Reason", "Comment_Suggestion",
           "Auto_Skip_Triggered", "Auto_Skip_Reason", "Actioned", "Comment_Status",
           "Suppression_Reason", "F1_Reason", "F2_Reason", "Query",
+          "Scoring_Rubric_Version", "Conversation_Lane", "Lane_Priority",
+          "Qualification_Type",
       ], _SPC)
 check("Schema: QUEUE_COLUMNS full order is exactly the live header row",
       _QC == [
@@ -7946,7 +8351,7 @@ check("Schema: QUEUE_COLUMNS full order is exactly the live header row",
           "Escalation_Reason", "Reviewer_Decision", "Reviewer_Notes", "Reviewed_By",
           "Reviewed_At", "Posted_Status", "Posted_At", "Sync_Status",
           "Posted_Comment_ID", "Date_Added", "Closer_Move", "Human_Review_Notes",
-          "Assigned_Account", "Posted_By_Account",
+          "Assigned_Account", "Posted_By_Account", "Scoring_Rubric_Version",
       ], _QC)
 check("Schema: ENGAGEMENT_LOG_COLUMNS full order is exactly the live header row",
       _ELC == [
@@ -8353,7 +8758,7 @@ check("Schema: ENGAGEMENT_LOG_COLUMNS has no duplicate names",
 # assert the implementation against itself and prove nothing. If Schema ever
 # disagrees with one of these, the fix is almost certainly to Schema, not to
 # the literal: the literal is frozen to what the live sheet actually is.
-check("Schema: SCORED.all()", _SCORED.all() == "'Scored Posts'!A2:AA")
+check("Schema: SCORED.all()", _SCORED.all() == "'Scored Posts'!A2:AE")
 check("Schema: SCORED.cell(Comment_Status, 12)",
       _SCORED.cell("Comment_Status", 12) == "'Scored Posts'!W12")
 check("Schema: SCORED.cell(Suppression_Reason, 12)",
@@ -8380,7 +8785,7 @@ check("Schema: SCORED.cols(Post_URL, Author_LI_URL)",
 check("Schema: SCORED.col_range(Post_Text, 5, 40)",
       _SCORED.col_range("Post_Text", 5, 40) == "'Scored Posts'!H5:H40")
 check("Schema: QUEUE.all()",
-      _QUEUE.all() == "'Comment_Review_Queue'!A2:AC")
+      _QUEUE.all() == "'Comment_Review_Queue'!A2:AD")
 check("Schema: QUEUE.cell(Posted_Status, 9)",
       _QUEUE.cell("Posted_Status", 9) == "'Comment_Review_Queue'!U9")
 check("Schema: QUEUE.cell(Posted_Comment_ID, 9)",
@@ -8413,9 +8818,9 @@ check("Schema: SCORED.letter(Comment_Status)",
 check("Schema: QUEUE.letter(Human_Review_Notes) -- the past-Z case",
       _QUEUE.letter("Human_Review_Notes") == "AA")
 check("Schema: QUEUE.rect(215, 234) -- the exact dump_rows.py range",
-      _QUEUE.rect(215, 234) == "'Comment_Review_Queue'!A215:AC234")
+      _QUEUE.rect(215, 234) == "'Comment_Review_Queue'!A215:AD234")
 check("Schema: SCORED.rect(957, 966)",
-      _SCORED.rect(957, 966) == "'Scored Posts'!A957:AA966")
+      _SCORED.rect(957, 966) == "'Scored Posts'!A957:AE966")
 
 # ---- Schema validation: every bad call raises, nothing silently clamps ----
 check("Schema: unknown column via cell() raises",
@@ -12318,8 +12723,10 @@ _pop_expected_keys = {
     "AUTHOR_CONCURRENT_COMPANIES", "AUTHOR_DATA_GAPS",
     "POST_TEXT_FULL", "POST_TEXT_SCORING", "POST_DATE", "POST_LIKES_COUNT",
     "POST_COMMENTS_COUNT", "POST_URL", "QUERY", "TYPE",
+    # LANE [#296]: the scrape lane, stamped for rubric routing in scoring.run().
+    "LANE",
 }
-check("map_record: output key set is exactly 17 keys (was 15), "
+check("map_record: output key set is exactly 18 keys (LANE added at #296), "
       "AUTHOR_CONCURRENT_COMPANIES / AUTHOR_DATA_GAPS now present",
       set(_pop_mapped.keys()) == _pop_expected_keys
       and "AUTHOR_CONCURRENT_COMPANIES" in _pop_mapped
@@ -13053,6 +13460,118 @@ _bare_tuple = '"Engage", "Usually Engage"'
 for _bt_path in ("src/generation.py", "src/scoring.py"):
     _bt_text = open(_bt_path, encoding="utf-8").read()
     check(f"no bare eligibility tuple in {_bt_path}", _bare_tuple not in _bt_text)
+
+# --- src/action_tier.py: V2 multi-topic qualification gates [ticket #294] --
+# The V2 3-factor / 100 ladder, parallel to the V1 /80 ladder above. Ported
+# from the finalized "V2 multi-topic Scoring Rubric Cheat Sheet" tab: ICP Path
+# F1>=30 AND F2>=22 AND F3>=10; Exceptional Post Path F2==35 AND F3>=16 (any
+# F1); Double = both. Qualification_Type + ACTION are DERIVED, never read from
+# the model (Patch 46). Every gate below is mutation-verified against
+# src/action_tier.py -- see the session's mutation log.
+import inspect as _v2_inspect
+
+# SCALE TRAP (AC #1): the V2 scale is /100, not V1's /80, and the V2 gate
+# numbers must NOT be the V1 45/64/24 total thresholds. These discriminate the
+# scales so a copied V1 threshold fails loudly.
+check("action_tier.V2_CORE_MAX is 100 (F1/45 + F2/35 + F3/20)",
+      action_tier.V2_CORE_MAX == 100
+      and action_tier.V2_F1_MAX + action_tier.V2_F2_MAX + action_tier.V2_F3_MAX == 100,
+      str(action_tier.V2_CORE_MAX))
+check("action_tier V2 Core scale is NOT the V1 /80 total scale",
+      action_tier.V2_CORE_MAX != 80)
+check("action_tier V2 ICP gates are NOT copied from V1 /80 thresholds",
+      action_tier.V2_ICP_F1_MIN not in (action_tier.ENGAGE_MIN,
+                                        action_tier.USUALLY_ENGAGE_MIN,
+                                        action_tier.MIN_NON_SKIP_TOTAL)
+      and action_tier.V2_ICP_F1_MIN == 30
+      and action_tier.V2_ICP_F2_MIN == 22
+      and action_tier.V2_ICP_F3_MIN == 10,
+      f"{action_tier.V2_ICP_F1_MIN}/{action_tier.V2_ICP_F2_MIN}/{action_tier.V2_ICP_F3_MIN}")
+check("action_tier V2 Exceptional gate is F2==35 (exact) AND F3>=16",
+      action_tier.V2_EXCEPTIONAL_F2 == 35
+      and action_tier.V2_EXCEPTIONAL_F2 == action_tier.V2_F2_MAX
+      and action_tier.V2_EXCEPTIONAL_F3_MIN == 16)
+
+# ICP-path boundaries (AC #4). Hold two factors at their floor and walk the
+# third across its threshold. Each pair is a mutation discriminator: bump any
+# floor by 1 and the "at boundary qualifies" half fails.
+check("V2 ICP F1 boundary: 30 qualifies",
+      action_tier.passes_icp_path(30, 22, 10) is True)
+check("V2 ICP F1 boundary: 29 does NOT qualify",
+      action_tier.passes_icp_path(29, 22, 10) is False)
+check("V2 ICP F2 boundary: 22 qualifies",
+      action_tier.passes_icp_path(30, 22, 10) is True)
+check("V2 ICP F2 boundary: 21 does NOT qualify",
+      action_tier.passes_icp_path(30, 21, 10) is False)
+check("V2 ICP F3 boundary: 10 qualifies",
+      action_tier.passes_icp_path(30, 22, 10) is True)
+check("V2 ICP F3 boundary: 9 does NOT qualify",
+      action_tier.passes_icp_path(30, 22, 9) is False)
+
+# Exceptional-path boundaries (AC #4). F2 is an EXACT equality on 35, so both
+# 34 (below) and a hypothetical over-max must fail the F2 term; F3 is a floor.
+check("V2 Exceptional F2 boundary: 35 with F3 16 qualifies",
+      action_tier.passes_exceptional_path(35, 16) is True)
+check("V2 Exceptional F2 boundary: 34 does NOT qualify (exact ==35)",
+      action_tier.passes_exceptional_path(34, 16) is False)
+check("V2 Exceptional F2 at ICP floor 22 does NOT qualify (needs ==35)",
+      action_tier.passes_exceptional_path(22, 20) is False)
+check("V2 Exceptional F3 boundary: 16 qualifies",
+      action_tier.passes_exceptional_path(35, 16) is True)
+check("V2 Exceptional F3 boundary: 15 does NOT qualify",
+      action_tier.passes_exceptional_path(35, 15) is False)
+# F1 is structurally absent from the Exceptional gate: same F2/F3, F1 swept
+# from 0 to max, decision unchanged. Discriminates any accidental F1 term.
+check("V2 Exceptional path ignores F1 (0 vs 45 identical)",
+      action_tier.passes_exceptional_path(35, 16) is True
+      and len(_v2_inspect.signature(action_tier.passes_exceptional_path).parameters) == 2)
+
+# Qualification_Type derivation across all four outcomes (AC #4).
+# Double: passes both -> needs F1>=30, F2==35, F3>=16.
+check("V2 qual Double: F1 30 F2 35 F3 16 -> Double Priority",
+      action_tier.v2_qualification_type(30, 35, 16) == action_tier.V2_QUAL_DOUBLE)
+# ICP-only: F2 22 (not 35) so exceptional fails; ICP passes.
+check("V2 qual ICP-only: F1 30 F2 22 F3 10 -> Priority ICP",
+      action_tier.v2_qualification_type(30, 22, 10) == action_tier.V2_QUAL_ICP)
+# A Double-shaped F2/F3 but F3 15 drops exceptional (needs 16); ICP still holds
+# (F3 15>=10) -> Priority ICP. Discriminates the two F3 floors (10 vs 16).
+check("V2 qual: F1 30 F2 35 F3 15 -> Priority ICP (F3 below exceptional 16)",
+      action_tier.v2_qualification_type(30, 35, 15) == action_tier.V2_QUAL_ICP)
+# Exceptional-only: F1 0 fails ICP; F2 35 F3 16 passes exceptional.
+check("V2 qual Exceptional-only: F1 0 F2 35 F3 16 -> Priority Exceptional Post",
+      action_tier.v2_qualification_type(0, 35, 16) == action_tier.V2_QUAL_EXCEPTIONAL)
+# A Double-shaped F2/F3 but F1 29 drops ICP; exceptional holds -> Exceptional.
+check("V2 qual: F1 29 F2 35 F3 16 -> Priority Exceptional Post (F1 below ICP 30)",
+      action_tier.v2_qualification_type(29, 35, 16) == action_tier.V2_QUAL_EXCEPTIONAL)
+# None: below every floor.
+check("V2 qual none: F1 29 F2 21 F3 9 -> '' (unqualified)",
+      action_tier.v2_qualification_type(29, 21, 9) == action_tier.V2_QUAL_NONE)
+
+# v2_tier: (Qualification_Type, ACTION), and ACTION routes through is_eligible
+# (AC #3). Both qualified actions are eligible; unqualified is Skip and NOT
+# eligible -- the load-bearing supply assertion.
+_v2_tier_cases = [
+    ((30, 35, 16), action_tier.V2_QUAL_DOUBLE, "Engage", True),
+    ((30, 22, 10), action_tier.V2_QUAL_ICP, "Usually Engage", True),
+    ((0, 35, 16), action_tier.V2_QUAL_EXCEPTIONAL, "Usually Engage", True),
+    ((29, 21, 9), action_tier.V2_QUAL_NONE, "Skip", False),
+]
+for _vt_f, _vt_q, _vt_a, _vt_elig in _v2_tier_cases:
+    _vt_got_q, _vt_got_a = action_tier.v2_tier(*_vt_f)
+    check(f"v2_tier{_vt_f} -> ({_vt_q!r}, {_vt_a!r})",
+          _vt_got_q == _vt_q and _vt_got_a == _vt_a, f"{_vt_got_q!r},{_vt_got_a!r}")
+    check(f"v2_tier{_vt_f} ACTION eligibility via is_eligible is {_vt_elig}",
+          action_tier.is_eligible(_vt_got_a) is _vt_elig)
+
+# AC #5: lane priority is NOT an input to Core / qualification here. Structural
+# proof -- every V2 decision function takes exactly the three factor scores and
+# nothing else, so a priority term cannot reach the score or the gate.
+for _v2_fn in (action_tier.passes_icp_path,
+               action_tier.v2_qualification_type,
+               action_tier.v2_tier):
+    _v2_params = list(_v2_inspect.signature(_v2_fn).parameters)
+    check(f"action_tier.{_v2_fn.__name__} takes only (f1, f2, f3) -- no lane priority",
+          _v2_params == ["f1", "f2", "f3"], str(_v2_params))
 
 # --- poster_canary.py + the external dispatcher [2026-08-07] ---------------
 # The canary exists to alert on ABSENCE, which is the one thing nothing else
