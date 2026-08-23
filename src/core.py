@@ -469,6 +469,14 @@ PS_SKIPPED_EXPIRED = "Skipped: expired before posting"  # Phase B guard
 
 RUBRIC_VERSION = "v1.30"
 SCORING_RUBRIC_VERSION = "v7_patched59"
+# The V2 multi-topic scoring rubric is a SEPARATE line from the literacy
+# v7_patched* rubric (3 factors / 100, not 5 / 80). It versions independently
+# as v2_patchedN -- the same token appears in this pin, the rubric filename, and
+# the rubric header, guarded by surface_preflight.check_scoring_version_pins_v2.
+# Stamped onto V2-armed rows via Scoring_Rubric_Version so a V2-vs-V1 yield
+# trial can be sliced by arm. Nothing scores on it until the V2 lane routing
+# lands (#296/#297); this pin + the rubric FILE are the #295 go-live gate.
+SCORING_RUBRIC_VERSION_V2 = "v2_patched0"
 
 # ---- scoring-rubric rule invariants -------------------------------------
 # NEITHER of these constants is read on the runtime path, and that is not an

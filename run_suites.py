@@ -160,7 +160,25 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2111), # 2078 -> 2111: +33 for the V2 multi-topic
+    ("tests_logic.py", 2125), # 2111 -> 2125: +14 for the V2 scoring rubric
+    # FILE port + drift guards (ticket #295, the #292 go-live gate). Two new
+    # surface_preflight checks over the new rubric FILE
+    # (HuddleUp_Claude_Scoring_Prompt_V2_multitopic_v2_patched0.md):
+    # check_scoring_version_pins_v2 (+7: clean; stale pin vs header AND vs
+    # filename; header/filename disagreement; missing header; unparseable
+    # filename; live-repo argument-free) and check_scoring_v2_gate_parity
+    # (+5: live clean; a live copy with the ICP F1 gate removed fires naming
+    # 'ICP Path F1'; Exceptional F2 exact gate removed fires; a dropped
+    # Qualification_Type label fires; an injected V1 /80 'Core >= 64' cutoff
+    # fires as the scale trap) plus both wired-into-check_surfaces() asserts
+    # (+2). The gate-parity needles are BUILT from the src/action_tier.py V2
+    # constants exactly as the check builds them, so reverting a constant (or
+    # the file) fires by name -- mutation-verified for F1/F2/F3/Core-max,
+    # Exceptional==, qual label, and scale trap, each reverted. The frozen
+    # KNOWN_SURFACE_PROBLEMS baseline is unchanged (both new checks clean on the
+    # live tree). RECOUNTED from `python tests_logic.py | grep -c '^PASS'` =
+    # 2125, not derived by addition. [ticket #295, 2026-08-23]
+    # 2078 -> 2111: +33 for the V2 multi-topic
     # qualification gates in src/action_tier.py (ticket #294) -- a SECOND ladder
     # parallel to V1's /80 one, on the /100 Core scale (F1/45 + F2/35 + F3/20).
     # Scale-trap guards (+4: Core==100!=80, V2 ICP gates not copied from V1's

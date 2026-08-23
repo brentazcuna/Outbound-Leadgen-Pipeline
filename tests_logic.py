@@ -6647,10 +6647,12 @@ try:
         check_geography_scope_parity, check_private_school_rule_absent,
         check_private_school_tier_present,
         check_scoring_calibration_heading, check_scoring_version_pins,
+        check_scoring_version_pins_v2, check_scoring_v2_gate_parity,
         check_surfaces,
         check_threshold_parity, check_verifier_identity, check_version_pins,
-        SCORING_PROMPT_PATH,
+        SCORING_PROMPT_PATH, SCORING_PROMPT_PATH_V2,
     )
+    from src import action_tier as _at_v2
 
     # --- check_rubric_substitution ---
     check("surface_preflight rubric_substitution: clean",
@@ -6721,6 +6723,91 @@ try:
     # The live files must agree with each other right now, argument-free.
     check("surface_preflight scoring_version_pins: live repo is consistent",
           check_scoring_version_pins() == [], str(check_scoring_version_pins()))
+
+    # --- check_scoring_version_pins_v2 (#295) ---
+    # The V2 multi-topic rubric versions as a VERBATIM `v2_patchedN` token in
+    # pin, header and filename -- no prose reassembly, unlike V1's leg. These
+    # fixtures use a SYNTHETIC bumped version so they test the parsing contract,
+    # not today's number; the live tree is asserted separately, argument-free.
+    _V2P_HEADER = "**Rubric version:** v2_patched7"
+    _V2P_NAME = "HuddleUp_Claude_Scoring_Prompt_V2_multitopic_v2_patched7.md"
+    _V2P_PIN = "v2_patched7"
+    check("surface_preflight scoring_version_pins_v2: clean",
+          check_scoring_version_pins_v2(_V2P_PIN, _V2P_HEADER, _V2P_NAME) == [],
+          str(check_scoring_version_pins_v2(_V2P_PIN, _V2P_HEADER, _V2P_NAME)))
+
+    # The drift this leg exists to catch: pin one patch behind a correctly
+    # named + headed rubric. Must fire against BOTH the header and the filename.
+    _r2v = check_scoring_version_pins_v2("v2_patched6", _V2P_HEADER, _V2P_NAME)
+    check("surface_preflight scoring_version_pins_v2: stale pin vs header detected",
+          bool(_r2v) and any("disagrees with V2 scoring rubric header" in p for p in _r2v),
+          str(_r2v))
+    check("surface_preflight scoring_version_pins_v2: stale pin vs filename detected",
+          bool(_r2v) and any("disagrees with V2 scoring rubric filename" in p for p in _r2v),
+          str(_r2v))
+
+    # Filename bumped, header forgotten -- the shape a rename invites.
+    _r3v = check_scoring_version_pins_v2(
+        _V2P_PIN, "**Rubric version:** v2_patched6", _V2P_NAME)
+    check("surface_preflight scoring_version_pins_v2: header/filename disagreement detected",
+          bool(_r3v) and any("header" in p and "filename" in p for p in _r3v),
+          str(_r3v))
+
+    _r4v = check_scoring_version_pins_v2(_V2P_PIN, "no header line at all", _V2P_NAME)
+    check("surface_preflight scoring_version_pins_v2: missing header line reported",
+          bool(_r4v) and any("could not locate" in p for p in _r4v), str(_r4v))
+    _r5v = check_scoring_version_pins_v2(_V2P_PIN, _V2P_HEADER, "some_unversioned_file.md")
+    check("surface_preflight scoring_version_pins_v2: unparseable filename reported",
+          bool(_r5v) and any("could not parse" in p for p in _r5v), str(_r5v))
+
+    # The live V2 files must agree with each other right now, argument-free.
+    check("surface_preflight scoring_version_pins_v2: live repo is consistent",
+          check_scoring_version_pins_v2() == [], str(check_scoring_version_pins_v2()))
+
+    # --- check_scoring_v2_gate_parity (#295 / #294 scale trap) ---
+    # The V2 rubric file's numeric gates and factor maxima must equal the
+    # src/action_tier.py V2 constants digit-for-digit. Needles are built from
+    # the constants exactly as the check does, so a fixture missing one proves
+    # the check discriminates that gate rather than passing on file presence.
+    check("surface_preflight scoring_v2_gate_parity: live repo is clean",
+          check_scoring_v2_gate_parity() == [], str(check_scoring_v2_gate_parity()))
+
+    _v2_live = SCORING_PROMPT_PATH_V2.read_text(encoding="utf-8")
+    # Remove the ICP-Path F1 gate from an otherwise-live copy -> must fire, and
+    # name the F1 gate specifically (not just "something is wrong").
+    _f1_needle = f"F1 ≥ {_at_v2.V2_ICP_F1_MIN}"
+    _v2_no_f1 = _v2_live.replace(_f1_needle, "F1 (gate removed)")
+    _rg1 = check_scoring_v2_gate_parity(_v2_no_f1)
+    check("surface_preflight scoring_v2_gate_parity: missing ICP F1 gate detected",
+          bool(_rg1) and any("ICP Path F1" in p for p in _rg1), str(_rg1))
+
+    # Remove the Exceptional-Post F2 exact-equality gate -> must fire.
+    _f2x_needle = f"F2 = {_at_v2.V2_EXCEPTIONAL_F2}"
+    _rg2 = check_scoring_v2_gate_parity(_v2_live.replace(_f2x_needle, "F2 (removed)"))
+    check("surface_preflight scoring_v2_gate_parity: missing Exceptional F2 gate detected",
+          bool(_rg2) and any("Exceptional Post F2" in p for p in _rg2), str(_rg2))
+
+    # Drop a Qualification_Type label the code writes verbatim -> must fire.
+    _rg3 = check_scoring_v2_gate_parity(
+        _v2_live.replace(_at_v2.V2_QUAL_DOUBLE, "DoubleX"))
+    check("surface_preflight scoring_v2_gate_parity: missing qual label detected",
+          bool(_rg3) and any("Qualification_Type" in p for p in _rg3), str(_rg3))
+
+    # Scale trap: a Core /100 rubric must never state a V1 /80 total threshold
+    # as a QUALIFY cutoff. Inject one and confirm the guard names it.
+    _rg4 = check_scoring_v2_gate_parity(
+        _v2_live + "\nCore ≥ 64 means Engage\n")
+    check("surface_preflight scoring_v2_gate_parity: V1 /80 Core threshold (scale trap) detected",
+          bool(_rg4) and any("scale trap" in p for p in _rg4), str(_rg4))
+
+    # Both new checks must be wired into check_surfaces() -- a check the suite
+    # cannot see is a check that does not guard the build (the P70 lesson).
+    import inspect as _i_v2
+    _cs_src = _i_v2.getsource(check_surfaces)
+    check("surface_preflight: check_scoring_version_pins_v2 is wired into check_surfaces()",
+          "check_scoring_version_pins_v2()" in _cs_src, _cs_src[:0])
+    check("surface_preflight: check_scoring_v2_gate_parity is wired into check_surfaces()",
+          "check_scoring_v2_gate_parity()" in _cs_src, _cs_src[:0])
 
     # --- check_private_school_rule_absent (Patch 57, INVERTED) ---
     # Guards a DELETED rule. Derek's 7/5/26 note took six days and a direct
