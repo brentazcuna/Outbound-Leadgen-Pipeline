@@ -158,12 +158,13 @@ Reconcile against `usageTotalUsd` across the whole run list, always.
 
 ## 3. Keywords
 
-**Live set: 31 queries** — `TIER1_QUERIES` (5) + `TIER2_QUERIES` (5) +
-`MANDATE_QUERIES` (8) + `CANDIDATE_QUERIES` (13, on trial since P86),
+**Live set: 117 queries** — lane A's 31 (`TIER1_QUERIES` 5 + `TIER2_QUERIES` 5 +
+`MANDATE_QUERIES` 8 + `CANDIDATE_QUERIES` 13, on trial since P86) plus the V2
+multi-topic arm's 86 (`V2_QUERIES`), active since #312 (2026-08-24),
 `src/apify_client.py`.
-<!-- count: live_queries=31 --><!-- count: tier1_queries=5 -->
+<!-- count: live_queries=117 --><!-- count: tier1_queries=5 -->
 <!-- count: tier2_queries=5 --><!-- count: mandate_queries=8 -->
-<!-- count: candidate_queries=13 -->
+<!-- count: candidate_queries=13 --><!-- count: v2_queries=86 -->
 
 **This line said 18 until 2026-08-13** — it predated P86's 13 candidate
 strings and understated the live set by 42%, in the file CLAUDE.md and the

@@ -2491,10 +2491,11 @@ try:
     check("B7: merged item count from scrape_lane cannot exceed theoretical_max_records()",
           len(_items6) <= _ap.theoretical_max_records(),
           f"{len(_items6)} > {_ap.theoretical_max_records()}")
-    check("B7: this edge case actually reaches the theoretical bound exactly "
-          "(a real test of the inequality, not one that passes vacuously under it)",
-          len(_items6) == _ap.theoretical_max_records(),
-          f"{len(_items6)} != {_ap.theoretical_max_records()}")
+    check("B7: this edge case actually reaches LANE A's own bound exactly "
+          "(a real test of the inequality, not one that passes vacuously under it) "
+          "-- lane A only; theoretical_max_records() now also sums the V2 lane",
+          len(_items6) == len(_q6) * _cap6,
+          f"{len(_items6)} != {len(_q6) * _cap6}")
 
     # 7. P85: batching partitions each pass. No batch exceeds the ceiling,
     # every query is asked exactly once per pass, and overrides reach EVERY
@@ -4988,7 +4989,11 @@ finally:
 # query gone, maxPosts still 20), which should only ever change deliberately.
 _lane_label, _lane_q, _lane_ov = _ap.LANES[0]
 
-check("lane: exactly one lane ships", len(_ap.LANES) == 1, str([l[0] for l in _ap.LANES]))
+check("lane: two lanes ship -- A (literacy/mandate) + V2 (multi-topic, active #312)",
+      len(_ap.LANES) == 2
+      and _ap.lane_id_of(_ap.LANES[0][0]) == "A"
+      and _ap.lane_id_of(_ap.LANES[1][0]) == "V2",
+      str([l[0] for l in _ap.LANES]))
 check("lane: override pins code 67", _lane_ov == {"authorsIndustryId": ["67"]}, str(_lane_ov))
 check("lane: 31 queries (18 shipped + P86's 13 candidates on trial)",
       len(_lane_q) == 31, str(len(_lane_q)))
@@ -5044,8 +5049,9 @@ check("lane: maxPosts stays 20 (marginal post is worthless past 21 days)",
 check("B7: ceiling exceeds the theoretical max",
       _ap.b7_ceiling() > _ap.theoretical_max_records(),
       f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
-check("B7: theoretical max is queries x maxPosts",
-      _ap.theoretical_max_records() == len(_lane_q) * _ap.BASE_INPUT["maxPosts"],
+check("B7: theoretical max sums each lane's own cap -- lane A (31 x 20) + V2 (86 x 3)",
+      _ap.theoretical_max_records()
+      == len(_lane_q) * _ap.BASE_INPUT["maxPosts"] + len(_ap.V2_QUERIES) * 3,
       str(_ap.theoretical_max_records()))
 # A legitimately-large live cycle must sit under the ceiling -- otherwise B7
 # trips by design on a healthy run.
@@ -5108,21 +5114,22 @@ try:
           str(_ap.theoretical_max_records()))
 finally:
     _ap.LANES[:] = _o_lanes
-check("B7: shipped bound is unchanged by the override cases",
-      _ap.theoretical_max_records() == 620 and _ap.b7_ceiling() == 837,
+check("B7: shipped bound restored after the override cases -- lane A 620 + V2 258 = 878",
+      _ap.theoretical_max_records() == 878 and _ap.b7_ceiling() == 1185,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
-# --- V2 MULTI-TOPIC LANE, WIRED BUT INERT [#298 go-live] -------------------
-# The go-live flip lands the V2 arm as DATA and leaves it OFF (Brent, 2026-08-24:
-# land the wiring, keep V2 inert until its queries are settled). These pin that
-# the wiring is complete AND that it changes nothing live until activated.
+# --- V2 MULTI-TOPIC LANE, ACTIVE [#298 wiring, #312 activation] -------------
+# The V2 arm was wired inert on 2026-08-24 (#298) and ACTIVATED the same day at
+# maxPosts 3 (#312, Brent's call, accepting that a cap exhaustion can starve the
+# live V1 lane until the Apify reset). These pin that the wiring is complete AND
+# that the lane is now part of the live config.
 
-# INERT: the live config is exactly lane A. If V2_LANE ever leaks into LANES,
-# theoretical_max/live_queries jump and these fail loudly.
-check("V2 inert: V2_LANE is NOT in the live LANES list",
-      _ap.V2_LANE not in _ap.LANES and len(_ap.LANES) == 1, str(len(_ap.LANES)))
-check("V2 inert: the live query count and B7 bound are untouched",
-      _ap.theoretical_max_records() == 620 and _ap.b7_ceiling() == 837,
+# ACTIVE: the live config is lane A + V2. If V2_LANE is ever re-commented,
+# theoretical_max/live_queries drop back and these fail loudly.
+check("V2 active: V2_LANE IS in the live LANES list (2 lanes)",
+      _ap.V2_LANE in _ap.LANES and len(_ap.LANES) == 2, str(len(_ap.LANES)))
+check("V2 active: the live query count and B7 bound include the V2 arm",
+      _ap.theoretical_max_records() == 878 and _ap.b7_ceiling() == 1185,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
 # BINDING: the lane id "V2" routes to the V2 rubric; the fail-safe still holds
@@ -5139,9 +5146,9 @@ check("V2 binding: an unmapped lane still fails safe to V1 (never V2)",
 # here (it lives in the V2 rubric), so the third tuple must carry no country/geo
 # field -- only postedLimit + the industry code.
 _v2_ov = _ap.V2_LANE[2]
-check("V2 overrides: postedLimit 48h + code 67 + maxPosts 2 (cost-fit #309), and "
-      "NO actor geography key",
-      _v2_ov == {"authorsIndustryId": ["67"], "postedLimit": "48h", "maxPosts": 2},
+check("V2 overrides: postedLimit 48h + code 67 + maxPosts 3 (cost-fit #309, raised "
+      "to 3 at activation), and NO actor geography key",
+      _v2_ov == {"authorsIndustryId": ["67"], "postedLimit": "48h", "maxPosts": 3},
       str(_v2_ov))
 
 # QUERY POOL: derived from the ratified taxonomy, active lanes only, deduped.
@@ -5179,32 +5186,35 @@ check("V2 taxonomy: Other is the only Inactive lane",
       _by_pri.get(_ap.LANE_PRIORITY_INACTIVE) == {"Other"},
       str(_by_pri.get(_ap.LANE_PRIORITY_INACTIVE)))
 
-# ACTIVATION PROOF: appending V2_LANE to LANES makes theoretical_max_records /
-# B7 read its per-lane override (this is #298's "B7 reads the V2 lane's
-# overrides" criterion), and the ceiling still clears the raised bound. Proven
-# without going live -- the lane is restored immediately.
-#
-# The V2 lane is cost-fit to maxPosts 2 (#309), so the bound with V2 active is
-# 31x20 (lane A, inherits BASE 20) + 86x2 (V2) = 792, NOT (31+86)x20 = 2340. This
-# is the whole point of the cost-fit: 86 terms still fire every day (lane-neutral,
-# #304), just at reduced depth, keeping spend under the Apify cap.
-check("V2 cost-fit: the V2 override carries maxPosts 2, applied lane-wide (#309)",
-      _ap.V2_LANE[2].get("maxPosts") == 2, str(_ap.V2_LANE[2]))
+# ACTIVE-STATE + DEACTIVATION PROOF: the V2 lane is live at maxPosts 3, so the
+# bound reads its per-lane override (this is #298's "B7 reads the V2 lane's
+# overrides" criterion, now realised live). The V2 lane is cost-fit to maxPosts 3
+# (#309, raised 2->3 at activation), so the live bound is 31x20 (lane A, inherits
+# BASE 20) + 86x3 (V2) = 878, NOT (31+86)x20 = 2340. That is the whole point of
+# the cost-fit: 86 terms still fire every day (lane-neutral, #304), just at
+# reduced depth, keeping spend within the Apify cap.
+check("V2 cost-fit: the V2 override carries maxPosts 3, applied lane-wide (#309/#312)",
+      _ap.V2_LANE[2].get("maxPosts") == 3, str(_ap.V2_LANE[2]))
+check("V2 active: theoretical_max is 31x20 + 86x3 = 878 (lane A at BASE maxPosts 20, "
+      "V2 cost-fit at maxPosts 3)",
+      _ap.theoretical_max_records() == 31 * 20 + 86 * 3
+      and _ap.theoretical_max_records() == 878,
+      str(_ap.theoretical_max_records()))
+check("V2 active: B7 ceiling still clears the raised bound",
+      _ap.b7_ceiling() > _ap.theoretical_max_records(),
+      f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
+# DEACTIVATION: re-commenting V2_LANE (removing it from LANES) drops the bound
+# back to lane A's 620 -- the one-line revert path, proven then restored.
 _o_lanes_v2 = list(_ap.LANES)
 try:
-    _ap.LANES.append(_ap.V2_LANE)
-    check("V2 activation: theoretical_max is 31x20 + 86x2 = 792 (lane A at BASE "
-          "maxPosts 20, V2 cost-fit at maxPosts 2)",
-          _ap.theoretical_max_records() == 31 * 20 + 86 * 2
-          and _ap.theoretical_max_records() == 792,
-          str(_ap.theoretical_max_records()))
-    check("V2 activation: B7 ceiling still clears the raised bound",
-          _ap.b7_ceiling() > _ap.theoretical_max_records(),
-          f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
+    _ap.LANES[:] = [_l for _l in _ap.LANES if _l is not _ap.V2_LANE]
+    check("V2 deactivation: removing V2_LANE returns the bound to lane A alone (620)",
+          len(_ap.LANES) == 1 and _ap.theoretical_max_records() == 620,
+          str(len(_ap.LANES)))
 finally:
     _ap.LANES[:] = _o_lanes_v2
-check("V2 activation: LANES restored to the single inert lane after the probe",
-      len(_ap.LANES) == 1 and _ap.theoretical_max_records() == 620,
+check("V2 active: LANES restored to both lanes after the deactivation probe",
+      len(_ap.LANES) == 2 and _ap.theoretical_max_records() == 878,
       str(len(_ap.LANES)))
 
 # The lane's overrides must reach the ACTOR PAYLOAD, and must not touch
@@ -7776,9 +7786,9 @@ try:
     _qc = _derived_counts()
     check("surface_preflight query_count_claims: the derived counts are COMPUTED "
           "from the real lists, not mirrored arithmetic -- live_queries is what "
-          "LANES actually holds",
+          "LANES actually holds (lane A's four sublists + the active V2 arm)",
           _qc["live_queries"] == _qc["tier1_queries"] + _qc["tier2_queries"]
-          + _qc["mandate_queries"] + _qc["candidate_queries"],
+          + _qc["mandate_queries"] + _qc["candidate_queries"] + _qc["v2_queries"],
           str(_qc))
 
     _qc_ok = f"# count: live_queries = {_qc['live_queries']}\n"
@@ -7838,11 +7848,18 @@ try:
     # query and re-checking").
     import src.apify_client as _qc_ac  # noqa: E402
     _qc_orig = _qc_ac.CANDIDATE_QUERIES
+    _qc_orig_lanes = list(_qc_ac.LANES)   # snapshot; restore this, never rebuild
     try:
         _qc_ac.CANDIDATE_QUERIES = list(_qc_orig) + ["a newly added query"]
-        _qc_ac.LANES = [(_n, _qc_ac.TIER1_QUERIES + _qc_ac.TIER2_QUERIES
-                         + _qc_ac.MANDATE_QUERIES + _qc_ac.CANDIDATE_QUERIES, _o)
-                        for _n, _q, _o in _qc_ac.LANES]
+        # Rebuild ONLY lane A's query list from its sublists -- it is the lane
+        # composed from them. Rebuilding EVERY lane here (the old code) copied
+        # lane A's queries over the active V2 arm's 86, corrupting LANES for
+        # every later check; the probe must leave V2_LANE untouched.
+        _qc_ac.LANES = [
+            (_n, (_qc_ac.TIER1_QUERIES + _qc_ac.TIER2_QUERIES
+                  + _qc_ac.MANDATE_QUERIES + _qc_ac.CANDIDATE_QUERIES)
+                 if _qc_ac.lane_id_of(_n) == "A" else _q, _o)
+            for _n, _q, _o in _qc_ac.LANES]
         _qc_after = check_query_count_claims()
         check("surface_preflight query_count_claims: ADDING A QUERY breaks every "
               "surface that states the old total -- both files, not just one",
@@ -7852,9 +7869,7 @@ try:
               str(_qc_after)[:300])
     finally:
         _qc_ac.CANDIDATE_QUERIES = _qc_orig
-        _qc_ac.LANES = [(_n, _qc_ac.TIER1_QUERIES + _qc_ac.TIER2_QUERIES
-                         + _qc_ac.MANDATE_QUERIES + _qc_ac.CANDIDATE_QUERIES, _o)
-                        for _n, _q, _o in _qc_ac.LANES]
+        _qc_ac.LANES = _qc_orig_lanes
     check("surface_preflight query_count_claims: the module is restored after the "
           "append probe (a leaked mutation would corrupt every later check)",
           check_query_count_claims() == [], str(check_query_count_claims()))
