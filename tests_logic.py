@@ -5139,8 +5139,10 @@ check("V2 binding: an unmapped lane still fails safe to V1 (never V2)",
 # here (it lives in the V2 rubric), so the third tuple must carry no country/geo
 # field -- only postedLimit + the industry code.
 _v2_ov = _ap.V2_LANE[2]
-check("V2 overrides: postedLimit 48h + code 67, and NO actor geography key",
-      _v2_ov == {"authorsIndustryId": ["67"], "postedLimit": "48h"}, str(_v2_ov))
+check("V2 overrides: postedLimit 48h + code 67 + maxPosts 2 (cost-fit #309), and "
+      "NO actor geography key",
+      _v2_ov == {"authorsIndustryId": ["67"], "postedLimit": "48h", "maxPosts": 2},
+      str(_v2_ov))
 
 # QUERY POOL: derived from the ratified taxonomy, active lanes only, deduped.
 check("V2 queries: 86, unique, and every one comes from an ACTIVE lane's terms",
@@ -5181,11 +5183,21 @@ check("V2 taxonomy: Other is the only Inactive lane",
 # B7 read its per-lane override (this is #298's "B7 reads the V2 lane's
 # overrides" criterion), and the ceiling still clears the raised bound. Proven
 # without going live -- the lane is restored immediately.
+#
+# The V2 lane is cost-fit to maxPosts 2 (#309), so the bound with V2 active is
+# 31x20 (lane A, inherits BASE 20) + 86x2 (V2) = 792, NOT (31+86)x20 = 2340. This
+# is the whole point of the cost-fit: 86 terms still fire every day (lane-neutral,
+# #304), just at reduced depth, keeping spend under the Apify cap.
+check("V2 cost-fit: the V2 override carries maxPosts 2, applied lane-wide (#309)",
+      _ap.V2_LANE[2].get("maxPosts") == 2, str(_ap.V2_LANE[2]))
 _o_lanes_v2 = list(_ap.LANES)
 try:
     _ap.LANES.append(_ap.V2_LANE)
-    check("V2 activation: theoretical_max reads BOTH lanes' queries at maxPosts 20",
-          _ap.theoretical_max_records() == (31 + 86) * 20, str(_ap.theoretical_max_records()))
+    check("V2 activation: theoretical_max is 31x20 + 86x2 = 792 (lane A at BASE "
+          "maxPosts 20, V2 cost-fit at maxPosts 2)",
+          _ap.theoretical_max_records() == 31 * 20 + 86 * 2
+          and _ap.theoretical_max_records() == 792,
+          str(_ap.theoretical_max_records()))
     check("V2 activation: B7 ceiling still clears the raised bound",
           _ap.b7_ceiling() > _ap.theoretical_max_records(),
           f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
