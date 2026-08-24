@@ -16916,6 +16916,17 @@ check("v2_report.CONFOUND_LANES excludes an unrelated lane ('Strategic Planning'
       "Strategic Planning" not in _v2r.CONFOUND_LANES)
 check("v2_report.CONFOUND_LANES excludes an unrelated lane ('Accreditation')",
       "Accreditation" not in _v2r.CONFOUND_LANES)
+# Parity guard: every confound-lane name must be a REAL active lane in the
+# taxonomy, so renaming a lane in apify_client.V2_CONVERSATION_LANES fails loudly
+# here instead of silently un-flagging it (the strings are duplicated across
+# modules with no other check).
+_v2_active_lanes = frozenset(
+    name for name, priority, _terms in _ap.V2_CONVERSATION_LANES
+    if priority != _ap.LANE_PRIORITY_INACTIVE)
+check("v2_report.CONFOUND_LANES are all real active lanes in V2_CONVERSATION_LANES "
+      "(a lane rename must not silently un-flag a confounded lane)",
+      _v2r.CONFOUND_LANES <= _v2_active_lanes,
+      str(_v2r.CONFOUND_LANES - _v2_active_lanes))
 
 # Real taxonomy terms exercised: "strategic plan" -> Strategic Planning.
 _v2_strat = _v2_scored("S10", "https://linkedin.com/feed/update/urn:li:activity:210",

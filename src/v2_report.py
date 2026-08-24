@@ -91,7 +91,7 @@ def v2_rollup(scored_rows, queue_rows) -> V2Rollup:
             continue
         queue_by_url.setdefault(url, []).append(q)
 
-    lane_to_terms = _query_to_lane()
+    term_to_lane = _query_to_lane()
 
     by_lane: dict = {}
     by_query: dict = {}
@@ -107,7 +107,7 @@ def v2_rollup(scored_rows, queue_rows) -> V2Rollup:
 
         primary_lane = None
         for q in queries:
-            lane = lane_to_terms.get(q)
+            lane = term_to_lane.get(q)
             if lane is not None:
                 primary_lane = lane
                 break
@@ -125,7 +125,7 @@ def v2_rollup(scored_rows, queue_rows) -> V2Rollup:
                   posted=posted, multi=multi)
             if not multi:
                 sole_query = queries[0]
-                sole_lane = lane_to_terms.get(sole_query)
+                sole_lane = term_to_lane.get(sole_query)
                 if sole_lane is not None:
                     _bump(by_query, (day, sole_lane, sole_query), eligible=eligible,
                           queued=queued, posted=posted, multi=False)
