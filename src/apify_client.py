@@ -580,9 +580,12 @@ V2_CONVERSATION_LANES: list[tuple[str, str, tuple[str, ...]]] = [
 def _v2_query_pool() -> list[str]:
     """The V2 lane's scrape queries: every term of every ACTIVE (non-Inactive)
     conversation lane, deduped and order-preserved. Pure, derived from the
-    taxonomy so the two cannot drift. PROVISIONAL -- see V2_CONVERSATION_LANES:
-    these are Derek's concept terms verbatim, NOT a measured query set, and must
-    be curated before V2_LANE is activated in LANES."""
+    taxonomy so the two cannot drift. These are Derek's concept terms verbatim,
+    and they are the FINAL query set: the fire-verbatim decision (#304) settled
+    that they ship exactly as written -- no hygiene, no dropping, no reweighting
+    -- so the trial observes Derek's own model rather than a curated version of
+    it. Cost is handled lane-neutrally by the maxPosts-2 depth cut on V2_LANE
+    (#309), not by trimming this list."""
     seen: dict[str, None] = {}
     for _name, priority, terms in V2_CONVERSATION_LANES:
         if priority == LANE_PRIORITY_INACTIVE:
@@ -613,7 +616,15 @@ V2_QUERIES = _v2_query_pool()
 # to add on the actor side.
 V2_LANE = ("V2: multi-topic Topic Discovery",
            V2_QUERIES,
-           {"authorsIndustryId": ["67"], "postedLimit": "48h"})
+           # maxPosts 2 is the cost-fit (#309): all 86 terms still fire every
+           # day (lane-neutral, #304), only at reduced depth, so steady-state
+           # Apify spend stays well under the cap (86x20 was ~$206/mo; at depth 2
+           # the whole V1+V2 envelope is ~$16/mo). Applied LANE-WIDE -- one key on
+           # the lane's overrides, not per-term -- and _run_scrape + theoretical_
+           # max_records both already honour a lane's own maxPosts, so B7's ceiling
+           # recomputes to 31x20 + 86x2 = 792 automatically on activation, with no
+           # hand-edited threshold.
+           {"authorsIndustryId": ["67"], "postedLimit": "48h", "maxPosts": 2})
 # === end V2 wiring =========================================================
 
 # Scrape lanes as DATA, so main.py's control flow does not change when a lane is
@@ -632,9 +643,11 @@ V2_LANE = ("V2: multi-topic Topic Discovery",
 # Uncommenting `V2_LANE` below turns it on -- a one-line, control-flow-free
 # flip: main.py scrapes it exactly like lane A, records carry LANE "V2",
 # rubric_id_for_lane routes them to the V2 rubric (LANE_RUBRICS), and scoring
-# stamps every row V2. When it goes live it ADDS 86 queries at maxPosts 20, so
-# re-check the B7 count markers (theoretical_max_records rises to (31+86)*20) and
-# the paid-scrape cost before flipping.
+# stamps every row V2. When it goes live it ADDS 86 queries at maxPosts 2 (the
+# #309 cost-fit -- all 86 fire daily, only at reduced depth), so
+# theoretical_max_records rises to 31x20 + 86x2 = 792 and B7 recomputes
+# automatically. Re-read live Apify spend before flipping; activation is gated on
+# the Aug 26 monthly reset (#312).
 LANES = [
     ("A: code 67, literacy + mandate",
      TIER1_QUERIES + TIER2_QUERIES + MANDATE_QUERIES + CANDIDATE_QUERIES,

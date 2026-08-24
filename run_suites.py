@@ -160,7 +160,12 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2210), # 2209 -> 2210: +1 for #311 review follow-up --
+    ("tests_logic.py", 2211), # 2210 -> 2211: +1 for #309 V2 cost-fit -- new check
+                              # that V2_LANE's override carries maxPosts 2; the
+                              # existing V2 overrides + activation-max tests were
+                              # updated in place (2340 -> 792 = 31x20 + 86x2).
+                              # Mutation-verified. RECOUNTED = 2211.
+                              # 2209 -> 2210: +1 for #311 review follow-up --
                               # multi-source primary lane is now the highest-
                               # PRIORITY matched lane (P1>P2>P3), not alphabetical
                               # cell order (Brent's call); the existing multi-source
