@@ -16797,6 +16797,133 @@ check("thesis_census: rejected (T5) and comment-less (T6) rows are out of scope"
 check("thesis_census: in_scope is a strict partition -- evaluable + not-evaluable = 5",
       _tc_res.in_scope() == 5, _tc_res.in_scope())
 
+# --- v2_report.v2_rollup(): pure V2 yield-funnel rollup [#310] ---------------
+from src import v2_report as _v2r
+from src.core import SCORING_RUBRIC_VERSION_V2 as _V2_STAMP
+from src.core import SCORING_RUBRIC_VERSION as _V1_STAMP
+
+def _v2_scored(qid, url, action, query, *, day="2026-08-24", stamp=_V2_STAMP):
+    return {"Scored_ID": qid, "Post_URL": url, "ACTION": action, "Query": query,
+            "Scrape_Date": day, "Scoring_Rubric_Version": stamp}
+
+def _v2_queue(url, *, status="", cid=""):
+    return {"Post_URL": url, "Posted_Status": status, "Posted_Comment_ID": cid,
+            "Scoring_Rubric_Version": _V2_STAMP}
+
+_V2_U1 = "https://linkedin.com/feed/update/urn:li:activity:201"
+_V2_U2 = "https://linkedin.com/feed/update/urn:li:activity:202"
+_V2_U3 = "https://linkedin.com/feed/update/urn:li:activity:203"
+_V2_U4 = "https://linkedin.com/feed/update/urn:li:activity:204"
+_V2_U5 = "https://linkedin.com/feed/update/urn:li:activity:205"
+_V2_U6 = "https://linkedin.com/feed/update/urn:li:activity:206"
+
+# V1-armed row must be excluded entirely.
+_v2_v1row = _v2_scored("S0", _V2_U1, "Engage", "literacy", stamp=_V1_STAMP)
+_v2_res_v1 = _v2r.v2_rollup([_v2_v1row], [])
+check("v2_rollup: a V1-armed scored row is excluded entirely -- empty rollup",
+      _v2_res_v1.by_lane == {} and _v2_res_v1.by_query == {} and _v2_res_v1.unmapped == {})
+
+# Sole-source row -> correct lane AND by_query bucket.
+_v2_sole = _v2_scored("S1", _V2_U1, "Engage", "literacy")
+_v2_res_sole = _v2r.v2_rollup([_v2_sole], [])
+_v2_lane_key = ("2026-08-24", "Literacy / Science of Reading")
+check("v2_rollup: sole-source V2 row attributed to the correct lane",
+      _v2_lane_key in _v2_res_sole.by_lane, list(_v2_res_sole.by_lane))
+check("v2_rollup: sole-source V2 row also lands in by_query under (day, lane, query)",
+      ("2026-08-24", "Literacy / Science of Reading", "literacy") in _v2_res_sole.by_query,
+      list(_v2_res_sole.by_query))
+check("v2_rollup: sole-source lane bucket has scored=1, multi_source=0",
+      _v2_res_sole.by_lane[_v2_lane_key].scored == 1
+      and _v2_res_sole.by_lane[_v2_lane_key].multi_source == 0)
+
+# Multi-source row: two queries mapping to different lanes -- primary = first
+# mapped query's lane, counted once at lane level, increments multi_source,
+# absent from by_query.
+_v2_multi = _v2_scored("S2", _V2_U2, "Engage", "literacy;strategic plan")
+_v2_res_multi = _v2r.v2_rollup([_v2_multi], [])
+_v2_multi_lane_key = ("2026-08-24", "Literacy / Science of Reading")
+check("v2_rollup: multi-source row's primary lane is the FIRST query's lane, "
+      "not the second ('literacy' wins over 'strategic plan') -- order-discriminating",
+      _v2_multi_lane_key in _v2_res_multi.by_lane
+      and ("2026-08-24", "Strategic Planning") not in _v2_res_multi.by_lane,
+      list(_v2_res_multi.by_lane))
+check("v2_rollup: multi-source row increments multi_source at lane level",
+      _v2_res_multi.by_lane[_v2_multi_lane_key].multi_source == 1)
+check("v2_rollup: multi-source row is counted ONCE (scored==1), not once per query",
+      _v2_res_multi.by_lane[_v2_multi_lane_key].scored == 1)
+check("v2_rollup: multi-source row does NOT appear in by_query",
+      all(q != "literacy" and q != "strategic plan"
+          for (_d, _l, q) in _v2_res_multi.by_query), list(_v2_res_multi.by_query))
+
+# Query maps to no active lane -> unmapped.
+_v2_unmapped_row = _v2_scored("S3", _V2_U3, "Engage", "no such concept term")
+_v2_res_unmapped = _v2r.v2_rollup([_v2_unmapped_row], [])
+check("v2_rollup: a query mapping to no active lane lands in unmapped",
+      "2026-08-24" in _v2_res_unmapped.unmapped
+      and _v2_res_unmapped.unmapped["2026-08-24"].scored == 1)
+check("v2_rollup: the unmapped row contributes to no lane bucket",
+      _v2_res_unmapped.by_lane == {}, list(_v2_res_unmapped.by_lane))
+
+# Funnel stages count independently.
+_v2_skip = _v2_scored("S4", _V2_U4, "Skip", "literacy")            # scored, not eligible
+_v2_res_skip = _v2r.v2_rollup([_v2_skip], [])
+_v2_lit_key = ("2026-08-24", "Literacy / Science of Reading")
+check("v2_rollup: scored-but-not-eligible increments scored, not eligible/queued/posted",
+      _v2_res_skip.by_lane[_v2_lit_key] == _v2r.Funnel(scored=1))
+
+_v2_no_queue = _v2_scored("S5", _V2_U5, "Engage", "literacy")      # eligible, no queue row
+_v2_res_noq = _v2r.v2_rollup([_v2_no_queue], [])
+check("v2_rollup: eligible-but-not-queued increments scored+eligible only",
+      _v2_res_noq.by_lane[_v2_lit_key] == _v2r.Funnel(scored=1, eligible=1))
+
+_v2_queued_not_posted_row = _v2_scored("S6", _V2_U6, "Engage", "literacy")
+_v2_res_qnp = _v2r.v2_rollup([_v2_queued_not_posted_row], [_v2_queue(_V2_U6)])
+check("v2_rollup: queued-but-not-posted increments scored+eligible+queued, not posted",
+      _v2_res_qnp.by_lane[_v2_lit_key] == _v2r.Funnel(scored=1, eligible=1, queued=1))
+
+_v2_ev_url = "https://linkedin.com/feed/update/urn:li:activity:207"
+_v2_posted_ev_row = _v2_scored("S7", _v2_ev_url, "Engage", "literacy")
+_v2_res_ev = _v2r.v2_rollup([_v2_posted_ev_row],
+                             [_v2_queue(_v2_ev_url, status="", cid="urn:li:comment:1")])
+check("v2_rollup: posted via EVIDENCE-only (blank status, real comment id) counts as posted",
+      _v2_res_ev.by_lane[_v2_lit_key] == _v2r.Funnel(scored=1, eligible=1, queued=1, posted=1))
+
+_v2_st_url = "https://linkedin.com/feed/update/urn:li:activity:208"
+_v2_posted_st_row = _v2_scored("S8", _v2_st_url, "Engage", "literacy")
+_v2_res_st = _v2r.v2_rollup([_v2_posted_st_row],
+                             [_v2_queue(_v2_st_url, status="Posted", cid="")])
+check("v2_rollup: posted via STATUS ('Posted') counts as posted",
+      _v2_res_st.by_lane[_v2_lit_key] == _v2r.Funnel(scored=1, eligible=1, queued=1, posted=1))
+
+# Post_URL join is by NORMALIZED url.
+_v2_raw_url = "https://LinkedIn.com/feed/update/urn:li:activity:209/?utm_source=x"
+_v2_clean_url = "https://linkedin.com/feed/update/urn:li:activity:209"
+_v2_join_row = _v2_scored("S9", _v2_raw_url, "Engage", "literacy")
+_v2_res_join = _v2r.v2_rollup([_v2_join_row], [_v2_queue(_v2_clean_url, status="Posted")])
+check("v2_rollup: Post_URL join tolerates a trailing slash + tracking query -- "
+      "the differently-formatted queue row still joins",
+      _v2_res_join.by_lane[_v2_lit_key].queued == 1
+      and _v2_res_join.by_lane[_v2_lit_key].posted == 1)
+
+# CONFOUND_LANES content.
+check("v2_report.CONFOUND_LANES contains exactly the three named P2 lanes",
+      _v2r.CONFOUND_LANES == frozenset({
+          "Literacy / Science of Reading",
+          "School Improvement / Change",
+          "Curriculum / Initiative Implementation",
+      }))
+check("v2_report.CONFOUND_LANES excludes an unrelated lane ('Strategic Planning')",
+      "Strategic Planning" not in _v2r.CONFOUND_LANES)
+check("v2_report.CONFOUND_LANES excludes an unrelated lane ('Accreditation')",
+      "Accreditation" not in _v2r.CONFOUND_LANES)
+
+# Real taxonomy terms exercised: "strategic plan" -> Strategic Planning.
+_v2_strat = _v2_scored("S10", "https://linkedin.com/feed/update/urn:li:activity:210",
+                        "Engage", "strategic plan")
+_v2_res_strat = _v2r.v2_rollup([_v2_strat], [])
+check("v2_rollup: real term 'strategic plan' maps to the Strategic Planning lane",
+      ("2026-08-24", "Strategic Planning") in _v2_res_strat.by_lane)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
