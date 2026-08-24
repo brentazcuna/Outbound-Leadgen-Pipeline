@@ -160,7 +160,14 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2189), # 2188 -> 2189: +1 for #310 CONFOUND_LANES parity guard
+    ("tests_logic.py", 2209), # 2189 -> 2209: +20 for #311 v2_report render seam
+                              # (to_sheet_rows / to_text) -- row width, taxonomy
+                              # + day-desc ordering, confounded flag on lane and
+                              # query rows, unmapped bucket, int count cells, and
+                              # the observation-only disclaimer on both surfaces
+                              # (incl. an empty rollup). RECOUNTED from
+                              # `python tests_logic.py | grep -c '^PASS'` = 2209.
+                              # 2188 -> 2189: +1 for #310 CONFOUND_LANES parity guard
     # 2168 -> 2188: +20 for #310 v2_report.v2_rollup
     # pure-function unit tests (V1-row exclusion, sole-source lane+by_query
     # attribution, multi-source primary-lane + multi_source counting +

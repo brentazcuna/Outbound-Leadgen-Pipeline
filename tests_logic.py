@@ -16935,6 +16935,130 @@ _v2_res_strat = _v2r.v2_rollup([_v2_strat], [])
 check("v2_rollup: real term 'strategic plan' maps to the Strategic Planning lane",
       ("2026-08-24", "Strategic Planning") in _v2_res_strat.by_lane)
 
+# --- v2_report render seam: to_sheet_rows / to_text [#311] -------------------
+# The rollup (#310) is pure and tested above; #311 renders it for the Derek-
+# facing rollup tab and the Actions log. These render functions are the pure,
+# testable seam of the otherwise-thin census_v2.py I/O wrapper. The day
+# dimension is deliberately labelled "Scrape_Day" (the Scrape_Date cell), NOT
+# "ET-day": Scrape_Date is date-only and unverified-ET, so calling it an ET day
+# would overclaim (see the #310 follow-up note).
+_v2_gen = "2026-08-24T12:00:00Z"
+
+def _v2_rowmap(rows):
+    """SHEET_COLUMNS name -> value, one dict per data row, header excluded."""
+    hdr = _v2r.SHEET_COLUMNS
+    return [dict(zip(hdr, r)) for r in rows]
+
+# Every data row is exactly SHEET_COLUMNS wide (append-by-position safety).
+_v2_sr_sole = _v2r.to_sheet_rows(_v2_res_sole, _v2_gen)
+check("v2 to_sheet_rows: every row is exactly len(SHEET_COLUMNS) wide",
+      all(len(r) == len(_v2r.SHEET_COLUMNS) for r in _v2_sr_sole),
+      [len(r) for r in _v2_sr_sole])
+check("v2 to_sheet_rows: SHEET_COLUMNS starts with the Scrape_Day dimension "
+      "(labelled scrape-day, not ET-day)",
+      _v2r.SHEET_COLUMNS[0] == "Scrape_Day")
+
+# A sole-source literacy row produces BOTH a lane row and a query row, and the
+# confounded flag is set on both (Literacy is a CONFOUND_LANES lane).
+_v2_sr_maps = _v2_rowmap(_v2_sr_sole)
+_v2_lane_rows = [m for m in _v2_sr_maps if m["Level"] == "lane"]
+_v2_query_rows = [m for m in _v2_sr_maps if m["Level"] == "query"]
+check("v2 to_sheet_rows: a sole-source row yields one lane row and one query row",
+      len(_v2_lane_rows) == 1 and len(_v2_query_rows) == 1, _v2_sr_maps)
+check("v2 to_sheet_rows: the lane row carries the lane name, blank Query, and the "
+      "funnel counts",
+      _v2_lane_rows[0]["Lane"] == "Literacy / Science of Reading"
+      and _v2_lane_rows[0]["Query"] == ""
+      and _v2_lane_rows[0]["Scored"] == 1 and _v2_lane_rows[0]["Eligible"] == 1,
+      _v2_lane_rows[0])
+check("v2 to_sheet_rows: the query row names the sole-source query",
+      _v2_query_rows[0]["Query"] == "literacy" and _v2_query_rows[0]["Scored"] == 1)
+check("v2 to_sheet_rows: a CONFOUND lane is flagged TRUE on both its lane and "
+      "query rows",
+      _v2_lane_rows[0]["Confounded"] == "TRUE"
+      and _v2_query_rows[0]["Confounded"] == "TRUE")
+check("v2 to_sheet_rows: the lane row carries the taxonomy priority (P2 for Literacy)",
+      _v2_lane_rows[0]["Lane_Priority"] == "P2", _v2_lane_rows[0])
+# Count cells are ints (numeric in the sheet), so Derek can sum them.
+check("v2 to_sheet_rows: count cells are ints, not strings",
+      isinstance(_v2_lane_rows[0]["Scored"], int)
+      and not isinstance(_v2_lane_rows[0]["Scored"], bool))
+
+# A non-confound lane is NOT flagged.
+_v2_sr_strat = _v2_rowmap(_v2r.to_sheet_rows(_v2_res_strat, _v2_gen))
+_v2_strat_lane = [m for m in _v2_sr_strat if m["Level"] == "lane"][0]
+check("v2 to_sheet_rows: a non-confound lane (Strategic Planning) has a blank "
+      "Confounded cell",
+      _v2_strat_lane["Confounded"] == "" and _v2_strat_lane["Lane"] == "Strategic Planning")
+
+# Unmapped rows are rendered in their own explicit bucket, never silently dropped.
+_v2_sr_unmapped = _v2_rowmap(_v2r.to_sheet_rows(_v2_res_unmapped, _v2_gen))
+_v2_unmapped_rows = [m for m in _v2_sr_unmapped if m["Level"] == "unmapped"]
+check("v2 to_sheet_rows: an unmapped-query day is rendered as an explicit unmapped row",
+      len(_v2_unmapped_rows) == 1 and _v2_unmapped_rows[0]["Scored"] == 1
+      and _v2_unmapped_rows[0]["Query"] == "" and _v2_unmapped_rows[0]["Confounded"] == "",
+      _v2_sr_unmapped)
+
+# Ordering: within a day, lanes render in taxonomy order (Strategic Planning
+# before Literacy), and each lane row precedes its own query rows.
+_v2_ord_res = _v2r.v2_rollup(
+    [_v2_scored("O1", "https://linkedin.com/feed/update/urn:li:activity:301",
+                "Engage", "literacy"),
+     _v2_scored("O2", "https://linkedin.com/feed/update/urn:li:activity:302",
+                "Engage", "strategic plan")],
+    [])
+_v2_ord = _v2_rowmap(_v2r.to_sheet_rows(_v2_ord_res, _v2_gen))
+_v2_ord_lane_seq = [m["Lane"] for m in _v2_ord if m["Level"] == "lane"]
+check("v2 to_sheet_rows: lanes render in taxonomy order (Strategic Planning before "
+      "Literacy)",
+      _v2_ord_lane_seq.index("Strategic Planning") < _v2_ord_lane_seq.index("Literacy / Science of Reading"),
+      _v2_ord_lane_seq)
+_v2_lit_lane_i = next(i for i, m in enumerate(_v2_ord)
+                      if m["Level"] == "lane" and m["Lane"] == "Literacy / Science of Reading")
+_v2_lit_query_i = next(i for i, m in enumerate(_v2_ord)
+                       if m["Level"] == "query" and m["Lane"] == "Literacy / Science of Reading")
+check("v2 to_sheet_rows: a lane row precedes its own query rows",
+      _v2_lit_lane_i < _v2_lit_query_i)
+
+# Newer scrape-day sorts first (a daily readout leads with today).
+_v2_twoday_res = _v2r.v2_rollup(
+    [_v2_scored("D1", "https://linkedin.com/feed/update/urn:li:activity:311",
+                "Engage", "literacy", day="2026-08-22"),
+     _v2_scored("D2", "https://linkedin.com/feed/update/urn:li:activity:312",
+                "Engage", "literacy", day="2026-08-24")],
+    [])
+_v2_twoday = _v2_rowmap(_v2r.to_sheet_rows(_v2_twoday_res, _v2_gen))
+_v2_days_seq = [m["Scrape_Day"] for m in _v2_twoday if m["Level"] == "lane"]
+check("v2 to_sheet_rows: the newer scrape-day sorts before the older one",
+      _v2_days_seq.index("2026-08-24") < _v2_days_seq.index("2026-08-22"), _v2_days_seq)
+
+# The observation-only disclaimer is present in the sheet output (an explicit
+# acceptance criterion of #311) and the generated-at stamp is carried.
+_v2_sr_flat = [cell for r in _v2_sr_sole for cell in r]
+check("v2 to_sheet_rows: the sheet output states it is OBSERVATION-ONLY",
+      any(isinstance(c, str) and "OBSERVATION-ONLY" in c for c in _v2_sr_flat),
+      _v2_sr_flat)
+check("v2 to_sheet_rows: the sheet output carries the generated-at stamp",
+      any(isinstance(c, str) and _v2_gen in c for c in _v2_sr_flat))
+
+# An empty rollup still renders the disclaimer (so an empty tab is never mistaken
+# for a broken report).
+_v2_empty = _v2r.v2_rollup([], [])
+_v2_sr_empty = [cell for r in _v2r.to_sheet_rows(_v2_empty, _v2_gen) for cell in r]
+check("v2 to_sheet_rows: an empty rollup still emits the observation-only disclaimer",
+      any(isinstance(c, str) and "OBSERVATION-ONLY" in c for c in _v2_sr_empty))
+
+# to_text: the Actions-log report states observation-only and prints the counts.
+_v2_txt = _v2r.to_text(_v2_res_sole, _v2_gen)
+check("v2 to_text: the log report states it is observation-only",
+      "OBSERVATION-ONLY" in _v2_txt)
+check("v2 to_text: the log report names the confounded-lane caveat",
+      "depressed-by-overlap" in _v2_txt or "depressed by overlap" in _v2_txt.lower())
+check("v2 to_text: the log report carries the generated-at stamp",
+      _v2_gen in _v2_txt)
+check("v2 to_text: the log report labels the day dimension scrape-day, not ET-day",
+      "scrape-day" in _v2_txt.lower() and "et-day" not in _v2_txt.lower())
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

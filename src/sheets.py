@@ -169,6 +169,25 @@ def update_values(range_a1: str, values: list[list], raw: bool = True) -> None:
     _execute(req, idempotent=True)
 
 
+def clear_values(range_a1: str) -> None:
+    """Clear all values in an A1 range (values only -- formatting and the tab
+    itself survive). Idempotent: clearing an already-clear range is a no-op, so
+    _execute may retry it safely on 429/5xx/transport ambiguity.
+
+    Exists for the daily-refreshed report tabs (census_v2.py's rollup tab): the
+    row COUNT shrinks between runs, so an overwrite of A2 downward would leave a
+    previous, longer run's tail rows stranded below the new data. Clearing the
+    open-ended data range first -- e.g. 'Tab'!A2:Z -- removes that tail. Scope it
+    to ONE tab's range at the call site; this function does not, and must not,
+    reach across tabs."""
+    req = _service().spreadsheets().values().clear(
+        spreadsheetId=SPREADSHEET_ID,
+        range=range_a1,
+        body={},
+    )
+    _execute(req, idempotent=True)
+
+
 def append_rows(tab: str, rows: list[list], expected_width: int) -> int:
     """Append in batches of 34, INSERT_ROWS + USER_ENTERED (existing contract).
     Every row is validated to exactly expected_width before any call: column

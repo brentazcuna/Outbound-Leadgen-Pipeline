@@ -136,3 +136,146 @@ def v2_rollup(scored_rows, queue_rows) -> V2Rollup:
         unmapped=_freeze(unmapped),
         confound_lanes=CONFOUND_LANES,
     )
+
+
+# --- Rendering (#311) --------------------------------------------------------
+# The rollup above is the pure funnel; the two functions below render it for the
+# two report surfaces #311 lands it on: a Derek-facing rollup tab (to_sheet_rows)
+# and the Actions log (to_text). Both are PURE -- census_v2.py does the I/O.
+#
+# The day dimension is deliberately named "Scrape_Day", not "ET-day". It is the
+# Scrape_Date cell, which is date-only and NOT verified to be an ET calendar day
+# (the #310 review flagged this): every row of one cohort shares a single date
+# anchor, so there is no ET/UTC mixing to reconcile, but calling it an ET day
+# would overclaim. See CLAUDE.md's ET/UTC-boundary warning.
+
+SHEET_COLUMNS = [
+    "Scrape_Day", "Level", "Lane", "Lane_Priority", "Query",
+    "Confounded", "Scored", "Eligible", "Queued", "Posted", "Multi_Source",
+]
+
+_DISCLAIMER = (
+    "OBSERVATION-ONLY: this report attributes V2-arm yield to conversation-lanes "
+    "and queries. It does not cut, drop, reweight, or steer query selection."
+)
+_CONFOUND_NOTE = (
+    "Confounded lanes are flagged depressed-by-overlap: they read low because the "
+    "live V1 literacy lane wins shared code-67 URLs through the one-way dedup "
+    "valve. This is a measurement artifact, not zero yield -- surfaced, not "
+    "corrected (correcting would be steering)."
+)
+
+
+def _lane_order() -> dict[str, int]:
+    """lane name -> its index in the taxonomy, so lanes render P1s first, then
+    P2s, then P3s -- the same order Derek ratified them in."""
+    return {name: i for i, (name, _p, _t) in enumerate(apify_client.V2_CONVERSATION_LANES)}
+
+
+def _lane_priority() -> dict[str, str]:
+    return {name: p for name, p, _t in apify_client.V2_CONVERSATION_LANES}
+
+
+def _funnel_cells(f: Funnel) -> list:
+    return [f.scored, f.eligible, f.queued, f.posted, f.multi_source]
+
+
+def _pad(cells: list) -> list:
+    """Pad/verify a row to exactly SHEET_COLUMNS width -- append-by-position
+    safety, the same discipline sheets.append_rows enforces."""
+    if len(cells) > len(SHEET_COLUMNS):
+        raise ValueError(f"row wider than SHEET_COLUMNS: {cells}")
+    return cells + [""] * (len(SHEET_COLUMNS) - len(cells))
+
+
+def to_sheet_rows(rollup: V2Rollup, generated_at: str) -> list[list]:
+    """Flat, filterable table for the Derek-facing rollup tab -- DATA rows only,
+    header excluded (census_v2.py owns the header via sheets.ensure_tab). Each
+    row is exactly len(SHEET_COLUMNS) wide. Newest scrape-day first; within a day
+    lanes render in taxonomy order and each lane row precedes its own sole-source
+    query rows; the unmapped bucket sorts last. Count cells are ints so they sum
+    in the sheet."""
+    order = _lane_order()
+    priority = _lane_priority()
+    unmapped_idx = len(order) + 1  # sorts after every real lane
+    confound = rollup.confound_lanes
+
+    staged = []  # (day, lane_idx, level_rank, -scored, query, cells)
+
+    for (day, lane), f in rollup.by_lane.items():
+        flag = "TRUE" if lane in confound else ""
+        cells = [day, "lane", lane, priority.get(lane, ""), "", flag] + _funnel_cells(f)
+        staged.append((day, order.get(lane, unmapped_idx), 0, -(f.scored), "", _pad(cells)))
+
+    for (day, lane, query), f in rollup.by_query.items():
+        flag = "TRUE" if lane in confound else ""
+        cells = [day, "query", lane, priority.get(lane, ""), query, flag] + _funnel_cells(f)
+        staged.append((day, order.get(lane, unmapped_idx), 1, -(f.scored), query, _pad(cells)))
+
+    for day, f in rollup.unmapped.items():
+        cells = [day, "unmapped", "(unmapped)", "", "", ""] + _funnel_cells(f)
+        staged.append((day, unmapped_idx, 2, -(f.scored), "", _pad(cells)))
+
+    # Stable two-key sort: within-day ordering first, then day DESC (newest top).
+    staged.sort(key=lambda t: (t[1], t[2], t[3], t[4]))
+    staged.sort(key=lambda t: t[0], reverse=True)
+
+    rows = [t[5] for t in staged]
+
+    # Footer band: a blank separator, then the disclaimer, the confound note and
+    # the generated-at stamp. Emitted even for an empty rollup, so a Derek who
+    # opens the tab on a quiet day sees "observation-only", not a blank sheet he
+    # might read as a broken report.
+    rows.append(_pad([]))
+    rows.append(_pad([_DISCLAIMER]))
+    rows.append(_pad([_CONFOUND_NOTE]))
+    rows.append(_pad([f"Generated at: {generated_at}"]))
+    return rows
+
+
+def to_text(rollup: V2Rollup, generated_at: str) -> str:
+    """The same rollup as a plain-text report for the Actions log. Mirrors the
+    banner-and-sections shape of census_discrepancies.py."""
+    order = _lane_order()
+    priority = _lane_priority()
+    lines = []
+    bar = "=" * 78
+    lines.append(bar)
+    lines.append("V2 OBSERVATION CENSUS -- yield funnel per scrape-day / lane / query")
+    lines.append(f"Generated at: {generated_at}")
+    lines.append(_DISCLAIMER)
+    lines.append(bar)
+    lines.append("Day dimension is Scrape_Day (the Scrape_Date cell), a scrape-day; "
+                 "it is not a verified calendar ET day.")
+    lines.append(_CONFOUND_NOTE)
+
+    def _row(day, level, lane, query, f):
+        flag = " [depressed-by-overlap]" if lane in rollup.confound_lanes else ""
+        who = lane if level != "query" else f"    {query}"
+        return (f"  {day}  {priority.get(lane, ''):<9} {who}{flag}\n"
+                f"      scored={f.scored} eligible={f.eligible} "
+                f"queued={f.queued} posted={f.posted} "
+                f"multi_source={f.multi_source}")
+
+    lines.append(f"\n{'-' * 78}\nPER LANE\n{'-' * 78}")
+    lane_keys = sorted(rollup.by_lane, key=lambda k: (k[0], order.get(k[1], 1 << 30)))
+    lane_keys.sort(key=lambda k: k[0], reverse=True)
+    if not lane_keys:
+        lines.append("  (no V2-armed rows)")
+    for (day, lane) in lane_keys:
+        lines.append(_row(day, "lane", lane, "", rollup.by_lane[(day, lane)]))
+
+    lines.append(f"\n{'-' * 78}\nPER SOLE-SOURCE QUERY\n{'-' * 78}")
+    q_keys = sorted(rollup.by_query, key=lambda k: (k[0], order.get(k[1], 1 << 30), k[2]))
+    q_keys.sort(key=lambda k: k[0], reverse=True)
+    if not q_keys:
+        lines.append("  (no sole-source query rows)")
+    for (day, lane, query) in q_keys:
+        lines.append(_row(day, "query", lane, query, rollup.by_query[(day, lane, query)]))
+
+    if rollup.unmapped:
+        lines.append(f"\n{'-' * 78}\nUNMAPPED (query maps to no active lane)\n{'-' * 78}")
+        for day in sorted(rollup.unmapped, reverse=True):
+            lines.append(_row(day, "unmapped", "(unmapped)", "", rollup.unmapped[day]))
+
+    return "\n".join(lines)
