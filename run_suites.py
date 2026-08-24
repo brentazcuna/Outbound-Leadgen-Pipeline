@@ -160,7 +160,28 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2168), # 2160 -> 2168: +8 for P103 surface-parity close
+    ("tests_logic.py", 2210), # 2209 -> 2210: +1 for #311 review follow-up --
+                              # multi-source primary lane is now the highest-
+                              # PRIORITY matched lane (P1>P2>P3), not alphabetical
+                              # cell order (Brent's call); the existing multi-source
+                              # test flipped to assert it and an order-independence
+                              # guard was added. Mutation-verified. RECOUNTED = 2210.
+                              # 2189 -> 2209: +20 for #311 v2_report render seam
+                              # (to_sheet_rows / to_text) -- row width, taxonomy
+                              # + day-desc ordering, confounded flag on lane and
+                              # query rows, unmapped bucket, int count cells, and
+                              # the observation-only disclaimer on both surfaces
+                              # (incl. an empty rollup). RECOUNTED from
+                              # `python tests_logic.py | grep -c '^PASS'` = 2209.
+                              # 2188 -> 2189: +1 for #310 CONFOUND_LANES parity guard
+    # 2168 -> 2188: +20 for #310 v2_report.v2_rollup
+    # pure-function unit tests (V1-row exclusion, sole-source lane+by_query
+    # attribution, multi-source primary-lane + multi_source counting +
+    # by_query exclusion, unmapped-query bucketing, five independent funnel
+    # stages, normalized-URL join, CONFOUND_LANES membership, and a real
+    # taxonomy term exercised end to end). RECOUNTED from `grep -c '^PASS'`.
+    # [2026-08-24]
+    # 2160 -> 2168: +8 for P103 surface-parity close
     # (2026-08-24) -- 5 banned-vocab tests (multi-word "edge case" flagged when
     # missing / passes when present / live rubric+BANNED_VOCAB agree / "edge
     # case" is in the live list / mutation: dropping it re-fires against the
