@@ -5142,14 +5142,29 @@ check("V2 binding: an unmapped lane still fails safe to V1 (never V2)",
       and _ap.rubric_id_for_lane("") == _ap.RUBRIC_V1,
       str(_ap.rubric_id_for_lane("nonesuch")))
 
-# OVERRIDES: freshness is a real actor key (48h); geography is NOT an actor key
-# here (it lives in the V2 rubric), so the third tuple must carry no country/geo
-# field -- only postedLimit + the industry code.
+# OVERRIDES: freshness is a real actor key; geography is NOT an actor key here
+# (it lives in the V2 rubric), so the third tuple carries no country/geo field --
+# only postedLimit + the industry code + the maxPosts cost-fit. postedLimit is
+# "24h": it was "48h" (#298 intent) but "48h" is not a valid actor value and got
+# a 400 that crashed the daily cycle on the first live V2 scrape (2026-08-24).
 _v2_ov = _ap.V2_LANE[2]
-check("V2 overrides: postedLimit 48h + code 67 + maxPosts 3 (cost-fit #309, raised "
-      "to 3 at activation), and NO actor geography key",
-      _v2_ov == {"authorsIndustryId": ["67"], "postedLimit": "48h", "maxPosts": 3},
+check("V2 overrides: postedLimit 24h (was 48h, invalid) + code 67 + maxPosts 3, "
+      "and NO actor geography key",
+      _v2_ov == {"authorsIndustryId": ["67"], "postedLimit": "24h", "maxPosts": 3},
       str(_v2_ov))
+# GUARD (2026-08-24): every lane override that sets postedLimit MUST use a value
+# the actor accepts -- an invalid one is a 400 that crashes the whole daily
+# cycle, which is exactly how "48h" shipped and took down the pipeline on its
+# first live V2 scrape. This is the check that would have caught it pre-merge.
+for _ln, _lq, _lov in _ap.LANES:
+    _pl = (_lov or {}).get("postedLimit")
+    check(f"lane {_ap.lane_id_of(_ln)!r}: postedLimit override, if set, is a valid "
+          f"actor value (not a 400-crashing string like '48h')",
+          _pl is None or _pl in _ap.ACTOR_POSTED_LIMITS,
+          f"{_pl!r} not in {sorted(_ap.ACTOR_POSTED_LIMITS)}")
+check("BASE_INPUT.postedLimit is itself a valid actor value",
+      _ap.BASE_INPUT["postedLimit"] in _ap.ACTOR_POSTED_LIMITS,
+      str(_ap.BASE_INPUT["postedLimit"]))
 
 # QUERY POOL: derived from the ratified taxonomy, active lanes only, deduped.
 check("V2 queries: 86, unique, and every one comes from an ACTIVE lane's terms",

@@ -160,7 +160,13 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2212), # 2211 -> 2212: +1 net for #312 V2 activation --
+    ("tests_logic.py", 2215), # 2212 -> 2215: +3 for the postedLimit guard --
+                              # V2's "48h" is not a valid actor value and 400'd
+                              # the daily cycle on the first live scrape; the
+                              # override is now "24h" and a new guard asserts
+                              # every lane's postedLimit (and BASE_INPUT's) is in
+                              # ACTOR_POSTED_LIMITS. Mutation-verified. RECOUNTED = 2215.
+                              # 2211 -> 2212: +1 net for #312 V2 activation --
                               # V2 lane is now LIVE (maxPosts 3): the V2-inert
                               # checks flipped to V2-active (bound 620->878,
                               # ceiling 837->1185, 2 lanes), the activation-proof
