@@ -160,7 +160,13 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2209), # 2189 -> 2209: +20 for #311 v2_report render seam
+    ("tests_logic.py", 2210), # 2209 -> 2210: +1 for #311 review follow-up --
+                              # multi-source primary lane is now the highest-
+                              # PRIORITY matched lane (P1>P2>P3), not alphabetical
+                              # cell order (Brent's call); the existing multi-source
+                              # test flipped to assert it and an order-independence
+                              # guard was added. Mutation-verified. RECOUNTED = 2210.
+                              # 2189 -> 2209: +20 for #311 v2_report render seam
                               # (to_sheet_rows / to_text) -- row width, taxonomy
                               # + day-desc ordering, confounded flag on lane and
                               # query rows, unmapped bucket, int count cells, and

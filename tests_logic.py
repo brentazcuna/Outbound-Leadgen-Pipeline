@@ -16836,17 +16836,30 @@ check("v2_rollup: sole-source lane bucket has scored=1, multi_source=0",
       _v2_res_sole.by_lane[_v2_lane_key].scored == 1
       and _v2_res_sole.by_lane[_v2_lane_key].multi_source == 0)
 
-# Multi-source row: two queries mapping to different lanes -- primary = first
-# mapped query's lane, counted once at lane level, increments multi_source,
-# absent from by_query.
+# Multi-source row: two queries mapping to different lanes -- primary = the
+# HIGHEST-PRIORITY matched lane (P1 before P2), counted once at lane level,
+# increments multi_source, absent from by_query. 'strategic plan' is P1
+# (Strategic Planning) and 'literacy' is P2 (Literacy / Science of Reading), so
+# Strategic Planning wins DESPITE sorting after 'literacy' alphabetically -- the
+# discriminator that proves priority beats cell order (Brent's call, #311 review).
 _v2_multi = _v2_scored("S2", _V2_U2, "Engage", "literacy;strategic plan")
 _v2_res_multi = _v2r.v2_rollup([_v2_multi], [])
-_v2_multi_lane_key = ("2026-08-24", "Literacy / Science of Reading")
-check("v2_rollup: multi-source row's primary lane is the FIRST query's lane, "
-      "not the second ('literacy' wins over 'strategic plan') -- order-discriminating",
+_v2_multi_lane_key = ("2026-08-24", "Strategic Planning")
+check("v2_rollup: multi-source row's primary lane is the HIGHEST-PRIORITY matched "
+      "lane (P1 'strategic plan' wins over P2 'literacy', not alphabetical order)",
       _v2_multi_lane_key in _v2_res_multi.by_lane
-      and ("2026-08-24", "Strategic Planning") not in _v2_res_multi.by_lane,
+      and ("2026-08-24", "Literacy / Science of Reading") not in _v2_res_multi.by_lane,
       list(_v2_res_multi.by_lane))
+# Order-independence: the SAME two terms in the reverse cell order still resolve
+# to the P1 lane -- the pick is priority-driven, not position-driven.
+_v2_multi_rev = _v2_scored("S2r", "https://linkedin.com/feed/update/urn:li:activity:221",
+                           "Engage", "strategic plan;literacy")
+_v2_res_multi_rev = _v2r.v2_rollup([_v2_multi_rev], [])
+check("v2_rollup: multi-source primary lane is order-independent (reverse cell "
+      "order still picks the P1 lane)",
+      ("2026-08-24", "Strategic Planning") in _v2_res_multi_rev.by_lane
+      and ("2026-08-24", "Literacy / Science of Reading") not in _v2_res_multi_rev.by_lane,
+      list(_v2_res_multi_rev.by_lane))
 check("v2_rollup: multi-source row increments multi_source at lane level",
       _v2_res_multi.by_lane[_v2_multi_lane_key].multi_source == 1)
 check("v2_rollup: multi-source row is counted ONCE (scored==1), not once per query",

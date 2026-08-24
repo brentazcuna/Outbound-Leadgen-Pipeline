@@ -2,8 +2,10 @@
 
 Scored Posts is the spine; the queue is joined back onto it by normalized
 Post_URL (the queue carries no Query column, so per-query attribution only
-exists on the Scored side). See src/v2_report.py's design in ticket #310 for
-the full rationale.
+exists on the Scored side). See ticket #310 for the full rationale.
+
+Rendering for the two report surfaces (#311) lives at the bottom of this file;
+it is pure too -- census_v2.py does all the I/O.
 """
 
 from dataclasses import dataclass
@@ -57,6 +59,14 @@ def _query_to_lane() -> dict[str, str]:
     return _QUERY_TO_LANE_CACHE
 
 
+def _lane_order() -> dict[str, int]:
+    """lane name -> its index in the taxonomy. The taxonomy is ordered P1s, then
+    P2s, then P3s, then Inactive, so a LOWER index is a HIGHER priority. Used
+    both to pick a multi-source row's primary lane (highest priority wins) and to
+    order the rendered report -- the same order Derek ratified the lanes in."""
+    return {name: i for i, (name, _p, _t) in enumerate(apify_client.V2_CONVERSATION_LANES)}
+
+
 def _split_queries(cell: str) -> list[str]:
     """Semicolon-joined Query cell -> list of non-blank, stripped parts."""
     return [p.strip() for p in (cell or "").split(";") if p.strip()]
@@ -92,6 +102,7 @@ def v2_rollup(scored_rows, queue_rows) -> V2Rollup:
         queue_by_url.setdefault(url, []).append(q)
 
     term_to_lane = _query_to_lane()
+    lane_order = _lane_order()
 
     by_lane: dict = {}
     by_query: dict = {}
@@ -105,12 +116,17 @@ def v2_rollup(scored_rows, queue_rows) -> V2Rollup:
         queries = _split_queries(row.get("Query", ""))
         multi = len(queries) > 1
 
-        primary_lane = None
-        for q in queries:
-            lane = term_to_lane.get(q)
-            if lane is not None:
-                primary_lane = lane
-                break
+        # Primary lane for a multi-source row (its terms map to DIFFERENT lanes):
+        # the HIGHEST-PRIORITY matched lane -- P1 before P2 before P3 -- NOT the
+        # first query in cell order. The Query cell is stored ALPHABETICALLY
+        # sorted (core.py), so a cell-order pick would attribute by alphabet, and
+        # could credit a P2 confound lane (depressed-by-overlap) over a P1 lane
+        # by accident. Priority-first is Brent's call (#311 review). Ties are
+        # impossible -- every lane has a unique taxonomy index. For a sole-source
+        # row this reduces to that one query's lane, unchanged.
+        matched = [lane for q in queries
+                   if (lane := term_to_lane.get(q)) is not None]
+        primary_lane = min(matched, key=lane_order.__getitem__) if matched else None
 
         eligible = action_tier.is_eligible(row.get("ACTION", ""))
         url = core.normalize_url(row.get("Post_URL", ""))
@@ -164,12 +180,6 @@ _CONFOUND_NOTE = (
     "valve. This is a measurement artifact, not zero yield -- surfaced, not "
     "corrected (correcting would be steering)."
 )
-
-
-def _lane_order() -> dict[str, int]:
-    """lane name -> its index in the taxonomy, so lanes render P1s first, then
-    P2s, then P3s -- the same order Derek ratified them in."""
-    return {name: i for i, (name, _p, _t) in enumerate(apify_client.V2_CONVERSATION_LANES)}
 
 
 def _lane_priority() -> dict[str, str]:

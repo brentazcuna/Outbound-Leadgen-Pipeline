@@ -84,6 +84,12 @@ def main() -> int:
     # (fewer active lanes/queries on a quiet day), so an overwrite alone would
     # strand a longer previous run's tail rows below the new data. The clear is
     # scoped to this tab's own columns.
+    #
+    # clear-then-write is NOT atomic: if the update fails after the clear
+    # succeeds, the tab is left empty until the next run. Acceptable here -- the
+    # tab is fully regenerated every dispatch and daily run, so an empty tab
+    # self-heals on the next wake and can never be mistaken for real yield (the
+    # footer disclaimer is gone too). It is a report, not a source of truth.
     sheets.ensure_tab(ROLLUP_TAB, v2_report.SHEET_COLUMNS)
     sheets.clear_values(ROLLUP.all())      # 'V2 Yield Rollup'!A2:<lastcol>
     data_rows = v2_report.to_sheet_rows(rollup, generated_at)
