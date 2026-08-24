@@ -351,6 +351,14 @@ MANDATE_QUERIES = [
     "district professional learning",
 ]
 
+# The actor's valid `postedLimit` / `commentsPostedLimit` values, verbatim from
+# its input-schema enum (harvestapi/linkedin-post-search, re-read 2026-08-24).
+# There is NO "48h": the V2 lane once set that and the actor answered 400 Bad
+# Request, crashing the whole daily cycle (see V2_LANE). Any lane whose overrides
+# set postedLimit MUST use one of these -- tests_logic.py guards it.
+ACTOR_POSTED_LIMITS = frozenset(
+    {"any", "1h", "24h", "week", "month", "3months", "6months", "year"})
+
 BASE_INPUT = {
     # Code 67 = "Primary and Secondary Education", where US K-12 district staff
     # are classified. Was ["69"] until 2026-07-27 -- "Education Administration
@@ -605,8 +613,13 @@ V2_QUERIES = _v2_query_pool()
 # #292 user story 3); a broader/different code is a later sourcing decision.
 #
 # OVERRIDES (third tuple), per spec #298:
-#   postedLimit 48h -- V2 freshness (literacy stays BASE_INPUT's 24h). A REAL
-#     actor input, applied by _run_scrape and read by theoretical_max_records.
+#   postedLimit 24h -- WAS "48h" (#298's intended V2 freshness), but "48h" is NOT
+#     a valid actor value: the schema's postedLimit enum is
+#     any/1h/24h/week/month/3months/6months/year (see BASE_INPUT, and
+#     ACTOR_POSTED_LIMITS below). Sending "48h" got a 400 Bad Request that
+#     crashed the whole daily cycle on the first live V2 scrape (2026-08-24).
+#     Set to "24h" (= lane A) at Brent's call; if V2 supply proves thin, the
+#     faithful 48h is a rolling `postedLimitDate` cutoff, not this enum.
 #   authorsIndustryId ["67"] -- same population as lane A, stated explicitly so
 #     the lane is self-describing.
 #
@@ -628,7 +641,7 @@ V2_LANE = ("V2: multi-topic Topic Discovery",
            # theoretical_max_records both already honour a lane's own maxPosts,
            # so B7's ceiling recomputes to 31x20 + 86x3 = 878 automatically, with
            # no hand-edited threshold.
-           {"authorsIndustryId": ["67"], "postedLimit": "48h", "maxPosts": 3})
+           {"authorsIndustryId": ["67"], "postedLimit": "24h", "maxPosts": 3})
 # === end V2 wiring =========================================================
 
 # Scrape lanes as DATA, so main.py's control flow does not change when a lane is
