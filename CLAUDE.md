@@ -24,6 +24,29 @@ it is not paused now.** Anything you read in `docs/handoff_2026-08-02.md`,
 `docs/go_live_readiness.md`, or an older session summary describing a paused
 pipeline is describing a state that ended. Measure before you repeat it.
 
+**CORRECTION 2026-08-24: THE PIPELINE WAS RE-PAUSED, THEN UNPAUSED AGAIN — this
+line above toggled twice while asserting a fixed value.** The whole Config tab
+was re-read directly 2026-08-24 ~12:20 UTC and `pipeline_enabled` was **`FALSE`**:
+the master switch off, every cycle a no-op (`daily_cycle` exits early with a red
+"failure" that is really the pause — `pipeline_enabled FALSE: nothing runs`). It
+had been flipped off between 08-23 10:27 UTC (that day's cycle scraped fine) and
+08-24 10:40 UTC, and the Config NOTES rewritten to a "Phase A / Phase B / Phase
+C" deployment framing (e.g. `daily_post_cap`'s note now reads "Phase A shadow
+value. Ratified Phase B initial = 4"). **Brent asked to resume: `pipeline_enabled`
+set back to `TRUE` 2026-08-24 ~12:23 UTC (via the sheet, read-back confirmed).**
+So the table below reads TRUE again — but the lesson is the point: this flag has
+now toggled unmeasured while this file asserted it. **Re-read the Config tab; do
+not trust this line.**
+
+**The V2 multi-topic lane is now ACTIVE (#312, 2026-08-24, maxPosts 3).**
+`V2_LANE` is uncommented in `src/apify_client.py`'s `LANES`, so a live scrape
+runs lane A (31 queries × 20) + V2 (86 × 3) = `theoretical_max_records` **878**
+(B7 ceiling 1185), and V2 rows score on the V2 rubric (stamp `v2`). Revert is one
+line: re-comment `V2_LANE`. The "V2 Yield Rollup" tab (dispatch `v2-census.yml`)
+reports the per-lane / per-query funnel. Activated BEFORE the Aug 26 Apify reset
+by Brent's explicit call, accepting that a cap exhaustion can starve the live V1
+lane until the reset. Spec #308 (#309/#310/#311/#312) is all merged.
+
 Measured 2026-08-03, run `30826244975`. **Every key in this table re-read
 directly off the Config tab 2026-08-06 and unchanged**, including
 `breaker_tripped` (still empty) and `unipile_account_id`. **The WHOLE tab was
@@ -32,7 +55,7 @@ read is what added the `regen_max_cycles` row below:
 
 | Key | Live | Note |
 |---|---|---|
-| `pipeline_enabled` | `TRUE` | |
+| `pipeline_enabled` | `TRUE` | **but it read `FALSE` (paused) on 2026-08-24 before Brent had it set back to `TRUE` that day — see the CORRECTION above. It has toggled twice; re-read the tab, do not trust this cell.** |
 | `generation_enabled` | **`TRUE`** | **was FALSE on 08-02. Stage 3 is generating.** |
 | `daily_post_cap` | **`25`** | was 0. **DELIBERATE — Brent, 2026-08-03**, asked and confirmed. It reads high against the handoff's `3` and P71's `1-2`, and it is fine because of the row below: 25/day into a testing account is a throughput choice, not an exposure one. **The two cells are a pair. If `unipile_account_id` ever moves to Derek's account, this number stops being safe and has to be re-decided in the same breath.** |
 | `weekend_post_cap` | **`25`** | was 0, then 3; **raised to 25 on 2026-08-04 (Brent, asked and confirmed)** so weekends match weekdays |
