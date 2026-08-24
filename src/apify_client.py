@@ -273,7 +273,7 @@ TIER2_QUERIES = [
 # P84 put "district professional learning" back on the same grounds, taking
 # mandate 7 -> 8, so the count is now
 # **8 mandate + 5 TIER1 + 5 TIER2 = 18**, and P86 adds 13 CANDIDATE
-# strings on trial, so the shipped lane is now **31**. The candidates are a
+# strings on trial, so LANE A is now **31**. The candidates are a
 # SEPARATE list precisely so this arithmetic stays readable when they are cut.
 # This arithmetic was CORRECT when P94 checked it and nothing was binding it;
 # the same block's B7 illustration below had already drifted. Marked now:
@@ -281,7 +281,9 @@ TIER2_QUERIES = [
 # count: tier1_queries = 5
 # count: tier2_queries = 5
 # count: candidate_queries = 13
-# count: live_queries = 31
+# LIVE_QUERIES is the WHOLE-CONFIG sum across LANES, not lane A alone: with the
+# V2 arm now active (#312) it is lane A's 31 + V2's 86 = 117.
+# count: live_queries = 117
 # `cell phone policy school district` is still excluded and is now one of FOUR
 # mandate topics that are not queried -- it was excluded on measurement before
 # ever shipping, the other three on measurement after. It was FIVE until P84
@@ -616,15 +618,17 @@ V2_QUERIES = _v2_query_pool()
 # to add on the actor side.
 V2_LANE = ("V2: multi-topic Topic Discovery",
            V2_QUERIES,
-           # maxPosts 2 is the cost-fit (#309): all 86 terms still fire every
-           # day (lane-neutral, #304), only at reduced depth, so steady-state
-           # Apify spend stays well under the cap (86x20 was ~$206/mo; at depth 2
-           # the whole V1+V2 envelope is ~$16/mo). Applied LANE-WIDE -- one key on
-           # the lane's overrides, not per-term -- and _run_scrape + theoretical_
-           # max_records both already honour a lane's own maxPosts, so B7's ceiling
-           # recomputes to 31x20 + 86x2 = 792 automatically on activation, with no
-           # hand-edited threshold.
-           {"authorsIndustryId": ["67"], "postedLimit": "48h", "maxPosts": 2})
+           # maxPosts 3 is the cost-fit (#309, raised 2->3 on activation by
+           # Brent's call, 2026-08-24): all 86 terms still fire every day
+           # (lane-neutral, #304), only at reduced depth, so spend stays within
+           # the Apify cap (86x20 was ~$206/mo; at depth 3 the whole V1+V2
+           # envelope is ~$21-31/mo -- research #303, and cost tracks results
+           # RETURNED, not the ceiling). Applied LANE-WIDE -- one key on the
+           # lane's overrides, not per-term -- and _run_scrape +
+           # theoretical_max_records both already honour a lane's own maxPosts,
+           # so B7's ceiling recomputes to 31x20 + 86x3 = 878 automatically, with
+           # no hand-edited threshold.
+           {"authorsIndustryId": ["67"], "postedLimit": "48h", "maxPosts": 3})
 # === end V2 wiring =========================================================
 
 # Scrape lanes as DATA, so main.py's control flow does not change when a lane is
@@ -638,21 +642,24 @@ V2_LANE = ("V2: multi-topic Topic Discovery",
 # -- B needs the replenishment measurement, C needs the F1=4 rubric question
 # settled -- so neither is here yet.
 #
-# V2 GO-LIVE FLIP (#298): the V2 arm is WIRED but INERT by decision (Brent,
-# 2026-08-24: land the wiring, keep V2 off until its queries are settled).
-# Uncommenting `V2_LANE` below turns it on -- a one-line, control-flow-free
-# flip: main.py scrapes it exactly like lane A, records carry LANE "V2",
-# rubric_id_for_lane routes them to the V2 rubric (LANE_RUBRICS), and scoring
-# stamps every row V2. When it goes live it ADDS 86 queries at maxPosts 2 (the
-# #309 cost-fit -- all 86 fire daily, only at reduced depth), so
-# theoretical_max_records rises to 31x20 + 86x2 = 792 and B7 recomputes
-# automatically. Re-read live Apify spend before flipping; activation is gated on
-# the Aug 26 monthly reset (#312).
+# V2 GO-LIVE FLIP (#298 wiring, #312 activation): the V2 arm is now LIVE. It was
+# wired inert on 2026-08-24 (#298) and ACTIVATED the same day at maxPosts 3
+# (Brent's call, accepting that a cap exhaustion can starve the live V1 lane
+# until the Apify reset). main.py scrapes V2_LANE exactly like lane A, records
+# carry LANE "V2", rubric_id_for_lane routes them to the V2 rubric (LANE_RUBRICS),
+# and scoring stamps every row V2. It ADDS 86 queries at maxPosts 3 (the #309
+# cost-fit -- all 86 fire daily, only at reduced depth), so
+# theoretical_max_records is now 31x20 + 86x3 = 878 and B7's ceiling recomputes
+# automatically (no hand-edited threshold).
+#
+# TO REVERT: re-comment the `V2_LANE,` line below -- a one-line, control-flow-free
+# flip back to lane A only (live theoretical_max returns to 620). The observation
+# census (census_v2.py / "V2 Yield Rollup" tab) reports what this lane surfaces.
 LANES = [
     ("A: code 67, literacy + mandate",
      TIER1_QUERIES + TIER2_QUERIES + MANDATE_QUERIES + CANDIDATE_QUERIES,
      {"authorsIndustryId": ["67"]}),
-    # V2_LANE,   # <-- uncomment to activate the V2 multi-topic arm (see above)
+    V2_LANE,   # <-- ACTIVE (#312). Re-comment this line to turn the V2 arm off.
 ]
 
 
@@ -705,20 +712,21 @@ def rubric_id_for_lane(lane_id: str) -> str:
     return LANE_RUBRICS.get((lane_id or "").strip(), DEFAULT_RUBRIC_ID)
 
 # B7 (volume anomaly) ceiling, DERIVED from the configuration it bounds rather
-# than written down. A literal just moves the trap: 31 queries x 20 maxPosts is
-# 620, so a literal 400 would trip on the first run of this lane, and a
-# literal 600 would trip again the moment someone adds one more query -- and
-# whoever adds it will not be thinking about B7.
+# than written down. A literal just moves the trap: the live config is now lane A
+# (31 queries x 20) + the V2 arm (86 queries x 3) = 878, so a literal tuned to
+# yesterday's 620 would trip on the first run, and any literal trips again the
+# moment someone changes a lane -- and whoever changes it will not be thinking
+# about B7.
 #
 # THIS BLOCK USED TO SAY "22 queries ... is 440" IN THREE PLACES, and by
-# 2026-08-13 the lane was 31 and the function returned 620. The argument was
-# right and its own illustration had gone stale -- a literal moved the trap
-# exactly as predicted, four lines under the sentence predicting it. The
-# `count:` markers below are what P94 checks; see
+# 2026-08-13 the lane was 31 and the function returned 620; the V2 activation
+# (#312) then took it to 878. The argument was right and its own illustration had
+# gone stale twice -- a literal moved the trap exactly as predicted. The `count:`
+# markers below are what P94 checks; see
 # surface_preflight.check_query_count_claims.
-# count: live_queries = 31
+# count: live_queries = 117
 # count: max_posts = 20
-# count: theoretical_max_records = 620
+# count: theoretical_max_records = 878
 #
 # Derived, B7 is structurally untrippable by any legitimate config change, while
 # still catching exactly what it was built for: the actor returning far more than
@@ -736,7 +744,8 @@ B7_HEADROOM = 1.35   # judgment margin for benign over-delivery, not a measureme
 
 def theoretical_max_records() -> int:
     """The most records one cycle can legitimately return: every query in every
-    lane saturating that LANE'S maxPosts cap. 31 queries x 20 = 620 today.
+    lane saturating that LANE'S maxPosts cap. Lane A (31 x 20) + V2 (86 x 3) =
+    878 today, with the V2 arm active (#312).
 
     Per-lane, not BASE_INPUT-wide, because maxPosts is an overridable key and
     _run_scrape applies each lane's overrides to the payload (scrape_probe's arm A

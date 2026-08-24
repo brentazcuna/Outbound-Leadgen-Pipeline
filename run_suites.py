@@ -160,7 +160,14 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2211), # 2210 -> 2211: +1 for #309 V2 cost-fit -- new check
+    ("tests_logic.py", 2212), # 2211 -> 2212: +1 net for #312 V2 activation --
+                              # V2 lane is now LIVE (maxPosts 3): the V2-inert
+                              # checks flipped to V2-active (bound 620->878,
+                              # ceiling 837->1185, 2 lanes), the activation-proof
+                              # became a deactivation-proof, and the P94 count
+                              # markers + append-probe were corrected for the
+                              # two-lane config. Mutation-verified. RECOUNTED = 2212.
+                              # 2210 -> 2211: +1 for #309 V2 cost-fit -- new check
                               # that V2_LANE's override carries maxPosts 2; the
                               # existing V2 overrides + activation-max tests were
                               # updated in place (2340 -> 792 = 31x20 + 86x2).
