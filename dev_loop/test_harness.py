@@ -205,5 +205,59 @@ check("the block names the unsupplied ack and review",
       and any(c == "unverified:reviewer_veto" for c, _ in _decision.blockers),
       str(_decision.blockers))
 
+# =========================================================================
+# 4. check_surfaces() is REALLY wired to the gate's surface_parity_ok signal
+#
+# Sections 1-3 exercise the signal logic and the fake-`run` plumbing, but
+# nothing there proves surface_parity_ok() actually imports and calls
+# check_surfaces(): _PARITY_SNIPPET could be rewritten to `sys.exit(0)` and
+# every check above still passes (FakeGit returns rc 0 regardless). That is the
+# P70 surviving-mutant class. These checks run the REAL subprocess against real
+# surface files and assert BOTH directions, then follow a broken surface all the
+# way through gather_evidence into gate.evaluate.
+# =========================================================================
+
+# 4a. Real check_surfaces on the actual (clean) repo -> True. Proves the snippet
+#     imports and calls check_surfaces successfully, not that it just exits 0.
+_root = H.repo_root(run=H._run)
+check("surface_parity_ok True on the real, clean repo", H.surface_parity_ok(_root))
+
+# 4b. Mutation kill: break exactly one model-facing surface inside an ISOLATED
+#     worktree of HEAD (never the shared tree) and confirm parity flips to False.
+#     This is what a `sys.exit(0)` mutant of _PARITY_SNIPPET cannot survive, and
+#     it also proves the cwd-isolation feeds the CHECKOUT's own surfaces to the
+#     check (the whole reason it runs in a subprocess).
+with H._worktree("HEAD", run=_run_in(".")) as _wt:
+    _gs = os.path.join(_wt, "prompts", "generation_system.md")
+    with open(_gs, encoding="utf-8") as f:
+        _orig = f.read()
+    assert "{{RUBRIC}}" in _orig, "fixture assumption: generation_system.md has {{RUBRIC}}"
+    with open(_gs, "w", encoding="utf-8") as f:
+        f.write(_orig.replace("{{RUBRIC}}", "RUBRIC_REMOVED_BY_TEST"))
+    check("surface_parity_ok False when a surface is broken in the checkout",
+          H.surface_parity_ok(_wt) is False)
+
+# 4c. Failure-direction wiring: a parity subprocess that FAILS (rc 1) must land
+#     in the evidence as surface_parity_ok=False and BLOCK the gate. Section 3
+#     only covered the rc-0 (clean) path.
+
+
+class _FakeGitParityBroken(FakeGit):
+    def __call__(self, cmd, cwd=None):
+        if cmd[:2] == ["python", "-c"]:
+            return H.Run(1, "surface parity: 1 problem")  # check_surfaces found drift
+        return super().__call__(cmd, cwd=cwd)
+
+
+_ev_broken = H.gather_evidence("BASE", "HEAD", tier=Tier.SEMI, run=_FakeGitParityBroken())
+check("broken parity subprocess lands as surface_parity_ok=False in evidence",
+      _ev_broken.surface_parity_ok is False)
+check("broken surface parity BLOCKS the gate",
+      not evaluate(_ev_broken).gate_green)
+check("the gate block names surface_parity_ok",
+      any(c == "surface_parity_ok" for c, _ in evaluate(_ev_broken).blockers),
+      str(evaluate(_ev_broken).blockers))
+
+
 print(f"\n{'FAILED' if _failures else 'OK'}: {_failures} failure(s)")
 sys.exit(1 if _failures else 0)
