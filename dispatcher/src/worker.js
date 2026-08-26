@@ -204,9 +204,11 @@ export default {
     // one Worker now serves FOUR schedules. Matching on a leading prefix
     // rather than the whole string keeps this from breaking if any one
     // cadence is retuned elsewhere in its own field (e.g. the poster's UTC
-    // hour span). Poster minute field is `*/30`, canary `20 5`, detection
-    // `0 */8`, account-monitor `13 */12` -- the four prefixes are distinct,
-    // so this dispatch cannot be ambiguous between them.
+    // hour span). Poster is the else branch, so its exact string never gates
+    // routing; the three MATCHED prefixes -- canary `20 5`, detection `0 */8`,
+    // account-monitor `13 */12` -- are distinct from each other and from the
+    // poster cron (`0 12-...`, thinned from `*/30` on 2026-08-26), so this
+    // dispatch cannot be ambiguous between them.
     //
     // DETECTION (Inbound Stage 4, `0 */8`) and the ACCOUNT-SAFETY MONITOR
     // (wayfinder #185, `13 */12`) are both read-only wrt posting: a dropped

@@ -27,7 +27,7 @@ compatibility_date = "2026-08-07"
 
 [triggers]
 crons = [
-  # POSTER. Every 30 min across the posting window.
+  # POSTER. Once an hour across the posting window.
   #
   # CLOUDFLARE CRON IS UTC ONLY and the posting window is defined in ET, which
   # shifts. 08:00-23:59 ET is 12:00-03:59 UTC under EDT and 13:00-04:59 UTC
@@ -37,11 +37,14 @@ crons = [
   # out-of-window wake returns "outside posting window" in seconds, before it
   # reads the sheet.
   #
-  # 32 in-window dispatches/day. Spacing (min 20 / max 40 min) plus
-  # MAX_POSTS_PER_HOUR = 3 already bound the actual rate, so this is enough to
-  # reach daily_post_cap = 25 without touching any pacing constant. Going
-  # denser buys nothing and only adds no-op runs.
-  "*/30 12-23,0-4 * * *",
+  # 16 in-window dispatches/day. THINNED 2026-08-26 from */30 (32/day) to cut
+  # Actions-minute burn while the account was in paid overage -- each ~24s wake
+  # bills a 1-min minimum, so dispatch COUNT is the dominant Actions cost.
+  # Safe: supply is the binding constraint (~11 eligible/day, well under
+  # daily_post_cap = 25), and spacing (min 20 / max 40 min) plus
+  # MAX_POSTS_PER_HOUR = 3 already bound the rate -- 16 hourly wakes still clear
+  # the actual supply without touching any pacing constant. No pacing/cap change.
+  "0 12-23,0-4 * * *",
 
   # CANARY. Once a day at 05:20 UTC -- after the ET day has closed under EST
   # too (23:59 EST = 04:59 UTC), so it always reports on a complete ET day.
