@@ -1,0 +1,4 @@
+# Hook and shell scripts must keep LF endings, or a CRLF `#!/bin/sh` line
+# breaks with "bad interpreter" on a Linux clone.
+.githooks/** text eol=lf
+*.sh text eol=lf

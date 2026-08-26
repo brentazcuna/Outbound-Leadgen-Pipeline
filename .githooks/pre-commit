@@ -1,0 +1,9 @@
+#!/bin/sh
+# Surface-drift pre-commit gate. Tracked in-repo and activated with:
+#   git config core.hooksPath .githooks
+# (run once per clone; scripts/install-hooks.sh does it for you).
+#
+# Runs the fast surface-parity check only (~0.4s). The full offline suite
+# stays in CI (.github/workflows/tests.yml). Bypass a single commit with
+# `git commit --no-verify` if you must.
+python preflight.py || exit 1
