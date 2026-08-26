@@ -1091,11 +1091,13 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
                        for tier in sorted(f4_dist, reverse=True))
     # Fix A / #322 geography telemetry, report-only (like f4_dist): the count of
     # V2 rows the code geo gate DROPPED (non-US/CA), plus the count of V2 rows
-    # that PROCEEDED on a blank country code (the flag for "geography
-    # unverified"). Both scan the already-written rows -- geo_dropped by the
-    # exact Auto_Skip_Reason the gate stamps, geo_blank by a V2-pinned row with
-    # an empty Author_Location that was NOT the one dropped. No schema change and
-    # no new logger; daily() surfaces the line in Run_Log notes.
+    # with an unverifiable (blank) country code that were NOT auto-skipped and so
+    # reached the qualification gates -- the "geography unverified" flag. Both
+    # scan the already-written rows. geo_blank excludes EVERY auto-skip (geo or
+    # otherwise), so a blank-location row removed for some other reason is not
+    # miscounted as geography-unverified inventory (a row that never survives
+    # carries no geography risk). No schema change and no new logger; daily()
+    # surfaces the line in Run_Log notes.
     v2_pin = RUBRIC_STAMPS[apify_client.RUBRIC_V2]
     geo_dropped = sum(
         1 for r in rows
@@ -1105,7 +1107,7 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
         1 for r in rows
         if r.get("Scoring_Rubric_Version") == v2_pin
         and not (r.get("Author_Location") or "").strip()
-        and r.get("Auto_Skip_Reason") != action_tier.V2_GEO_DROP_REASON
+        and r.get("Auto_Skip_Triggered") != "Yes"
     )
     return {
         "scraped": len(records),
@@ -1122,9 +1124,8 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
         # there is something to note (same shape as f4_dist / the fail notes).
         "geo_scope": (
             f"V2 geo: {geo_dropped} dropped (non-US/CA), "
-            f"{geo_blank} blank-proceeded"
+            f"{geo_blank} blank/unverified"
         ) if (geo_dropped or geo_blank) else "",
-        "geo_dropped": geo_dropped,
         "author_suppressed": author_suppressed,
         # Competitor suppression REMOVED 2026-07-22 (Derek's decision, field_map
         # v1.4). Key kept as literal 0 so Run_Log column N stays populated and
