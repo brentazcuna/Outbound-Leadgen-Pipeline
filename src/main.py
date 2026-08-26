@@ -241,6 +241,12 @@ def daily() -> None:
         f4_dist = counts.pop("f4_dist", "")
         if f4_dist:
             notes.append(f"F4: {f4_dist}")
+        # Fix A / #322: V2 geography enforcement telemetry, report-only. Present
+        # only when the code geo gate dropped or blank-flagged at least one V2
+        # row, so a V1-only cycle adds nothing.
+        geo_scope = counts.pop("geo_scope", "")
+        if geo_scope:
+            notes.append(geo_scope)
 
         # Stage 3.
         #

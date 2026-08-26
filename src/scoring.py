@@ -321,8 +321,12 @@ def score_batch(batch: list[dict], scrape_time: datetime, system_prompt: str,
             f"Scoring returned {len(result) if isinstance(result, list) else type(result)} "
             f"objects for a batch of {len(batch)}"
         )
-    for obj in result:
-        _verify_scores(obj, rubric_id)
+    # Pair each model object with its source record so the V2 geo gate reads the
+    # AUTHORITATIVE AUTHOR_LOCATION from the record, never the model's JSON (Fix
+    # A / #322; the provenance rule at assemble_row). The length check above
+    # guarantees batch and result align by index.
+    for rec, obj in zip(batch, result):
+        _verify_scores(obj, rubric_id, rec.get("AUTHOR_LOCATION", ""))
     return result
 
 
@@ -368,11 +372,20 @@ def _fit_with_audit(prose: str, trail: str, cap: int = F4_REASON_CAP) -> str:
     return prose[:budget] + PROSE_ELIDED + trail
 
 
-def _verify_scores_v2(obj: dict) -> None:
+def _verify_scores_v2(obj: dict, author_location: str = "") -> None:
     """The V2 multi-topic arm's post-scoring correction (#296), the counterpart
-    to the V1 five-guard path below. Two things, both in code, never trusting
+    to the V1 five-guard path below. Three things, all in code, never trusting
     the model's own label (the Patch-46 lesson generalized to the whole V2
     qualification decision):
+
+    0. GEOGRAPHY [Fix A / #322]. The V2 rubric's Topic-Discovery US/CA discovery
+       rule, ENFORCED IN CODE because the model's compliance leaks (handoff
+       2026-08-25). `author_location` is the AUTHORITATIVE AUTHOR_LOCATION from
+       the Apify record -- never the model's JSON (the provenance rule at
+       assemble_row); the caller threads it in. A present code outside {US, CA}
+       forces a geo auto-skip and returns; a blank code proceeds and is counted
+       as a flag at the run level (run() below). V2-only by construction: this
+       function is the V2 arm, so the V1 lane never reaches this gate.
 
     1. ARITHMETIC. Core = F1 + F2 + F3, written into the reused `Total_Score`
        field (the V2 rubric outputs `Core_Score`; the pipeline carries it in
@@ -400,6 +413,17 @@ def _verify_scores_v2(obj: dict) -> None:
     f3 = int(obj.get("F3_Score", 0) or 0)
     obj["Total_Score"] = f1 + f2 + f3
 
+    # Geography gate FIRST: an out-of-scope author is dropped regardless of
+    # score, and a geo drop is authoritative (structural discovery rule), so it
+    # takes precedence over -- and never trusts -- the model's own auto-skip or
+    # gate output. A blank code (GEO_UNKNOWN) falls through to the normal path.
+    if action_tier.v2_geo_verdict(author_location) == action_tier.GEO_DROP:
+        obj["Qualification_Type"] = action_tier.V2_QUAL_NONE
+        obj["ACTION"] = "Skip"
+        obj["Auto_Skip_Triggered"] = "Yes"
+        obj["Auto_Skip_Reason"] = action_tier.V2_GEO_DROP_REASON
+        return
+
     if (obj.get("Auto_Skip_Reason") or "").strip():
         obj["Qualification_Type"] = action_tier.V2_QUAL_NONE
         obj["ACTION"] = "Skip"
@@ -410,11 +434,15 @@ def _verify_scores_v2(obj: dict) -> None:
     obj["ACTION"] = action
 
 
-def _verify_scores(obj: dict, rubric_id: str = apify_client.RUBRIC_V1) -> None:
+def _verify_scores(obj: dict, rubric_id: str = apify_client.RUBRIC_V1,
+                   author_location: str = "") -> None:
     """Post-scoring correction, branched by arm (#296). V2 rows go to
-    _verify_scores_v2 (arithmetic Core + derived qualification); everything
-    below is the V1 literacy /80 path, unchanged. `rubric_id` defaults to V1 so
-    every existing bare caller and unit test keeps the V1 behavior verbatim.
+    _verify_scores_v2 (geography gate + arithmetic Core + derived
+    qualification); everything below is the V1 literacy /80 path, unchanged.
+    `rubric_id` defaults to V1 so every existing bare caller and unit test keeps
+    the V1 behavior verbatim. `author_location` is the authoritative record
+    AUTHOR_LOCATION (Fix A / #322); it is used ONLY by the V2 geo gate and is
+    ignored on the V1 path, so V1 callers may keep omitting it.
 
     V1 -- FIVE correction rules, enforced in code and applied in this order:
     (1) Patch 41 arithmetic, (2) the invalid-Skip invariant, (3) the
@@ -435,7 +463,7 @@ def _verify_scores(obj: dict, rubric_id: str = apify_client.RUBRIC_V1) -> None:
     than writing straight into obj: the composition at the bottom is what
     keeps the trail inside the write-boundary cap. See _fit_with_audit."""
     if rubric_id == apify_client.RUBRIC_V2:
-        _verify_scores_v2(obj)
+        _verify_scores_v2(obj, author_location)
         return
     notes: dict[str, list[str]] = {"F1_Reason": [], "F4_Reason": []}
 
@@ -1061,6 +1089,24 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
         f4_dist[tier] = f4_dist.get(tier, 0) + 1
     f4_line = " ".join(f"{tier}:{f4_dist[tier]}"
                        for tier in sorted(f4_dist, reverse=True))
+    # Fix A / #322 geography telemetry, report-only (like f4_dist): the count of
+    # V2 rows the code geo gate DROPPED (non-US/CA), plus the count of V2 rows
+    # that PROCEEDED on a blank country code (the flag for "geography
+    # unverified"). Both scan the already-written rows -- geo_dropped by the
+    # exact Auto_Skip_Reason the gate stamps, geo_blank by a V2-pinned row with
+    # an empty Author_Location that was NOT the one dropped. No schema change and
+    # no new logger; daily() surfaces the line in Run_Log notes.
+    v2_pin = RUBRIC_STAMPS[apify_client.RUBRIC_V2]
+    geo_dropped = sum(
+        1 for r in rows
+        if r.get("Auto_Skip_Reason") == action_tier.V2_GEO_DROP_REASON
+    )
+    geo_blank = sum(
+        1 for r in rows
+        if r.get("Scoring_Rubric_Version") == v2_pin
+        and not (r.get("Author_Location") or "").strip()
+        and r.get("Auto_Skip_Reason") != action_tier.V2_GEO_DROP_REASON
+    )
     return {
         "scraped": len(records),
         "xquery_dupes": xquery_dupes,
@@ -1071,6 +1117,14 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
         # Patch 58: F4 tier distribution string ("20:a 14:b 6:c 0:d"), empty
         # only when nothing was scored. daily() surfaces it in Run_Log notes.
         "f4_dist": f4_line if rows else "",
+        # Fix A / #322: V2 geography telemetry. Empty string when the geo gate
+        # neither dropped nor flagged anything, so daily() only notes it when
+        # there is something to note (same shape as f4_dist / the fail notes).
+        "geo_scope": (
+            f"V2 geo: {geo_dropped} dropped (non-US/CA), "
+            f"{geo_blank} blank-proceeded"
+        ) if (geo_dropped or geo_blank) else "",
+        "geo_dropped": geo_dropped,
         "author_suppressed": author_suppressed,
         # Competitor suppression REMOVED 2026-07-22 (Derek's decision, field_map
         # v1.4). Key kept as literal 0 so Run_Log column N stays populated and

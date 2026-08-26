@@ -648,6 +648,76 @@ def check_geography_scope_parity(scoring_text: str | None = None,
     return problems
 
 
+def check_geography_scope_parity_v2(scoring_text: str | None = None,
+                                    allowed: frozenset[str] | None = None) -> list[str]:
+    """[Fix A / #322] The V2 counterpart to check_geography_scope_parity. The V2
+    Topic-Discovery geography set now lives in BOTH src/action_tier.V2_GEO_ALLOWED
+    (enforced by scoring._verify_scores_v2) and the V2 rubric FILE's geography
+    Auto-Skip row (read by the model). Two statements of one rule with nothing
+    comparing them is the QID-116 drift mechanism; this ties them together.
+
+    DELIBERATELY DISTINCT from the V1 check: V1's in-scope set is {US, CA, GB,
+    AU} (core.IN_SCOPE_COUNTRY_CODES, widened by Patch 56), V2's is {US, CA}.
+    The two lanes are SUPPOSED to differ, so this reads the V2 file and the V2
+    constant and must NEVER be pointed at the V1 four. Built mutation-safe the
+    same way round: the required codes are constructed from the code constant and
+    searched for in the file, and any EXTRA backticked code in the row (someone
+    widening the rubric without widening the constant) fires too."""
+    problems: list[str] = []
+    if scoring_text is None:
+        scoring_text = SCORING_PROMPT_PATH_V2.read_text(encoding="utf-8")
+    if allowed is None:
+        allowed = action_tier.V2_GEO_ALLOWED
+
+    section = _extract_auto_skip_section(scoring_text)
+    if section is None:
+        return ["V2 geography scope: could not locate the '### Auto-Skip Rules' section"]
+
+    row = None
+    for line in section.splitlines():
+        if line.startswith("|") and "geography" in line.lower() and "|" in line[1:]:
+            row = line
+            break
+    if row is None:
+        return ["V2 geography scope: no Auto-Skip Rules row mentioning 'geography' was found"]
+
+    # Anchor to the enumeration the row introduces with "country code", not the
+    # whole row: the row names the codes once here and may name them again in
+    # prose, and a row-wide test would pass on a half-edit that drops one from
+    # the enumeration but leaves it in the prose (the exact mutant Patch 56's
+    # check was hardened against).
+    ANCHOR = "country code"
+    idx = row.find(ANCHOR)
+    if idx == -1:
+        return [
+            "V2 geography scope: the geography row no longer contains the "
+            f"enumeration phrase {ANCHOR!r} -- the in-scope code list cannot be "
+            "located, so it cannot be compared to action_tier.V2_GEO_ALLOWED. "
+            "If the row was reworded, re-point this check at the new enumeration "
+            "deliberately."
+        ]
+    # The enumeration ends at the close paren that closes the "(... country code
+    # `US` or `CA` ...)" clause.
+    tail = row[idx + len(ANCHOR):]
+    enum_segment = tail.split(")", 1)[0]
+    found = set(re.findall(r"`([A-Z]{2})`", enum_segment))
+
+    missing = sorted(allowed - found)
+    extra = sorted(found - allowed)
+    if missing:
+        problems.append(
+            f"V2 geography scope: action_tier.V2_GEO_ALLOWED lists {missing} but "
+            f"the V2 rubric's geography row does not name them"
+        )
+    if extra:
+        problems.append(
+            f"V2 geography scope: the V2 rubric's geography row names {extra} as "
+            f"in-scope but action_tier.V2_GEO_ALLOWED does not -- if V2 geography "
+            f"was widened, widen the constant in the same breath"
+        )
+    return problems
+
+
 def check_verifier_identity(config_default: str | None = None,
                              verifier_prompt_text: str | None = None) -> list[str]:
     """Config.verifier_version's fallback default is meant to track whatever
@@ -2293,6 +2363,7 @@ def check_surfaces() -> list[str]:
     problems += check_private_school_rule_absent()
     problems += check_private_school_tier_present()
     problems += check_geography_scope_parity()
+    problems += check_geography_scope_parity_v2()
     problems += check_verifier_identity()
     problems += check_banned_vocab_parity()
     problems += check_scoring_calibration_heading()

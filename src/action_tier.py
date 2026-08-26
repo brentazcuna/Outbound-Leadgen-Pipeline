@@ -225,6 +225,45 @@ def v2_qualification_type(f1: int, f2: int, f3: int) -> str:
     return V2_QUAL_NONE
 
 
+# V2 TOPIC-DISCOVERY GEOGRAPHY [Fix A / #322] -- deterministic enforcement of
+# the V2 rubric's US/CA discovery rule, because leaving it to the model leaks
+# (session handoff 2026-08-25; the Patch-46 lesson generalized: a rule the model
+# gets wrong belongs in code). DELIBERATELY NARROWER than V1's in-scope set
+# (core.IN_SCOPE_COUNTRY_CODES == {US, CA, GB, AU}, WIDENED by Patch 56 with a
+# measured 0/53 false-positive audit). The V2 multi-topic rubric admits ONLY US
+# and Canada inventory (its geography Auto-Skip row). The two lanes' geography
+# scopes are SUPPOSED to differ -- do NOT unify them onto the V1 four.
+V2_GEO_ALLOWED = frozenset({"US", "CA"})
+
+# The auto-skip reason a geo-dropped V2 row carries. Written verbatim into
+# Auto_Skip_Reason (flows to the sheet), and scoring.run() counts rows by an
+# exact match on this string, so it is one constant, referenced not retyped.
+V2_GEO_DROP_REASON = "Non-US/CA author — outside V2 Topic Discovery geography"
+
+# Three-way verdict from v2_geo_verdict. UNKNOWN is a blank/absent country code:
+# it proceeds (is NOT dropped) and is flagged at the run level -- exception
+# default CLOSED means a DROP needs positive out-of-scope evidence, so absence
+# of evidence can never silently disqualify.
+GEO_ALLOW = "allow"
+GEO_DROP = "drop"
+GEO_UNKNOWN = "unknown"
+
+
+def v2_geo_verdict(location: str) -> str:
+    """Pure geography decision for a V2 row from its ISO alpha-2
+    AUTHOR_LOCATION. One of GEO_ALLOW / GEO_DROP / GEO_UNKNOWN.
+
+    STATED PROXY: a profile country code approximates where the author actually
+    works. It knowingly misses in both directions -- an in-scope author whose
+    profile lists a foreign location, and an absent code -- which is why a blank
+    code returns GEO_UNKNOWN (proceed + flag) rather than a drop. Exception
+    default CLOSED: only a present code outside {US, CA} drops the row."""
+    code = (location or "").strip().upper()
+    if not code:
+        return GEO_UNKNOWN
+    return GEO_ALLOW if code in V2_GEO_ALLOWED else GEO_DROP
+
+
 def v2_tier(f1: int, f2: int, f3: int) -> tuple[str, str]:
     """The whole V2 qualification decision as a pair: (Qualification_Type,
     ACTION). Both are derived in code from the factor gates; the caller

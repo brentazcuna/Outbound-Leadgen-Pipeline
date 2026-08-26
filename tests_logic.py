@@ -656,6 +656,89 @@ check("_verify_scores: the rubric_id branch is real -- one object diverges when 
       and _v2_branch_b["Qualification_Type"] == _at296.V2_QUAL_ICP,
       str((_v2_branch_a.get("Qualification_Type"), _v2_branch_b["Qualification_Type"])))
 
+# ---- V2 geography gate [Fix A / #322]: deterministic US/CA enforcement --------
+# The V2 rubric's Topic-Discovery geography rule, now enforced in code because
+# the model's compliance leaks (handoff 2026-08-25). Enforced in
+# _verify_scores_v2 from the AUTHORITATIVE record AUTHOR_LOCATION threaded via
+# _verify_scores' third arg. action_tier.v2_geo_verdict is the pure predicate.
+
+# Pure predicate: allow US/CA (case/space-insensitive), drop any other present
+# code, UNKNOWN on blank/None (default closed -> proceed + flag, never drop).
+check("v2_geo_verdict: US/CA allow, present out-of-scope drops, blank/None unknown",
+      _at296.v2_geo_verdict("US") == _at296.GEO_ALLOW
+      and _at296.v2_geo_verdict(" ca ") == _at296.GEO_ALLOW
+      and _at296.v2_geo_verdict("GB") == _at296.GEO_DROP
+      and _at296.v2_geo_verdict("") == _at296.GEO_UNKNOWN
+      and _at296.v2_geo_verdict(None) == _at296.GEO_UNKNOWN)
+
+# The V2 set is DELIBERATELY narrower than V1's (Patch 56 widened V1 to four).
+# This pins the divergence so a future session cannot "unify" them silently.
+from src.core import IN_SCOPE_COUNTRY_CODES as _v1_geo
+check("V2 geography set is {US, CA}, deliberately distinct from V1's four",
+      _at296.V2_GEO_ALLOWED == frozenset({"US", "CA"})
+      and _at296.V2_GEO_ALLOWED != _v1_geo and "GB" in _v1_geo,
+      str((sorted(_at296.V2_GEO_ALLOWED), sorted(_v1_geo))))
+
+# A present out-of-scope code forces a geo auto-skip, blank Qualification_Type,
+# Auto_Skip_Triggered=Yes -- and it OVERRIDES a maximal (Double-Priority) score,
+# so the gate cannot be out-scored.
+_v2_geo_drop = {"F1_Score": 45, "F2_Score": 35, "F3_Score": 20, "ACTION": "Engage",
+                "Qualification_Type": "Double Priority"}
+_verify_scores(_v2_geo_drop, "v2", "GB")
+check("_verify_scores v2 geo: a present non-US/CA code drops even a maximal row",
+      _v2_geo_drop["ACTION"] == "Skip"
+      and _v2_geo_drop["Qualification_Type"] == ""
+      and _v2_geo_drop["Auto_Skip_Reason"] == _at296.V2_GEO_DROP_REASON
+      and _v2_geo_drop["Auto_Skip_Triggered"] == "Yes"
+      and _v2_geo_drop["Total_Score"] == 100,
+      str((_v2_geo_drop["ACTION"], _v2_geo_drop.get("Auto_Skip_Reason"))))
+
+# A US row proceeds to the normal gates (here: Priority ICP).
+_v2_geo_us = {"F1_Score": 30, "F2_Score": 22, "F3_Score": 10, "ACTION": "Skip"}
+_verify_scores(_v2_geo_us, "v2", "US")
+check("_verify_scores v2 geo: a US row proceeds to the qualification gates",
+      _v2_geo_us["ACTION"] == "Usually Engage"
+      and _v2_geo_us["Qualification_Type"] == _at296.V2_QUAL_ICP
+      and "Auto_Skip_Reason" not in _v2_geo_us,
+      str((_v2_geo_us["ACTION"], _v2_geo_us.get("Auto_Skip_Reason"))))
+
+# A blank code PROCEEDS (not dropped) -- the flag is emitted at the run level, so
+# the row itself carries no geo auto-skip.
+_v2_geo_blank = {"F1_Score": 30, "F2_Score": 22, "F3_Score": 10, "ACTION": "Skip"}
+_verify_scores(_v2_geo_blank, "v2", "")
+check("_verify_scores v2 geo: a blank code proceeds (default closed -> no drop)",
+      _v2_geo_blank["ACTION"] == "Usually Engage"
+      and _v2_geo_blank.get("Auto_Skip_Reason") != _at296.V2_GEO_DROP_REASON,
+      str(_v2_geo_blank["ACTION"]))
+
+# PROVENANCE discriminator: the gate reads the threaded RECORD location, never a
+# location the model might echo into its own object. obj carries US, but the
+# authoritative arg is GB -> the row is dropped. This fails if the gate ever
+# reads obj["AUTHOR_LOCATION"] instead of the arg.
+_v2_geo_prov = {"F1_Score": 30, "F2_Score": 22, "F3_Score": 10,
+                "AUTHOR_LOCATION": "US"}
+_verify_scores(_v2_geo_prov, "v2", "GB")
+check("_verify_scores v2 geo: reads the RECORD arg, not a model-echoed location",
+      _v2_geo_prov["ACTION"] == "Skip"
+      and _v2_geo_prov.get("Auto_Skip_Reason") == _at296.V2_GEO_DROP_REASON,
+      str(_v2_geo_prov["ACTION"]))
+
+# LANE ISOLATION: a V1 row with an out-of-scope location is untouched by the V2
+# geo gate -- V1 has its own geography rule and its own {US,CA,GB,AU} set.
+_v1_geo_row = {"F1_Score": 20, "F2_Score": 20, "F3_Score": 10, "F4_Score": 20,
+               "F5_Score": 8, "ACTION": "Usually Engage", "Auto_Skip_Reason": None,
+               "F1_Reason": ""}
+_verify_scores(_v1_geo_row, "v1", "GB")
+check("_verify_scores v2 geo: the V2 geo gate does NOT fire on a V1 row",
+      _v1_geo_row.get("Auto_Skip_Reason") != _at296.V2_GEO_DROP_REASON,
+      str(_v1_geo_row.get("Auto_Skip_Reason")))
+
+# The parity check is wired and passes on the real V2 file (mutation-verified in
+# the check's own docstring; this pins it green in the suite).
+from src.surface_preflight import check_geography_scope_parity_v2 as _geo_v2_chk
+check("check_geography_scope_parity_v2 passes on the real V2 rubric file",
+      _geo_v2_chk() == [], str(_geo_v2_chk()))
+
 # ---- F1_Reason/F2_Reason: the override audit trail reaching the sheet ----
 # Appended 2026-08-06. SCORED_POSTS_COLUMNS grew from 24 to 26 columns
 # (A-X -> A-Z) so assemble_row can copy _verify_scores' correction notes
