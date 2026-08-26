@@ -5325,6 +5325,129 @@ check("BASE_INPUT.postedLimit is itself a valid actor value",
       _ap.BASE_INPUT["postedLimit"] in _ap.ACTOR_POSTED_LIMITS,
       str(_ap.BASE_INPUT["postedLimit"]))
 
+# --- #348 Profile Watchlist lane (PW) -- wired INERT, fully mapped -----------
+# The PW arm mirrors the V2 wiring: defined, rubric-bound, discovery-bound, and
+# scrape-path-routed, but COMMENTED OUT of the active LANES list. These checks
+# assert the wiring is complete AND that it contributes nothing while inert.
+
+# INERT: PW_LANE is defined but NOT in the active LANES (uncommenting is the one
+# activation edit). The "two lanes ship" check above (A + V2) already fails if PW
+# is uncommented; this states the inertness directly.
+check("PW inert: PW_LANE is defined but absent from the active LANES list",
+      _ap.PW_LANE not in _ap.LANES
+      and all(_ap.lane_id_of(l[0]) != "PW" for l in _ap.LANES),
+      str([_ap.lane_id_of(l[0]) for l in _ap.LANES]))
+# INERT ceiling: with PW out of LANES it adds nothing to the derived B7 bound --
+# the live ceiling is unchanged until activation (T4/#349 proves the count-on-
+# activate half; here we prove the inert-contributes-0 half).
+check("PW inert: theoretical_max_records is unchanged while PW is commented out "
+      "(still the V1+V2 878)",
+      _ap.theoretical_max_records() == 878, str(_ap.theoretical_max_records()))
+
+# SHAPE + OVERRIDES: label id "PW", author URLs in the second slot (SAME tuple
+# shape a keyword lane uses, so T4 counts len(urls) x maxPosts with no special
+# case), main mode / 24h / depth-3.
+_pw_label, _pw_urls, _pw_ov = _ap.PW_LANE
+check("PW lane: id is 'PW'", _ap.lane_id_of(_pw_label) == "PW", _pw_label)
+check("PW lane: the second tuple element is the author-URL list (PW_AUTHOR_URLS), "
+      "not keyword queries",
+      _pw_urls is _ap.PW_AUTHOR_URLS and len(_pw_urls) >= 1
+      and all(u.startswith("https://www.linkedin.com/in/") for u in _pw_urls),
+      str(_pw_urls))
+check("PW lane: overrides are main mode + 24h + maxPosts 3 (the V2 cost-fit "
+      "depth), NO authorsIndustryId/searchQueries (the profile path deletes those)",
+      _pw_ov == {"profileScraperMode": "main", "postedLimit": "24h", "maxPosts": 3},
+      str(_pw_ov))
+check("PW lane: its postedLimit is a valid actor value (the LANES loop above "
+      "cannot reach an inert lane, so guard it explicitly)",
+      _pw_ov["postedLimit"] in _ap.ACTOR_POSTED_LIMITS, _pw_ov["postedLimit"])
+
+# CURATED LIST referenced from an artifact (final list is T5/#262). The seed doc
+# exists; PW_AUTHOR_URLS is a placeholder until that curation lands.
+import os as _pw_os
+check("PW lane: the curated-author artifact exists (seed until T5/#262)",
+      _pw_os.path.exists("docs/pw_watchlist_authors_seed.md"))
+
+# RUBRIC BINDING: PW scores on V2 (the pilot's economic case), present while
+# inert; the fail-safe still routes an unmapped lane to V1.
+check("PW binding: rubric_id_for_lane('PW') resolves to the V2 rubric",
+      _ap.rubric_id_for_lane("PW") == _ap.RUBRIC_V2, str(_ap.LANE_RUBRICS))
+check("PW binding: an unknown lane still fails safe to V1, never V2",
+      _ap.rubric_id_for_lane("PWX") == _ap.RUBRIC_V1
+      and _ap.rubric_id_for_lane("") == _ap.RUBRIC_V1,
+      str(_ap.rubric_id_for_lane("PWX")))
+
+# DISCOVERY BINDING: PW is the one non-default sourcing axis; every other lane
+# resolves to Topic Discovery (never blank -- the #291 slice has no NULL).
+check("PW discovery: discovery_source_for_lane('PW') is 'Profile Watchlist'",
+      _ap.discovery_source_for_lane("PW") == _ap.DISCOVERY_PROFILE_WATCHLIST,
+      _ap.discovery_source_for_lane("PW"))
+check("PW discovery: a keyword lane (and blank/unknown) resolves to Topic "
+      "Discovery, never blank",
+      _ap.discovery_source_for_lane("A") == _ap.DISCOVERY_TOPIC_DISCOVERY
+      and _ap.discovery_source_for_lane("V2") == _ap.DISCOVERY_TOPIC_DISCOVERY
+      and _ap.discovery_source_for_lane("") == _ap.DISCOVERY_TOPIC_DISCOVERY,
+      _ap.discovery_source_for_lane("A"))
+
+# PROFILE-PATH ROUTING: is_profile_lane("PW") is True; scrape_lane_for dispatches
+# a PW lane through _run_profile_scrape and a keyword lane through scrape_lane.
+check("PW routing: is_profile_lane is True for 'PW', False for keyword lanes",
+      _ap.is_profile_lane("PW")
+      and not _ap.is_profile_lane("A") and not _ap.is_profile_lane("V2")
+      and not _ap.is_profile_lane(""),
+      str(_ap.PROFILE_LANE_IDS))
+_o_route = (_ap._run_profile_scrape, _ap.scrape_lane)
+try:
+    _routed = []
+    _ap._run_profile_scrape = lambda urls, overrides=None, timeout_s=1800: (
+        _routed.append(("profile", list(urls), overrides)),
+        _ap.ProfileScrapeResult(items=(1, 2, 3), finished_at=None, runs=()))[1]
+    _ap.scrape_lane = lambda queries, overrides=None, timeout_s=1800, raw=False: (
+        _routed.append(("keyword", list(queries), overrides)),
+        _ap.ScrapeResult(items=(9,), finished_at=None, requested=(),
+                         first_call_counts={}, missing=(), retry_counts={},
+                         still_missing=(), runs=(), retried=False))[1]
+    _pw_res = _ap.scrape_lane_for("PW: profile watchlist ed-leaders",
+                                  ["https://www.linkedin.com/in/x"],
+                                  overrides={"maxPosts": 3})
+    check("PW routing: scrape_lane_for sends a PW lane to _run_profile_scrape, "
+          "NOT the keyword scrape_lane",
+          _routed == [("profile", ["https://www.linkedin.com/in/x"], {"maxPosts": 3})],
+          str(_routed))
+    check("PW routing: the profile result is adapted to a ScrapeResult with EMPTY "
+          "missing/still_missing/retry (absences -- no per-query signal on the "
+          "author axis) and retried False",
+          _pw_res.items == (1, 2, 3) and _pw_res.missing == ()
+          and _pw_res.still_missing == () and _pw_res.retry_counts == {}
+          and _pw_res.retried is False,
+          str(_pw_res))
+    _routed.clear()
+    _ka_res = _ap.scrape_lane_for("A: code 67, literacy + mandate", ["q1", "q2"],
+                                  overrides={"authorsIndustryId": ["67"]})
+    check("PW routing: a keyword lane still dispatches through scrape_lane "
+          "unchanged (fail-safe: unmapped id -> keyword path)",
+          _routed == [("keyword", ["q1", "q2"], {"authorsIndustryId": ["67"]})]
+          and _ka_res.items == (9,),
+          str(_routed))
+finally:
+    _ap._run_profile_scrape, _ap.scrape_lane = _o_route
+
+# DISCOVERY STAMP through map_record: a PW-tagged record carries
+# DISCOVERY_SOURCE="Profile Watchlist" (the one extra key); a keyword record does
+# not (assemble_row defaults it), so map_record's keyword key set stays 18.
+_pw_item = {"content": "hi", "postedAt": {"date": "2026-08-27"},
+            "engagement": {"likes": 0, "comments": 0},
+            "linkedinUrl": "https://post/pw", "type": "post", "author": None}
+_pw_rec = _ap.map_record(_pw_item, "fallback", "PW")
+_kw_rec = _ap.map_record(_pw_item, "fallback", "A")
+check("PW stamp: a PW-lane record carries DISCOVERY_SOURCE='Profile Watchlist'",
+      _pw_rec.get("DISCOVERY_SOURCE") == _ap.DISCOVERY_PROFILE_WATCHLIST,
+      _pw_rec.get("DISCOVERY_SOURCE"))
+check("PW stamp: a keyword-lane record leaves DISCOVERY_SOURCE unset (assemble_row "
+      "supplies the Topic Discovery default; map_record's keyword key set stays 18)",
+      "DISCOVERY_SOURCE" not in _kw_rec and len(_kw_rec) == 18,
+      str(sorted(_kw_rec)))
+
 # QUERY POOL: derived from the ratified taxonomy, active lanes only, deduped.
 check("V2 queries: 86, unique, and every one comes from an ACTIVE lane's terms",
       len(_ap.V2_QUERIES) == 86

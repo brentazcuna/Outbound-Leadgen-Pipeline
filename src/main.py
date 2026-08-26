@@ -105,13 +105,17 @@ def daily() -> None:
         scrape_time = None
         still_missing_all: list[str] = []
         for label, queries, overrides in apify_client.LANES:
-            # scrape_lane() runs the lane, detects any query that came back
-            # with exactly zero rows (the actor's intermittent per-query
-            # empty-return bug -- see its docstring), and retries that subset
-            # once. finished_at is already the max across the lane's own
-            # calls; see scrape_lane()'s docstring for why an earlier clock
-            # is never allowed to win.
-            result = apify_client.scrape_lane(queries, overrides=overrides)
+            # scrape_lane_for() dispatches the lane to its scrape path by lane id
+            # (#348) and returns a ScrapeResult either way, so this loop stays
+            # path-agnostic. A KEYWORD lane runs scrape_lane(), which detects any
+            # query that came back with exactly zero rows (the actor's intermittent
+            # per-query empty-return bug -- see its docstring) and retries that
+            # subset once. A PROFILE lane (e.g. "PW") runs _run_profile_scrape() on
+            # the authorUrls axis, which has no per-query empty signal, so its
+            # adapted result reports empty missing/still_missing (absences, not
+            # zeros). finished_at is already the max across the lane's own calls;
+            # see scrape_lane()'s docstring for why an earlier clock never wins.
+            result = apify_client.scrape_lane_for(label, queries, overrides=overrides)
             # Sum this lane's actual vendor cost (#279) -- see
             # apify_client.total_usage_usd's docstring for the None handling.
             apify_cost_total += apify_client.total_usage_usd(result.runs)

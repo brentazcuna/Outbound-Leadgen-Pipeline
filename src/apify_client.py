@@ -668,11 +668,51 @@ V2_LANE = ("V2: multi-topic Topic Discovery",
 # TO REVERT: re-comment the `V2_LANE,` line below -- a one-line, control-flow-free
 # flip back to lane A only (live theoretical_max returns to 620). The observation
 # census (census_v2.py / "V2 Yield Rollup" tab) reports what this lane surfaces.
+# --- Profile Watchlist lane (#348, Ch3 Person Watchlist pilot) --------------
+# WIRED INERT: PW_LANE is defined here and fully mapped (LANE_RUBRICS,
+# LANE_DISCOVERY, scrape-dispatch via is_profile_lane), but COMMENTED OUT of the
+# active LANES list below -- exactly as the V2 arm was wired at #298. Uncommenting
+# the `PW_LANE,` line is the ONE activation edit; that flip is a later human gate
+# (T6/#343), deliberately NOT this ticket. Revert = re-comment that one line,
+# control-flow-free.
+#
+# TUPLE SHAPE. Same 3-tuple as a keyword lane -- (label, <second>, overrides) --
+# but the SECOND element holds AUTHOR URLs, not queries. Keeping the shape
+# identical is what lets theoretical_max_records() count this lane with no special
+# case: its `len(second) * maxPosts` derivation reads len(author_urls) x maxPosts
+# automatically (T4/#349), and lane_id_of()/rubric_id_for_lane()/discovery_source_
+# for_lane() all key off the label's "PW" id exactly as they do for a keyword lane.
+#
+# ROUTING (spec C2, lane-carries-its-scrape-fn). Lane id "PW" is a PROFILE lane
+# (is_profile_lane), so scrape_lane_for dispatches it through _run_profile_scrape
+# (the authorUrls axis, #346) instead of the keyword scrape_lane. main.py's lane
+# loop calls scrape_lane_for and stays path-agnostic -- LANES-as-DATA holds; no
+# main.py branch on lane id.
+#
+# OVERRIDES. profileScraperMode "main" is LOAD-BEARING for F1 author enrichment
+# (see _run_profile_scrape's docstring -- `short` mode forces F1 Default-CLOSED);
+# postedLimit "24h" matches lane A and the V2 arm; maxPosts 3 is the V2 cost-fit
+# depth (#309). No authorsIndustryId/searchQueries here -- _run_profile_scrape
+# deletes them (a keyword+industry filter is meaningless for a fixed author list).
+#
+# CURATED LIST. PW_AUTHOR_URLS is a SEED PLACEHOLDER; the reviewed ~20-40 ed-leader
+# allow-list is T5/#262's deliverable. Source artifact:
+# docs/pw_watchlist_authors_seed.md. The lane must never be activated against the
+# placeholder URLs (that doc says so too).
+PW_AUTHOR_URLS: list[str] = [
+    "https://www.linkedin.com/in/PLACEHOLDER-seed-ed-leader-1",
+    "https://www.linkedin.com/in/PLACEHOLDER-seed-ed-leader-2",
+]
+PW_LANE = ("PW: profile watchlist ed-leaders",
+           PW_AUTHOR_URLS,
+           {"profileScraperMode": "main", "postedLimit": "24h", "maxPosts": 3})
+
 LANES = [
     ("A: code 67, literacy + mandate",
      TIER1_QUERIES + TIER2_QUERIES + MANDATE_QUERIES + CANDIDATE_QUERIES,
      {"authorsIndustryId": ["67"]}),
     V2_LANE,   # <-- ACTIVE (#312). Re-comment this line to turn the V2 arm off.
+    # PW_LANE,   # <-- INERT (#348). Uncomment to activate the Profile Watchlist arm (T6 gate).
 ]
 
 
@@ -717,6 +757,13 @@ DEFAULT_RUBRIC_ID = RUBRIC_V1
 LANE_RUBRICS: dict[str, str] = {
     "A": RUBRIC_V1,
     "V2": RUBRIC_V2,
+    # PW (#348): the Profile Watchlist arm scores on the SAME multi-topic V2
+    # rubric as the keyword V2 lane -- the pilot's economic case is measured
+    # against V2 scoring. Present even while PW_LANE is commented out of LANES
+    # (harmless when no record ever carries LANE "PW"), so the arm is fully routed
+    # the instant the lane is uncommented -- one flip, not two. What separates the
+    # two V2-scored arms in analytics is Discovery_Source (#347), not the rubric.
+    "PW": RUBRIC_V2,
 }
 
 
@@ -732,6 +779,40 @@ def rubric_id_for_lane(lane_id: str) -> str:
     #296 spec calls for: LANE_RUBRICS lookup with the fail-safe DEFAULT_RUBRIC_ID
     for any unmapped/blank/unknown lane (never V2). No I/O."""
     return LANE_RUBRICS.get((lane_id or "").strip(), DEFAULT_RUBRIC_ID)
+
+
+# LANE -> DISCOVERY-SOURCE BINDING, as DATA (#347/#348), mirroring LANE_RUBRICS.
+# The sourcing axis is a property of the LANE. Only NON-DEFAULT lanes appear here:
+# every keyword lane sources by Topic Discovery, which assemble_row supplies as
+# the fail-safe default (record.get(..., DISCOVERY_TOPIC_DISCOVERY)), so listing
+# them would be a second source of truth for that default. The Profile Watchlist
+# arm (lane id "PW") is the one lane whose source differs, so map_record stamps
+# DISCOVERY_SOURCE onto its records from this map.
+LANE_DISCOVERY: dict[str, str] = {
+    "PW": DISCOVERY_PROFILE_WATCHLIST,
+}
+
+
+def discovery_source_for_lane(lane_id: str) -> str:
+    """Resolve a lane id to its Discovery_Source analytics string. Pure, no I/O.
+    Unmapped/blank/unknown -> DISCOVERY_TOPIC_DISCOVERY (the keyword default), so a
+    wiring slip is labelled Topic Discovery, never blank and never mislabelled
+    Profile Watchlist."""
+    return LANE_DISCOVERY.get((lane_id or "").strip(), DISCOVERY_TOPIC_DISCOVERY)
+
+
+# PROFILE lanes scrape by authorUrls (#346), not keyword queries. Which scrape
+# PATH a lane runs on is a property of the lane, kept as DATA here (mirrors
+# LANE_RUBRICS/LANE_DISCOVERY) so scrape_lane_for dispatches without main.py
+# branching on lane id. FAIL-SAFE: an unmapped lane is a KEYWORD lane -- a wiring
+# slip scrapes by keyword (the live, trusted path), never silently by author URL.
+PROFILE_LANE_IDS = frozenset({"PW"})
+
+
+def is_profile_lane(lane_id: str) -> bool:
+    """True if this lane's second tuple element holds author URLs (profile scrape),
+    not keyword queries. Pure."""
+    return (lane_id or "").strip() in PROFILE_LANE_IDS
 
 # B7 (volume anomaly) ceiling, DERIVED from the configuration it bounds rather
 # than written down. A literal just moves the trap: the live config is now lane A
@@ -1317,6 +1398,40 @@ def scrape_lane(queries: list[str], overrides: dict | None = None,
     )
 
 
+def scrape_lane_for(label: str, queries: list[str], overrides: dict | None = None,
+                    timeout_s: int = 1800) -> ScrapeResult:
+    """Dispatch ONE lane to its scrape path by lane id, returning a ScrapeResult
+    either way so main.py's lane loop stays path-agnostic (spec C2,
+    lane-carries-its-scrape-fn -- no branch in main.py).
+
+    KEYWORD lanes -> scrape_lane unchanged (production's path, byte-for-byte).
+
+    A PROFILE lane (is_profile_lane, e.g. "PW", #348) -> _run_profile_scrape (the
+    authorUrls axis, #346). Its `queries` slot holds AUTHOR URLs (same tuple shape,
+    T4/#349). The ProfileScrapeResult is adapted into a ScrapeResult whose per-query
+    missing/retry fields are EMPTY -- ABSENCES, not zeros: the author axis has no
+    echoed `query.search`, so there is no per-query empty-return signal to detect
+    and no single-retry pass to run (see ProfileScrapeResult's docstring). retried
+    is False because no retry mechanism exists on this path, which is the truthful
+    reading of retried per ScrapeResult's docstring (a raw, un-retried result).
+    `requested` carries the author URLs -- what this lane actually asked for."""
+    if is_profile_lane(lane_id_of(label)):
+        pr = _run_profile_scrape(list(queries), overrides=overrides,
+                                 timeout_s=timeout_s)
+        return ScrapeResult(
+            items=pr.items,
+            finished_at=pr.finished_at,
+            requested=tuple(queries),
+            first_call_counts={},
+            missing=(),
+            retry_counts={},
+            still_missing=(),
+            runs=pr.runs,
+            retried=False,
+        )
+    return scrape_lane(list(queries), overrides=overrides, timeout_s=timeout_s)
+
+
 def map_record(item: dict, query_fallback: str = "", lane_id: str = "") -> dict:
     """Apify record -> rubric fields per field_map.md. POST_TEXT_FULL and
     POST_TEXT_SCORING are created here as two distinct values and must never
@@ -1386,6 +1501,16 @@ def map_record(item: dict, query_fallback: str = "", lane_id: str = "") -> dict:
     for key, value in author_fields.items():
         if key in record:
             record[key] = value
+    # DISCOVERY_SOURCE (#347/#348): the sourcing axis, resolved from the lane.
+    # Stamped ONLY for a non-default lane (the Profile Watchlist arm, "PW"),
+    # leaving every keyword lane's record without the key -- assemble_row supplies
+    # the "Topic Discovery" default there, so stamping it here too would be a
+    # second source of truth for the default. So keyword records keep their 17-key
+    # shape byte-for-byte; a PW record carries the one extra key with "Profile
+    # Watchlist". assemble_row reads record.get("DISCOVERY_SOURCE", ...) either way.
+    discovery = discovery_source_for_lane(lane_id)
+    if discovery != DISCOVERY_TOPIC_DISCOVERY:
+        record["DISCOVERY_SOURCE"] = discovery
     return record
 
 
