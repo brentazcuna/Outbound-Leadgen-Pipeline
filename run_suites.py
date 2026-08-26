@@ -160,7 +160,11 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2215), # 2212 -> 2215: +3 for the postedLimit guard --
+    ("tests_logic.py", 2223), # 2215 -> 2223: +8 for the V2 geography gate
+                              # (Fix A / #322) -- pure verdict, drop/allow/blank,
+                              # the V1/V2 set divergence pin, provenance,
+                              # lane isolation, and the parity check green.
+                              # 2212 -> 2215: +3 for the postedLimit guard --
                               # V2's "48h" is not a valid actor value and 400'd
                               # the daily cycle on the first live scrape; the
                               # override is now "24h" and a new guard asserts
