@@ -916,6 +916,14 @@ def assemble_row(record: dict, scored: dict, scrape_time: datetime,
         "Conversation_Lane": record.get("CONVERSATION_LANE", ""),
         "Lane_Priority": record.get("LANE_PRIORITY", ""),
         "Qualification_Type": scored.get("Qualification_Type", ""),
+        # Discovery_Source [#347] -- the SOURCING axis. Rides from the record's
+        # own DISCOVERY_SOURCE when a lane supplies it (the #348 PW lane sets
+        # "Profile Watchlist"); every keyword lane leaves it unset, so this
+        # defaults to "Topic Discovery" -- the same record.get-with-default
+        # pattern as Conversation_Lane above, never blank, so the #291 slice has
+        # no NULL ambiguity.
+        "Discovery_Source": record.get(
+            "DISCOVERY_SOURCE", apify_client.DISCOVERY_TOPIC_DISCOVERY),
     }
 
 

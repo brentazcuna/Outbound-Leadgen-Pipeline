@@ -236,6 +236,16 @@ SCORED_POSTS_COLUMNS = [
     # reader. See the block comment below.
     "Scoring_Rubric_Version", "Conversation_Lane", "Lane_Priority",
     "Qualification_Type",
+    # Discovery_Source (AF) APPENDED at #347 (Ch3 Person Watchlist pilot),
+    # obeying the same append-never-insert rule as every column above. It names
+    # the SOURCING axis -- how the row's post was discovered -- which no existing
+    # column carries: Scoring_Rubric_Version names the SCORER (both the keyword V2
+    # lane and the profile lane score on V2, so it cannot separate them), and
+    # Conversation_Lane is the keyword-TOPIC taxonomy (empty for a profile
+    # scrape). Values: "Topic Discovery" for every keyword lane (the default
+    # assemble_row writes), "Profile Watchlist" for the #348 PW lane. This is the
+    # isolation key the #291 net-new measurement slices on.
+    "Discovery_Source",
 ]
 # F1_Reason (Y) and F2_Reason (Z) APPENDED 2026-08-06, obeying the same
 # append-never-insert rule as QUEUE_COLUMNS below: every A1 range for this
@@ -325,6 +335,12 @@ QUEUE_COLUMNS = [
     # are never overloaded: M names the comment writer, this names the scorer.
     # Appended, never inserted, for the same reason every column above is.
     "Scoring_Rubric_Version",
+    # Discovery_Source (AE) APPENDED at #347 (PW pilot) -- the SOURCING axis
+    # carried from the source Scored Posts row when generation creates the queue
+    # row (same carry pattern as Scoring_Rubric_Version above), so the live queue
+    # can be sliced by sourcing (keyword vs profile watchlist) from day one.
+    # Appended, never inserted.
+    "Discovery_Source",
 ]
 # Closer_Move APPENDED as column Z at v1.7 [P59]: the closer family 1-8 the
 # generator declared (0 = deliberate no-closer). Appended, never inserted --
