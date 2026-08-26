@@ -4,13 +4,15 @@ name: Tests
 # only ever ran when someone remembered to run them locally. Four PRs merged on
 # 2026-07-27 without CI executing a single test.
 #
-# NO SECRETS. The three suites are offline: no ANTHROPIC_API_KEY, no
+# NO SECRETS. Every suite here is offline: no ANTHROPIC_API_KEY, no
 # APIFY_TOKEN, no GOOGLE_SERVICE_ACCOUNT_JSON. This job cannot spend a cent and
 # cannot touch the sheet, which is why it is safe to run on every push.
 #
-# run_suites.py enforces a test COUNT as well as the exit code. A suite that
-# stops running most of its checks still exits 0; the floors are what turn that
-# from a silent regression into a red build.
+# Two runners, same discipline: run_suites.py (the three core suites) and
+# run_devloop_suites.py (the dev_loop/ suite, which is module-invoked and so
+# cannot live in run_suites). Both enforce a test COUNT as well as the exit
+# code -- a suite that stops running most of its checks still exits 0, and the
+# floors are what turn that from a silent regression into a red build.
 on:
   push:
     branches: ["**"]
@@ -35,3 +37,5 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Offline suites (exit code AND coverage floors)
         run: python run_suites.py
+      - name: Dev-loop offline suite (exit code AND coverage floors)
+        run: python run_devloop_suites.py
