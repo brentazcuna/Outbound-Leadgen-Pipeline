@@ -901,6 +901,10 @@ def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> li
             # DISTINCT from RUBRIC_VERSION (col M above), which is the COMMENT
             # rubric. Blank if the source row predates the stamp (legacy rows).
             row.get("Scoring_Rubric_Version", ""),
+            # Discovery_Source [#347] — the SOURCING axis, carried from the Scored
+            # Posts row so the queue slices by keyword-vs-profile from day one.
+            # Blank if the source row predates the column (legacy rows).
+            row.get("Discovery_Source", ""),
         ])
         qid += 1
     return out_rows

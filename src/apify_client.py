@@ -691,6 +691,15 @@ LANES = [
 RUBRIC_V1 = "v1"
 RUBRIC_V2 = "v2"
 
+# Discovery_Source values (#347, PW pilot) -- the exact analytics strings written
+# into the Scored Posts / queue Discovery_Source column (core.SCORED_POSTS_COLUMNS).
+# TOPIC_DISCOVERY is the default assemble_row writes for every keyword lane (A and
+# the V2 arm both source by keyword); PROFILE_WATCHLIST is set by the #348 PW lane
+# on its own records. Named here, beside the lane wiring that assigns them, so the
+# slice the #291 measurement reads has one canonical spelling.
+DISCOVERY_TOPIC_DISCOVERY = "Topic Discovery"
+DISCOVERY_PROFILE_WATCHLIST = "Profile Watchlist"
+
 # FAIL-SAFE DEFAULT (#296 acceptance): an unmapped or unknown lane resolves to
 # the V1 rubric, never V2. A lane added without a LANE_RUBRICS entry scores as
 # V1 -- the live, trusted arm -- so a wiring slip can never silently route real

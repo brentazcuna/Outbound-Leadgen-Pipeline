@@ -766,15 +766,15 @@ check("F4_REASON_CAP is 2000 -- shared by F1/F2/F4_Reason, so widening it is "
 # only the tail grew. Pinned as an exact suffix so a reorder or an insert (which
 # would shift Comment_Status/Suppression_Reason out from under every reader)
 # fails here.
-check("SCORED_POSTS_COLUMNS ends with F1_Reason, F2_Reason, Query, then the four "
-      "appended V2 dual-output fields, in order",
-      _asm_spc[-7:] == ["F1_Reason", "F2_Reason", "Query",
+check("SCORED_POSTS_COLUMNS ends with F1_Reason, F2_Reason, Query, the four V2 "
+      "dual-output fields, then Discovery_Source (#347), in order",
+      _asm_spc[-8:] == ["F1_Reason", "F2_Reason", "Query",
                         "Scoring_Rubric_Version", "Conversation_Lane",
-                        "Lane_Priority", "Qualification_Type"], _asm_spc[-7:])
-check("Scoring_Rubric_Version, Conversation_Lane, Lane_Priority, Qualification_Type "
-      "are APPENDED (the last four columns), never inserted",
-      _asm_spc[-4:] == ["Scoring_Rubric_Version", "Conversation_Lane",
-                        "Lane_Priority", "Qualification_Type"], _asm_spc[-4:])
+                        "Lane_Priority", "Qualification_Type",
+                        "Discovery_Source"], _asm_spc[-8:])
+check("Discovery_Source (#347) is APPENDED as the LAST Scored Posts column, "
+      "never inserted",
+      _asm_spc[-1] == "Discovery_Source", _asm_spc[-1])
 
 _asm_record = {
     "POST_DATE": "2026-07-20", "POST_URL": "https://x/asm/1",
@@ -818,6 +818,21 @@ check("assemble_row: row dict projected through SCORED_POSTS_COLUMNS has the "
       "right width (write_rows' own projection)",
       len([_asm_row_out[c] for c in _asm_spc]) == len(_asm_spc),
       len(_asm_spc))
+
+# ---- Discovery_Source [#347]: the sourcing axis reaches the row ----------
+from src.apify_client import (DISCOVERY_TOPIC_DISCOVERY as _DTD,
+                              DISCOVERY_PROFILE_WATCHLIST as _DPW)
+check("Discovery_Source constants pin the exact analytics strings the #291 "
+      "slice reads",
+      (_DTD, _DPW) == ("Topic Discovery", "Profile Watchlist"), (_DTD, _DPW))
+check("assemble_row: a record with no DISCOVERY_SOURCE defaults to 'Topic "
+      "Discovery' (every keyword lane), never blank",
+      _asm_row_out["Discovery_Source"] == _DTD, _asm_row_out["Discovery_Source"])
+_asm_pw = _asm_row(dict(_asm_record, DISCOVERY_SOURCE=_DPW), _asm_scored_bare,
+                   _asm_scrape_time)
+check("assemble_row: a record's own DISCOVERY_SOURCE rides through verbatim "
+      "(the #348 PW lane sets 'Profile Watchlist')",
+      _asm_pw["Discovery_Source"] == _DPW, _asm_pw["Discovery_Source"])
 
 # ---- V2 dual-output stamping [#293/#296]: the arm stamp reaches the row ------
 # assemble_row defaults to V1, so the row above (assembled with no rubric_id)
@@ -1827,6 +1842,22 @@ check("generation plan: a legacy source row (no Scoring_Rubric_Version) leaves "
       "the queue stamp blank, never KeyError",
       _gen._plan_queue_rows([_legacy], 41, "2026-07-22")[0][29] == "",
       _gen._plan_queue_rows([_legacy], 41, "2026-07-22")[0][29])
+# [#347] Discovery_Source (AE, index 30) is CARRIED from the source Scored Posts
+# row exactly as Scoring_Rubric_Version is, so the live queue slices by sourcing.
+_entry_pw = {"row": {"_sheet_row": 3, "Post_URL": "uP", "Author_Name": "A",
+                     "Author_Headline": "H", "F1_Score": 4, "F2_Score": 20,
+                     "F3_Score": 7, "F4_Score": 14, "F5_Score": 8,
+                     "Total_Score": 53, "ACTION": "Engage", "ICP_Unverified": "No",
+                     "Discovery_Source": "Profile Watchlist"}, "comment": "c"}
+check("generation plan: Discovery_Source (AE, index 30) is carried per-row from "
+      "the source Scored Posts row (#347)",
+      _QCOLS[30] == "Discovery_Source"
+      and _gen._plan_queue_rows([_entry_pw], 41, "2026-07-22")[0][30]
+          == "Profile Watchlist", str(_QCOLS[30]))
+check("generation plan: a source row with no Discovery_Source leaves the queue "
+      "cell blank (#347), never KeyError",
+      _gen._plan_queue_rows([_legacy], 41, "2026-07-22")[0][30] == "",
+      str(_gen._plan_queue_rows([_legacy], 41, "2026-07-22")[0][30]))
 
 _sw = _gen._plan_status_writes(_entries)
 check("generation plan: one status write-back per entry", len(_sw) == 2, str(len(_sw)))
@@ -4665,10 +4696,11 @@ check("2026-08-05: Assigned_Account is column AB (index 27)",
 check("2026-08-05: Posted_By_Account is column AC (index 28)",
       _QC.index("Posted_By_Account") == 28, str(_QC.index("Posted_By_Account")))
 check("2026-08-05: the two account columns are adjacent, in that order -- "
-      "intent (AB) before fact (AC) -- now followed by the #293 arm stamp (AD)",
-      _QC[27:29] == ["Assigned_Account", "Posted_By_Account"]
-      and _QC[-1] == "Scoring_Rubric_Version" and len(_QC) == 30,
-      str((_QC[27:29], _QC[-1], len(_QC))))
+      "intent (AB) before fact (AC) -- then the #293 arm stamp (AD), then "
+      "Discovery_Source (AE, #347)",
+      _QC[27:30] == ["Assigned_Account", "Posted_By_Account", "Scoring_Rubric_Version"]
+      and _QC[-1] == "Discovery_Source" and len(_QC) == 31,
+      str((_QC[27:30], _QC[-1], len(_QC))))
 
 # 9. Malformed declarations degrade to None, never to a real family.
 check("P59: malformed closer_move -> None, not family 0",
@@ -6339,10 +6371,10 @@ check("col_letter: rejects 0 rather than returning ''",
       _raises(lambda: _cl(0), ValueError))
 check("col_letter: rejects negatives", _raises(lambda: _cl(-1), ValueError))
 # The two real call sites, so a schema change that crosses Z fails HERE.
-check("col_letter: the QUEUE's real width lands on AD", _cl(len(_QC)) == "AD",
+check("col_letter: the QUEUE's real width lands on AE", _cl(len(_QC)) == "AE",
       f"{len(_QC)} cols -> {_cl(len(_QC))}")
-check("col_letter: Scored Posts' real width lands on AE",
-      _cl(len(_SPC)) == "AE", f"{len(_SPC)} cols -> {_cl(len(_SPC))}")
+check("col_letter: Scored Posts' real width lands on AF",
+      _cl(len(_SPC)) == "AF", f"{len(_SPC)} cols -> {_cl(len(_SPC))}")
 
 # The pure function being right is not the same as main() USING it. A mutant
 # restoring chr(ord("A") + n - 1) at the call site survived every test above,
@@ -6357,12 +6389,12 @@ try:
     _os.environ.update({"DUMP_TAB": _dr.QUEUE_TAB, "DUMP_FROM": "215", "DUMP_TO": "234"})
     _dr.main()
     check("dump_rows.main asks for the QUEUE range with a real A1 column (not '[')",
-          _asked == [f"'{_dr.QUEUE_TAB}'!A215:AD234"], str(_asked))
+          _asked == [f"'{_dr.QUEUE_TAB}'!A215:AE234"], str(_asked))
     _asked.clear()
     _os.environ.update({"DUMP_TAB": _dr.SCORED_POSTS_TAB, "DUMP_FROM": "957", "DUMP_TO": "966"})
     _dr.main()
-    check("dump_rows.main asks for the SCORED POSTS range (31 cols -> AE)",
-          _asked == [f"'{_dr.SCORED_POSTS_TAB}'!A957:AE966"], str(_asked))
+    check("dump_rows.main asks for the SCORED POSTS range (32 cols -> AF)",
+          _asked == [f"'{_dr.SCORED_POSTS_TAB}'!A957:AF966"], str(_asked))
     # DUMP_FROM=1 used to succeed (row 1 IS the header, so 'Scored Posts'!A1:X10
     # was a real, if useless, request). Schema.rect refuses lo < 2 and raises
     # ValueError -- uncaught, that is a traceback and a nonzero exit from an
@@ -8549,10 +8581,10 @@ except Exception as _sm_exc:  # noqa: BLE001
 # the SAME ranges the call sites currently hardcode by hand.
 from src.core import SCORED as _SCORED, QUEUE as _QUEUE, ENGAGEMENT as _ENGAGEMENT
 
-check("Schema: SCORED_POSTS_COLUMNS is the live 31-column width",
-      len(_SPC) == 31, len(_SPC))
-check("Schema: QUEUE_COLUMNS is the live 30-column width",
-      len(_QC) == 30, len(_QC))
+check("Schema: SCORED_POSTS_COLUMNS is the live 32-column width",
+      len(_SPC) == 32, len(_SPC))
+check("Schema: QUEUE_COLUMNS is the live 31-column width",
+      len(_QC) == 31, len(_QC))
 
 # Full-list ORDER assertions. The equivalence table below pins the A1
 # FORMATTING (that Schema quotes, joins, and letters correctly) but only for
@@ -8573,7 +8605,7 @@ check("Schema: SCORED_POSTS_COLUMNS full order is exactly the live header row",
           "Auto_Skip_Triggered", "Auto_Skip_Reason", "Actioned", "Comment_Status",
           "Suppression_Reason", "F1_Reason", "F2_Reason", "Query",
           "Scoring_Rubric_Version", "Conversation_Lane", "Lane_Priority",
-          "Qualification_Type",
+          "Qualification_Type", "Discovery_Source",
       ], _SPC)
 check("Schema: QUEUE_COLUMNS full order is exactly the live header row",
       _QC == [
@@ -8584,6 +8616,7 @@ check("Schema: QUEUE_COLUMNS full order is exactly the live header row",
           "Reviewed_At", "Posted_Status", "Posted_At", "Sync_Status",
           "Posted_Comment_ID", "Date_Added", "Closer_Move", "Human_Review_Notes",
           "Assigned_Account", "Posted_By_Account", "Scoring_Rubric_Version",
+          "Discovery_Source",
       ], _QC)
 check("Schema: ENGAGEMENT_LOG_COLUMNS full order is exactly the live header row",
       _ELC == [
@@ -8990,7 +9023,7 @@ check("Schema: ENGAGEMENT_LOG_COLUMNS has no duplicate names",
 # assert the implementation against itself and prove nothing. If Schema ever
 # disagrees with one of these, the fix is almost certainly to Schema, not to
 # the literal: the literal is frozen to what the live sheet actually is.
-check("Schema: SCORED.all()", _SCORED.all() == "'Scored Posts'!A2:AE")
+check("Schema: SCORED.all()", _SCORED.all() == "'Scored Posts'!A2:AF")
 check("Schema: SCORED.cell(Comment_Status, 12)",
       _SCORED.cell("Comment_Status", 12) == "'Scored Posts'!W12")
 check("Schema: SCORED.cell(Suppression_Reason, 12)",
@@ -9017,7 +9050,7 @@ check("Schema: SCORED.cols(Post_URL, Author_LI_URL)",
 check("Schema: SCORED.col_range(Post_Text, 5, 40)",
       _SCORED.col_range("Post_Text", 5, 40) == "'Scored Posts'!H5:H40")
 check("Schema: QUEUE.all()",
-      _QUEUE.all() == "'Comment_Review_Queue'!A2:AD")
+      _QUEUE.all() == "'Comment_Review_Queue'!A2:AE")
 check("Schema: QUEUE.cell(Posted_Status, 9)",
       _QUEUE.cell("Posted_Status", 9) == "'Comment_Review_Queue'!U9")
 check("Schema: QUEUE.cell(Posted_Comment_ID, 9)",
@@ -9050,9 +9083,9 @@ check("Schema: SCORED.letter(Comment_Status)",
 check("Schema: QUEUE.letter(Human_Review_Notes) -- the past-Z case",
       _QUEUE.letter("Human_Review_Notes") == "AA")
 check("Schema: QUEUE.rect(215, 234) -- the exact dump_rows.py range",
-      _QUEUE.rect(215, 234) == "'Comment_Review_Queue'!A215:AD234")
+      _QUEUE.rect(215, 234) == "'Comment_Review_Queue'!A215:AE234")
 check("Schema: SCORED.rect(957, 966)",
-      _SCORED.rect(957, 966) == "'Scored Posts'!A957:AE966")
+      _SCORED.rect(957, 966) == "'Scored Posts'!A957:AF966")
 
 # ---- Schema validation: every bad call raises, nothing silently clamps ----
 check("Schema: unknown column via cell() raises",
