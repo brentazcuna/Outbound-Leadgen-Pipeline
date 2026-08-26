@@ -16,14 +16,26 @@ memory**, not in this file.
 
 ## Live state — check before assuming
 
-**Read live state from the sheet's Config tab, not from the code.** Code
-defaults are deliberately fail-open (the OPPOSITE direction — a missing Config
-row must not silently disable a stage), so inferring from `src/config.py` gets
-it backwards. `sheet-maintenance.yml mode=report` writes nothing but prints
-**only the five BLOCKED keys** (`pipeline_enabled`, `generation_enabled`,
-`daily_post_cap`, `weekend_post_cap`, `verifier_enabled`) — it cannot show
-pacing, `breaker_tripped`, or `unipile_account_id`. **Reading the Config tab
-directly is the only way to see the whole ~18-row thing.**
+**Read live state from the sheet, not from the code** — code defaults are
+deliberately fail-open (the OPPOSITE direction — a missing Config row must not
+silently disable a stage), so inferring from `src/config.py` gets it backwards.
+
+**Session-start ground truth for pipeline work — run these, don't trust this
+file for live values:**
+- **`sheet-maintenance.yml mode=report`** (or `SHEET_MAINT_MODE=report python
+  sheet_maintenance.py`) writes nothing and **prints the WHOLE Config tab** —
+  every BLOCKED key PLUS pacing, `breaker_tripped`, `unipile_account_id`, and
+  every other key (`report_config` dumps all unmanaged keys `[read-only here]`).
+  This is the one-shot live-state check. (It was fixed after the 2026-08-04 gap
+  where a hidden pacing cell let a PR ship inert defaults — the report that
+  "only showed five keys" no longer exists; do not reintroduce that claim.)
+- **`account-health.yml`** resolves `unipile_account_id` to the actual identity
+  (whose account posts) — a measurement, not an inference.
+- **`discrepancy-census.yml`** gives the posted-today / per-ET-day counts.
+- The latest Run_Log row (or newest `daily_cycle` run) gives last-cycle status.
+
+That sequence is the whole picture in ~three read-only dispatches; reading the
+Config tab cell-by-cell is a fallback, not the primary path.
 
 **`pipeline_enabled` has toggled unmeasured multiple times while this file
 asserted a fixed value** (paused → live → paused → live across August; read
