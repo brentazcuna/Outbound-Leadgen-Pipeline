@@ -9,8 +9,12 @@ name: poster-canary
 #     is the reliable trigger: dispatched runs are not subject to GitHub's
 #     drop policy.
 #
-#   - By the hourly cron below, at GitHub's ~10% creation rate, so ~2-3
-#     firings a day.
+#   - By the every-3h cron below. NOTE (2026-08-26): this slot was hourly on
+#     the ~10% cron-drop premise (24 slots -> ~2-3 firings/day). Measured
+#     reality was ~24 firings/day (the drop policy was not biting), so the cron
+#     was thinned to every 3h to cut Actions-minute burn while the account was
+#     in paid overage. At 8 slots/day it still yields several checks a day even
+#     under heavier dropping, and the Worker remains the reliable daily check.
 #
 # The redundancy is the entire design. A canary driven ONLY by the Worker
 # cannot report the Worker's own death -- the one failure it exists to catch.
@@ -24,10 +28,12 @@ name: poster-canary
 # comments, not one issue per firing.
 on:
   schedule:
-    # Hourly. Dense on purpose: at a ~10% creation rate, 24 slots is what buys
-    # a few firings a day. A once-a-day cron here would fire about once every
-    # ten days and would not be a canary in any useful sense.
-    - cron: "41 * * * *"
+    # Every 3h (8 slots/day). Thinned from hourly on 2026-08-26 to cut
+    # Actions-minute burn during paid overage; see the header note. The Worker
+    # (05:20 UTC, drop-immune) is the reliable daily check -- this cron is the
+    # backstop that catches the Worker's own death, and 8 slots keeps it a
+    # useful canary against a trailing-24h window even under cron dropping.
+    - cron: "41 */3 * * *"
   workflow_dispatch: {}
 concurrency:
   # Two schedulers drive this; they can land close together. Nothing here
