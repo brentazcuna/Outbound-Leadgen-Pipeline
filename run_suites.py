@@ -160,7 +160,7 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2223), # 2215 -> 2223: +8 for the V2 geography gate
+    ("tests_logic.py", 2233), # 2223 -> 2233: +10 for #346 _run_profile_scrape (PW pilot)
                               # (Fix A / #322) -- pure verdict, drop/allow/blank,
                               # the V1/V2 set divergence pin, provenance,
                               # lane isolation, and the parity check green.

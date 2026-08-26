@@ -1086,6 +1086,93 @@ def total_usage_usd(runs: "tuple[ScrapeRun, ...]") -> float:
     return sum(r.usage_total_usd for r in runs if r.usage_total_usd is not None)
 
 
+# --- Profile Watchlist scrape (#346, Ch3 Person Watchlist pilot) -----------
+# The actor caps `authorUrls` at 10 per run (measured 2026-08-27: 123 seed URLs
+# required 13 batches). This is the ACTOR'S HARD INPUT CAP on the author axis,
+# and it is DELIBERATELY a separate constant from SCRAPE_BATCH_SIZE -- that one
+# is a concurrency choice for keyword queries (see its comment), this one is a
+# vendor limit on a different input. Both are 10 today; do not collapse them,
+# and do not "derive" one from the other -- a change to either must not silently
+# move the other.
+PROFILE_AUTHOR_URLS_MAX = 10
+
+
+def _author_batched(urls: list[str]) -> list[list[str]]:
+    """Consecutive chunks of at most PROFILE_AUTHOR_URLS_MAX, order preserved.
+    An EMPTY list yields one empty batch, not zero -- mirrors `_batched`, so a
+    caller still makes exactly one honest actor call rather than silently doing
+    nothing (which would also leave finished_at unset)."""
+    return [urls[i:i + PROFILE_AUTHOR_URLS_MAX]
+            for i in range(0, len(urls), PROFILE_AUTHOR_URLS_MAX)] or [list(urls)]
+
+
+@dataclass(frozen=True)
+class ProfileScrapeResult:
+    """What one `_run_profile_scrape` produced -- facts only, same reporting
+    register as ScrapeResult (it reports, it decides nothing).
+
+    It carries NONE of ScrapeResult's per-query missing/retry fields on purpose:
+    the profile lane scrapes by `authorUrls`, which the actor does not echo per
+    item the way it echoes `query.search`, so there is no keyword-empty signal
+    to detect and no single-retry policy to run here. Fabricating those fields
+    would be a claim about a mechanism this lane does not have.
+
+    `runs` carries ONE ScrapeRun per batch call (ceil(N/10) of them), so
+    `total_usage_usd(result.runs)` reads the vendor cost for free, exactly as it
+    does for the keyword lane."""
+    items: tuple[dict, ...]
+    finished_at: datetime | None
+    runs: tuple[ScrapeRun, ...]
+
+
+def _run_profile_scrape(author_urls: list[str], overrides: dict | None = None,
+                        timeout_s: int = 1800) -> ProfileScrapeResult:
+    """Scrape posts BY AUTHOR PROFILE URL (#346, Person Watchlist pilot).
+
+    Same actor as the keyword lanes (harvestapi~linkedin-post-search) on a
+    DIFFERENT input axis: `authorUrls` + `profileScraperMode: "main"`, with
+    `searchQueries` and `authorsIndustryId` REMOVED -- a keyword+industry filter
+    is meaningless for a fixed author list. `main` mode is LOAD-BEARING: it
+    returns the author enrichment F1 scores on (headline/country/followers/
+    experience), validated 2026-08-27 (resolves H5). The cheaper `short` mode
+    drops it and forces F1 Default-CLOSED (#260) -- do not switch to it to save
+    the ~$0.002/profile.
+
+    The actor caps `authorUrls` at PROFILE_AUTHOR_URLS_MAX (10), so this
+    partitions the list into ceil(N/10) batches, runs each through `_run_scrape`'s
+    own start/poll/retry/abort machinery, and UNIONS the datasets. It does NOT
+    reuse `scrape_lane`: that function's per-query empty-return retry keys off the
+    actor's echoed `query.search`, which a profile scrape does not produce, so the
+    detection would read every item as unattributed and fire a paid full retry.
+
+    ISOLATION: each batch builds its OWN fresh `overrides` dict, so one batch's
+    `authorUrls` can never leak into the next -- the same guarantee `_run_scrape`
+    makes with its BASE_INPUT copy, preserved one level up here."""
+    items: list[dict] = []
+    runs: list[ScrapeRun] = []
+    finished_at: datetime | None = None
+    for batch in _author_batched(list(author_urls)):
+        ov = {
+            "searchQueries": None,      # delete: not a keyword scrape
+            "authorsIndustryId": None,  # delete: the author list is already fixed
+            "authorUrls": list(batch),
+            "profileScraperMode": "main",
+        }
+        ov.update(overrides or {})      # caller (e.g. maxPosts depth) wins, per batch
+        run = _run_scrape([], overrides=ov, timeout_s=timeout_s)
+        ds = run.get("defaultDatasetId")
+        if ds:
+            items.extend(fetch_items(ds))
+        finished = run.get("finishedAt")
+        if finished:
+            fa = _parse_finished_at(finished)
+            finished_at = fa if finished_at is None else max(finished_at, fa)
+        runs.append(ScrapeRun(run_id=run.get("id"), dataset_id=ds,
+                              usage_total_usd=run.get("usageTotalUsd")))
+    return ProfileScrapeResult(items=tuple(items), finished_at=finished_at,
+                               runs=tuple(runs))
+
+
 def scrape_lane(queries: list[str], overrides: dict | None = None,
                  timeout_s: int = 1800, raw: bool = False) -> ScrapeResult:
     """Run one lane end-to-end -- start, fetch, detect and recover per-query

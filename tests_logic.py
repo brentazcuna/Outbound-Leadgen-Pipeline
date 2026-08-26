@@ -2812,6 +2812,50 @@ try:
           "from BOTH calls, so the merged count DOUBLES -- the non-overlap B7's "
           "bound rests on does not hold in this case",
           len(_res16.items) == 4, str(len(_res16.items)))
+
+    # ---- #346: _run_profile_scrape -- authorUrls, 10-cap batching, isolation.
+    # 23 urls -> ceil(23/10)=3 batch calls; items unioned; each call carries its
+    # OWN authorUrls (<=10) with searchQueries/authorsIndustryId deleted and main
+    # mode; finished_at is the MAX; per-batch runs sum for cost.
+    _urls = [f"u{i}" for i in range(23)]
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-27T10:00:00Z", [_item("u0")], {"id": "r0", "usageTotalUsd": 0.10}),
+        ("2026-08-27T10:05:00Z", [_item("u10")], {"id": "r1", "usageTotalUsd": 0.10}),
+        ("2026-08-27T09:55:00Z", [_item("u20")], {"id": "r2", "usageTotalUsd": 0.10}),
+    ])
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _pres = _ap._run_profile_scrape(_urls, overrides={"maxPosts": 3})
+    check("profile_scrape: 23 urls -> ceil(23/10)=3 batch calls",
+          len(_log) == 3, str(len(_log)))
+    check("profile_scrape: every batch <= PROFILE_AUTHOR_URLS_MAX author urls",
+          all(len(_ov["authorUrls"]) <= _ap.PROFILE_AUTHOR_URLS_MAX
+              for _q, _ov in _log), str([len(o["authorUrls"]) for _q, o in _log]))
+    check("profile_scrape: batches partition the urls exactly (10+10+3), in order",
+          [_ov["authorUrls"] for _q, _ov in _log]
+          == [_urls[0:10], _urls[10:20], _urls[20:23]], str(_log))
+    check("profile_scrape: searchQueries + authorsIndustryId deleted, main mode",
+          all(_ov["searchQueries"] is None and _ov["authorsIndustryId"] is None
+              and _ov["profileScraperMode"] == "main" for _q, _ov in _log), str(_log))
+    check("profile_scrape: caller override reaches every batch",
+          all(_ov["maxPosts"] == 3 for _q, _ov in _log), str(_log))
+    check("profile_scrape: items unioned across all batches",
+          len(_pres.items) == 3, str(_pres.items))
+    check("profile_scrape: finished_at is the MAX across batches, not the last",
+          _pres.finished_at is not None
+          and _pres.finished_at.isoformat() == "2026-08-27T10:05:00+00:00",
+          str(_pres.finished_at))
+    check("profile_scrape: one ScrapeRun per batch; total vendor cost sums",
+          len(_pres.runs) == 3
+          and abs(_ap.total_usage_usd(_pres.runs) - 0.30) < 1e-9, str(_pres.runs))
+    check("profile_scrape: no authorUrls leak between batches",
+          _log[0][1]["authorUrls"] != _log[1][1]["authorUrls"]
+          and "u10" not in _log[0][1]["authorUrls"], str(_log))
+    _rs, _fi, _log = _mk_scrape_stub([("2026-08-27T10:00:00Z", [])])
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _pres_empty = _ap._run_profile_scrape([])
+    check("profile_scrape: empty url list -> one call, empty authorUrls, no items",
+          len(_log) == 1 and _log[0][1]["authorUrls"] == []
+          and _pres_empty.items == (), str(_log))
 finally:
     _ap._run_scrape, _ap.fetch_items = _o_ap_lane
 
