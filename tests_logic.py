@@ -5273,6 +5273,48 @@ try:
           str(_ap.theoretical_max_records()))
 finally:
     _ap.LANES[:] = _o_lanes
+
+# --- #349 (T4): the B7 ceiling auto-derives the Profile Watchlist lane -------
+# The derivation is generic -- len(second tuple element) x that lane's maxPosts --
+# and PW_LANE keeps the keyword tuple shape with its author URLs in the second
+# slot. So activating PW must add len(PW_AUTHOR_URLS) x maxPosts_pw with NO special
+# case and NO literal, and appending one author must raise the bound by exactly
+# maxPosts_pw. Proven by MUTATING LANES and re-deriving, never by restating the
+# arithmetic (a checker that mirrored the sum would be a second copy of it).
+_pw_depth = _ap.PW_LANE[2]["maxPosts"]
+try:
+    _max_inert = _ap.theoretical_max_records()
+    _ap.LANES.append(_ap.PW_LANE)   # activate PW -- what T6's one-line uncomment does
+    _max_pw = _ap.theoretical_max_records()
+    check("T4: activating PW adds exactly N_authors x maxPosts_pw to the bound "
+          "(derived from the lane's own overrides, no literal)",
+          _max_pw == _max_inert + len(_ap.PW_AUTHOR_URLS) * _pw_depth,
+          f"{_max_inert}->{_max_pw}, N={len(_ap.PW_AUTHOR_URLS)} x {_pw_depth}")
+    # Append one author URL: the bound must rise by exactly one depth, so a
+    # watchlist can never grow its way into a B7 trip.
+    _ap.LANES[-1] = (_ap.PW_LANE[0],
+                     list(_ap.PW_AUTHOR_URLS) + ["https://www.linkedin.com/in/added"],
+                     _ap.PW_LANE[2])
+    _max_grown = _ap.theoretical_max_records()
+    check("T4: appending ONE author URL raises the bound by exactly maxPosts_pw "
+          "(no literal -- an author append can never trip B7)",
+          _max_grown == _max_pw + _pw_depth, f"{_max_pw}->{_max_grown} (+{_pw_depth}?)")
+    check("T4: the derived ceiling still clears the grown bound",
+          _ap.b7_ceiling() > _ap.theoretical_max_records(),
+          f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
+finally:
+    _ap.LANES[:] = _o_lanes
+check("T4: PW inert again after the probe -- live bound unchanged at 878, PW absent",
+      _ap.theoretical_max_records() == 878 and _ap.PW_LANE not in _ap.LANES,
+      str(_ap.theoretical_max_records()))
+# The P94 count: markers read the LIVE (inert) config, so they must still pass
+# with PW commented out; T4 changed no live value. check_query_count_claims
+# derives all three by CALLING the code (see its docstring), so this also proves
+# the markers were not left stale by the T2/T4 edits.
+from src import surface_preflight as _sp_t4
+check("T4: check_query_count_claims passes -- the count: markers track the live "
+      "inert config (117 / 20 / 878), unmoved by the PW wiring",
+      _sp_t4.check_query_count_claims() == [], str(_sp_t4.check_query_count_claims()))
 check("B7: shipped bound restored after the override cases -- lane A 620 + V2 258 = 878",
       _ap.theoretical_max_records() == 878 and _ap.b7_ceiling() == 1185,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")

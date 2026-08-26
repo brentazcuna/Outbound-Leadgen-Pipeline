@@ -827,6 +827,13 @@ def is_profile_lane(lane_id: str) -> bool:
 # gone stale twice -- a literal moved the trap exactly as predicted. The `count:`
 # markers below are what P94 checks; see
 # surface_preflight.check_query_count_claims.
+#
+# THESE READ THE LIVE, ACTIVE CONFIG (lane A + V2). The Profile Watchlist arm
+# (#348) is inert -- commented out of LANES -- so it contributes 0 here and the
+# markers are unchanged by T2/T4. On PW activation (T6 gate) these move to
+# 117 + N_authors, and 878 + N_authors x maxPosts_pw; bump them in the same edit
+# that uncomments the lane, exactly as #312 did for V2. check_query_count_claims
+# derives all three by CALLING the code, so a stale marker fails the build.
 # count: live_queries = 117
 # count: max_posts = 20
 # count: theoretical_max_records = 878
@@ -857,7 +864,17 @@ def theoretical_max_records() -> int:
     maxPosts 50 has a true bound of 1550, and a global read computes 620 and arms
     B7 at 837 on a perfectly legitimate configuration. That is the exact trap
     deriving the ceiling exists to remove, so the derivation has to follow the
-    same override precedence _run_scrape does."""
+    same override precedence _run_scrape does.
+
+    A PROFILE lane (the Profile Watchlist arm, #348) is counted by this SAME
+    expression with NO special case: its author-URL list lives in the second tuple
+    element -- the `queries` slot a keyword lane uses -- so `len(queries)` reads
+    N_authors and the term is N_authors x maxPosts_pw (T4/#349). That is the whole
+    reason PW_LANE keeps the keyword lane's tuple shape. It contributes 0 while it
+    is commented out of LANES (inert); on activation appending one author URL raises
+    the bound by exactly maxPosts_pw, with no literal to hand-edit -- so the
+    watchlist can never grow its way into a B7 trip. When PW is activated, bump the
+    `count:` markers above (they read the LIVE, active config)."""
     return sum(len(queries) * (overrides or {}).get("maxPosts", BASE_INPUT["maxPosts"])
                for _, queries, overrides in LANES)
 
