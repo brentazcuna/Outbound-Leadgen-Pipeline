@@ -38,7 +38,8 @@ input). Merged, so unblocked.
       `surface_parity_ok` each must be True; False or None blocks.
 - [ ] **Anti-inert (§6), class-tiered:** a CODE change with no proven red-green is
       presumed inert and blocked; a DOCS change needs a `no_behavior_change_ack`
-      and is not auto-mergeable in the HANDS_OFF tier (routes to digest).
+      to be gate-green and never auto-merges in any tier (always routes to a
+      human / digest ack — the §6-vs-§9 conflict resolved toward §2 safety).
 - [ ] **Learned-RED (§5) each blocks even when pytest is green:** floor lowered,
       `KNOWN_SURFACE_PROBLEMS` entry added, a sheet-defined key's `raw.get()`
       default edited, a new check with no mutation-kill, a claim with no

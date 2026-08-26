@@ -1,6 +1,6 @@
 """Offline test for the loop's merge gate (dev_loop/gate.py).
 
-Runnable with no deps: `python dev_loop/test_gate.py`. Prints one PASS line per
+Runnable with no deps: `python -m dev_loop.test_gate`. Prints one PASS line per
 check and exits non-zero if any fail, so it serves as this ticket's own
 deterministic gate (§5/§6 of issue #324) without pytest installed.
 
@@ -137,15 +137,22 @@ check("clean review cannot bless a red gate",
 check("ATTENDED never auto-merges even when green",
       evaluate(_with(tier=Tier.ATTENDED)).gate_green
       and not evaluate(_with(tier=Tier.ATTENDED)).auto_merge_authorized)
-check("unknown tier never auto-merges",
-      not evaluate(_with(tier=None)).auto_merge_authorized)
+check("ATTENDED is a known tier, so it carries NO unverified:tier blocker",
+      not _blocked_by(_with(tier=Tier.ATTENDED), "unverified:tier"))
+check("unknown tier never auto-merges", not evaluate(_with(tier=None)).auto_merge_authorized)
+check("unknown tier is surfaced as a blocker (fail-closed)",
+      _blocked_by(_with(tier=None), "unverified:tier"))
+check("unknown tier does NOT flip gate_green (change may still be correct)",
+      evaluate(_with(tier=None)).gate_green is True)
 check("HANDS_OFF auto-merges a green CODE change",
       evaluate(_with(tier=Tier.HANDS_OFF)).auto_merge_authorized)
-check("DOCS is held out of the HANDS_OFF auto-lane (digest ack)",
+# DOCS never auto-merges in ANY tier — the §6/§9 conflict resolved toward safety.
+check("DOCS never auto-merges under HANDS_OFF (routes to digest)",
       evaluate(_green_docs(tier=Tier.HANDS_OFF)).gate_green
       and not evaluate(_green_docs(tier=Tier.HANDS_OFF)).auto_merge_authorized)
-check("DOCS DOES auto-merge under SEMI",
-      evaluate(_green_docs(tier=Tier.SEMI)).auto_merge_authorized)
+check("DOCS never auto-merges under SEMI either (parked, §9 'everything else')",
+      evaluate(_green_docs(tier=Tier.SEMI)).gate_green
+      and not evaluate(_green_docs(tier=Tier.SEMI)).auto_merge_authorized)
 
 print(f"\n{'FAILED' if _failures else 'OK'}: {_failures} failure(s)")
 sys.exit(1 if _failures else 0)

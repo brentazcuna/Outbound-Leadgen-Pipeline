@@ -195,10 +195,16 @@ def evaluate(evidence: GateEvidence) -> GateDecision:
         vetoed = False
         review_clean = True
 
-    # §9 — tier policy. Auto-merge requires the deterministic gate green AND a
-    # clean review that actually ran AND a tier that permits it. ATTENDED never
-    # auto-merges (a human merges); a DOCS change never auto-merges under
-    # HANDS_OFF (it waits for a digest ack).
+    # §9 — tier policy. An unset tier is unverified: it blocks auto-merge AND is
+    # surfaced (fail-closed like every other unknown), but it does not flip
+    # gate_green — the change may be correct; only the autonomy decision is
+    # unknown. A known ATTENDED tier is deliberate (a human merges), not unknown,
+    # so it carries no blocker.
+    if evidence.tier is None:
+        blockers.append(("unverified:tier", "autonomy tier not set"))
+
+    # Auto-merge requires the deterministic gate green AND a clean review that
+    # actually ran AND a tier that permits it.
     auto_merge_authorized = gate_green and review_clean and _tier_allows(evidence)
 
     return GateDecision(
@@ -210,10 +216,16 @@ def evaluate(evidence: GateEvidence) -> GateDecision:
 
 
 def _tier_allows(evidence: GateEvidence) -> bool:
-    """§9 tier gate for auto-merge. ATTENDED and an unknown tier never auto-merge;
-    a DOCS change is held out of the HANDS_OFF auto-lane (§6, digest ack)."""
+    """§9 tier gate for auto-merge. ATTENDED and an unknown tier never auto-merge.
+
+    A DOCS change never auto-merges in ANY tier — it always routes to a human /
+    the digest ack. This resolves a spec-internal conflict toward safety: §6 bars
+    DOCS only from HANDS_OFF, but §9's SEMI is "auto-merge green-CI *code*, park
+    everything else", and a docs change (no red-green, "everything else") is the
+    parked case. Under §2 ("green is guilty… exceptions default closed") the
+    stricter reading wins. Relaxing this later is a one-line, deliberate edit."""
     if evidence.tier in (None, Tier.ATTENDED):
         return False
-    if evidence.change_class is ChangeClass.DOCS and evidence.tier is Tier.HANDS_OFF:
+    if evidence.change_class is ChangeClass.DOCS:
         return False
     return True
