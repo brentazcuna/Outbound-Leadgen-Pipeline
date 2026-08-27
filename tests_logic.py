@@ -3935,6 +3935,86 @@ check("B2: two failures with real, distinct, chronological Posted_At after "
       _lg.Ledger.from_rows(_b2_real, "acct").for_account("acct").failure_streak() == 2,
       str(_b2_real))
 
+# 7. [#373] B2 no longer counts the benign external 422 "post cannot be found"
+#    (author deleted the post). This is the exact 2026-08-27 false trip: two
+#    isolated benign 422s ~18h apart landed adjacent in a supply-starved queue
+#    and tripped a breaker meant for systemic poster failure.
+from src.core import is_benign_post_not_found as _is_b422
+from src.core import PS_FAILED_PREFIX as _PS_FP
+
+# The signature matcher: default-closed. Matches ONLY the 422 +
+# invalid_post / "post cannot be found" text; every other Failed: text (auth,
+# DSN, 5xx, or a bare 422 with no such body) counts as a health failure.
+check("#373 sig: 422 'post cannot be found' is benign",
+      _is_b422("Failed: Unipile returned 422: post cannot be found or has a misspelled ID."))
+check("#373 sig: 422 errors/invalid_post is benign",
+      _is_b422('Failed: Unipile returned 422: {"type":"errors/invalid_post"}'))
+check("#373 sig: a 401 auth failure is NOT benign (health failure)",
+      not _is_b422("Failed: Unipile returned 401: unauthorized"))
+check("#373 sig: a 5xx is NOT benign",
+      not _is_b422("Failed: Unipile returned 503: service unavailable"))
+check("#373 sig: a bare 422 with no invalid_post/not-found body is NOT excused "
+      "(default-closed -- an unknown 422 still counts)",
+      not _is_b422("Failed: Unipile returned 422: some other reason"))
+check("#373 sig: a DSN/network error is NOT benign", not _is_b422("Failed: No connection adapters"))
+
+def _b422row(qid, sheet_row, at, status):
+    r = _qrow(qid, "u", sheet_row, posted=status)
+    r["Posted_At"] = at
+    return r
+
+# (a) two benign 422s adjacent (a success before them) -> streak stays 0.
+_BEN = _PS_FP + "Unipile returned 422: post cannot be found or has a misspelled ID."
+_b7a = [
+    _b422row(1, 2, "2026-07-22T09:00:00", _PS_POSTED),
+    _b422row(2, 3, "2026-07-22T14:00:00", _BEN),
+    _b422row(3, 4, "2026-07-23T08:00:00", _BEN),
+]
+check("#373: two isolated benign 422s do NOT reach the B2 streak (the "
+      "2026-08-27 false trip)",
+      _lg.Ledger.from_rows(_b7a, "acct").for_account("acct").failure_streak() == 0,
+      str(_lg.Ledger.from_rows(_b7a, "acct").for_account("acct").failure_streak()))
+
+# (b) two real auth/DSN failures still trip -- the excusal is signature-scoped,
+#     not a blanket softening of B2.
+_b7b = [
+    _b422row(1, 2, "2026-07-22T09:00:00", _PS_POSTED),
+    _b422row(2, 3, "2026-07-22T14:00:00", _PS_FP + "Unipile returned 401: unauthorized"),
+    _b422row(3, 4, "2026-07-23T08:00:00", _PS_FP + "No connection adapters for 'api...'"),
+]
+check("#373: two real (auth + DSN) failures still trip B2 -> streak 2",
+      _lg.Ledger.from_rows(_b7b, "acct").for_account("acct").failure_streak() == 2,
+      str(_lg.Ledger.from_rows(_b7b, "acct").for_account("acct").failure_streak()))
+
+# (c) benign 422 is TRANSPARENT, not a break: a real failure on either side of
+#     one still accumulates, so a genuine problem separated by external noise
+#     still halts.
+_b7c = [
+    _b422row(1, 2, "2026-07-22T09:00:00", _PS_FP + "Unipile returned 401: unauthorized"),
+    _b422row(2, 3, "2026-07-22T14:00:00", _BEN),
+    _b422row(3, 4, "2026-07-23T08:00:00", _PS_FP + "Unipile returned 503: down"),
+]
+check("#373: a benign 422 BETWEEN two real failures is transparent -> streak "
+      "still reaches 2 (skip, don't break)",
+      _lg.Ledger.from_rows(_b7c, "acct").for_account("acct").failure_streak() == 2,
+      str(_lg.Ledger.from_rows(_b7c, "acct").for_account("acct").failure_streak()))
+
+# (d) the B8 rate guard: a FLOOD of the identical 422 (an activity-ID
+#     extraction regression) IS caught, even though each row is excused from
+#     the consecutive streak. TRIP is 5 of the last WINDOW(8) attempts.
+_b7d = [_b422row(i + 1, i + 2, f"2026-07-2{i}T09:00:00", _BEN) for i in range(5)]
+_led_d = _lg.Ledger.from_rows(_b7d, "acct").for_account("acct")
+check("#373 B8: five benign 422s in the window -> benign_422_rate reaches TRIP",
+      _led_d.benign_422_rate() >= _lg.BENIGN_422_RATE_TRIP and _led_d.failure_streak() == 0,
+      f"rate={_led_d.benign_422_rate()} streak={_led_d.failure_streak()}")
+
+# (e) two isolated benign 422s do NOT approach B8 TRIP (the false-trip case must
+#     stay quiet on BOTH signals, not just the streak).
+_led_a = _lg.Ledger.from_rows(_b7a, "acct").for_account("acct")
+check("#373 B8: two isolated benign 422s stay well below the rate TRIP",
+      _led_a.benign_422_rate() < _lg.BENIGN_422_RATE_TRIP,
+      str(_led_a.benign_422_rate()))
+
 # --- Unipile DSN scheme guard [2026-07-23]: the live secret lacks https://,
 # which killed the FIRST-EVER post attempt (QID 53) with "No connection
 # adapters". The base URL must be scheme-safe for both storage styles.

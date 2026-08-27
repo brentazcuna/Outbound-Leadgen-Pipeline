@@ -522,6 +522,37 @@ PS_SKIPPED_EXPIRED = "Skipped: expired before posting"  # Phase B guard
                                       # "Failed:" value so it never counts
                                       # toward B2's consecutive-failure streak.
 
+
+def is_benign_post_not_found(status: str) -> bool:
+    """True iff a `Failed:` Posted_Status is the benign, external Unipile 422
+    signature -- the post's author deleted / privatised / restricted it, so
+    THAT post is permanently gone but the poster and the account are healthy
+    (this is the "Post 422 failures are external and permanent" case CLAUDE.md
+    documents; #373 extends it to the B2 counter, which used to be reason-blind
+    and counted these identically to auth/DSN/5xx health failures).
+
+    PROXY, stated as a proxy [#373]: this matches the 422 + invalid_post /
+    "post cannot be found" signature and KNOWINGLY cannot tell an isolated
+    deleted post apart from a systemic activity-ID EXTRACTION regression --
+    both carry the identical "...or has a misspelled ID." detail, so one row
+    at a time they are indistinguishable. That ambiguity is resolved at a
+    different altitude, NOT here:
+      * ledger.AccountLedger.failure_streak() excuses this signature from the
+        CONSECUTIVE B2 count, so two isolated deleted posts ~18h apart in a
+        supply-starved queue no longer halt the whole pipeline (the 2026-08-27
+        false trip);
+      * a SEPARATE rate guard (B8, ledger.benign_422_rate) trips when this
+        SAME signature exceeds N of the last M attempts -- catching the flood
+        an extraction regression would produce, which the consecutive streak
+        deliberately no longer catches.
+    Default-closed: only the exact signature is excused; every other `Failed:`
+    text counts as a poster-health failure.
+    """
+    s = (status or "").lower()
+    if "422" not in s:
+        return False
+    return "invalid_post" in s or "post cannot be found" in s
+
 RUBRIC_VERSION = "v1.33"
 SCORING_RUBRIC_VERSION = "v7_patched59"
 # The V2 multi-topic scoring rubric is a SEPARATE line from the literacy

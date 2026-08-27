@@ -8,7 +8,8 @@ alone (catch-up throughput, 2026-08-03) was not a rate limit, and run()'s
 loop / the anchor-clamp comment for the catch-up scheduling itself:
 1. Gate, ONCE at wake start: pipeline_enabled, breaker latch clear, inside ET
    window, verify_schemas, stale sentinel check, daily cap not reached,
-   now >= next_post_not_before, B2 (ledger failure_streak). The rolling-hour
+   now >= next_post_not_before, B2 (ledger failure_streak), B8 (ledger
+   benign_422_rate -- extraction-regression rate guard, #373). The rolling-hour
    count (MAX_POSTS_PER_HOUR) is checked fresh before EACH post in the loop,
    not just once at wake start, because it changes as this wake posts.
 2. Pick the oldest Approved row with blank Posted_Status, excluding rows
@@ -39,7 +40,10 @@ would otherwise allow more. Both the exception path and the B3 path write a
 real Posted_At alongside the Failed: status, not just Posted_Status -- see
 ledger.AccountLedger.failure_streak's docstring for why that matters for B2.
 
-B2: two consecutive Failed posts trip the latch."""
+B2: two consecutive Failed posts trip the latch -- but a benign external 422
+("post cannot be found", author deleted the post) is excused from that count
+(#373) and instead feeds B8, which trips only on a FLOOD of them (a systemic
+activity-ID extraction regression), not on isolated deleted posts."""
 from __future__ import annotations
 
 import random
@@ -676,9 +680,26 @@ def run(cfg: Config) -> dict:
     # the existing whole-pipeline halt. Do NOT build per-account breaker
     # scoping; that is out of scope for this stage.
     for _b2_account in accounts:
-        if led.for_account(_b2_account.account_id).failure_streak() >= 2:
+        _b2_led = led.for_account(_b2_account.account_id)
+        if _b2_led.failure_streak() >= 2:
             config_mod.trip_breaker("B2", "2 consecutive Unipile post failures")
             summary["skipped_reason"] = "B2 tripped"
+            return summary
+        # B8 [#373]: benign 422 "post cannot be found" rows are excused from
+        # B2's consecutive count (an author deleting one post must not halt the
+        # pipeline). But a FLOOD of the identical 422 signals a systemic
+        # activity-ID extraction regression -- default-closed, that must still
+        # halt. A distinct breaker from B2 so the reason is legible in the
+        # latch, and per-account for the same reason B2 is.
+        _b422 = _b2_led.benign_422_rate()
+        if _b422 >= ledger.BENIGN_422_RATE_TRIP:
+            config_mod.trip_breaker(
+                "B8",
+                f"{_b422} of the last {ledger.BENIGN_422_RATE_WINDOW} post "
+                f"attempts are 422 'post cannot be found' -- activity-ID "
+                f"extraction may be broken",
+            )
+            summary["skipped_reason"] = "B8 tripped"
             return summary
 
     # _scored_eb_index() is an expensive sheet read (2 full-column fetches).

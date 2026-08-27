@@ -160,7 +160,8 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2335), # 2311 -> 2335: +24 for #361 wiring the judge into probe_generation (columns APPENDED not inserted, _verdict_cells blanks an undeclared judge, build_probe_row threads the verdict as data, project_row keeps the P68 by-name property, the judge-vs-human agreement math + small-N-honest format, and the hot-path guard that the judge stays offline in the probe). RECOUNTED via grep -c '^PASS'.
+    ("tests_logic.py", 2346), # 2335 -> 2346: +11 for #373 B2 benign-422 classification (6 signature-matcher cases + benign-streak/hard-fail-streak/transparent-skip + B8 rate-guard flood/quiet), mutation-verified. RECOUNTED via grep -c '^PASS'.
+                              # 2311 -> 2335: +24 for #361 wiring the judge into probe_generation (columns APPENDED not inserted, _verdict_cells blanks an undeclared judge, build_probe_row threads the verdict as data, project_row keeps the P68 by-name property, the judge-vs-human agreement math + small-N-honest format, and the hot-path guard that the judge stays offline in the probe). RECOUNTED via grep -c '^PASS'.
                               # 2283 -> 2311: +28 for #360 quality_judge (parse/degrade/post-aware/build-guard, all injected-send, no network); prior: 2277 -> 2283 +6 for #359 check_active_rule_labels (5 unit + 1 wiring), stacked on #358's 2277
                               # (Fix A / #322) -- pure verdict, drop/allow/blank,
                               # the V1/V2 set divergence pin, provenance,
