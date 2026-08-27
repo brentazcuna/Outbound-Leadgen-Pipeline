@@ -6936,23 +6936,45 @@ try:
           _ab.self_similarity([])["pairs"] == 0)
     # Contract guards. Both of these defects shipped in the first draft and were
     # invisible to every test above, because none of them exercise the live path.
-    # A wrong key does not crash -- it makes the family metric read 0-of-8 in BOTH
-    # arms while looking healthy, which is the worst failure mode a measurement
-    # has: it gets reported.
-    _u = _ab.build_user({"Post_Text": "t", "Author_Name": "a", "Author_Headline": "h",
-                         "Post_Date": "d", "Post_URL": "u", "Total_Score": "1",
-                         "ACTION": "Engage", "Engage_Before": "e"})
-    check("ablation contract: asks for closer_move (the key production uses)",
+    # A wrong or missing key does not crash -- it makes a metric read empty in
+    # BOTH arms while looking healthy, which is the worst failure mode a
+    # measurement has: it gets reported. [#358] The contract now lives in ONE
+    # place -- src.generation.build_generation_user -- and _generate_one plus
+    # every offline harness route through it, so these guards pin the CANONICAL
+    # builder and the harnesses hold no contract string of their own.
+    import src.generation as _gen358
+    _u = _gen358.build_generation_user(
+        {"Post_Text": "t", "Author_Name": "a", "Author_Headline": "h",
+         "Post_Date": "d", "Post_URL": "u", "Total_Score": "1",
+         "ACTION": "Engage", "Engage_Before": "e"})
+    check("contract: asks for the comment field",
+          '"comment"' in _u)
+    check("contract: asks for closer_move (the key production uses)",
           '"closer_move"' in _u)
-    check("ablation contract: does NOT ask for the invented closer_family key",
+    check("contract: asks for value_prop (the field the ablation used to drop)",
+          '"value_prop"' in _u)
+    check("contract: asks for mirrored_terms",
+          '"mirrored_terms"' in _u)
+    check("contract: does NOT ask for the invented closer_family key",
           "closer_family" not in _u)
-    check("ablation contract: carries every P46-whitelisted field into the prompt",
-          all(f"{k}:" in _u for k in _ab.P46_WHITELIST), _u[:120])
-    # The key must match what src/generation.py actually requests, not merely be
-    # spelled the way this test expects -- pin it to the real source.
+    check("contract: carries every P46-whitelisted field into the prompt",
+          all(f"{k}:" in _u for k in _gen358.P46_WHITELIST), _u[:120])
+    # [#358] The harnesses must hold NO hand-copied contract string of their own
+    # -- that is the whole point. If either re-grows one it can drift again
+    # (probe once said "the comment" for production's "this comment"; the
+    # ablation once dropped value_prop), so assert the literal lives ONLY in
+    # src/generation.py, exactly once (the constant), and nowhere in the probe or
+    # the ablation.
     _gen_src = open("src/generation.py", encoding="utf-8").read()
-    check("ablation contract: the key matches src/generation.py's own request",
-          '"closer_move"' in _gen_src)
+    _probe_src = open("probe_generation.py", encoding="utf-8").read()
+    _abl_src = open("test_stem_ablation.py", encoding="utf-8").read()
+    _LIT = "Write ONE comment for this post per the rubric"
+    check("contract: literal appears exactly once in generation.py (the constant) [#358]",
+          _gen_src.count(_LIT) == 1, str(_gen_src.count(_LIT)))
+    check("contract: probe holds no hand-copied contract string [#358]",
+          _LIT not in _probe_src)
+    check("contract: ablation holds no hand-copied contract string [#358]",
+          _LIT not in _abl_src)
     # The with-stems ref must be a SHA that still carries the stems. A branch name
     # here breaks twice: `master` is not a local ref in CI, and it stops containing
     # v1_8.md the moment P61 merges.
