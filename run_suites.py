@@ -160,7 +160,7 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2276), # 2272 -> 2276: +4 for #358 shared generation-contract builder (value_prop/mirrored_terms guards + probe/ablation hold-no-contract-string drift guards), stacked on #343 T6's 2272
+    ("tests_logic.py", 2277), # 2272 -> 2277: +5 for #358 shared generation-contract builder (comment/value_prop/mirrored_terms key guards + probe/ablation hold-no-contract-string drift guards), stacked on #343 T6's 2272
                               # (Fix A / #322) -- pure verdict, drop/allow/blank,
                               # the V1/V2 set divergence pin, provenance,
                               # lane isolation, and the parity check green.

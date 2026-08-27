@@ -6947,6 +6947,8 @@ try:
         {"Post_Text": "t", "Author_Name": "a", "Author_Headline": "h",
          "Post_Date": "d", "Post_URL": "u", "Total_Score": "1",
          "ACTION": "Engage", "Engage_Before": "e"})
+    check("contract: asks for the comment field",
+          '"comment"' in _u)
     check("contract: asks for closer_move (the key production uses)",
           '"closer_move"' in _u)
     check("contract: asks for value_prop (the field the ablation used to drop)",
