@@ -105,7 +105,8 @@ sys.path.insert(0, ".")
 from src import sheets
 from src.claude_api import _FENCE_RE, _send
 from src.generation import (GEN_SYSTEM_PATH, P46_WHITELIST, RUBRIC_PATH,
-                            _rubric_for_model, eligible_funnel)
+                            build_generation_user, _rubric_for_model,
+                            eligible_funnel)
 from src.mechanical_checks import _closer_sentence, _sim_norm, check_comment
 
 # The WITH-stems rubric is read from git rather than kept as a fixture: the
@@ -285,24 +286,14 @@ def build_system(rubric_text: str, gen_system_text: str | None = None) -> str:
     return substituted
 
 
-def build_user(row: dict) -> str:
-    """Production's contract VERBATIM. The key is `closer_move`, not
-    `closer_family` -- generation_system.md line 4 names `closer_move`, and an
-    earlier draft of this file invented `closer_family`, which the model would
-    never have emitted. The family metric would have read 0-of-8 in BOTH arms
-    while looking perfectly healthy: a silently empty measurement is worse than
-    a crash, because it gets reported. 0 is a legal value (comment deliberately
-    ends without a closer, per P59) and is counted separately, not dropped."""
-    payload = {k: row.get(k, "") for k in P46_WHITELIST}
-    return (
-        "Write ONE comment for this post per the rubric. Return JSON: "
-        '{"comment": "...", "mirrored_terms": ["<any technical/banned-list '
-        "word you used ONLY because the post itself uses it (P35 mirror "
-        'exception); empty list if none>"], "closer_move": <the closing '
-        "family 1-8 from the CLOSERS rule that you actually used, or 0 if "
-        'the comment deliberately ends without a closer>}\n\n'
-        + "\n".join(f"{k}: {v}" for k, v in payload.items())
-    )
+# [#358] build_user REMOVED -- the ablation now builds the user message through
+# src.generation.build_generation_user, the single contract production sends.
+# This file's old local copy had drifted the worst of the three: it dropped the
+# `value_prop` field entirely, so both arms measured a prompt missing a
+# production field -- a silently empty measurement, exactly the failure mode the
+# original docstring warned about for `closer_family`. Centralising it fixes
+# that permanently: the ablation and production now cannot disagree on what is
+# asked of the model.
 
 
 def parse(text: str) -> dict:
@@ -355,7 +346,7 @@ def run_arm(label: str, rubric_text: str, rows: list[dict], stems: list[str],
     stem: dict[int, float] = {}
     for i, row in enumerate(rows, 1):
         try:
-            resp = _send(system=system, user=build_user(row),
+            resp = _send(system=system, user=build_generation_user(row),
                          model=MODEL, max_tokens=MAX_TOKENS)
             # Join the TEXT blocks, exactly as claude_api.complete() does.
             # resp.content[0] is not reliably the answer: effort defaults to

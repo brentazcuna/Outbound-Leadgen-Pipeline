@@ -28,6 +28,7 @@ Load-bearing quirks kept from the live pipeline:
 from __future__ import annotations
 
 import os
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -282,8 +283,9 @@ TIER2_QUERIES = [
 # count: tier2_queries = 5
 # count: candidate_queries = 13
 # LIVE_QUERIES is the WHOLE-CONFIG sum across LANES, not lane A alone: with the
-# V2 arm now active (#312) it is lane A's 31 + V2's 86 = 117.
-# count: live_queries = 117
+# V2 arm (#312) and the PW arm (#343 T6) now active it is lane A's 31 + V2's 86
+# + PW's 20 author URLs = 137.
+# count: live_queries = 137
 # `cell phone policy school district` is still excluded and is now one of FOUR
 # mandate topics that are not queried -- it was excluded on measurement before
 # ever shipping, the other three on measurement after. It was FIVE until P84
@@ -668,11 +670,74 @@ V2_LANE = ("V2: multi-topic Topic Discovery",
 # TO REVERT: re-comment the `V2_LANE,` line below -- a one-line, control-flow-free
 # flip back to lane A only (live theoretical_max returns to 620). The observation
 # census (census_v2.py / "V2 Yield Rollup" tab) reports what this lane surfaces.
+# --- Profile Watchlist lane (#348, Ch3 Person Watchlist pilot) --------------
+# WIRED INERT: PW_LANE is defined here and fully mapped (LANE_RUBRICS,
+# LANE_DISCOVERY, scrape-dispatch via is_profile_lane), but COMMENTED OUT of the
+# active LANES list below -- exactly as the V2 arm was wired at #298. Uncommenting
+# the `PW_LANE,` line is the ONE activation edit; that flip is a later human gate
+# (T6/#343), deliberately NOT this ticket. Revert = re-comment that one line,
+# control-flow-free.
+#
+# TUPLE SHAPE. Same 3-tuple as a keyword lane -- (label, <second>, overrides) --
+# but the SECOND element holds AUTHOR URLs, not queries. Keeping the shape
+# identical is what lets theoretical_max_records() count this lane with no special
+# case: its `len(second) * maxPosts` derivation reads len(author_urls) x maxPosts
+# automatically (T4/#349), and lane_id_of()/rubric_id_for_lane()/discovery_source_
+# for_lane() all key off the label's "PW" id exactly as they do for a keyword lane.
+#
+# ROUTING (spec C2, lane-carries-its-scrape-fn). Lane id "PW" is a PROFILE lane
+# (is_profile_lane), so scrape_lane_for dispatches it through _run_profile_scrape
+# (the authorUrls axis, #346) instead of the keyword scrape_lane. main.py's lane
+# loop calls scrape_lane_for and stays path-agnostic -- LANES-as-DATA holds; no
+# main.py branch on lane id.
+#
+# OVERRIDES. profileScraperMode "main" is LOAD-BEARING for F1 author enrichment
+# (see _run_profile_scrape's docstring -- `short` mode forces F1 Default-CLOSED);
+# postedLimit "24h" matches lane A and the V2 arm; maxPosts 3 is the V2 cost-fit
+# depth (#309). No authorsIndustryId/searchQueries here -- _run_profile_scrape
+# deletes them (a keyword+industry filter is meaningless for a fixed author list).
+#
+# CURATED LIST (T5/#262). The 20 confirmed handles below are measured
+# eligible-producers. 18 were transcribed from #262's seed table (all eligible
+# content in the 123-author #260 probe came from this ~19-author tail); the last
+# two (Carver, Graham) were the #262 gaps, resolved for free from the 08-27
+# main-mode run datasets -- Carver's #260 "org/null id" is superseded by his real
+# /in/josephcarver profile, and Graham (08-27 net-new eligible) resolved to
+# /in/brian-graham-ed-d. Source artifact + provenance: docs/pw_watchlist_authors_seed.md.
+# The lane is ACTIVE (#343 T6) against this list. Changing the list size re-bumps
+# the count: markers further down (live_queries, theoretical_max_records).
+PW_AUTHOR_URLS: list[str] = [
+    "https://www.linkedin.com/in/kristylundstrom",          # Kristy Lundström
+    "https://www.linkedin.com/in/shawn-joseph-7217b32b",    # Shawn Joseph (PGCPS)
+    "https://www.linkedin.com/in/sean-elgut-54a64731",      # Sean Elgut
+    "https://www.linkedin.com/in/amycatherinefoley",        # Amy Foley
+    "https://www.linkedin.com/in/josephcarver",             # Joseph Carver (Academy of the Sacred Heart)
+    "https://www.linkedin.com/in/dr-nick-angel-879a583b1",  # Dr. Nick Angel
+    "https://www.linkedin.com/in/dr-chris-hobbs",           # Dr. Chris Hobbs
+    "https://www.linkedin.com/in/bmosbacker",               # Dr. Barrett Mosbacker
+    "https://www.linkedin.com/in/jonathan-schoenwald-3530398",  # Jonathan Schoenwald
+    "https://www.linkedin.com/in/krishna-r-d-794a7811",     # Krishna R. D.
+    "https://www.linkedin.com/in/craig-davis-55631b12",     # Craig Davis
+    "https://www.linkedin.com/in/jackie-westerfield-544b0821",  # Jackie Westerfield
+    "https://www.linkedin.com/in/michel-lafrance",          # Michel Lafrance
+    "https://www.linkedin.com/in/kevin-lewis-1b73b822",     # Kevin Lewis
+    "https://www.linkedin.com/in/sarah-wright-sims-2104b551",   # Sarah (Wright) Sims
+    "https://www.linkedin.com/in/dr-cinde-lock-014275112",  # Dr. Cinde Lock
+    "https://www.linkedin.com/in/emmanuel-texier-a54846b9", # Emmanuel Texier
+    "https://www.linkedin.com/in/joshua-j-clark-635581173", # Joshua J. Clark
+    "https://www.linkedin.com/in/wbhackl",                  # Wade Hackl
+    "https://www.linkedin.com/in/brian-graham-ed-d",        # Brian Graham (Grand Island Central SD)
+]
+PW_LANE = ("PW: profile watchlist ed-leaders",
+           PW_AUTHOR_URLS,
+           {"profileScraperMode": "main", "postedLimit": "24h", "maxPosts": 3})
+
 LANES = [
     ("A: code 67, literacy + mandate",
      TIER1_QUERIES + TIER2_QUERIES + MANDATE_QUERIES + CANDIDATE_QUERIES,
      {"authorsIndustryId": ["67"]}),
     V2_LANE,   # <-- ACTIVE (#312). Re-comment this line to turn the V2 arm off.
+    PW_LANE,   # <-- ACTIVE (#343 T6). Re-comment this line to turn the Profile Watchlist arm off.
 ]
 
 
@@ -691,6 +756,15 @@ LANES = [
 RUBRIC_V1 = "v1"
 RUBRIC_V2 = "v2"
 
+# Discovery_Source values (#347, PW pilot) -- the exact analytics strings written
+# into the Scored Posts / queue Discovery_Source column (core.SCORED_POSTS_COLUMNS).
+# TOPIC_DISCOVERY is the default assemble_row writes for every keyword lane (A and
+# the V2 arm both source by keyword); PROFILE_WATCHLIST is set by the #348 PW lane
+# on its own records. Named here, beside the lane wiring that assigns them, so the
+# slice the #291 measurement reads has one canonical spelling.
+DISCOVERY_TOPIC_DISCOVERY = "Topic Discovery"
+DISCOVERY_PROFILE_WATCHLIST = "Profile Watchlist"
+
 # FAIL-SAFE DEFAULT (#296 acceptance): an unmapped or unknown lane resolves to
 # the V1 rubric, never V2. A lane added without a LANE_RUBRICS entry scores as
 # V1 -- the live, trusted arm -- so a wiring slip can never silently route real
@@ -708,6 +782,13 @@ DEFAULT_RUBRIC_ID = RUBRIC_V1
 LANE_RUBRICS: dict[str, str] = {
     "A": RUBRIC_V1,
     "V2": RUBRIC_V2,
+    # PW (#348): the Profile Watchlist arm scores on the SAME multi-topic V2
+    # rubric as the keyword V2 lane -- the pilot's economic case is measured
+    # against V2 scoring. Present even while PW_LANE is commented out of LANES
+    # (harmless when no record ever carries LANE "PW"), so the arm is fully routed
+    # the instant the lane is uncommented -- one flip, not two. What separates the
+    # two V2-scored arms in analytics is Discovery_Source (#347), not the rubric.
+    "PW": RUBRIC_V2,
 }
 
 
@@ -724,10 +805,45 @@ def rubric_id_for_lane(lane_id: str) -> str:
     for any unmapped/blank/unknown lane (never V2). No I/O."""
     return LANE_RUBRICS.get((lane_id or "").strip(), DEFAULT_RUBRIC_ID)
 
+
+# LANE -> DISCOVERY-SOURCE BINDING, as DATA (#347/#348), mirroring LANE_RUBRICS.
+# The sourcing axis is a property of the LANE. Only NON-DEFAULT lanes appear here:
+# every keyword lane sources by Topic Discovery, which assemble_row supplies as
+# the fail-safe default (record.get(..., DISCOVERY_TOPIC_DISCOVERY)), so listing
+# them would be a second source of truth for that default. The Profile Watchlist
+# arm (lane id "PW") is the one lane whose source differs, so map_record stamps
+# DISCOVERY_SOURCE onto its records from this map.
+LANE_DISCOVERY: dict[str, str] = {
+    "PW": DISCOVERY_PROFILE_WATCHLIST,
+}
+
+
+def discovery_source_for_lane(lane_id: str) -> str:
+    """Resolve a lane id to its Discovery_Source analytics string. Pure, no I/O.
+    Unmapped/blank/unknown -> DISCOVERY_TOPIC_DISCOVERY (the keyword default), so a
+    wiring slip is labelled Topic Discovery, never blank and never mislabelled
+    Profile Watchlist."""
+    return LANE_DISCOVERY.get((lane_id or "").strip(), DISCOVERY_TOPIC_DISCOVERY)
+
+
+# PROFILE lanes scrape by authorUrls (#346), not keyword queries. Which scrape
+# PATH a lane runs on is a property of the lane, kept as DATA here (mirrors
+# LANE_RUBRICS/LANE_DISCOVERY) so scrape_lane_for dispatches without main.py
+# branching on lane id. FAIL-SAFE: an unmapped lane is a KEYWORD lane -- a wiring
+# slip scrapes by keyword (the live, trusted path), never silently by author URL.
+PROFILE_LANE_IDS = frozenset({"PW"})
+
+
+def is_profile_lane(lane_id: str) -> bool:
+    """True if this lane's second tuple element holds author URLs (profile scrape),
+    not keyword queries. Pure."""
+    return (lane_id or "").strip() in PROFILE_LANE_IDS
+
 # B7 (volume anomaly) ceiling, DERIVED from the configuration it bounds rather
 # than written down. A literal just moves the trap: the live config is now lane A
-# (31 queries x 20) + the V2 arm (86 queries x 3) = 878, so a literal tuned to
-# yesterday's 620 would trip on the first run, and any literal trips again the
+# (31 queries x 20) + the V2 arm (86 queries x 3) + the PW arm (20 authors x 3)
+# = 938, so a literal tuned to yesterday's 620 would trip on the first run, and
+# any literal trips again the
 # moment someone changes a lane -- and whoever changes it will not be thinking
 # about B7.
 #
@@ -737,9 +853,17 @@ def rubric_id_for_lane(lane_id: str) -> str:
 # gone stale twice -- a literal moved the trap exactly as predicted. The `count:`
 # markers below are what P94 checks; see
 # surface_preflight.check_query_count_claims.
-# count: live_queries = 117
+#
+# THESE READ THE LIVE, ACTIVE CONFIG (lane A + V2 + PW). The Profile Watchlist
+# arm (#343 T6) is now ACTIVE -- its 20 curated author URLs occupy the `queries`
+# slot, so it adds N_authors (20) to live_queries and N_authors x maxPosts_pw
+# (20 x 3 = 60) to theoretical_max_records, exactly as T4/#349 derived. max_posts
+# is unchanged: it reads BASE_INPUT["maxPosts"], not the lanes, and PW's maxPosts
+# 3 is below lane A's 20 anyway. check_query_count_claims derives all three by
+# CALLING the code, so a stale marker fails the build.
+# count: live_queries = 137
 # count: max_posts = 20
-# count: theoretical_max_records = 878
+# count: theoretical_max_records = 938
 #
 # Derived, B7 is structurally untrippable by any legitimate config change, while
 # still catching exactly what it was built for: the actor returning far more than
@@ -757,8 +881,9 @@ B7_HEADROOM = 1.35   # judgment margin for benign over-delivery, not a measureme
 
 def theoretical_max_records() -> int:
     """The most records one cycle can legitimately return: every query in every
-    lane saturating that LANE'S maxPosts cap. Lane A (31 x 20) + V2 (86 x 3) =
-    878 today, with the V2 arm active (#312).
+    lane saturating that LANE'S maxPosts cap. Lane A (31 x 20) + V2 (86 x 3) +
+    PW (20 x 3) = 938 today, with the V2 arm (#312) and the PW arm (#343 T6)
+    active.
 
     Per-lane, not BASE_INPUT-wide, because maxPosts is an overridable key and
     _run_scrape applies each lane's overrides to the payload (scrape_probe's arm A
@@ -767,7 +892,18 @@ def theoretical_max_records() -> int:
     maxPosts 50 has a true bound of 1550, and a global read computes 620 and arms
     B7 at 837 on a perfectly legitimate configuration. That is the exact trap
     deriving the ceiling exists to remove, so the derivation has to follow the
-    same override precedence _run_scrape does."""
+    same override precedence _run_scrape does.
+
+    A PROFILE lane (the Profile Watchlist arm, #348) is counted by this SAME
+    expression with NO special case: its author-URL list lives in the second tuple
+    element -- the `queries` slot a keyword lane uses -- so `len(queries)` reads
+    N_authors and the term is N_authors x maxPosts_pw (T4/#349). That is the whole
+    reason PW_LANE keeps the keyword lane's tuple shape. Now that PW is active
+    (#343 T6) it contributes N_authors x maxPosts_pw; adding one author URL raises
+    the bound by exactly maxPosts_pw, with no literal to hand-edit -- so the
+    watchlist can never grow its way into a B7 trip. Any change to the curated list
+    size must re-bump the `count:` markers above (they read the LIVE, active
+    config)."""
     return sum(len(queries) * (overrides or {}).get("maxPosts", BASE_INPUT["maxPosts"])
                for _, queries, overrides in LANES)
 
@@ -911,6 +1047,50 @@ def _dig(d: dict, *path, default=None):
             return default
         cur = cur[key]
     return cur
+
+
+def _profile_handle(url: object) -> str:
+    """The LinkedIn public identifier in a `/in/<handle>` profile URL, normalised
+    (lower-cased, surrounding slashes stripped). "" when `url` is not a string or
+    carries no `/in/` segment. Shared by is_own_profile_post so the target handle
+    and the author's own publicIdentifier are compared after the same
+    normalisation."""
+    if not isinstance(url, str):
+        return ""
+    match = re.search(r"/in/([^/?#]+)", url)
+    return _norm_handle(match.group(1)) if match else ""
+
+
+def _norm_handle(value: object) -> str:
+    return value.strip().strip("/").lower() if isinstance(value, str) else ""
+
+
+def is_own_profile_post(item: dict) -> bool:
+    """PROFILE-lane data-quality guard (#354 Defect 2). An `authorUrls` scrape
+    returns more than the target's own posts: the target's RESHARES (which the
+    actor attributes to the ORIGINAL author, not the watchlisted person) and
+    ORG-PAGE posts (author.type=="company", null publicIdentifier). Both are the
+    WRONG author for a PERSON watchlist -- commenting on them means addressing the
+    wrong voice (and sometimes the wrong geography, e.g. a UK reshare under a US
+    head) and polluting net-new/dedup + eligible-rate stats.
+
+    The queried profile is carried on every profile item as `query.targetUrl`.
+    Keep an item only when `author.publicIdentifier` matches that URL's handle;
+    org posts (null/company id) and reshares (a different id) both fail the one
+    match, so a single filter drops both -- cleaner than special-casing
+    `type=="company"` and `repostedBy` separately.
+
+    FAIL-OPEN by construction: an item with no derivable target handle returns
+    True. That covers every KEYWORD-lane item (no `query.targetUrl`), making this
+    a no-op off the profile lanes, and it means a URL-format change degrades to
+    "keep" rather than a silent supply collapse. This only ever DROPS when it can
+    positively name a mismatch."""
+    target_handle = _profile_handle(_dig(item, "query", "targetUrl"))
+    if not target_handle:
+        return True
+    author = item.get("author")
+    pid = _norm_handle(author.get("publicIdentifier")) if isinstance(author, dict) else ""
+    return pid == target_handle
 
 
 def _parse_finished_at(finished: str) -> datetime:
@@ -1086,6 +1266,93 @@ def total_usage_usd(runs: "tuple[ScrapeRun, ...]") -> float:
     return sum(r.usage_total_usd for r in runs if r.usage_total_usd is not None)
 
 
+# --- Profile Watchlist scrape (#346, Ch3 Person Watchlist pilot) -----------
+# The actor caps `authorUrls` at 10 per run (measured 2026-08-27: 123 seed URLs
+# required 13 batches). This is the ACTOR'S HARD INPUT CAP on the author axis,
+# and it is DELIBERATELY a separate constant from SCRAPE_BATCH_SIZE -- that one
+# is a concurrency choice for keyword queries (see its comment), this one is a
+# vendor limit on a different input. Both are 10 today; do not collapse them,
+# and do not "derive" one from the other -- a change to either must not silently
+# move the other.
+PROFILE_AUTHOR_URLS_MAX = 10
+
+
+def _author_batched(urls: list[str]) -> list[list[str]]:
+    """Consecutive chunks of at most PROFILE_AUTHOR_URLS_MAX, order preserved.
+    An EMPTY list yields one empty batch, not zero -- mirrors `_batched`, so a
+    caller still makes exactly one honest actor call rather than silently doing
+    nothing (which would also leave finished_at unset)."""
+    return [urls[i:i + PROFILE_AUTHOR_URLS_MAX]
+            for i in range(0, len(urls), PROFILE_AUTHOR_URLS_MAX)] or [list(urls)]
+
+
+@dataclass(frozen=True)
+class ProfileScrapeResult:
+    """What one `_run_profile_scrape` produced -- facts only, same reporting
+    register as ScrapeResult (it reports, it decides nothing).
+
+    It carries NONE of ScrapeResult's per-query missing/retry fields on purpose:
+    the profile lane scrapes by `authorUrls`, which the actor does not echo per
+    item the way it echoes `query.search`, so there is no keyword-empty signal
+    to detect and no single-retry policy to run here. Fabricating those fields
+    would be a claim about a mechanism this lane does not have.
+
+    `runs` carries ONE ScrapeRun per batch call (ceil(N/10) of them), so
+    `total_usage_usd(result.runs)` reads the vendor cost for free, exactly as it
+    does for the keyword lane."""
+    items: tuple[dict, ...]
+    finished_at: datetime | None
+    runs: tuple[ScrapeRun, ...]
+
+
+def _run_profile_scrape(author_urls: list[str], overrides: dict | None = None,
+                        timeout_s: int = 1800) -> ProfileScrapeResult:
+    """Scrape posts BY AUTHOR PROFILE URL (#346, Person Watchlist pilot).
+
+    Same actor as the keyword lanes (harvestapi~linkedin-post-search) on a
+    DIFFERENT input axis: `authorUrls` + `profileScraperMode: "main"`, with
+    `searchQueries` and `authorsIndustryId` REMOVED -- a keyword+industry filter
+    is meaningless for a fixed author list. `main` mode is LOAD-BEARING: it
+    returns the author enrichment F1 scores on (headline/country/followers/
+    experience), validated 2026-08-27 (resolves H5). The cheaper `short` mode
+    drops it and forces F1 Default-CLOSED (#260) -- do not switch to it to save
+    the ~$0.002/profile.
+
+    The actor caps `authorUrls` at PROFILE_AUTHOR_URLS_MAX (10), so this
+    partitions the list into ceil(N/10) batches, runs each through `_run_scrape`'s
+    own start/poll/retry/abort machinery, and UNIONS the datasets. It does NOT
+    reuse `scrape_lane`: that function's per-query empty-return retry keys off the
+    actor's echoed `query.search`, which a profile scrape does not produce, so the
+    detection would read every item as unattributed and fire a paid full retry.
+
+    ISOLATION: each batch builds its OWN fresh `overrides` dict, so one batch's
+    `authorUrls` can never leak into the next -- the same guarantee `_run_scrape`
+    makes with its BASE_INPUT copy, preserved one level up here."""
+    items: list[dict] = []
+    runs: list[ScrapeRun] = []
+    finished_at: datetime | None = None
+    for batch in _author_batched(list(author_urls)):
+        ov = {
+            "searchQueries": None,      # delete: not a keyword scrape
+            "authorsIndustryId": None,  # delete: the author list is already fixed
+            "authorUrls": list(batch),
+            "profileScraperMode": "main",
+        }
+        ov.update(overrides or {})      # caller (e.g. maxPosts depth) wins, per batch
+        run = _run_scrape([], overrides=ov, timeout_s=timeout_s)
+        ds = run.get("defaultDatasetId")
+        if ds:
+            items.extend(fetch_items(ds))
+        finished = run.get("finishedAt")
+        if finished:
+            fa = _parse_finished_at(finished)
+            finished_at = fa if finished_at is None else max(finished_at, fa)
+        runs.append(ScrapeRun(run_id=run.get("id"), dataset_id=ds,
+                              usage_total_usd=run.get("usageTotalUsd")))
+    return ProfileScrapeResult(items=tuple(items), finished_at=finished_at,
+                               runs=tuple(runs))
+
+
 def scrape_lane(queries: list[str], overrides: dict | None = None,
                  timeout_s: int = 1800, raw: bool = False) -> ScrapeResult:
     """Run one lane end-to-end -- start, fetch, detect and recover per-query
@@ -1221,6 +1488,40 @@ def scrape_lane(queries: list[str], overrides: dict | None = None,
     )
 
 
+def scrape_lane_for(label: str, queries: list[str], overrides: dict | None = None,
+                    timeout_s: int = 1800) -> ScrapeResult:
+    """Dispatch ONE lane to its scrape path by lane id, returning a ScrapeResult
+    either way so main.py's lane loop stays path-agnostic (spec C2,
+    lane-carries-its-scrape-fn -- no branch in main.py).
+
+    KEYWORD lanes -> scrape_lane unchanged (production's path, byte-for-byte).
+
+    A PROFILE lane (is_profile_lane, e.g. "PW", #348) -> _run_profile_scrape (the
+    authorUrls axis, #346). Its `queries` slot holds AUTHOR URLs (same tuple shape,
+    T4/#349). The ProfileScrapeResult is adapted into a ScrapeResult whose per-query
+    missing/retry fields are EMPTY -- ABSENCES, not zeros: the author axis has no
+    echoed `query.search`, so there is no per-query empty-return signal to detect
+    and no single-retry pass to run (see ProfileScrapeResult's docstring). retried
+    is False because no retry mechanism exists on this path, which is the truthful
+    reading of retried per ScrapeResult's docstring (a raw, un-retried result).
+    `requested` carries the author URLs -- what this lane actually asked for."""
+    if is_profile_lane(lane_id_of(label)):
+        pr = _run_profile_scrape(list(queries), overrides=overrides,
+                                 timeout_s=timeout_s)
+        return ScrapeResult(
+            items=pr.items,
+            finished_at=pr.finished_at,
+            requested=tuple(queries),
+            first_call_counts={},
+            missing=(),
+            retry_counts={},
+            still_missing=(),
+            runs=pr.runs,
+            retried=False,
+        )
+    return scrape_lane(list(queries), overrides=overrides, timeout_s=timeout_s)
+
+
 def map_record(item: dict, query_fallback: str = "", lane_id: str = "") -> dict:
     """Apify record -> rubric fields per field_map.md. POST_TEXT_FULL and
     POST_TEXT_SCORING are created here as two distinct values and must never
@@ -1290,6 +1591,16 @@ def map_record(item: dict, query_fallback: str = "", lane_id: str = "") -> dict:
     for key, value in author_fields.items():
         if key in record:
             record[key] = value
+    # DISCOVERY_SOURCE (#347/#348): the sourcing axis, resolved from the lane.
+    # Stamped ONLY for a non-default lane (the Profile Watchlist arm, "PW"),
+    # leaving every keyword lane's record without the key -- assemble_row supplies
+    # the "Topic Discovery" default there, so stamping it here too would be a
+    # second source of truth for the default. So keyword records keep their 17-key
+    # shape byte-for-byte; a PW record carries the one extra key with "Profile
+    # Watchlist". assemble_row reads record.get("DISCOVERY_SOURCE", ...) either way.
+    discovery = discovery_source_for_lane(lane_id)
+    if discovery != DISCOVERY_TOPIC_DISCOVERY:
+        record["DISCOVERY_SOURCE"] = discovery
     return record
 
 

@@ -65,7 +65,8 @@ _DEFAULT_LANES = [("A: test lane", ["q"], {"authorsIndustryId": ["67"]},
 def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
                          ver_enabled=True, undecided=0, pipeline_on=True,
                          breaker="", gen_summary=None,
-                         inject_scoring=None, inject_generation=None):
+                         inject_scoring=None, inject_generation=None,
+                         raw_items=None):
     """Run main.daily() with all stages mocked. `inject` (or None) is called
     inside a mocked stage to simulate Sheets retry pressure. `b1=True` makes the
     mocked verifier trip B1 (a breaker that latches without crashing).
@@ -191,7 +192,14 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
             # that actually returned rows is never mistaken for one whose
             # query came back empty.
             q = lanes[idx][1][0] if lanes[idx][1] else "q"
-            return _Resp([{"n": k, "query": {"search": q}} for k in range(n)])
+            batch = [{"n": k, "query": {"search": q}} for k in range(n)]
+            # #354: a scenario may inject RAW items for a lane (keyed by lane
+            # index) to exercise main.py's profile-lane attribution filter through
+            # a whole cycle. They carry query.search too so scrape_lane's
+            # empty-return detection still sees the lane's query answered.
+            if raw_items:
+                batch.extend(raw_items.get(idx, []))
+            return _Resp(batch)
         raise AssertionError(f"unexpected Apify request: {method} {url}")
 
     def _fake_get(url, **kw):
@@ -457,6 +465,38 @@ appended1, _, _ = run_daily_capturing(inject=None, lanes=_lane_under)
 check("G lanes: the string changes when the lane list changes",
       appended1.get("lanes") != appended.get("lanes"),
       f"{appended1.get('lanes')!r} vs {appended.get('lanes')!r}")
+
+# --- Scenario G2 (#354 Defect 2): main.py filters off-target profile items
+#     (org-page + reshare) out of a real cycle BEFORE scoring, and surfaces the
+#     drop count in Run_Log notes. Without this the filter wiring in main.py's
+#     lane loop is uncovered -- deleting the list comprehension would pass every
+#     other scenario. n=0 generated; three RAW items injected on one lane: one
+#     own post (kept), one org-page post (null pubid, dropped), one reshare
+#     (different pubid, dropped). ---
+_tgt = "https://www.linkedin.com/in/jane-doe"
+_pw_own = {"query": {"search": "q", "targetUrl": _tgt},
+           "author": {"publicIdentifier": "jane-doe", "type": "profile"}}
+_pw_org = {"query": {"search": "q", "targetUrl": _tgt},
+           "author": {"publicIdentifier": None, "type": "company"}}
+_pw_reshare = {"query": {"search": "q", "targetUrl": _tgt},
+               "author": {"publicIdentifier": "someone-else", "type": "profile"}}
+_pw_lane = [("A: profile watchlist", ["q"], {}, "2026-07-20T12:00:00Z", 0)]
+appended, alerts, exit_code = run_daily_capturing(
+    inject=None, lanes=_pw_lane,
+    raw_items={0: [_pw_own, _pw_org, _pw_reshare]})
+check("G2 #354: only the target's OWN post reaches scoring (org + reshare dropped)",
+      appended["_spy"]["records"] == 1, str(appended["_spy"]))
+check("G2 #354: the off-target drop count is surfaced in Run_Log notes",
+      "dropped 2 off-target items" in appended.get("notes", "")
+      and "org-page/reshare" in appended.get("notes", ""),
+      appended.get("notes", ""))
+# Control: a lane of purely keyword items (no query.targetUrl) drops nothing and
+# emits no off-target note -- the filter is a no-op off the profile lanes.
+appended_kw, _, _ = run_daily_capturing(inject=None, lanes=_lane_under)
+check("G2 #354: keyword lane drops nothing and emits no off-target note",
+      "off-target" not in appended_kw.get("notes", "")
+      and appended_kw["_spy"]["records"] == _CEIL_1Q,
+      appended_kw.get("notes", ""))
 
 # --- Scenario H: scrape_time is the MAX across lanes, not the last one seen.
 #     The later lane is deliberately FIRST, so the old overwrite-per-iteration

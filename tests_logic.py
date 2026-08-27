@@ -766,15 +766,15 @@ check("F4_REASON_CAP is 2000 -- shared by F1/F2/F4_Reason, so widening it is "
 # only the tail grew. Pinned as an exact suffix so a reorder or an insert (which
 # would shift Comment_Status/Suppression_Reason out from under every reader)
 # fails here.
-check("SCORED_POSTS_COLUMNS ends with F1_Reason, F2_Reason, Query, then the four "
-      "appended V2 dual-output fields, in order",
-      _asm_spc[-7:] == ["F1_Reason", "F2_Reason", "Query",
+check("SCORED_POSTS_COLUMNS ends with F1_Reason, F2_Reason, Query, the four V2 "
+      "dual-output fields, then Discovery_Source (#347), in order",
+      _asm_spc[-8:] == ["F1_Reason", "F2_Reason", "Query",
                         "Scoring_Rubric_Version", "Conversation_Lane",
-                        "Lane_Priority", "Qualification_Type"], _asm_spc[-7:])
-check("Scoring_Rubric_Version, Conversation_Lane, Lane_Priority, Qualification_Type "
-      "are APPENDED (the last four columns), never inserted",
-      _asm_spc[-4:] == ["Scoring_Rubric_Version", "Conversation_Lane",
-                        "Lane_Priority", "Qualification_Type"], _asm_spc[-4:])
+                        "Lane_Priority", "Qualification_Type",
+                        "Discovery_Source"], _asm_spc[-8:])
+check("Discovery_Source (#347) is APPENDED as the LAST Scored Posts column, "
+      "never inserted",
+      _asm_spc[-1] == "Discovery_Source", _asm_spc[-1])
 
 _asm_record = {
     "POST_DATE": "2026-07-20", "POST_URL": "https://x/asm/1",
@@ -818,6 +818,21 @@ check("assemble_row: row dict projected through SCORED_POSTS_COLUMNS has the "
       "right width (write_rows' own projection)",
       len([_asm_row_out[c] for c in _asm_spc]) == len(_asm_spc),
       len(_asm_spc))
+
+# ---- Discovery_Source [#347]: the sourcing axis reaches the row ----------
+from src.apify_client import (DISCOVERY_TOPIC_DISCOVERY as _DTD,
+                              DISCOVERY_PROFILE_WATCHLIST as _DPW)
+check("Discovery_Source constants pin the exact analytics strings the #291 "
+      "slice reads",
+      (_DTD, _DPW) == ("Topic Discovery", "Profile Watchlist"), (_DTD, _DPW))
+check("assemble_row: a record with no DISCOVERY_SOURCE defaults to 'Topic "
+      "Discovery' (every keyword lane), never blank",
+      _asm_row_out["Discovery_Source"] == _DTD, _asm_row_out["Discovery_Source"])
+_asm_pw = _asm_row(dict(_asm_record, DISCOVERY_SOURCE=_DPW), _asm_scored_bare,
+                   _asm_scrape_time)
+check("assemble_row: a record's own DISCOVERY_SOURCE rides through verbatim "
+      "(the #348 PW lane sets 'Profile Watchlist')",
+      _asm_pw["Discovery_Source"] == _DPW, _asm_pw["Discovery_Source"])
 
 # ---- V2 dual-output stamping [#293/#296]: the arm stamp reaches the row ------
 # assemble_row defaults to V1, so the row above (assembled with no rubric_id)
@@ -1827,6 +1842,22 @@ check("generation plan: a legacy source row (no Scoring_Rubric_Version) leaves "
       "the queue stamp blank, never KeyError",
       _gen._plan_queue_rows([_legacy], 41, "2026-07-22")[0][29] == "",
       _gen._plan_queue_rows([_legacy], 41, "2026-07-22")[0][29])
+# [#347] Discovery_Source (AE, index 30) is CARRIED from the source Scored Posts
+# row exactly as Scoring_Rubric_Version is, so the live queue slices by sourcing.
+_entry_pw = {"row": {"_sheet_row": 3, "Post_URL": "uP", "Author_Name": "A",
+                     "Author_Headline": "H", "F1_Score": 4, "F2_Score": 20,
+                     "F3_Score": 7, "F4_Score": 14, "F5_Score": 8,
+                     "Total_Score": 53, "ACTION": "Engage", "ICP_Unverified": "No",
+                     "Discovery_Source": "Profile Watchlist"}, "comment": "c"}
+check("generation plan: Discovery_Source (AE, index 30) is carried per-row from "
+      "the source Scored Posts row (#347)",
+      _QCOLS[30] == "Discovery_Source"
+      and _gen._plan_queue_rows([_entry_pw], 41, "2026-07-22")[0][30]
+          == "Profile Watchlist", str(_QCOLS[30]))
+check("generation plan: a source row with no Discovery_Source leaves the queue "
+      "cell blank (#347), never KeyError",
+      _gen._plan_queue_rows([_legacy], 41, "2026-07-22")[0][30] == "",
+      str(_gen._plan_queue_rows([_legacy], 41, "2026-07-22")[0][30]))
 
 _sw = _gen._plan_status_writes(_entries)
 check("generation plan: one status write-back per entry", len(_sw) == 2, str(len(_sw)))
@@ -2812,6 +2843,50 @@ try:
           "from BOTH calls, so the merged count DOUBLES -- the non-overlap B7's "
           "bound rests on does not hold in this case",
           len(_res16.items) == 4, str(len(_res16.items)))
+
+    # ---- #346: _run_profile_scrape -- authorUrls, 10-cap batching, isolation.
+    # 23 urls -> ceil(23/10)=3 batch calls; items unioned; each call carries its
+    # OWN authorUrls (<=10) with searchQueries/authorsIndustryId deleted and main
+    # mode; finished_at is the MAX; per-batch runs sum for cost.
+    _urls = [f"u{i}" for i in range(23)]
+    _rs, _fi, _log = _mk_scrape_stub([
+        ("2026-08-27T10:00:00Z", [_item("u0")], {"id": "r0", "usageTotalUsd": 0.10}),
+        ("2026-08-27T10:05:00Z", [_item("u10")], {"id": "r1", "usageTotalUsd": 0.10}),
+        ("2026-08-27T09:55:00Z", [_item("u20")], {"id": "r2", "usageTotalUsd": 0.10}),
+    ])
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _pres = _ap._run_profile_scrape(_urls, overrides={"maxPosts": 3})
+    check("profile_scrape: 23 urls -> ceil(23/10)=3 batch calls",
+          len(_log) == 3, str(len(_log)))
+    check("profile_scrape: every batch <= PROFILE_AUTHOR_URLS_MAX author urls",
+          all(len(_ov["authorUrls"]) <= _ap.PROFILE_AUTHOR_URLS_MAX
+              for _q, _ov in _log), str([len(o["authorUrls"]) for _q, o in _log]))
+    check("profile_scrape: batches partition the urls exactly (10+10+3), in order",
+          [_ov["authorUrls"] for _q, _ov in _log]
+          == [_urls[0:10], _urls[10:20], _urls[20:23]], str(_log))
+    check("profile_scrape: searchQueries + authorsIndustryId deleted, main mode",
+          all(_ov["searchQueries"] is None and _ov["authorsIndustryId"] is None
+              and _ov["profileScraperMode"] == "main" for _q, _ov in _log), str(_log))
+    check("profile_scrape: caller override reaches every batch",
+          all(_ov["maxPosts"] == 3 for _q, _ov in _log), str(_log))
+    check("profile_scrape: items unioned across all batches",
+          len(_pres.items) == 3, str(_pres.items))
+    check("profile_scrape: finished_at is the MAX across batches, not the last",
+          _pres.finished_at is not None
+          and _pres.finished_at.isoformat() == "2026-08-27T10:05:00+00:00",
+          str(_pres.finished_at))
+    check("profile_scrape: one ScrapeRun per batch; total vendor cost sums",
+          len(_pres.runs) == 3
+          and abs(_ap.total_usage_usd(_pres.runs) - 0.30) < 1e-9, str(_pres.runs))
+    check("profile_scrape: no authorUrls leak between batches",
+          _log[0][1]["authorUrls"] != _log[1][1]["authorUrls"]
+          and "u10" not in _log[0][1]["authorUrls"], str(_log))
+    _rs, _fi, _log = _mk_scrape_stub([("2026-08-27T10:00:00Z", [])])
+    _ap._run_scrape, _ap.fetch_items = _rs, _fi
+    _pres_empty = _ap._run_profile_scrape([])
+    check("profile_scrape: empty url list -> one call, empty authorUrls, no items",
+          len(_log) == 1 and _log[0][1]["authorUrls"] == []
+          and _pres_empty.items == (), str(_log))
 finally:
     _ap._run_scrape, _ap.fetch_items = _o_ap_lane
 
@@ -4621,10 +4696,11 @@ check("2026-08-05: Assigned_Account is column AB (index 27)",
 check("2026-08-05: Posted_By_Account is column AC (index 28)",
       _QC.index("Posted_By_Account") == 28, str(_QC.index("Posted_By_Account")))
 check("2026-08-05: the two account columns are adjacent, in that order -- "
-      "intent (AB) before fact (AC) -- now followed by the #293 arm stamp (AD)",
-      _QC[27:29] == ["Assigned_Account", "Posted_By_Account"]
-      and _QC[-1] == "Scoring_Rubric_Version" and len(_QC) == 30,
-      str((_QC[27:29], _QC[-1], len(_QC))))
+      "intent (AB) before fact (AC) -- then the #293 arm stamp (AD), then "
+      "Discovery_Source (AE, #347)",
+      _QC[27:30] == ["Assigned_Account", "Posted_By_Account", "Scoring_Rubric_Version"]
+      and _QC[-1] == "Discovery_Source" and len(_QC) == 31,
+      str((_QC[27:30], _QC[-1], len(_QC))))
 
 # 9. Malformed declarations degrade to None, never to a real family.
 check("P59: malformed closer_move -> None, not family 0",
@@ -5072,10 +5148,12 @@ finally:
 # query gone, maxPosts still 20), which should only ever change deliberately.
 _lane_label, _lane_q, _lane_ov = _ap.LANES[0]
 
-check("lane: two lanes ship -- A (literacy/mandate) + V2 (multi-topic, active #312)",
-      len(_ap.LANES) == 2
+check("lane: three lanes ship -- A (literacy/mandate) + V2 (multi-topic, #312) "
+      "+ PW (profile watchlist, active #343 T6)",
+      len(_ap.LANES) == 3
       and _ap.lane_id_of(_ap.LANES[0][0]) == "A"
-      and _ap.lane_id_of(_ap.LANES[1][0]) == "V2",
+      and _ap.lane_id_of(_ap.LANES[1][0]) == "V2"
+      and _ap.lane_id_of(_ap.LANES[2][0]) == "PW",
       str([l[0] for l in _ap.LANES]))
 check("lane: override pins code 67", _lane_ov == {"authorsIndustryId": ["67"]}, str(_lane_ov))
 check("lane: 31 queries (18 shipped + P86's 13 candidates on trial)",
@@ -5132,9 +5210,11 @@ check("lane: maxPosts stays 20 (marginal post is worthless past 21 days)",
 check("B7: ceiling exceeds the theoretical max",
       _ap.b7_ceiling() > _ap.theoretical_max_records(),
       f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
-check("B7: theoretical max sums each lane's own cap -- lane A (31 x 20) + V2 (86 x 3)",
+check("B7: theoretical max sums each lane's own cap -- lane A (31 x 20) + V2 (86 x 3) "
+      "+ PW (20 x 3)",
       _ap.theoretical_max_records()
-      == len(_lane_q) * _ap.BASE_INPUT["maxPosts"] + len(_ap.V2_QUERIES) * 3,
+      == len(_lane_q) * _ap.BASE_INPUT["maxPosts"] + len(_ap.V2_QUERIES) * 3
+         + len(_ap.PW_AUTHOR_URLS) * 3,
       str(_ap.theoretical_max_records()))
 # A legitimately-large live cycle must sit under the ceiling -- otherwise B7
 # trips by design on a healthy run.
@@ -5197,8 +5277,51 @@ try:
           str(_ap.theoretical_max_records()))
 finally:
     _ap.LANES[:] = _o_lanes
-check("B7: shipped bound restored after the override cases -- lane A 620 + V2 258 = 878",
-      _ap.theoretical_max_records() == 878 and _ap.b7_ceiling() == 1185,
+
+# --- #349 (T4): the B7 ceiling auto-derives the Profile Watchlist lane -------
+# The derivation is generic -- len(second tuple element) x that lane's maxPosts --
+# and PW_LANE keeps the keyword tuple shape with its author URLs in the second
+# slot. So activating PW must add len(PW_AUTHOR_URLS) x maxPosts_pw with NO special
+# case and NO literal, and appending one author must raise the bound by exactly
+# maxPosts_pw. Proven by MUTATING LANES and re-deriving, never by restating the
+# arithmetic (a checker that mirrored the sum would be a second copy of it).
+_pw_depth = _ap.PW_LANE[2]["maxPosts"]
+try:
+    _max_inert = _ap.theoretical_max_records()
+    _ap.LANES.append(_ap.PW_LANE)   # append another PW copy -- probes that the
+                                    # per-lane derivation adds N x maxPosts_pw
+    _max_pw = _ap.theoretical_max_records()
+    check("T4: activating PW adds exactly N_authors x maxPosts_pw to the bound "
+          "(derived from the lane's own overrides, no literal)",
+          _max_pw == _max_inert + len(_ap.PW_AUTHOR_URLS) * _pw_depth,
+          f"{_max_inert}->{_max_pw}, N={len(_ap.PW_AUTHOR_URLS)} x {_pw_depth}")
+    # Append one author URL: the bound must rise by exactly one depth, so a
+    # watchlist can never grow its way into a B7 trip.
+    _ap.LANES[-1] = (_ap.PW_LANE[0],
+                     list(_ap.PW_AUTHOR_URLS) + ["https://www.linkedin.com/in/added"],
+                     _ap.PW_LANE[2])
+    _max_grown = _ap.theoretical_max_records()
+    check("T4: appending ONE author URL raises the bound by exactly maxPosts_pw "
+          "(no literal -- an author append can never trip B7)",
+          _max_grown == _max_pw + _pw_depth, f"{_max_pw}->{_max_grown} (+{_pw_depth}?)")
+    check("T4: the derived ceiling still clears the grown bound",
+          _ap.b7_ceiling() > _ap.theoretical_max_records(),
+          f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
+finally:
+    _ap.LANES[:] = _o_lanes
+check("T4: live LANES restored after the probe -- PW active, bound back to 938",
+      _ap.theoretical_max_records() == 938 and _ap.PW_LANE in _ap.LANES,
+      str(_ap.theoretical_max_records()))
+# The P94 count: markers read the LIVE config, now lane A + V2 + PW (#343 T6).
+# check_query_count_claims derives all three by CALLING the code (see its
+# docstring), so this also proves the markers were re-bumped to the active config.
+from src import surface_preflight as _sp_t4
+check("T4: check_query_count_claims passes -- the count: markers track the live "
+      "active config (137 / 20 / 938) with PW on",
+      _sp_t4.check_query_count_claims() == [], str(_sp_t4.check_query_count_claims()))
+check("B7: shipped bound restored after the override cases -- lane A 620 + V2 258 "
+      "+ PW 60 = 938",
+      _ap.theoretical_max_records() == 938 and _ap.b7_ceiling() == 1266,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
 # --- V2 MULTI-TOPIC LANE, ACTIVE [#298 wiring, #312 activation] -------------
@@ -5207,12 +5330,12 @@ check("B7: shipped bound restored after the override cases -- lane A 620 + V2 25
 # live V1 lane until the Apify reset). These pin that the wiring is complete AND
 # that the lane is now part of the live config.
 
-# ACTIVE: the live config is lane A + V2. If V2_LANE is ever re-commented,
-# theoretical_max/live_queries drop back and these fail loudly.
-check("V2 active: V2_LANE IS in the live LANES list (2 lanes)",
-      _ap.V2_LANE in _ap.LANES and len(_ap.LANES) == 2, str(len(_ap.LANES)))
-check("V2 active: the live query count and B7 bound include the V2 arm",
-      _ap.theoretical_max_records() == 878 and _ap.b7_ceiling() == 1185,
+# ACTIVE: the live config is lane A + V2 + PW (#343 T6). If V2_LANE is ever
+# re-commented, theoretical_max/live_queries drop back and these fail loudly.
+check("V2 active: V2_LANE IS in the live LANES list (3 lanes: A + V2 + PW)",
+      _ap.V2_LANE in _ap.LANES and len(_ap.LANES) == 3, str(len(_ap.LANES)))
+check("V2 active: the live query count and B7 bound include the V2 + PW arms",
+      _ap.theoretical_max_records() == 938 and _ap.b7_ceiling() == 1266,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
 # BINDING: the lane id "V2" routes to the V2 rubric; the fail-safe still holds
@@ -5248,6 +5371,174 @@ for _ln, _lq, _lov in _ap.LANES:
 check("BASE_INPUT.postedLimit is itself a valid actor value",
       _ap.BASE_INPUT["postedLimit"] in _ap.ACTOR_POSTED_LIMITS,
       str(_ap.BASE_INPUT["postedLimit"]))
+
+# --- #343 T6 Profile Watchlist lane (PW) -- ACTIVE, fully mapped -------------
+# The PW arm mirrors the V2 wiring: defined, rubric-bound, discovery-bound,
+# scrape-path-routed, and now IN the active LANES list (#343 T6). These checks
+# assert the wiring is complete AND that the lane is part of the live config.
+
+# ACTIVE: PW_LANE is in the live LANES. If it is ever re-commented, the "three
+# lanes ship" check above (A + V2 + PW) fails loudly; this states the active
+# membership directly.
+check("PW active: PW_LANE is in the active LANES list",
+      _ap.PW_LANE in _ap.LANES
+      and any(_ap.lane_id_of(l[0]) == "PW" for l in _ap.LANES),
+      str([_ap.lane_id_of(l[0]) for l in _ap.LANES]))
+# ACTIVE ceiling: with PW in LANES it adds N_authors x maxPosts_pw to the derived
+# B7 bound (T4/#349 proves the per-lane derivation); the live ceiling is now
+# lane A + V2 + PW = 938.
+check("PW active: theoretical_max_records includes the PW arm "
+      "(V1 + V2 + PW = 938)",
+      _ap.theoretical_max_records() == 938, str(_ap.theoretical_max_records()))
+
+# SHAPE + OVERRIDES: label id "PW", author URLs in the second slot (SAME tuple
+# shape a keyword lane uses, so T4 counts len(urls) x maxPosts with no special
+# case), main mode / 24h / depth-3.
+_pw_label, _pw_urls, _pw_ov = _ap.PW_LANE
+check("PW lane: id is 'PW'", _ap.lane_id_of(_pw_label) == "PW", _pw_label)
+check("PW lane: the second tuple element is the author-URL list (PW_AUTHOR_URLS), "
+      "not keyword queries",
+      _pw_urls is _ap.PW_AUTHOR_URLS and len(_pw_urls) >= 1
+      and all(u.startswith("https://www.linkedin.com/in/") for u in _pw_urls),
+      str(_pw_urls))
+check("PW lane: overrides are main mode + 24h + maxPosts 3 (the V2 cost-fit "
+      "depth), NO authorsIndustryId/searchQueries (the profile path deletes those)",
+      _pw_ov == {"profileScraperMode": "main", "postedLimit": "24h", "maxPosts": 3},
+      str(_pw_ov))
+check("PW lane: its postedLimit is a valid actor value",
+      _pw_ov["postedLimit"] in _ap.ACTOR_POSTED_LIMITS, _pw_ov["postedLimit"])
+
+# CURATED LIST (T5/#262, finalized to 20 confirmed handles). The seed doc exists
+# and PW_AUTHOR_URLS holds real /in/ handles -- no PLACEHOLDER may remain now the
+# lane is active.
+import os as _pw_os
+check("PW lane: the curated-author artifact exists (T5/#262)",
+      _pw_os.path.exists("docs/pw_watchlist_authors_seed.md"))
+check("PW active: no PLACEHOLDER URL survives in the live curated list",
+      not any("PLACEHOLDER" in u for u in _ap.PW_AUTHOR_URLS),
+      str([u for u in _ap.PW_AUTHOR_URLS if "PLACEHOLDER" in u]))
+
+# RUBRIC BINDING: PW scores on V2 (the pilot's economic case), present while
+# inert; the fail-safe still routes an unmapped lane to V1.
+check("PW binding: rubric_id_for_lane('PW') resolves to the V2 rubric",
+      _ap.rubric_id_for_lane("PW") == _ap.RUBRIC_V2, str(_ap.LANE_RUBRICS))
+check("PW binding: an unknown lane still fails safe to V1, never V2",
+      _ap.rubric_id_for_lane("PWX") == _ap.RUBRIC_V1
+      and _ap.rubric_id_for_lane("") == _ap.RUBRIC_V1,
+      str(_ap.rubric_id_for_lane("PWX")))
+
+# DISCOVERY BINDING: PW is the one non-default sourcing axis; every other lane
+# resolves to Topic Discovery (never blank -- the #291 slice has no NULL).
+check("PW discovery: discovery_source_for_lane('PW') is 'Profile Watchlist'",
+      _ap.discovery_source_for_lane("PW") == _ap.DISCOVERY_PROFILE_WATCHLIST,
+      _ap.discovery_source_for_lane("PW"))
+check("PW discovery: a keyword lane (and blank/unknown) resolves to Topic "
+      "Discovery, never blank",
+      _ap.discovery_source_for_lane("A") == _ap.DISCOVERY_TOPIC_DISCOVERY
+      and _ap.discovery_source_for_lane("V2") == _ap.DISCOVERY_TOPIC_DISCOVERY
+      and _ap.discovery_source_for_lane("") == _ap.DISCOVERY_TOPIC_DISCOVERY,
+      _ap.discovery_source_for_lane("A"))
+
+# PROFILE-PATH ROUTING: is_profile_lane("PW") is True; scrape_lane_for dispatches
+# a PW lane through _run_profile_scrape and a keyword lane through scrape_lane.
+check("PW routing: is_profile_lane is True for 'PW', False for keyword lanes",
+      _ap.is_profile_lane("PW")
+      and not _ap.is_profile_lane("A") and not _ap.is_profile_lane("V2")
+      and not _ap.is_profile_lane(""),
+      str(_ap.PROFILE_LANE_IDS))
+_o_route = (_ap._run_profile_scrape, _ap.scrape_lane)
+try:
+    _routed = []
+    _ap._run_profile_scrape = lambda urls, overrides=None, timeout_s=1800: (
+        _routed.append(("profile", list(urls), overrides)),
+        _ap.ProfileScrapeResult(items=(1, 2, 3), finished_at=None, runs=()))[1]
+    _ap.scrape_lane = lambda queries, overrides=None, timeout_s=1800, raw=False: (
+        _routed.append(("keyword", list(queries), overrides)),
+        _ap.ScrapeResult(items=(9,), finished_at=None, requested=(),
+                         first_call_counts={}, missing=(), retry_counts={},
+                         still_missing=(), runs=(), retried=False))[1]
+    _pw_res = _ap.scrape_lane_for("PW: profile watchlist ed-leaders",
+                                  ["https://www.linkedin.com/in/x"],
+                                  overrides={"maxPosts": 3})
+    check("PW routing: scrape_lane_for sends a PW lane to _run_profile_scrape, "
+          "NOT the keyword scrape_lane",
+          _routed == [("profile", ["https://www.linkedin.com/in/x"], {"maxPosts": 3})],
+          str(_routed))
+    check("PW routing: the profile result is adapted to a ScrapeResult with EMPTY "
+          "missing/still_missing/retry (absences -- no per-query signal on the "
+          "author axis) and retried False",
+          _pw_res.items == (1, 2, 3) and _pw_res.missing == ()
+          and _pw_res.still_missing == () and _pw_res.retry_counts == {}
+          and _pw_res.retried is False,
+          str(_pw_res))
+    _routed.clear()
+    _ka_res = _ap.scrape_lane_for("A: code 67, literacy + mandate", ["q1", "q2"],
+                                  overrides={"authorsIndustryId": ["67"]})
+    check("PW routing: a keyword lane still dispatches through scrape_lane "
+          "unchanged (fail-safe: unmapped id -> keyword path)",
+          _routed == [("keyword", ["q1", "q2"], {"authorsIndustryId": ["67"]})]
+          and _ka_res.items == (9,),
+          str(_routed))
+finally:
+    _ap._run_profile_scrape, _ap.scrape_lane = _o_route
+
+# DISCOVERY STAMP through map_record: a PW-tagged record carries
+# DISCOVERY_SOURCE="Profile Watchlist" (the one extra key); a keyword record does
+# not (assemble_row defaults it), so map_record's keyword key set stays 18.
+_pw_item = {"content": "hi", "postedAt": {"date": "2026-08-27"},
+            "engagement": {"likes": 0, "comments": 0},
+            "linkedinUrl": "https://post/pw", "type": "post", "author": None}
+_pw_rec = _ap.map_record(_pw_item, "fallback", "PW")
+_kw_rec = _ap.map_record(_pw_item, "fallback", "A")
+check("PW stamp: a PW-lane record carries DISCOVERY_SOURCE='Profile Watchlist'",
+      _pw_rec.get("DISCOVERY_SOURCE") == _ap.DISCOVERY_PROFILE_WATCHLIST,
+      _pw_rec.get("DISCOVERY_SOURCE"))
+check("PW stamp: a keyword-lane record leaves DISCOVERY_SOURCE unset (assemble_row "
+      "supplies the Topic Discovery default; map_record's keyword key set stays 18)",
+      "DISCOVERY_SOURCE" not in _kw_rec and len(_kw_rec) == 18,
+      str(sorted(_kw_rec)))
+
+# #354 Defect 2: is_own_profile_post -- profile-lane attribution guard. An
+# authorUrls scrape also returns the target's RESHARES (attributed to the ORIGINAL
+# author) and ORG-PAGE posts (author.type=="company", null publicIdentifier). Both
+# are the WRONG author on a person watchlist. The queried profile is carried on
+# every profile item as query.targetUrl; keep only when author.publicIdentifier
+# matches that URL's handle. Measured cases below are from the 2026-08-27 validation
+# datasets LNgu3XIgttdA1BHwr + w9t61NvjFAEKnY4hf.
+def _pw_scr(target, pid, atype="profile"):
+    author = None if pid is None and atype != "company" else {
+        "publicIdentifier": pid, "type": atype, "name": "x"}
+    return {"query": {"targetUrl": target}, "author": author}
+
+# Own post kept (Craig Davis's own post under his own target).
+check("#354 is_own_profile_post: keeps the target's OWN post",
+      _ap.is_own_profile_post(
+          _pw_scr("https://www.linkedin.com/in/craig-davis-55631b12",
+                  "craig-davis-55631b12")) is True)
+# Reshare dropped (Mara Huber surfaced under Brian Graham's target).
+check("#354 is_own_profile_post: drops a RESHARE (original author != target)",
+      _ap.is_own_profile_post(
+          _pw_scr("https://www.linkedin.com/in/brian-graham-ed-d",
+                  "marabhuber")) is False)
+# Org-page post dropped (company author, null publicIdentifier).
+check("#354 is_own_profile_post: drops an ORG-PAGE post (company, null pubid)",
+      _ap.is_own_profile_post(
+          {"query": {"targetUrl": "https://www.linkedin.com/in/emmanuel-texier-a54846b9"},
+           "author": {"publicIdentifier": None, "type": "company",
+                      "name": "Consulate General of France in San Francisco"}}) is False)
+# Case/trailing-slash insensitive match.
+check("#354 is_own_profile_post: match is case- and trailing-slash-insensitive",
+      _ap.is_own_profile_post(
+          _pw_scr("https://www.linkedin.com/in/JosephCarver/", "josephcarver")) is True)
+# Keyword-lane item (no query.targetUrl) -> no-op KEEP, keyword supply untouched.
+check("#354 is_own_profile_post: keyword-lane item (no targetUrl) is a no-op KEEP",
+      _ap.is_own_profile_post(
+          {"query": {"search": "reading teacher"},
+           "author": {"publicIdentifier": "whoever", "type": "profile"}}) is True)
+# Fail-OPEN on an unparseable/absent target -> never a silent supply collapse.
+check("#354 is_own_profile_post: no derivable target handle -> fail-open KEEP",
+      _ap.is_own_profile_post({"query": {}, "author": {"publicIdentifier": "x"}}) is True
+      and _ap.is_own_profile_post({}) is True)
 
 # QUERY POOL: derived from the ratified taxonomy, active lanes only, deduped.
 check("V2 queries: 86, unique, and every one comes from an ACTIVE lane's terms",
@@ -5293,26 +5584,27 @@ check("V2 taxonomy: Other is the only Inactive lane",
 # reduced depth, keeping spend within the Apify cap.
 check("V2 cost-fit: the V2 override carries maxPosts 3, applied lane-wide (#309/#312)",
       _ap.V2_LANE[2].get("maxPosts") == 3, str(_ap.V2_LANE[2]))
-check("V2 active: theoretical_max is 31x20 + 86x3 = 878 (lane A at BASE maxPosts 20, "
-      "V2 cost-fit at maxPosts 3)",
-      _ap.theoretical_max_records() == 31 * 20 + 86 * 3
-      and _ap.theoretical_max_records() == 878,
+check("V2 active: theoretical_max is 31x20 + 86x3 + 20x3 = 938 (lane A at BASE "
+      "maxPosts 20, V2 + PW cost-fit at maxPosts 3)",
+      _ap.theoretical_max_records() == 31 * 20 + 86 * 3 + 20 * 3
+      and _ap.theoretical_max_records() == 938,
       str(_ap.theoretical_max_records()))
 check("V2 active: B7 ceiling still clears the raised bound",
       _ap.b7_ceiling() > _ap.theoretical_max_records(),
       f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
 # DEACTIVATION: re-commenting V2_LANE (removing it from LANES) drops the bound
-# back to lane A's 620 -- the one-line revert path, proven then restored.
+# by V2's 258, leaving lane A (620) + PW (60) = 680 -- the one-line revert path,
+# proven then restored.
 _o_lanes_v2 = list(_ap.LANES)
 try:
     _ap.LANES[:] = [_l for _l in _ap.LANES if _l is not _ap.V2_LANE]
-    check("V2 deactivation: removing V2_LANE returns the bound to lane A alone (620)",
-          len(_ap.LANES) == 1 and _ap.theoretical_max_records() == 620,
-          str(len(_ap.LANES)))
+    check("V2 deactivation: removing V2_LANE drops its 258, leaving A + PW = 680",
+          len(_ap.LANES) == 2 and _ap.theoretical_max_records() == 680,
+          str((len(_ap.LANES), _ap.theoretical_max_records())))
 finally:
     _ap.LANES[:] = _o_lanes_v2
-check("V2 active: LANES restored to both lanes after the deactivation probe",
-      len(_ap.LANES) == 2 and _ap.theoretical_max_records() == 878,
+check("V2 active: LANES restored to all three lanes after the deactivation probe",
+      len(_ap.LANES) == 3 and _ap.theoretical_max_records() == 938,
       str(len(_ap.LANES)))
 
 # The lane's overrides must reach the ACTOR PAYLOAD, and must not touch
@@ -6295,10 +6587,10 @@ check("col_letter: rejects 0 rather than returning ''",
       _raises(lambda: _cl(0), ValueError))
 check("col_letter: rejects negatives", _raises(lambda: _cl(-1), ValueError))
 # The two real call sites, so a schema change that crosses Z fails HERE.
-check("col_letter: the QUEUE's real width lands on AD", _cl(len(_QC)) == "AD",
+check("col_letter: the QUEUE's real width lands on AE", _cl(len(_QC)) == "AE",
       f"{len(_QC)} cols -> {_cl(len(_QC))}")
-check("col_letter: Scored Posts' real width lands on AE",
-      _cl(len(_SPC)) == "AE", f"{len(_SPC)} cols -> {_cl(len(_SPC))}")
+check("col_letter: Scored Posts' real width lands on AF",
+      _cl(len(_SPC)) == "AF", f"{len(_SPC)} cols -> {_cl(len(_SPC))}")
 
 # The pure function being right is not the same as main() USING it. A mutant
 # restoring chr(ord("A") + n - 1) at the call site survived every test above,
@@ -6313,12 +6605,12 @@ try:
     _os.environ.update({"DUMP_TAB": _dr.QUEUE_TAB, "DUMP_FROM": "215", "DUMP_TO": "234"})
     _dr.main()
     check("dump_rows.main asks for the QUEUE range with a real A1 column (not '[')",
-          _asked == [f"'{_dr.QUEUE_TAB}'!A215:AD234"], str(_asked))
+          _asked == [f"'{_dr.QUEUE_TAB}'!A215:AE234"], str(_asked))
     _asked.clear()
     _os.environ.update({"DUMP_TAB": _dr.SCORED_POSTS_TAB, "DUMP_FROM": "957", "DUMP_TO": "966"})
     _dr.main()
-    check("dump_rows.main asks for the SCORED POSTS range (31 cols -> AE)",
-          _asked == [f"'{_dr.SCORED_POSTS_TAB}'!A957:AE966"], str(_asked))
+    check("dump_rows.main asks for the SCORED POSTS range (32 cols -> AF)",
+          _asked == [f"'{_dr.SCORED_POSTS_TAB}'!A957:AF966"], str(_asked))
     # DUMP_FROM=1 used to succeed (row 1 IS the header, so 'Scored Posts'!A1:X10
     # was a real, if useless, request). Schema.rect refuses lo < 2 and raises
     # ValueError -- uncaught, that is a traceback and a nonzero exit from an
@@ -6644,23 +6936,45 @@ try:
           _ab.self_similarity([])["pairs"] == 0)
     # Contract guards. Both of these defects shipped in the first draft and were
     # invisible to every test above, because none of them exercise the live path.
-    # A wrong key does not crash -- it makes the family metric read 0-of-8 in BOTH
-    # arms while looking healthy, which is the worst failure mode a measurement
-    # has: it gets reported.
-    _u = _ab.build_user({"Post_Text": "t", "Author_Name": "a", "Author_Headline": "h",
-                         "Post_Date": "d", "Post_URL": "u", "Total_Score": "1",
-                         "ACTION": "Engage", "Engage_Before": "e"})
-    check("ablation contract: asks for closer_move (the key production uses)",
+    # A wrong or missing key does not crash -- it makes a metric read empty in
+    # BOTH arms while looking healthy, which is the worst failure mode a
+    # measurement has: it gets reported. [#358] The contract now lives in ONE
+    # place -- src.generation.build_generation_user -- and _generate_one plus
+    # every offline harness route through it, so these guards pin the CANONICAL
+    # builder and the harnesses hold no contract string of their own.
+    import src.generation as _gen358
+    _u = _gen358.build_generation_user(
+        {"Post_Text": "t", "Author_Name": "a", "Author_Headline": "h",
+         "Post_Date": "d", "Post_URL": "u", "Total_Score": "1",
+         "ACTION": "Engage", "Engage_Before": "e"})
+    check("contract: asks for the comment field",
+          '"comment"' in _u)
+    check("contract: asks for closer_move (the key production uses)",
           '"closer_move"' in _u)
-    check("ablation contract: does NOT ask for the invented closer_family key",
+    check("contract: asks for value_prop (the field the ablation used to drop)",
+          '"value_prop"' in _u)
+    check("contract: asks for mirrored_terms",
+          '"mirrored_terms"' in _u)
+    check("contract: does NOT ask for the invented closer_family key",
           "closer_family" not in _u)
-    check("ablation contract: carries every P46-whitelisted field into the prompt",
-          all(f"{k}:" in _u for k in _ab.P46_WHITELIST), _u[:120])
-    # The key must match what src/generation.py actually requests, not merely be
-    # spelled the way this test expects -- pin it to the real source.
+    check("contract: carries every P46-whitelisted field into the prompt",
+          all(f"{k}:" in _u for k in _gen358.P46_WHITELIST), _u[:120])
+    # [#358] The harnesses must hold NO hand-copied contract string of their own
+    # -- that is the whole point. If either re-grows one it can drift again
+    # (probe once said "the comment" for production's "this comment"; the
+    # ablation once dropped value_prop), so assert the literal lives ONLY in
+    # src/generation.py, exactly once (the constant), and nowhere in the probe or
+    # the ablation.
     _gen_src = open("src/generation.py", encoding="utf-8").read()
-    check("ablation contract: the key matches src/generation.py's own request",
-          '"closer_move"' in _gen_src)
+    _probe_src = open("probe_generation.py", encoding="utf-8").read()
+    _abl_src = open("test_stem_ablation.py", encoding="utf-8").read()
+    _LIT = "Write ONE comment for this post per the rubric"
+    check("contract: literal appears exactly once in generation.py (the constant) [#358]",
+          _gen_src.count(_LIT) == 1, str(_gen_src.count(_LIT)))
+    check("contract: probe holds no hand-copied contract string [#358]",
+          _LIT not in _probe_src)
+    check("contract: ablation holds no hand-copied contract string [#358]",
+          _LIT not in _abl_src)
     # The with-stems ref must be a SHA that still carries the stems. A branch name
     # here breaks twice: `master` is not a local ref in CI, and it stops containing
     # v1_8.md the moment P61 merges.
@@ -7911,13 +8225,16 @@ try:
     # the function returned 620. The lesson and its violation were four lines
     # apart.
     from src.surface_preflight import check_query_count_claims, _derived_counts
+    from src import apify_client as _qc_ap
 
     _qc = _derived_counts()
     check("surface_preflight query_count_claims: the derived counts are COMPUTED "
           "from the real lists, not mirrored arithmetic -- live_queries is what "
-          "LANES actually holds (lane A's four sublists + the active V2 arm)",
+          "LANES actually holds (lane A's four sublists + the V2 arm + the PW arm's "
+          "author URLs, #343 T6)",
           _qc["live_queries"] == _qc["tier1_queries"] + _qc["tier2_queries"]
-          + _qc["mandate_queries"] + _qc["candidate_queries"] + _qc["v2_queries"],
+          + _qc["mandate_queries"] + _qc["candidate_queries"] + _qc["v2_queries"]
+          + len(_qc_ap.PW_AUTHOR_URLS),
           str(_qc))
 
     _qc_ok = f"# count: live_queries = {_qc['live_queries']}\n"
@@ -8536,10 +8853,10 @@ except Exception as _sm_exc:  # noqa: BLE001
 # the SAME ranges the call sites currently hardcode by hand.
 from src.core import SCORED as _SCORED, QUEUE as _QUEUE, ENGAGEMENT as _ENGAGEMENT
 
-check("Schema: SCORED_POSTS_COLUMNS is the live 31-column width",
-      len(_SPC) == 31, len(_SPC))
-check("Schema: QUEUE_COLUMNS is the live 30-column width",
-      len(_QC) == 30, len(_QC))
+check("Schema: SCORED_POSTS_COLUMNS is the live 32-column width",
+      len(_SPC) == 32, len(_SPC))
+check("Schema: QUEUE_COLUMNS is the live 31-column width",
+      len(_QC) == 31, len(_QC))
 
 # Full-list ORDER assertions. The equivalence table below pins the A1
 # FORMATTING (that Schema quotes, joins, and letters correctly) but only for
@@ -8560,7 +8877,7 @@ check("Schema: SCORED_POSTS_COLUMNS full order is exactly the live header row",
           "Auto_Skip_Triggered", "Auto_Skip_Reason", "Actioned", "Comment_Status",
           "Suppression_Reason", "F1_Reason", "F2_Reason", "Query",
           "Scoring_Rubric_Version", "Conversation_Lane", "Lane_Priority",
-          "Qualification_Type",
+          "Qualification_Type", "Discovery_Source",
       ], _SPC)
 check("Schema: QUEUE_COLUMNS full order is exactly the live header row",
       _QC == [
@@ -8571,6 +8888,7 @@ check("Schema: QUEUE_COLUMNS full order is exactly the live header row",
           "Reviewed_At", "Posted_Status", "Posted_At", "Sync_Status",
           "Posted_Comment_ID", "Date_Added", "Closer_Move", "Human_Review_Notes",
           "Assigned_Account", "Posted_By_Account", "Scoring_Rubric_Version",
+          "Discovery_Source",
       ], _QC)
 check("Schema: ENGAGEMENT_LOG_COLUMNS full order is exactly the live header row",
       _ELC == [
@@ -8977,7 +9295,7 @@ check("Schema: ENGAGEMENT_LOG_COLUMNS has no duplicate names",
 # assert the implementation against itself and prove nothing. If Schema ever
 # disagrees with one of these, the fix is almost certainly to Schema, not to
 # the literal: the literal is frozen to what the live sheet actually is.
-check("Schema: SCORED.all()", _SCORED.all() == "'Scored Posts'!A2:AE")
+check("Schema: SCORED.all()", _SCORED.all() == "'Scored Posts'!A2:AF")
 check("Schema: SCORED.cell(Comment_Status, 12)",
       _SCORED.cell("Comment_Status", 12) == "'Scored Posts'!W12")
 check("Schema: SCORED.cell(Suppression_Reason, 12)",
@@ -9004,7 +9322,7 @@ check("Schema: SCORED.cols(Post_URL, Author_LI_URL)",
 check("Schema: SCORED.col_range(Post_Text, 5, 40)",
       _SCORED.col_range("Post_Text", 5, 40) == "'Scored Posts'!H5:H40")
 check("Schema: QUEUE.all()",
-      _QUEUE.all() == "'Comment_Review_Queue'!A2:AD")
+      _QUEUE.all() == "'Comment_Review_Queue'!A2:AE")
 check("Schema: QUEUE.cell(Posted_Status, 9)",
       _QUEUE.cell("Posted_Status", 9) == "'Comment_Review_Queue'!U9")
 check("Schema: QUEUE.cell(Posted_Comment_ID, 9)",
@@ -9037,9 +9355,9 @@ check("Schema: SCORED.letter(Comment_Status)",
 check("Schema: QUEUE.letter(Human_Review_Notes) -- the past-Z case",
       _QUEUE.letter("Human_Review_Notes") == "AA")
 check("Schema: QUEUE.rect(215, 234) -- the exact dump_rows.py range",
-      _QUEUE.rect(215, 234) == "'Comment_Review_Queue'!A215:AD234")
+      _QUEUE.rect(215, 234) == "'Comment_Review_Queue'!A215:AE234")
 check("Schema: SCORED.rect(957, 966)",
-      _SCORED.rect(957, 966) == "'Scored Posts'!A957:AE966")
+      _SCORED.rect(957, 966) == "'Scored Posts'!A957:AF966")
 
 # ---- Schema validation: every bad call raises, nothing silently clamps ----
 check("Schema: unknown column via cell() raises",
@@ -12159,6 +12477,41 @@ _ap_nocc = ap_build({"name": "No Country"})
 check("author_profile: missing location -> country_code '' and GAP_NO_COUNTRY",
       _ap_nocc.country_code == "" and GAP_NO_COUNTRY in _ap_nocc.data_gaps,
       str(_ap_nocc.data_gaps))
+
+# #354 Defect 1: geography reads the RAW location.countryCode, not the parsed
+# sub-object, because the geocoder mis-fires. Measured on Craig Davis
+# (/in/craig-davis-55631b12, Head of School, International School of Vancouver):
+# raw countryCode CA is correct, parsed.countryCode is SV (El Salvador). Reading
+# parsed wrongly GEO_DROPs him -- silent eligible-supply loss. Raw was correct on
+# all 20 validation handles and specifically right where parsed was wrong.
+_ap_craig = ap_build({"name": "Craig Davis",
+                      "location": {"countryCode": "CA",
+                                   "parsed": {"countryCode": "SV"}}})
+check("author_profile: prefers RAW location.countryCode over a mis-geocoded "
+      "parsed.countryCode (#354 Craig Davis: CA not SV)",
+      _ap_craig.country_code == "CA", _ap_craig.country_code)
+
+# Fallback: raw absent -> parsed still used, so nothing that only carries the
+# parsed code regresses.
+_ap_parsed_only = ap_build({"name": "Parsed Only",
+                            "location": {"parsed": {"countryCode": "US"}}})
+check("author_profile: falls back to parsed.countryCode when raw is absent",
+      _ap_parsed_only.country_code == "US", _ap_parsed_only.country_code)
+
+# Blank raw -> parsed fallback (empty string is 'absent', not a real code).
+_ap_blank_raw = ap_build({"name": "Blank Raw",
+                          "location": {"countryCode": "",
+                                       "parsed": {"countryCode": "CA"}}})
+check("author_profile: blank raw countryCode falls back to parsed",
+      _ap_blank_raw.country_code == "CA", _ap_blank_raw.country_code)
+
+# Default-CLOSED preserved: neither raw nor parsed -> "" and GAP_NO_COUNTRY
+# (a blank stays GEO_UNKNOWN, never a spurious allow).
+_ap_no_codes = ap_build({"name": "No Codes", "location": {"linkedinText": "Nowhere"}})
+check("author_profile: location with no country code at all -> '' + GAP_NO_COUNTRY "
+      "(#354 blank->GEO_UNKNOWN preserved)",
+      _ap_no_codes.country_code == "" and GAP_NO_COUNTRY in _ap_no_codes.data_gaps,
+      str(_ap_no_codes.data_gaps))
 
 # is_org_account true for type "company", false for "profile"
 _ap_org = ap_build({"name": "Acme Inc", "type": "company"})

@@ -337,6 +337,47 @@ def _payload(row: dict) -> dict:
     return {k: row[k] for k in P46_WHITELIST}
 
 
+# [#358] The ONE generation user-payload contract. _generate_one AND every
+# offline harness (probe_generation.py, test_stem_ablation.py) build the first-
+# attempt user message through build_generation_user below, so a harness can
+# never again measure a prompt production does not send. Both harnesses HAD
+# already drifted from this exact string before it was centralised here: the
+# probe wrote "the comment" where production wrote "this comment", and
+# test_stem_ablation dropped the "value_prop" field entirely -- a silently empty
+# measurement, the worst kind, because it still gets reported. The key is
+# `closer_move`, not an invented `closer_family`: generation_system.md names
+# `closer_move` and that is what the model emits; 0 is a legal value (a comment
+# that deliberately ends without a closer / a deliberate perspective comment,
+# P59/P67) and is counted, never dropped.
+GENERATION_USER_CONTRACT = (
+    "Write ONE comment for this post per the rubric. Return JSON: "
+    '{"comment": "...", "mirrored_terms": ["<any technical/banned-list '
+    "word you used ONLY because the post itself uses it (P35 mirror "
+    'exception); empty list if none>"], "closer_move": <the closing '
+    "family 1-8 from the CLOSERS rule that you actually used, or 0 if "
+    'this comment deliberately ends without a closer>, "value_prop": '
+    "<the value proposition 1-12 from the VALUE PROPOSITIONS rule that "
+    "you actually argued, or 0 if this comment is a deliberate "
+    'perspective comment with no assigned value proposition>}'
+)
+
+
+def build_generation_user(row: dict) -> str:
+    """PURE [#358]. The first-attempt generation user message: the ONE contract
+    (GENERATION_USER_CONTRACT) followed by the P46-whitelisted payload. Imported
+    by _generate_one and by every offline harness so the contract cannot drift
+    between what production sends and what a harness measures. Uses _payload
+    (row[k] over P46_WHITELIST), so a missing whitelist field fails LOUD here
+    rather than silently sending a blank -- the same posture _generate_one
+    already had. _generate_one appends its regen-feedback suffix to this base on
+    retries; the harnesses use the first-attempt form as-is."""
+    return (
+        GENERATION_USER_CONTRACT
+        + "\n\n"
+        + "\n".join(f"{k}: {v}" for k, v in _payload(row).items())
+    )
+
+
 def value_prop_report(value_props: list[int | None]) -> str:
     """PURE [P67]: the REPORTED (never enforced) value-proposition distribution
     line for Run_Log, modeled on family_share_report's posture -- see rubric 2f
@@ -689,18 +730,12 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             )
         else:
             call_system = system
-            user = (
-                "Write ONE comment for this post per the rubric. Return JSON: "
-                '{"comment": "...", "mirrored_terms": ["<any technical/banned-list '
-                "word you used ONLY because the post itself uses it (P35 mirror "
-                'exception); empty list if none>"], "closer_move": <the closing '
-                "family 1-8 from the CLOSERS rule that you actually used, or 0 if "
-                'this comment deliberately ends without a closer>, "value_prop": '
-                "<the value proposition 1-12 from the VALUE PROPOSITIONS rule that "
-                "you actually argued, or 0 if this comment is a deliberate "
-                'perspective comment with no assigned value proposition>}\n\n'
-                + "\n".join(f"{k}: {v}" for k, v in _payload(row).items())
-                + (f"\n\nPrior draft failed mechanical checks: {feedback}. Fix those specifically." if feedback else "")
+            # [#358] The first-attempt message is the shared contract; the regen-
+            # feedback suffix is production-only and appended on top (the harnesses
+            # never retry, so they use build_generation_user's output unchanged).
+            user = build_generation_user(row) + (
+                f"\n\nPrior draft failed mechanical checks: {feedback}. Fix those specifically."
+                if feedback else ""
             )
         try:
             result = complete_json(call_system, user, max_tokens=2000)
@@ -901,6 +936,10 @@ def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> li
             # DISTINCT from RUBRIC_VERSION (col M above), which is the COMMENT
             # rubric. Blank if the source row predates the stamp (legacy rows).
             row.get("Scoring_Rubric_Version", ""),
+            # Discovery_Source [#347] — the SOURCING axis, carried from the Scored
+            # Posts row so the queue slices by keyword-vs-profile from day one.
+            # Blank if the source row predates the column (legacy rows).
+            row.get("Discovery_Source", ""),
         ])
         qid += 1
     return out_rows
