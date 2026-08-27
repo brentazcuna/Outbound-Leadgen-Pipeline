@@ -220,6 +220,58 @@ def check_version_pins(pin: str | None = None,
     return problems
 
 
+# probe_generation.py is a repo-root script, not a src module, so it is read by
+# PATH here (the same posture check_version_pins takes toward the rubric file)
+# rather than imported -- src must not depend on a root-level script.
+_PROBE_PATH = Path(__file__).parent.parent / "probe_generation.py"
+_ACTIVE_LABELS_STAMP_RE = re.compile(
+    r'ACTIVE_RULE_LABELS_RUBRIC_VERSION\s*=\s*"(v[\d.]+)"'
+)
+
+
+def check_active_rule_labels(stamp: str | None = None,
+                             pin: str | None = None,
+                             probe_text: str | None = None) -> list[str]:
+    """probe_generation.py stamps every Generation_Probe row with a hand-
+    maintained ACTIVE_RULE_LABELS snapshot -- which rule surfaces shaped the
+    generated comment. That snapshot has no code link to the rubric, so it
+    decays silently: it sat at v1.20 through eleven RUBRIC_VERSION bumps
+    (#356/#357), contradicting the live Rubric_Version stamped on the same row,
+    and its own docstring says 'a stale entry here is worse than none'. This
+    pins the snapshot's version stamp (ACTIVE_RULE_LABELS_RUBRIC_VERSION) to
+    RUBRIC_VERSION so a rubric bump that forgets to refresh the labels fails the
+    build, naming exactly what to update.
+
+    PROXY, stated as one: the stamp is a human attestation that the label LIST
+    was refreshed to match that rubric version. This check verifies the
+    ATTESTATION is current with RUBRIC_VERSION; it cannot verify the list
+    CONTENTS match the rubric's changelog -- that stays a human refresh (whoever
+    bumps RUBRIC_VERSION updates the list, the stamp, and ACTIVE_RULE_LABELS_ASOF
+    together). What it catches is the failure that actually happened: nobody
+    touched the snapshot for eleven versions."""
+    problems: list[str] = []
+    if pin is None:
+        pin = RUBRIC_VERSION
+    if stamp is None:
+        if probe_text is None:
+            probe_text = _PROBE_PATH.read_text(encoding="utf-8")
+        match = _ACTIVE_LABELS_STAMP_RE.search(probe_text)
+        if match is None:
+            problems.append(
+                "active rule labels: could not find ACTIVE_RULE_LABELS_RUBRIC_VERSION "
+                "in probe_generation.py -- the snapshot's version stamp is missing"
+            )
+            return problems
+        stamp = match.group(1)
+    if stamp != pin:
+        problems.append(
+            f"active rule labels: probe_generation.py's ACTIVE_RULE_LABELS_RUBRIC_VERSION "
+            f"({stamp}) disagrees with RUBRIC_VERSION ({pin}) -- the rubric was bumped "
+            f"without refreshing ACTIVE_RULE_LABELS, its stamp, and ACTIVE_RULE_LABELS_ASOF"
+        )
+    return problems
+
+
 def check_scoring_version_pins(pin: str | None = None,
                                 header_text: str | None = None,
                                 filename: str | None = None) -> list[str]:
@@ -2357,6 +2409,7 @@ def check_surfaces() -> list[str]:
     problems: list[str] = []
     problems += check_rubric_substitution()
     problems += check_version_pins()
+    problems += check_active_rule_labels()
     problems += check_scoring_version_pins()
     problems += check_scoring_version_pins_v2()
     problems += check_scoring_v2_gate_parity()
