@@ -160,7 +160,7 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2260), # 2255 -> 2260: +5 for #349 B7 ceiling auto-derives the PW lane (PW pilot T4)
+    ("tests_logic.py", 2262), # 2260 -> 2262: +2 for #343 T6 PW activation (active-state invariants incl. no-placeholder guard)
                               # (Fix A / #322) -- pure verdict, drop/allow/blank,
                               # the V1/V2 set divergence pin, provenance,
                               # lane isolation, and the parity check green.

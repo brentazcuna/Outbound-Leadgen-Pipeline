@@ -282,8 +282,9 @@ TIER2_QUERIES = [
 # count: tier2_queries = 5
 # count: candidate_queries = 13
 # LIVE_QUERIES is the WHOLE-CONFIG sum across LANES, not lane A alone: with the
-# V2 arm now active (#312) it is lane A's 31 + V2's 86 = 117.
-# count: live_queries = 117
+# V2 arm (#312) and the PW arm (#343 T6) now active it is lane A's 31 + V2's 86
+# + PW's 20 author URLs = 137.
+# count: live_queries = 137
 # `cell phone policy school district` is still excluded and is now one of FOUR
 # mandate topics that are not queried -- it was excluded on measurement before
 # ever shipping, the other three on measurement after. It was FIVE until P84
@@ -702,8 +703,8 @@ V2_LANE = ("V2: multi-topic Topic Discovery",
 # main-mode run datasets -- Carver's #260 "org/null id" is superseded by his real
 # /in/josephcarver profile, and Graham (08-27 net-new eligible) resolved to
 # /in/brian-graham-ed-d. Source artifact + provenance: docs/pw_watchlist_authors_seed.md.
-# The lane stays INERT (out of LANES) until Derek signs off on the finalized
-# list -- that sign-off + uncomment is the T6 gate.
+# The lane is ACTIVE (#343 T6) against this list. Changing the list size re-bumps
+# the count: markers further down (live_queries, theoretical_max_records).
 PW_AUTHOR_URLS: list[str] = [
     "https://www.linkedin.com/in/kristylundstrom",          # Kristy Lundström
     "https://www.linkedin.com/in/shawn-joseph-7217b32b",    # Shawn Joseph (PGCPS)
@@ -735,7 +736,7 @@ LANES = [
      TIER1_QUERIES + TIER2_QUERIES + MANDATE_QUERIES + CANDIDATE_QUERIES,
      {"authorsIndustryId": ["67"]}),
     V2_LANE,   # <-- ACTIVE (#312). Re-comment this line to turn the V2 arm off.
-    # PW_LANE,   # <-- INERT (#348). Uncomment to activate the Profile Watchlist arm (T6 gate).
+    PW_LANE,   # <-- ACTIVE (#343 T6). Re-comment this line to turn the Profile Watchlist arm off.
 ]
 
 
@@ -839,8 +840,9 @@ def is_profile_lane(lane_id: str) -> bool:
 
 # B7 (volume anomaly) ceiling, DERIVED from the configuration it bounds rather
 # than written down. A literal just moves the trap: the live config is now lane A
-# (31 queries x 20) + the V2 arm (86 queries x 3) = 878, so a literal tuned to
-# yesterday's 620 would trip on the first run, and any literal trips again the
+# (31 queries x 20) + the V2 arm (86 queries x 3) + the PW arm (20 authors x 3)
+# = 938, so a literal tuned to yesterday's 620 would trip on the first run, and
+# any literal trips again the
 # moment someone changes a lane -- and whoever changes it will not be thinking
 # about B7.
 #
@@ -851,15 +853,16 @@ def is_profile_lane(lane_id: str) -> bool:
 # markers below are what P94 checks; see
 # surface_preflight.check_query_count_claims.
 #
-# THESE READ THE LIVE, ACTIVE CONFIG (lane A + V2). The Profile Watchlist arm
-# (#348) is inert -- commented out of LANES -- so it contributes 0 here and the
-# markers are unchanged by T2/T4. On PW activation (T6 gate) these move to
-# 117 + N_authors, and 878 + N_authors x maxPosts_pw; bump them in the same edit
-# that uncomments the lane, exactly as #312 did for V2. check_query_count_claims
-# derives all three by CALLING the code, so a stale marker fails the build.
-# count: live_queries = 117
+# THESE READ THE LIVE, ACTIVE CONFIG (lane A + V2 + PW). The Profile Watchlist
+# arm (#343 T6) is now ACTIVE -- its 20 curated author URLs occupy the `queries`
+# slot, so it adds N_authors (20) to live_queries and N_authors x maxPosts_pw
+# (20 x 3 = 60) to theoretical_max_records, exactly as T4/#349 derived. max_posts
+# is unchanged: it reads BASE_INPUT["maxPosts"], not the lanes, and PW's maxPosts
+# 3 is below lane A's 20 anyway. check_query_count_claims derives all three by
+# CALLING the code, so a stale marker fails the build.
+# count: live_queries = 137
 # count: max_posts = 20
-# count: theoretical_max_records = 878
+# count: theoretical_max_records = 938
 #
 # Derived, B7 is structurally untrippable by any legitimate config change, while
 # still catching exactly what it was built for: the actor returning far more than
@@ -877,8 +880,9 @@ B7_HEADROOM = 1.35   # judgment margin for benign over-delivery, not a measureme
 
 def theoretical_max_records() -> int:
     """The most records one cycle can legitimately return: every query in every
-    lane saturating that LANE'S maxPosts cap. Lane A (31 x 20) + V2 (86 x 3) =
-    878 today, with the V2 arm active (#312).
+    lane saturating that LANE'S maxPosts cap. Lane A (31 x 20) + V2 (86 x 3) +
+    PW (20 x 3) = 938 today, with the V2 arm (#312) and the PW arm (#343 T6)
+    active.
 
     Per-lane, not BASE_INPUT-wide, because maxPosts is an overridable key and
     _run_scrape applies each lane's overrides to the payload (scrape_probe's arm A
@@ -893,11 +897,12 @@ def theoretical_max_records() -> int:
     expression with NO special case: its author-URL list lives in the second tuple
     element -- the `queries` slot a keyword lane uses -- so `len(queries)` reads
     N_authors and the term is N_authors x maxPosts_pw (T4/#349). That is the whole
-    reason PW_LANE keeps the keyword lane's tuple shape. It contributes 0 while it
-    is commented out of LANES (inert); on activation appending one author URL raises
+    reason PW_LANE keeps the keyword lane's tuple shape. Now that PW is active
+    (#343 T6) it contributes N_authors x maxPosts_pw; adding one author URL raises
     the bound by exactly maxPosts_pw, with no literal to hand-edit -- so the
-    watchlist can never grow its way into a B7 trip. When PW is activated, bump the
-    `count:` markers above (they read the LIVE, active config)."""
+    watchlist can never grow its way into a B7 trip. Any change to the curated list
+    size must re-bump the `count:` markers above (they read the LIVE, active
+    config)."""
     return sum(len(queries) * (overrides or {}).get("maxPosts", BASE_INPUT["maxPosts"])
                for _, queries, overrides in LANES)
 

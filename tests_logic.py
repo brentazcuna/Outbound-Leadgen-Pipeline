@@ -5148,10 +5148,12 @@ finally:
 # query gone, maxPosts still 20), which should only ever change deliberately.
 _lane_label, _lane_q, _lane_ov = _ap.LANES[0]
 
-check("lane: two lanes ship -- A (literacy/mandate) + V2 (multi-topic, active #312)",
-      len(_ap.LANES) == 2
+check("lane: three lanes ship -- A (literacy/mandate) + V2 (multi-topic, #312) "
+      "+ PW (profile watchlist, active #343 T6)",
+      len(_ap.LANES) == 3
       and _ap.lane_id_of(_ap.LANES[0][0]) == "A"
-      and _ap.lane_id_of(_ap.LANES[1][0]) == "V2",
+      and _ap.lane_id_of(_ap.LANES[1][0]) == "V2"
+      and _ap.lane_id_of(_ap.LANES[2][0]) == "PW",
       str([l[0] for l in _ap.LANES]))
 check("lane: override pins code 67", _lane_ov == {"authorsIndustryId": ["67"]}, str(_lane_ov))
 check("lane: 31 queries (18 shipped + P86's 13 candidates on trial)",
@@ -5208,9 +5210,11 @@ check("lane: maxPosts stays 20 (marginal post is worthless past 21 days)",
 check("B7: ceiling exceeds the theoretical max",
       _ap.b7_ceiling() > _ap.theoretical_max_records(),
       f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
-check("B7: theoretical max sums each lane's own cap -- lane A (31 x 20) + V2 (86 x 3)",
+check("B7: theoretical max sums each lane's own cap -- lane A (31 x 20) + V2 (86 x 3) "
+      "+ PW (20 x 3)",
       _ap.theoretical_max_records()
-      == len(_lane_q) * _ap.BASE_INPUT["maxPosts"] + len(_ap.V2_QUERIES) * 3,
+      == len(_lane_q) * _ap.BASE_INPUT["maxPosts"] + len(_ap.V2_QUERIES) * 3
+         + len(_ap.PW_AUTHOR_URLS) * 3,
       str(_ap.theoretical_max_records()))
 # A legitimately-large live cycle must sit under the ceiling -- otherwise B7
 # trips by design on a healthy run.
@@ -5284,7 +5288,8 @@ finally:
 _pw_depth = _ap.PW_LANE[2]["maxPosts"]
 try:
     _max_inert = _ap.theoretical_max_records()
-    _ap.LANES.append(_ap.PW_LANE)   # activate PW -- what T6's one-line uncomment does
+    _ap.LANES.append(_ap.PW_LANE)   # append another PW copy -- probes that the
+                                    # per-lane derivation adds N x maxPosts_pw
     _max_pw = _ap.theoretical_max_records()
     check("T4: activating PW adds exactly N_authors x maxPosts_pw to the bound "
           "(derived from the lane's own overrides, no literal)",
@@ -5304,19 +5309,19 @@ try:
           f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
 finally:
     _ap.LANES[:] = _o_lanes
-check("T4: PW inert again after the probe -- live bound unchanged at 878, PW absent",
-      _ap.theoretical_max_records() == 878 and _ap.PW_LANE not in _ap.LANES,
+check("T4: live LANES restored after the probe -- PW active, bound back to 938",
+      _ap.theoretical_max_records() == 938 and _ap.PW_LANE in _ap.LANES,
       str(_ap.theoretical_max_records()))
-# The P94 count: markers read the LIVE (inert) config, so they must still pass
-# with PW commented out; T4 changed no live value. check_query_count_claims
-# derives all three by CALLING the code (see its docstring), so this also proves
-# the markers were not left stale by the T2/T4 edits.
+# The P94 count: markers read the LIVE config, now lane A + V2 + PW (#343 T6).
+# check_query_count_claims derives all three by CALLING the code (see its
+# docstring), so this also proves the markers were re-bumped to the active config.
 from src import surface_preflight as _sp_t4
 check("T4: check_query_count_claims passes -- the count: markers track the live "
-      "inert config (117 / 20 / 878), unmoved by the PW wiring",
+      "active config (137 / 20 / 938) with PW on",
       _sp_t4.check_query_count_claims() == [], str(_sp_t4.check_query_count_claims()))
-check("B7: shipped bound restored after the override cases -- lane A 620 + V2 258 = 878",
-      _ap.theoretical_max_records() == 878 and _ap.b7_ceiling() == 1185,
+check("B7: shipped bound restored after the override cases -- lane A 620 + V2 258 "
+      "+ PW 60 = 938",
+      _ap.theoretical_max_records() == 938 and _ap.b7_ceiling() == 1266,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
 # --- V2 MULTI-TOPIC LANE, ACTIVE [#298 wiring, #312 activation] -------------
@@ -5325,12 +5330,12 @@ check("B7: shipped bound restored after the override cases -- lane A 620 + V2 25
 # live V1 lane until the Apify reset). These pin that the wiring is complete AND
 # that the lane is now part of the live config.
 
-# ACTIVE: the live config is lane A + V2. If V2_LANE is ever re-commented,
-# theoretical_max/live_queries drop back and these fail loudly.
-check("V2 active: V2_LANE IS in the live LANES list (2 lanes)",
-      _ap.V2_LANE in _ap.LANES and len(_ap.LANES) == 2, str(len(_ap.LANES)))
-check("V2 active: the live query count and B7 bound include the V2 arm",
-      _ap.theoretical_max_records() == 878 and _ap.b7_ceiling() == 1185,
+# ACTIVE: the live config is lane A + V2 + PW (#343 T6). If V2_LANE is ever
+# re-commented, theoretical_max/live_queries drop back and these fail loudly.
+check("V2 active: V2_LANE IS in the live LANES list (3 lanes: A + V2 + PW)",
+      _ap.V2_LANE in _ap.LANES and len(_ap.LANES) == 3, str(len(_ap.LANES)))
+check("V2 active: the live query count and B7 bound include the V2 + PW arms",
+      _ap.theoretical_max_records() == 938 and _ap.b7_ceiling() == 1266,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
 # BINDING: the lane id "V2" routes to the V2 rubric; the fail-safe still holds
@@ -5367,24 +5372,24 @@ check("BASE_INPUT.postedLimit is itself a valid actor value",
       _ap.BASE_INPUT["postedLimit"] in _ap.ACTOR_POSTED_LIMITS,
       str(_ap.BASE_INPUT["postedLimit"]))
 
-# --- #348 Profile Watchlist lane (PW) -- wired INERT, fully mapped -----------
-# The PW arm mirrors the V2 wiring: defined, rubric-bound, discovery-bound, and
-# scrape-path-routed, but COMMENTED OUT of the active LANES list. These checks
-# assert the wiring is complete AND that it contributes nothing while inert.
+# --- #343 T6 Profile Watchlist lane (PW) -- ACTIVE, fully mapped -------------
+# The PW arm mirrors the V2 wiring: defined, rubric-bound, discovery-bound,
+# scrape-path-routed, and now IN the active LANES list (#343 T6). These checks
+# assert the wiring is complete AND that the lane is part of the live config.
 
-# INERT: PW_LANE is defined but NOT in the active LANES (uncommenting is the one
-# activation edit). The "two lanes ship" check above (A + V2) already fails if PW
-# is uncommented; this states the inertness directly.
-check("PW inert: PW_LANE is defined but absent from the active LANES list",
-      _ap.PW_LANE not in _ap.LANES
-      and all(_ap.lane_id_of(l[0]) != "PW" for l in _ap.LANES),
+# ACTIVE: PW_LANE is in the live LANES. If it is ever re-commented, the "three
+# lanes ship" check above (A + V2 + PW) fails loudly; this states the active
+# membership directly.
+check("PW active: PW_LANE is in the active LANES list",
+      _ap.PW_LANE in _ap.LANES
+      and any(_ap.lane_id_of(l[0]) == "PW" for l in _ap.LANES),
       str([_ap.lane_id_of(l[0]) for l in _ap.LANES]))
-# INERT ceiling: with PW out of LANES it adds nothing to the derived B7 bound --
-# the live ceiling is unchanged until activation (T4/#349 proves the count-on-
-# activate half; here we prove the inert-contributes-0 half).
-check("PW inert: theoretical_max_records is unchanged while PW is commented out "
-      "(still the V1+V2 878)",
-      _ap.theoretical_max_records() == 878, str(_ap.theoretical_max_records()))
+# ACTIVE ceiling: with PW in LANES it adds N_authors x maxPosts_pw to the derived
+# B7 bound (T4/#349 proves the per-lane derivation); the live ceiling is now
+# lane A + V2 + PW = 938.
+check("PW active: theoretical_max_records includes the PW arm "
+      "(V1 + V2 + PW = 938)",
+      _ap.theoretical_max_records() == 938, str(_ap.theoretical_max_records()))
 
 # SHAPE + OVERRIDES: label id "PW", author URLs in the second slot (SAME tuple
 # shape a keyword lane uses, so T4 counts len(urls) x maxPosts with no special
@@ -5400,15 +5405,18 @@ check("PW lane: overrides are main mode + 24h + maxPosts 3 (the V2 cost-fit "
       "depth), NO authorsIndustryId/searchQueries (the profile path deletes those)",
       _pw_ov == {"profileScraperMode": "main", "postedLimit": "24h", "maxPosts": 3},
       str(_pw_ov))
-check("PW lane: its postedLimit is a valid actor value (the LANES loop above "
-      "cannot reach an inert lane, so guard it explicitly)",
+check("PW lane: its postedLimit is a valid actor value",
       _pw_ov["postedLimit"] in _ap.ACTOR_POSTED_LIMITS, _pw_ov["postedLimit"])
 
-# CURATED LIST referenced from an artifact (final list is T5/#262). The seed doc
-# exists; PW_AUTHOR_URLS is a placeholder until that curation lands.
+# CURATED LIST (T5/#262, finalized to 20 confirmed handles). The seed doc exists
+# and PW_AUTHOR_URLS holds real /in/ handles -- no PLACEHOLDER may remain now the
+# lane is active.
 import os as _pw_os
-check("PW lane: the curated-author artifact exists (seed until T5/#262)",
+check("PW lane: the curated-author artifact exists (T5/#262)",
       _pw_os.path.exists("docs/pw_watchlist_authors_seed.md"))
+check("PW active: no PLACEHOLDER URL survives in the live curated list",
+      not any("PLACEHOLDER" in u for u in _ap.PW_AUTHOR_URLS),
+      str([u for u in _ap.PW_AUTHOR_URLS if "PLACEHOLDER" in u]))
 
 # RUBRIC BINDING: PW scores on V2 (the pilot's economic case), present while
 # inert; the fail-safe still routes an unmapped lane to V1.
@@ -5534,26 +5542,27 @@ check("V2 taxonomy: Other is the only Inactive lane",
 # reduced depth, keeping spend within the Apify cap.
 check("V2 cost-fit: the V2 override carries maxPosts 3, applied lane-wide (#309/#312)",
       _ap.V2_LANE[2].get("maxPosts") == 3, str(_ap.V2_LANE[2]))
-check("V2 active: theoretical_max is 31x20 + 86x3 = 878 (lane A at BASE maxPosts 20, "
-      "V2 cost-fit at maxPosts 3)",
-      _ap.theoretical_max_records() == 31 * 20 + 86 * 3
-      and _ap.theoretical_max_records() == 878,
+check("V2 active: theoretical_max is 31x20 + 86x3 + 20x3 = 938 (lane A at BASE "
+      "maxPosts 20, V2 + PW cost-fit at maxPosts 3)",
+      _ap.theoretical_max_records() == 31 * 20 + 86 * 3 + 20 * 3
+      and _ap.theoretical_max_records() == 938,
       str(_ap.theoretical_max_records()))
 check("V2 active: B7 ceiling still clears the raised bound",
       _ap.b7_ceiling() > _ap.theoretical_max_records(),
       f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
 # DEACTIVATION: re-commenting V2_LANE (removing it from LANES) drops the bound
-# back to lane A's 620 -- the one-line revert path, proven then restored.
+# by V2's 258, leaving lane A (620) + PW (60) = 680 -- the one-line revert path,
+# proven then restored.
 _o_lanes_v2 = list(_ap.LANES)
 try:
     _ap.LANES[:] = [_l for _l in _ap.LANES if _l is not _ap.V2_LANE]
-    check("V2 deactivation: removing V2_LANE returns the bound to lane A alone (620)",
-          len(_ap.LANES) == 1 and _ap.theoretical_max_records() == 620,
-          str(len(_ap.LANES)))
+    check("V2 deactivation: removing V2_LANE drops its 258, leaving A + PW = 680",
+          len(_ap.LANES) == 2 and _ap.theoretical_max_records() == 680,
+          str((len(_ap.LANES), _ap.theoretical_max_records())))
 finally:
     _ap.LANES[:] = _o_lanes_v2
-check("V2 active: LANES restored to both lanes after the deactivation probe",
-      len(_ap.LANES) == 2 and _ap.theoretical_max_records() == 878,
+check("V2 active: LANES restored to all three lanes after the deactivation probe",
+      len(_ap.LANES) == 3 and _ap.theoretical_max_records() == 938,
       str(len(_ap.LANES)))
 
 # The lane's overrides must reach the ACTOR PAYLOAD, and must not touch
@@ -8121,13 +8130,16 @@ try:
     # the function returned 620. The lesson and its violation were four lines
     # apart.
     from src.surface_preflight import check_query_count_claims, _derived_counts
+    from src import apify_client as _qc_ap
 
     _qc = _derived_counts()
     check("surface_preflight query_count_claims: the derived counts are COMPUTED "
           "from the real lists, not mirrored arithmetic -- live_queries is what "
-          "LANES actually holds (lane A's four sublists + the active V2 arm)",
+          "LANES actually holds (lane A's four sublists + the V2 arm + the PW arm's "
+          "author URLs, #343 T6)",
           _qc["live_queries"] == _qc["tier1_queries"] + _qc["tier2_queries"]
-          + _qc["mandate_queries"] + _qc["candidate_queries"] + _qc["v2_queries"],
+          + _qc["mandate_queries"] + _qc["candidate_queries"] + _qc["v2_queries"]
+          + len(_qc_ap.PW_AUTHOR_URLS),
           str(_qc))
 
     _qc_ok = f"# count: live_queries = {_qc['live_queries']}\n"
