@@ -147,9 +147,25 @@ def daily() -> None:
             # honest about the loss instead.
             lane_id = apify_client.lane_id_of(label)
             query_fallback = f"lane:{lane_id} (unattributed, {len(queries)} queries)"
+            # PROFILE-lane attribution guard (#354 Defect 2): an authorUrls scrape
+            # also returns the target's reshares (attributed to the ORIGINAL author)
+            # and org-page posts (company id) -- the wrong author on a person
+            # watchlist. is_own_profile_post keeps only the target's own posts, and
+            # is a no-op on keyword lanes (no query.targetUrl -> fail-open keep), so
+            # this stays a single path with no lane branch.
+            own_items = [i for i in result.items if apify_client.is_own_profile_post(i)]
+            off_target = len(result.items) - len(own_items)
             records.extend(
-                apify_client.map_record(i, query_fallback, lane_id) for i in result.items)
+                apify_client.map_record(i, query_fallback, lane_id) for i in own_items)
             lanes_run.append(label)
+            # Surface off-target drops the same way the empty-query note does, so a
+            # profile lane whose supply was mostly org/reshare noise is visible after
+            # the fact rather than silently thin.
+            if off_target:
+                notes.append(
+                    f"apify lane '{lane_id}': dropped {off_target} off-target "
+                    f"item{'s' if off_target != 1 else ''} "
+                    f"(org-page/reshare, not the watchlisted profile)")
             still_missing_all.extend(result.still_missing)
             # Surface the empty-query recovery so a cycle that lost supply is
             # visible after the fact, same channel as every other per-cycle
