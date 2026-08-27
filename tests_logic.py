@@ -17702,6 +17702,104 @@ check("quality_judge: judge_comment fails loud on empty rubric BEFORE calling se
 check("quality_judge: a real rubric substitutes and system prompt grows",
       len(build_judge_system(_qj_rubric)) > len(JUDGE_FRAMING))
 
+# ============================================================================
+# #361 judge wired into probe_generation -- the judge is a MEASUREMENT the
+# probe produces at scale, calibrated against the human column. Every test here
+# is offline: the billed judge call lives in main(); build_probe_row takes the
+# verdict as DATA, and the agreement math is pure over read-back records.
+# ============================================================================
+import probe_generation as _pg361
+from src.quality_judge import JudgeVerdict as _JV361, UNDECLARED as _UND361
+
+# --- the two columns are APPENDED, never inserted (the P68 lesson) ----------
+check("#361 probe: Judge_Score and Judge_Rationale are in RESULTS_HEADER",
+      "Judge_Score" in _pg361.RESULTS_HEADER and "Judge_Rationale" in _pg361.RESULTS_HEADER)
+check("#361 probe: judge columns are APPENDED after the human columns (not inserted)",
+      _pg361.RESULTS_HEADER.index("Judge_Score") > _pg361.RESULTS_HEADER.index("Reviewer_Notes")
+      and _pg361.RESULTS_HEADER[-2:] == ["Judge_Score", "Judge_Rationale"])
+check("#361 probe: RESULTS_HEADER has no duplicate columns after the append",
+      len(_pg361.RESULTS_HEADER) == len(set(_pg361.RESULTS_HEADER)))
+
+# --- _verdict_cells: a blank cell for an undeclared judge, never a fake 0 ----
+check("#361 probe: _verdict_cells(None) -> two blanks",
+      _pg361._verdict_cells(None) == ("", ""))
+check("#361 probe: _verdict_cells(UNDECLARED) -> two blanks (never a 0/low score)",
+      _pg361._verdict_cells(_UND361) == ("", ""))
+check("#361 probe: _verdict_cells of a declared verdict carries score + rationale",
+      _pg361._verdict_cells(_JV361(score=4, rationale="fits", declared=True, raw="r")) == (4, "fits"))
+
+# --- build_probe_row threads the verdict as DATA (stays pure/testable) -------
+_r361_none = _pg361.build_probe_row(1, "t", "sha", {"Post_Text": "p"}, "c", 3)
+check("#361 probe: build_probe_row with no verdict leaves both Judge cells blank",
+      _r361_none["Judge_Score"] == "" and _r361_none["Judge_Rationale"] == "")
+_r361_ok = _pg361.build_probe_row(1, "t", "sha", {"Post_Text": "p"}, "c", 3,
+                                  verdict=_JV361(score=5, rationale="squarely", declared=True, raw="r"))
+check("#361 probe: build_probe_row populates Judge cells from a declared verdict",
+      _r361_ok["Judge_Score"] == 5 and _r361_ok["Judge_Rationale"] == "squarely")
+_r361_und = _pg361.build_probe_row(1, "t", "sha", {"Post_Text": "p"}, "c", 3, verdict=_UND361)
+check("#361 probe: an UNDECLARED verdict blanks the cells, never a fabricated score",
+      _r361_und["Judge_Score"] == "" and _r361_und["Judge_Rationale"] == "")
+
+# --- project_row keeps the P68 by-name property with the new columns ---------
+check("#361 probe: project_row places the judge cells by name on the full header",
+      _pg361.project_row(_r361_ok, _pg361.RESULTS_HEADER)[-2:] == [5, "squarely"])
+_hdr_no_judge = [c for c in _pg361.RESULTS_HEADER if c not in ("Judge_Score", "Judge_Rationale")]
+_proj_old = _pg361.project_row(_r361_ok, _hdr_no_judge)
+check("#361 probe: a header WITHOUT the judge columns drops them, shifts nothing (P68)",
+      len(_proj_old) == len(_hdr_no_judge)
+      and _proj_old[_hdr_no_judge.index("Generated_Comment")] == "c")
+
+# --- _human_good / _judge_good: the stated boolean collapse -----------------
+check("#361 agree: _human_good maps affirmative -> True",
+      _pg361._human_good("Yes") is True and _pg361._human_good(" y ") is True)
+check("#361 agree: _human_good maps negative -> False",
+      _pg361._human_good("No") is False and _pg361._human_good("miss") is False)
+check("#361 agree: _human_good is None for blank or unmappable (not a disagreement)",
+      _pg361._human_good("") is None and _pg361._human_good("kind of?") is None)
+check("#361 agree: _judge_good threshold -- 4 is good, 3 is not (JUDGE_AGREE_GOOD_MIN)",
+      _pg361._judge_good("4") is True and _pg361._judge_good("3") is False)
+check("#361 agree: _judge_good is None for a blank or out-of-range read-back cell",
+      _pg361._judge_good("") is None and _pg361._judge_good("7") is None and _pg361._judge_good("x") is None)
+
+# --- judge_human_agreement: comparable = BOTH mappable; no divide-by-zero ----
+_agr = _pg361.judge_human_agreement([
+    {"Judge_Score": "5", "Hits_The_Mark": "Yes"},   # both good -> agree
+    {"Judge_Score": "2", "Hits_The_Mark": "No"},    # both bad  -> agree
+    {"Judge_Score": "5", "Hits_The_Mark": "No"},    # disagree
+    {"Judge_Score": "",  "Hits_The_Mark": "Yes"},   # judge blank -> not comparable
+    {"Judge_Score": "4", "Hits_The_Mark": ""},      # human blank -> not comparable
+])
+check("#361 agree: only rows with BOTH cells mappable are comparable",
+      _agr["comparable"] == 3 and _agr["agree"] == 2)
+check("#361 agree: empty input -> rate None, never a divide-by-zero",
+      _pg361.judge_human_agreement([]) == {"comparable": 0, "agree": 0, "rate": None})
+
+# --- rows_to_records tolerates ragged Sheets rows ---------------------------
+_rec = _pg361.rows_to_records([["a"], ["a", "b", "c"]], ["X", "Y", "Z"])
+check("#361 agree: rows_to_records reads a short (ragged) row's missing cells as blank",
+      _rec[0] == {"X": "a", "Y": "", "Z": ""} and _rec[1] == {"X": "a", "Y": "b", "Z": "c"})
+
+# --- format_agreement is small-N honest; the judge never rescues a small N ---
+check("#361 agree: 0 comparable rows says so and asks for human labels (no rate)",
+      "no comparable rows yet" in _pg361.format_agreement({"comparable": 0, "agree": 0, "rate": None}))
+check("#361 agree: below JUDGE_AGREE_MIN_N is a LOOK, states no rate",
+      "does not rescue a small N" in _pg361.format_agreement({"comparable": 3, "agree": 2, "rate": 2/3})
+      and "%" not in _pg361.format_agreement({"comparable": 3, "agree": 2, "rate": 2/3}))
+_big = _pg361.format_agreement({"comparable": _pg361.JUDGE_AGREE_MIN_N, "agree": _pg361.JUDGE_AGREE_MIN_N, "rate": 1.0})
+check("#361 agree: at/above the floor a rate IS stated",
+      "agreement rate = 100%" in _big)
+
+# --- the judge stays OFFLINE in the probe, not in the generation hot path ----
+_gen_src361 = open("src/generation.py", encoding="utf-8").read()
+check("#361 hot-path: src/generation.py does not import or call the judge "
+      "(P55/P71 -- advisory, report-only, offline only)",
+      "quality_judge" not in _gen_src361 and "judge_comment" not in _gen_src361)
+_probe_src361 = open("probe_generation.py", encoding="utf-8").read()
+check("#361 hot-path: the judge is wired into the PROBE, and the probe states "
+      "the true call count in its plan",
+      "from src.quality_judge import" in _probe_src361
+      and "up to" in _probe_src361 and "judge call" in _probe_src361)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
