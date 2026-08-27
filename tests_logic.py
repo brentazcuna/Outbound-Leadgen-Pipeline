@@ -17581,6 +17581,127 @@ check("v2 to_text: the log report carries the generated-at stamp",
 check("v2 to_text: the log report labels the day dimension scrape-day, not ET-day",
       "scrape-day" in _v2_txt.lower() and "et-day" not in _v2_txt.lower())
 
+# ============================================================================
+# #360 quality_judge -- post-aware, advisory, report-only comment judge.
+# Every test injects a fake `send`; NONE hits the network. The point of the
+# module's injected-send seam is exactly this: the whole build/parse path is
+# exercised with a canned reply, so the offline suite covers it and never bills.
+# ============================================================================
+from src.quality_judge import (
+    JudgeVerdict, UNDECLARED, JUDGE_SCORE_MIN, JUDGE_SCORE_MAX,
+    build_judge_system, build_judge_user, parse_judge, judge_comment,
+    JUDGE_FRAMING,
+)
+
+_qj_post = {
+    "Post_Text": "We rolled out a new coaching cycle and teachers are guessing.",
+    "Author_Name": "Dana Rivera",
+    "Author_Headline": "Director of Professional Learning",
+    "Post_URL": "https://linkedin.com/feed/update/urn:li:activity:900",
+}
+_qj_rubric = "RUBRIC BODY: comments must fit the post and credit the author."
+
+
+def _fake_send(reply):
+    """A send that ignores its args and returns a fixed reply -- the canned
+    model response. Captures the (system, user) it was called with so a test
+    can assert what the judge actually sent."""
+    calls = {}
+    def send(system, user):
+        calls["system"], calls["user"] = system, user
+        return reply
+    send.calls = calls
+    return send
+
+
+def _raise_send(system, user):
+    raise AssertionError("send must not be called when the build step raises")
+
+
+# --- well-formed verdict parses --------------------------------------------
+_qj_ok = judge_comment(_qj_post, "I wonder what the coaching cycle assumes.",
+                       _qj_rubric, send=_fake_send('{"score": 4, "rationale": "fits"}'))
+check("quality_judge: well-formed reply parses to a declared verdict",
+      _qj_ok.declared is True and _qj_ok.score == 4 and _qj_ok.rationale == "fits", _qj_ok)
+check("quality_judge: fenced JSON reply still parses (production fence-strip reused)",
+      judge_comment(_qj_post, "c", _qj_rubric,
+                    send=_fake_send('```json\n{"score": 5, "rationale": "squarely"}\n```')).score == 5)
+check("quality_judge: prose-wrapped JSON parses (production _extract_json reused)",
+      judge_comment(_qj_post, "c", _qj_rubric,
+                    send=_fake_send('Here is my call: {"score": 2, "rationale": "thin"} done')).score == 2)
+
+# --- malformed / empty / missing degrade to UNDECLARED, never raise --------
+for _label, _reply in [
+    ("non-JSON prose", "I think this is pretty good, honestly."),
+    ("empty string", ""),
+    ("whitespace only", "   \n  "),
+    ("a JSON array, not an object", "[1, 2, 3]"),
+    ("a bare JSON number", "4"),
+    ("missing score key", '{"rationale": "no score here"}'),
+    ("score above range", '{"score": 7, "rationale": "x"}'),
+    ("score below range", '{"score": 0, "rationale": "x"}'),
+    ("score as float", '{"score": 4.0, "rationale": "x"}'),
+    ("score as string", '{"score": "4", "rationale": "x"}'),
+    ("score as bool true", '{"score": true, "rationale": "x"}'),
+]:
+    _v = judge_comment(_qj_post, "c", _qj_rubric, send=_fake_send(_reply))
+    check(f"quality_judge: {_label} -> UNDECLARED, no raise",
+          _v.declared is False and _v.score is None and _v.rationale == "", (_label, _v))
+
+# A send that returns None (a missing response) also degrades, does not raise.
+check("quality_judge: None response -> UNDECLARED",
+      judge_comment(_qj_post, "c", _qj_rubric, send=lambda s, u: None).declared is False)
+
+# parse_judge is pure and directly testable on the same posture.
+check("quality_judge: parse_judge(None) is UNDECLARED", parse_judge(None) == UNDECLARED)
+check("quality_judge: parse_judge strips a rationale and keeps a valid score",
+      parse_judge('{"score": 3, "rationale": "  spaced  "}') ==
+      JudgeVerdict(score=3, rationale="spaced", declared=True,
+                   raw='{"score": 3, "rationale": "  spaced  "}'))
+check("quality_judge: parse_judge tolerates a non-string rationale (score still declared)",
+      parse_judge('{"score": 3, "rationale": 99}') ==
+      JudgeVerdict(score=3, rationale="", declared=True, raw='{"score": 3, "rationale": 99}'))
+# Both range endpoints are legal.
+check("quality_judge: score min endpoint is legal",
+      parse_judge('{"score": %d}' % JUDGE_SCORE_MIN).score == JUDGE_SCORE_MIN)
+check("quality_judge: score max endpoint is legal",
+      parse_judge('{"score": %d}' % JUDGE_SCORE_MAX).score == JUDGE_SCORE_MAX)
+
+# --- the prompt is post-aware and rubric-carrying, states no rule of its own -
+_qj_probe = _fake_send('{"score": 4, "rationale": "ok"}')
+judge_comment(_qj_post, "A finished comment body.", _qj_rubric, send=_qj_probe)
+check("quality_judge: system prompt embeds the PASSED-IN rubric (not a fifth surface)",
+      _qj_rubric in _qj_probe.calls["system"])
+check("quality_judge: system prompt substitutes {{RUBRIC}} (no placeholder left)",
+      "{{RUBRIC}}" not in _qj_probe.calls["system"])
+check("quality_judge: user message is POST-AWARE (carries the post body)",
+      _qj_post["Post_Text"] in _qj_probe.calls["user"])
+check("quality_judge: user message carries the finished comment",
+      "A finished comment body." in _qj_probe.calls["user"])
+# P61: the judge's own framing carries no worked positive example comment. The
+# framing text is fixed, so this asserts the constraint structurally: it must
+# not contain a quoted example comment marked as good.
+check("quality_judge: framing shows no worked positive example (P61)",
+      "example comment" not in JUDGE_FRAMING.lower() and "for example" not in JUDGE_FRAMING.lower())
+
+# --- build guards fail loud, before any send -------------------------------
+_qj_raised = False
+try:
+    build_judge_system("   ")
+except ValueError:
+    _qj_raised = True
+check("quality_judge: build_judge_system refuses an empty rubric", _qj_raised)
+_qj_raised2 = False
+try:
+    judge_comment(_qj_post, "c", "", send=_raise_send)
+except ValueError:
+    _qj_raised2 = True
+check("quality_judge: judge_comment fails loud on empty rubric BEFORE calling send", _qj_raised2)
+# A rubric with no {{RUBRIC}} risk: the framing owns the placeholder, so a
+# well-formed rubric always substitutes and the guard passes.
+check("quality_judge: a real rubric substitutes and system prompt grows",
+      len(build_judge_system(_qj_rubric)) > len(JUDGE_FRAMING))
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
