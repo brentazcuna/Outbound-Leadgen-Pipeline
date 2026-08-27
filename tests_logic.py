@@ -5498,6 +5498,48 @@ check("PW stamp: a keyword-lane record leaves DISCOVERY_SOURCE unset (assemble_r
       "DISCOVERY_SOURCE" not in _kw_rec and len(_kw_rec) == 18,
       str(sorted(_kw_rec)))
 
+# #354 Defect 2: is_own_profile_post -- profile-lane attribution guard. An
+# authorUrls scrape also returns the target's RESHARES (attributed to the ORIGINAL
+# author) and ORG-PAGE posts (author.type=="company", null publicIdentifier). Both
+# are the WRONG author on a person watchlist. The queried profile is carried on
+# every profile item as query.targetUrl; keep only when author.publicIdentifier
+# matches that URL's handle. Measured cases below are from the 2026-08-27 validation
+# datasets LNgu3XIgttdA1BHwr + w9t61NvjFAEKnY4hf.
+def _pw_scr(target, pid, atype="profile"):
+    author = None if pid is None and atype != "company" else {
+        "publicIdentifier": pid, "type": atype, "name": "x"}
+    return {"query": {"targetUrl": target}, "author": author}
+
+# Own post kept (Craig Davis's own post under his own target).
+check("#354 is_own_profile_post: keeps the target's OWN post",
+      _ap.is_own_profile_post(
+          _pw_scr("https://www.linkedin.com/in/craig-davis-55631b12",
+                  "craig-davis-55631b12")) is True)
+# Reshare dropped (Mara Huber surfaced under Brian Graham's target).
+check("#354 is_own_profile_post: drops a RESHARE (original author != target)",
+      _ap.is_own_profile_post(
+          _pw_scr("https://www.linkedin.com/in/brian-graham-ed-d",
+                  "marabhuber")) is False)
+# Org-page post dropped (company author, null publicIdentifier).
+check("#354 is_own_profile_post: drops an ORG-PAGE post (company, null pubid)",
+      _ap.is_own_profile_post(
+          {"query": {"targetUrl": "https://www.linkedin.com/in/emmanuel-texier-a54846b9"},
+           "author": {"publicIdentifier": None, "type": "company",
+                      "name": "Consulate General of France in San Francisco"}}) is False)
+# Case/trailing-slash insensitive match.
+check("#354 is_own_profile_post: match is case- and trailing-slash-insensitive",
+      _ap.is_own_profile_post(
+          _pw_scr("https://www.linkedin.com/in/JosephCarver/", "josephcarver")) is True)
+# Keyword-lane item (no query.targetUrl) -> no-op KEEP, keyword supply untouched.
+check("#354 is_own_profile_post: keyword-lane item (no targetUrl) is a no-op KEEP",
+      _ap.is_own_profile_post(
+          {"query": {"search": "reading teacher"},
+           "author": {"publicIdentifier": "whoever", "type": "profile"}}) is True)
+# Fail-OPEN on an unparseable/absent target -> never a silent supply collapse.
+check("#354 is_own_profile_post: no derivable target handle -> fail-open KEEP",
+      _ap.is_own_profile_post({"query": {}, "author": {"publicIdentifier": "x"}}) is True
+      and _ap.is_own_profile_post({}) is True)
+
 # QUERY POOL: derived from the ratified taxonomy, active lanes only, deduped.
 check("V2 queries: 86, unique, and every one comes from an ACTIVE lane's terms",
       len(_ap.V2_QUERIES) == 86
@@ -12382,6 +12424,41 @@ _ap_nocc = ap_build({"name": "No Country"})
 check("author_profile: missing location -> country_code '' and GAP_NO_COUNTRY",
       _ap_nocc.country_code == "" and GAP_NO_COUNTRY in _ap_nocc.data_gaps,
       str(_ap_nocc.data_gaps))
+
+# #354 Defect 1: geography reads the RAW location.countryCode, not the parsed
+# sub-object, because the geocoder mis-fires. Measured on Craig Davis
+# (/in/craig-davis-55631b12, Head of School, International School of Vancouver):
+# raw countryCode CA is correct, parsed.countryCode is SV (El Salvador). Reading
+# parsed wrongly GEO_DROPs him -- silent eligible-supply loss. Raw was correct on
+# all 20 validation handles and specifically right where parsed was wrong.
+_ap_craig = ap_build({"name": "Craig Davis",
+                      "location": {"countryCode": "CA",
+                                   "parsed": {"countryCode": "SV"}}})
+check("author_profile: prefers RAW location.countryCode over a mis-geocoded "
+      "parsed.countryCode (#354 Craig Davis: CA not SV)",
+      _ap_craig.country_code == "CA", _ap_craig.country_code)
+
+# Fallback: raw absent -> parsed still used, so nothing that only carries the
+# parsed code regresses.
+_ap_parsed_only = ap_build({"name": "Parsed Only",
+                            "location": {"parsed": {"countryCode": "US"}}})
+check("author_profile: falls back to parsed.countryCode when raw is absent",
+      _ap_parsed_only.country_code == "US", _ap_parsed_only.country_code)
+
+# Blank raw -> parsed fallback (empty string is 'absent', not a real code).
+_ap_blank_raw = ap_build({"name": "Blank Raw",
+                          "location": {"countryCode": "",
+                                       "parsed": {"countryCode": "CA"}}})
+check("author_profile: blank raw countryCode falls back to parsed",
+      _ap_blank_raw.country_code == "CA", _ap_blank_raw.country_code)
+
+# Default-CLOSED preserved: neither raw nor parsed -> "" and GAP_NO_COUNTRY
+# (a blank stays GEO_UNKNOWN, never a spurious allow).
+_ap_no_codes = ap_build({"name": "No Codes", "location": {"linkedinText": "Nowhere"}})
+check("author_profile: location with no country code at all -> '' + GAP_NO_COUNTRY "
+      "(#354 blank->GEO_UNKNOWN preserved)",
+      _ap_no_codes.country_code == "" and GAP_NO_COUNTRY in _ap_no_codes.data_gaps,
+      str(_ap_no_codes.data_gaps))
 
 # is_org_account true for type "company", false for "profile"
 _ap_org = ap_build({"name": "Acme Inc", "type": "company"})

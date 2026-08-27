@@ -160,7 +160,7 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2262), # 2260 -> 2262: +2 for #343 T6 PW activation (active-state invariants incl. no-placeholder guard)
+    ("tests_logic.py", 2272), # 2270 -> 2272: +2 for #343 T6 PW activation (active-state invariants incl. no-placeholder guard), stacked on #354's 2270 (geo raw fallback + is_own_profile_post filter)
                               # (Fix A / #322) -- pure verdict, drop/allow/blank,
                               # the V1/V2 set divergence pin, provenance,
                               # lane isolation, and the parity check green.
@@ -1907,7 +1907,7 @@ SUITES = [
                               # below reads 905 -> 914 (author_profile wired)
                               # -> 926 (stratify quota fix + candidate-key
                               # guard) -> 937 (this).
-    ("tests_main_integration.py", 106),  # 103 -> 106: +3 for #282 Scenario R --
+    ("tests_main_integration.py", 109),  # 106 -> 109: +3 for #354 Scenario G2 (profile-lane off-target filter through a whole cycle); prior: 103 -> 106: +3 for #282 Scenario R --
                               # drives REAL main.daily() with a partial
                               # cost_per_post and a >2000-char diagnostic note,
                               # proving the partial marker is PINNED into the

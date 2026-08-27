@@ -170,12 +170,22 @@ def build(author: dict | None) -> AuthorProfile:
 
     is_org_account = str(author.get("type", "")).lower() == "company"
 
+    # Geography (#354 Defect 1): prefer the RAW `location.countryCode` (the ISO
+    # code the actor carries) over `location.parsed.countryCode`. The `parsed`
+    # sub-object is a geocode that can mis-fire while the raw sibling is correct
+    # -- measured on Craig Davis (raw CA, parsed SV/El Salvador), whom the parsed
+    # read wrongly GEO_DROPs. Raw was correct on all 20 validation handles and
+    # specifically right where parsed was wrong, so it is strictly better. Fall
+    # back to parsed only when raw is absent/blank; a total blank stays "" ->
+    # GAP_NO_COUNTRY (default-CLOSED: blank is GEO_UNKNOWN, never a spurious allow).
     country_code = ""
     location = author.get("location")
     if isinstance(location, dict):
-        parsed = location.get("parsed")
-        if isinstance(parsed, dict):
-            country_code = _clean_str(parsed.get("countryCode"))
+        country_code = _clean_str(location.get("countryCode"))
+        if not country_code:
+            parsed = location.get("parsed")
+            if isinstance(parsed, dict):
+                country_code = _clean_str(parsed.get("countryCode"))
 
     experience = author.get("experience")
     primary_company = ""

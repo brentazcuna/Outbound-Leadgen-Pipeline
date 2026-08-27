@@ -28,6 +28,7 @@ Load-bearing quirks kept from the live pipeline:
 from __future__ import annotations
 
 import os
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -1046,6 +1047,50 @@ def _dig(d: dict, *path, default=None):
             return default
         cur = cur[key]
     return cur
+
+
+def _profile_handle(url: object) -> str:
+    """The LinkedIn public identifier in a `/in/<handle>` profile URL, normalised
+    (lower-cased, surrounding slashes stripped). "" when `url` is not a string or
+    carries no `/in/` segment. Shared by is_own_profile_post so the target handle
+    and the author's own publicIdentifier are compared after the same
+    normalisation."""
+    if not isinstance(url, str):
+        return ""
+    match = re.search(r"/in/([^/?#]+)", url)
+    return _norm_handle(match.group(1)) if match else ""
+
+
+def _norm_handle(value: object) -> str:
+    return value.strip().strip("/").lower() if isinstance(value, str) else ""
+
+
+def is_own_profile_post(item: dict) -> bool:
+    """PROFILE-lane data-quality guard (#354 Defect 2). An `authorUrls` scrape
+    returns more than the target's own posts: the target's RESHARES (which the
+    actor attributes to the ORIGINAL author, not the watchlisted person) and
+    ORG-PAGE posts (author.type=="company", null publicIdentifier). Both are the
+    WRONG author for a PERSON watchlist -- commenting on them means addressing the
+    wrong voice (and sometimes the wrong geography, e.g. a UK reshare under a US
+    head) and polluting net-new/dedup + eligible-rate stats.
+
+    The queried profile is carried on every profile item as `query.targetUrl`.
+    Keep an item only when `author.publicIdentifier` matches that URL's handle;
+    org posts (null/company id) and reshares (a different id) both fail the one
+    match, so a single filter drops both -- cleaner than special-casing
+    `type=="company"` and `repostedBy` separately.
+
+    FAIL-OPEN by construction: an item with no derivable target handle returns
+    True. That covers every KEYWORD-lane item (no `query.targetUrl`), making this
+    a no-op off the profile lanes, and it means a URL-format change degrades to
+    "keep" rather than a silent supply collapse. This only ever DROPS when it can
+    positively name a mismatch."""
+    target_handle = _profile_handle(_dig(item, "query", "targetUrl"))
+    if not target_handle:
+        return True
+    author = item.get("author")
+    pid = _norm_handle(author.get("publicIdentifier")) if isinstance(author, dict) else ""
+    return pid == target_handle
 
 
 def _parse_finished_at(finished: str) -> datetime:
