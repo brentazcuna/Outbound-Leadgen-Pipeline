@@ -82,7 +82,8 @@ from src import sheets
 from src.claude_api import _FENCE_RE, _send
 from src.core import RUBRIC_VERSION
 from src.generation import (GEN_SYSTEM_PATH, P46_WHITELIST, RUBRIC_PATH,
-                            _rubric_for_model, eligible_funnel)
+                            build_generation_user, _rubric_for_model,
+                            eligible_funnel)
 from src.mechanical_checks import _post_uses, _sentences, check_comment
 
 MODEL = os.environ.get("PROBE_MODEL", "claude-opus-4-8")
@@ -500,23 +501,10 @@ def build_system() -> str:
     return substituted
 
 
-def build_user(row: dict) -> str:
-    """Production's contract VERBATIM (P46 whitelist only). Same payload
-    shape as test_stem_ablation.py's build_user -- `closer_move` and, as of
-    P67, `value_prop`, not invented keys, are what the model actually emits."""
-    payload = {k: row.get(k, "") for k in P46_WHITELIST}
-    return (
-        "Write ONE comment for this post per the rubric. Return JSON: "
-        '{"comment": "...", "mirrored_terms": ["<any technical/banned-list '
-        "word you used ONLY because the post itself uses it (P35 mirror "
-        'exception); empty list if none>"], "closer_move": <the closing '
-        "family 1-8 from the CLOSERS rule that you actually used, or 0 if "
-        'the comment deliberately ends without a closer>, "value_prop": '
-        "<the value proposition 1-12 from the VALUE PROPOSITIONS rule that "
-        "you actually argued, or 0 if this comment is a deliberate "
-        'perspective comment with no assigned value proposition>}\n\n'
-        + "\n".join(f"{k}: {v}" for k, v in payload.items())
-    )
+# [#358] build_user REMOVED -- the probe now builds the user message through
+# src.generation.build_generation_user, the single contract production sends.
+# The probe's old local copy had drifted ("the comment" for production's "this
+# comment"); centralising it is what makes that drift impossible.
 
 
 def parse(text: str) -> dict:
@@ -681,7 +669,7 @@ def main() -> int:
     print("=" * 78)
     for i, row in enumerate(rows, 1):
         try:
-            resp = _send(system=system, user=build_user(row), model=MODEL,
+            resp = _send(system=system, user=build_generation_user(row), model=MODEL,
                         max_tokens=MAX_TOKENS)
             raw = "".join(b.text for b in resp.content if b.type == "text")
             obj = parse(raw)
