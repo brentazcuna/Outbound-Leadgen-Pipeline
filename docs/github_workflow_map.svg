@@ -96,10 +96,7 @@
   <text x="468" y="608" font-size="12" font-family="monospace" fill="#334155">test_caching.py</text>
   <text x="468" y="628" font-size="12" fill="#334155">ANTHROPIC only. One-off prompt-cache check.</text>
 
-  <rect x="874" y="566" width="416" height="76" rx="7" fill="#fffbeb" stroke="#b45309" stroke-width="2"/>
-  <text x="890" y="589" font-size="14" font-weight="700" fill="#0f172a">test-generation-comparison</text>
-  <text x="890" y="608" font-size="12" font-family="monospace" fill="#334155">test_generation_comparison.py</text>
-  <text x="890" y="628" font-size="12" fill="#334155">ANTHROPIC only. Model-vs-model one-off.</text>
+  <!-- test-generation-comparison retired (#356): stale contract + no confirm gate; test_stem_ablation.py supersedes it for blinded A/B. -->
 
   <!-- ===== BAND 3 ===== -->
   <rect x="30" y="664" width="1260" height="34" rx="5" fill="#9a6700"/>

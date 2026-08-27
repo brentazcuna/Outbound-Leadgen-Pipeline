@@ -403,19 +403,23 @@ def tentative_marker_count(text: str) -> tuple[int, list[str]]:
 # tree AS OF THE DATE BELOW. A stale entry here is worse than none: it would
 # attribute a comment to a rule that was no longer in force. Whoever bumps
 # RUBRIC_VERSION or edits prompts/generation_system.md's hard-rules block
-# owns updating this dict in the same patch -- it is not wired to check_
-# surfaces() or any other automated pin on purpose, because those pins catch
-# DRIFT BETWEEN SURFACES, not staleness of this description of what is live.
+# owns updating this dict in the same patch. It is not YET wired to an
+# automated pin -- #356 (seam 2) adds surface_preflight.check_active_rule_
+# labels() so a RUBRIC_VERSION bump past this snapshot fails the suite;
+# until that lands, the ASOF stamp below is the only guard against the exact
+# staleness this dict just suffered (it sat at v1.20 through eleven rubric
+# bumps, contradicting the live Rubric_Version every probe row also stamps).
 #
-# Last hand-verified: 2026-08-01, against rubric v1.20 / RUBRIC_VERSION and
-# prompts/generation_system.md as they stand at this commit (P65 stage 2 of
-# 3, P66 stage 3 of 3, P67 the value-proposition layer, P68 the meeting-
-# vocabulary illustration removed from the closer families, P69 the twelve
-# value propositions enriched to fix the VP1-share collapse P68's own probe
-# run surfaced, P70 the mirror exception extended to "model" and made
-# evidence-bound; see rubrics/comment_rubric_v1_20.md's changelog row for the
-# full text each phrase below compresses).
-ACTIVE_RULE_LABELS_ASOF = "2026-08-01"
+# Last hand-verified: 2026-08-27, against rubric v1.31 / RUBRIC_VERSION and
+# prompts/generation_system.md as they stand at this commit. Live rule
+# surfaces span P62-P70 (below) plus the P73-P103 additions: the value-
+# proposition and house-thesis recency budgets, the count-windowed closer
+# census, repair's closer-type skip, rule 5 (no dashes / AI-tells /
+# antithesis), paraphrase-over-quoting, the VP1 de-seed, the P59 closer-
+# family ratchet going advisory, and the thematic-monoculture rule. See
+# rubrics/comment_rubric_v1_31.md's changelog rows for the full text each
+# phrase below compresses.
+ACTIVE_RULE_LABELS_ASOF = "2026-08-27"
 ACTIVE_RULE_LABELS = [
     ("P62", "four verifier tests promoted"),
     ("P63", "Derek's family purposes"),
@@ -431,6 +435,17 @@ ACTIVE_RULE_LABELS = [
     ("P69", "twelve value propositions enriched (situation/dynamic/cost, VP1 no longer the thick one)"),
     ("P70", "Hard Rule 3 'model' gains the mirror exception (owner's decision)"),
     ("P70", "mirror exception EVIDENCE-BOUND for every term -- post must use the word"),
+    ("P73", "value-proposition recency budget (argument capped, gated)"),
+    ("P74", "house-thesis vocabulary budget (one layer beneath the VP label)"),
+    ("P75", "verifier sees only its chunk, never claims the whole batch"),
+    ("P76", "closer-scaffold census windowed by COUNT, not days"),
+    ("P77", "repair skipped on closer-type failures; 0 != undeclared on inherited fields"),
+    ("P98", "rule 5: no em/en dashes, named AI-tells, antithesis (Arm B+ stance reframe)"),
+    ("P99", "prefer paraphrase over verbatim quoting; mirror-exception seam made explicit"),
+    ("P100", "de-seed VP1; 'which-took-vs-which-quietly-reverted' banned as a frame"),
+    ("P101", "P59 closer-FAMILY ratchet is ADVISORY -- guide, don't drop (#247)"),
+    ("P102", "eliminate THEMATIC closer monoculture -- reach through THIS post's door (#250)"),
+    ("P103", "surface-parity: both KNOWN_SURFACE_PROBLEMS gaps closed (no new rule)"),
 ]
 
 
