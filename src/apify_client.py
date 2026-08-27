@@ -695,13 +695,33 @@ V2_LANE = ("V2: multi-topic Topic Discovery",
 # depth (#309). No authorsIndustryId/searchQueries here -- _run_profile_scrape
 # deletes them (a keyword+industry filter is meaningless for a fixed author list).
 #
-# CURATED LIST. PW_AUTHOR_URLS is a SEED PLACEHOLDER; the reviewed ~20-40 ed-leader
-# allow-list is T5/#262's deliverable. Source artifact:
-# docs/pw_watchlist_authors_seed.md. The lane must never be activated against the
-# placeholder URLs (that doc says so too).
+# CURATED LIST (T5/#262). The 18 confirmed handles below are measured
+# eligible-producers transcribed from #262's seed table (all eligible content in
+# the 123-author #260 probe came from this ~19-author tail). Source artifact +
+# provenance + open decisions: docs/pw_watchlist_authors_seed.md. Two known gaps
+# still need a /in/ handle before they can be added -- Joseph Carver (org/null id
+# in #260) and Brian Graham (surfaced in the 08-27 run, never captured); do NOT
+# add a placeholder for them. The lane stays INERT (out of LANES) until Derek
+# signs off on the finalized list -- that sign-off + uncomment is the T6 gate.
 PW_AUTHOR_URLS: list[str] = [
-    "https://www.linkedin.com/in/PLACEHOLDER-seed-ed-leader-1",
-    "https://www.linkedin.com/in/PLACEHOLDER-seed-ed-leader-2",
+    "https://www.linkedin.com/in/kristylundstrom",          # Kristy Lundström
+    "https://www.linkedin.com/in/shawn-joseph-7217b32b",    # Shawn Joseph (PGCPS)
+    "https://www.linkedin.com/in/sean-elgut-54a64731",      # Sean Elgut
+    "https://www.linkedin.com/in/amycatherinefoley",        # Amy Foley
+    "https://www.linkedin.com/in/dr-nick-angel-879a583b1",  # Dr. Nick Angel
+    "https://www.linkedin.com/in/dr-chris-hobbs",           # Dr. Chris Hobbs
+    "https://www.linkedin.com/in/bmosbacker",               # Dr. Barrett Mosbacker
+    "https://www.linkedin.com/in/jonathan-schoenwald-3530398",  # Jonathan Schoenwald
+    "https://www.linkedin.com/in/krishna-r-d-794a7811",     # Krishna R. D.
+    "https://www.linkedin.com/in/craig-davis-55631b12",     # Craig Davis
+    "https://www.linkedin.com/in/jackie-westerfield-544b0821",  # Jackie Westerfield
+    "https://www.linkedin.com/in/michel-lafrance",          # Michel Lafrance
+    "https://www.linkedin.com/in/kevin-lewis-1b73b822",     # Kevin Lewis
+    "https://www.linkedin.com/in/sarah-wright-sims-2104b551",   # Sarah (Wright) Sims
+    "https://www.linkedin.com/in/dr-cinde-lock-014275112",  # Dr. Cinde Lock
+    "https://www.linkedin.com/in/emmanuel-texier-a54846b9", # Emmanuel Texier
+    "https://www.linkedin.com/in/joshua-j-clark-635581173", # Joshua J. Clark
+    "https://www.linkedin.com/in/wbhackl",                  # Wade Hackl
 ]
 PW_LANE = ("PW: profile watchlist ed-leaders",
            PW_AUTHOR_URLS,
