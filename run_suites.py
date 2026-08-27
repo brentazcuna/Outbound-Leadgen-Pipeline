@@ -160,7 +160,7 @@ SUITES = [
     # fixes, the control that the caution still fires with no previous cycle,
     # and the pointer to where the posted figure really lives. RECOUNTED from
     # `grep -c '^PASS'`. [2026-08-11]
-    ("tests_logic.py", 2270), # 2260 -> 2270: +10 for #354 PW data-quality guard (geo raw fallback + is_own_profile_post reshare/org filter)
+    ("tests_logic.py", 2272), # 2270 -> 2272: +2 for #343 T6 PW activation (active-state invariants incl. no-placeholder guard), stacked on #354's 2270 (geo raw fallback + is_own_profile_post filter)
                               # (Fix A / #322) -- pure verdict, drop/allow/blank,
                               # the V1/V2 set divergence pin, provenance,
                               # lane isolation, and the parity check green.
