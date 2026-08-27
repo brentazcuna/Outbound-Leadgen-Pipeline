@@ -7084,6 +7084,7 @@ try:
         check_private_school_tier_present,
         check_scoring_calibration_heading, check_scoring_version_pins,
         check_scoring_version_pins_v2, check_scoring_v2_gate_parity,
+        check_active_rule_labels,
         check_surfaces,
         check_threshold_parity, check_verifier_identity, check_version_pins,
         SCORING_PROMPT_PATH, SCORING_PROMPT_PATH_V2,
@@ -7105,6 +7106,34 @@ try:
     _r2 = check_version_pins("v1.20", "**Version:** v1.8", "comment_rubric_v1_20.md")
     check("surface_preflight version_pins: header mismatch detected",
           bool(_r2) and any("disagrees with rubric header" in p for p in _r2), str(_r2))
+
+    # --- check_active_rule_labels [#359] ---
+    # The probe's ACTIVE_RULE_LABELS snapshot sat at v1.20 through eleven
+    # RUBRIC_VERSION bumps (#356/#357) with nothing to catch it. This pins its
+    # version stamp to RUBRIC_VERSION. Injected args keep it independent of
+    # today's live version number.
+    check("surface_preflight active_rule_labels: clean when stamp matches pin",
+          check_active_rule_labels(stamp="v1.31", pin="v1.31") == [],
+          str(check_active_rule_labels(stamp="v1.31", pin="v1.31")))
+    _r_arl = check_active_rule_labels(stamp="v1.30", pin="v1.31")
+    check("surface_preflight active_rule_labels: stale stamp detected",
+          bool(_r_arl) and any("disagrees with RUBRIC_VERSION" in p for p in _r_arl),
+          str(_r_arl))
+    _r_arl_miss = check_active_rule_labels(pin="v1.31", probe_text="no stamp here at all")
+    check("surface_preflight active_rule_labels: missing stamp detected",
+          bool(_r_arl_miss) and any("version stamp is missing" in p for p in _r_arl_miss),
+          str(_r_arl_miss))
+    # The stamp regex must actually find the constant in the real probe source.
+    _r_arl_real_text = check_active_rule_labels(
+        pin="v9.99",
+        probe_text='ACTIVE_RULE_LABELS_RUBRIC_VERSION = "v1.31"\n')
+    check("surface_preflight active_rule_labels: parses the stamp out of source",
+          bool(_r_arl_real_text)
+          and any("(v1.31)" in p for p in _r_arl_real_text), str(_r_arl_real_text))
+    # Argument-free call against the REAL repo files must be clean -- the live
+    # stamp and RUBRIC_VERSION agree, or #359's own premise is broken.
+    check("surface_preflight active_rule_labels: live repo is consistent",
+          check_active_rule_labels() == [], str(check_active_rule_labels()))
 
     # --- check_scoring_version_pins ---
     # The scoring rubric's three declaration sites had NO parity check until
@@ -7244,6 +7273,8 @@ try:
           "check_scoring_version_pins_v2()" in _cs_src, _cs_src[:0])
     check("surface_preflight: check_scoring_v2_gate_parity is wired into check_surfaces()",
           "check_scoring_v2_gate_parity()" in _cs_src, _cs_src[:0])
+    check("surface_preflight: check_active_rule_labels is wired into check_surfaces() [#359]",
+          "check_active_rule_labels()" in _cs_src, _cs_src[:0])
 
     # --- check_private_school_rule_absent (Patch 57, INVERTED) ---
     # Guards a DELETED rule. Derek's 7/5/26 note took six days and a direct

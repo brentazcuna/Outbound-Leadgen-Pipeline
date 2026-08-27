@@ -403,12 +403,15 @@ def tentative_marker_count(text: str) -> tuple[int, list[str]]:
 # tree AS OF THE DATE BELOW. A stale entry here is worse than none: it would
 # attribute a comment to a rule that was no longer in force. Whoever bumps
 # RUBRIC_VERSION or edits prompts/generation_system.md's hard-rules block
-# owns updating this dict in the same patch. It is not YET wired to an
-# automated pin -- #356 (seam 2) adds surface_preflight.check_active_rule_
-# labels() so a RUBRIC_VERSION bump past this snapshot fails the suite;
-# until that lands, the ASOF stamp below is the only guard against the exact
-# staleness this dict just suffered (it sat at v1.20 through eleven rubric
-# bumps, contradicting the live Rubric_Version every probe row also stamps).
+# owns updating this dict in the same patch -- bump ACTIVE_RULE_LABELS_RUBRIC_
+# VERSION and ACTIVE_RULE_LABELS_ASOF and the list itself, together. The stamp
+# is now pinned: surface_preflight.check_active_rule_labels() (#359) fails the
+# suite when RUBRIC_VERSION advances past ACTIVE_RULE_LABELS_RUBRIC_VERSION
+# below, so the exact staleness this dict once suffered (it sat at v1.20 through
+# eleven rubric bumps, contradicting the live Rubric_Version every probe row
+# also stamps) can no longer ship green. The pin verifies the ATTESTATION is
+# current with RUBRIC_VERSION; it cannot verify the list CONTENTS match the
+# changelog -- that stays the human refresh this comment describes.
 #
 # Last hand-verified: 2026-08-27, against rubric v1.31 / RUBRIC_VERSION and
 # prompts/generation_system.md as they stand at this commit. Live rule
@@ -420,6 +423,11 @@ def tentative_marker_count(text: str) -> tuple[int, list[str]]:
 # rubrics/comment_rubric_v1_31.md's changelog rows for the full text each
 # phrase below compresses.
 ACTIVE_RULE_LABELS_ASOF = "2026-08-27"
+# [#359] The rubric version this snapshot was last verified against. Pinned to
+# src.core.RUBRIC_VERSION by surface_preflight.check_active_rule_labels(): a
+# rubric bump that does not refresh this stamp (and the labels + ASOF above)
+# fails the suite. MUST move in lockstep with the list above.
+ACTIVE_RULE_LABELS_RUBRIC_VERSION = "v1.31"
 ACTIVE_RULE_LABELS = [
     ("P62", "four verifier tests promoted"),
     ("P63", "Derek's family purposes"),
