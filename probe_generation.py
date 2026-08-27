@@ -25,10 +25,27 @@ no percentage computed from three draws means anything, and the console
 output below says so explicitly rather than letting a table of numbers imply
 otherwise.
 
-COST. Live, billed, Anthropic. ONE arm x N posts = N generation calls (not
-2N -- there is no baseline arm to double it). The rubric is cached after the
-first call. Nothing runs until PROBE_CONFIRM=yes -- a dry run prints the plan
-and exits.
+COST. Live, billed, Anthropic. ONE arm x N posts = N generation calls, plus
+[#361] up to N advisory judge calls (one per comment produced; a post that
+draws an empty/failed comment is never judged) = up to 2N billed calls. There
+is still no baseline arm to double the GENERATION side -- the second N is the
+judge, not a second generator. The rubric is cached after the first call.
+Nothing runs until PROBE_CONFIRM=yes -- a dry run prints the plan (with the
+true call count) and exits.
+
+WHAT THE #361 JUDGE COLUMNS ARE, AND ARE NOT. Judge_Score (1-5) and
+Judge_Rationale come from src.quality_judge.judge_comment -- a post-aware,
+ADVISORY, report-only scorer that reads the finished comment AND its post
+against the SAME embedded rubric the generator got (rubric_for_probe below),
+and is the one signal the post-blind verifier cannot produce. They are NOT
+ground truth and never gate anything: the judge is calibrated AGAINST the
+human Hits_The_Mark column (the JUDGE-vs-HUMAN AGREEMENT report at the end of
+a run), it does not replace it. A judge call that returns nothing usable
+leaves both cells BLANK -- never a 0, which would read as "scored poorly"
+when the judge in fact said nothing (same posture resolve_closer_family takes
+toward an undeclared family). The judge lives ONLY here, offline in the probe;
+it is deliberately not in generation.run()/_generate_one -- putting it in the
+hot path would reverse P55/P71, a new decision, not a wiring change.
 
 SHEET ACCESS. Reads candidates read-only through the real eligible_funnel(),
 exactly like test_stem_ablation.py. WRITES to one dedicated tab,
@@ -85,6 +102,8 @@ from src.generation import (GEN_SYSTEM_PATH, P46_WHITELIST, RUBRIC_PATH,
                             build_generation_user, _rubric_for_model,
                             eligible_funnel)
 from src.mechanical_checks import _post_uses, _sentences, check_comment
+from src.quality_judge import (JUDGE_SCORE_MAX, JUDGE_SCORE_MIN, UNDECLARED,
+                               judge_comment)
 
 MODEL = os.environ.get("PROBE_MODEL", "claude-opus-4-8")
 MAX_TOKENS = 2000
@@ -146,6 +165,15 @@ RESULTS_HEADER = [
     "Mirrored_Terms_Declared", "Mirror_Terms_Evidenced", "Mirror_Terms_Unevidenced",
     "Active_Rule_Labels",
     "Hidden_System_Named", "Hits_The_Mark", "Reviewer_Notes",
+    # --- [#361] The advisory judge's verdict, APPENDED (never inserted -- the
+    # P68 lesson; a mid-schema insert silently shifts every later label one
+    # column left, and this tab is a provenance tab). These sit LOGICALLY next
+    # to the comment/post/mechanical result (project_row places them by name),
+    # even though physically they land at the end -- ensure_columns appends any
+    # missing column to the live tab's end regardless, so wherever a human
+    # wants them adjacent is a formatting call, not this script's. Blank when
+    # the judge returned nothing usable (see _verdict_cells).
+    "Judge_Score", "Judge_Rationale",
 ]
 # Row-width assertion lives at the append call site (expected_width=len(...)),
 # never hardcoded as a second literal -- an off-by-one between a hand counted
@@ -501,6 +529,17 @@ def mech_result_string(text: str, mirrored_terms=None,
     return False, "FAIL: " + "; ".join(res.failures)
 
 
+def rubric_for_probe() -> tuple[str, str]:
+    """The SAME stripped rubric production embeds (via _rubric_for_model),
+    plus its embed note. ONE function so build_system (the generator's system
+    prompt) and the [#361] judge score against the IDENTICAL rubric text -- a
+    judge reading a second, differently-stripped copy would grade comments
+    against a standard the generator never saw, which is the exact provenance
+    lie P72 exists to prevent. The RUBRIC_PATH.read_text here is an argument to
+    _rubric_for_model, so it satisfies the P72 repo-wide raw-read scan."""
+    return _rubric_for_model(RUBRIC_PATH.read_text(encoding="utf-8"))
+
+
 def build_system() -> str:
     """Working-tree prompt + rubric, single arm, current commit. No baseline
     arm exists in this script -- see the module docstring for why. The
@@ -512,8 +551,7 @@ def build_system() -> str:
     # A probe that embedded the full rubric while production stripped it would
     # be measuring a prompt nothing ships -- and the whole point of this script
     # is that its rows are traceable to the surfaces that produced them.
-    rubric_text, embed_note = _rubric_for_model(
-        RUBRIC_PATH.read_text(encoding="utf-8"))
+    rubric_text, embed_note = rubric_for_probe()
     print(f"  [P72] {embed_note}")
     substituted = template.replace("{{RUBRIC}}", rubric_text)
     if "{{RUBRIC}}" in substituted or len(substituted) <= len(template):
@@ -547,9 +585,21 @@ def _resolve_sha() -> str:
     return r.stdout.strip() if r.returncode == 0 else "unknown"
 
 
+def _verdict_cells(verdict) -> tuple[object, str]:
+    """PURE. Returns (Judge_Score, Judge_Rationale) cells for a JudgeVerdict,
+    or two blanks for None / an UNDECLARED verdict. A blank is the honest cell
+    for a judge that returned nothing usable -- NEVER a 0 or a low number,
+    which a reviewer would read as 'the judge scored this poorly' when the
+    judge in fact said nothing (JudgeVerdict.declared is the honest gate, the
+    same posture resolve_closer_family takes toward an undeclared family)."""
+    if verdict is None or not verdict.declared:
+        return "", ""
+    return verdict.score, verdict.rationale
+
+
 def build_probe_row(probe_id: int, run_at: str, commit_sha: str, post_row: dict,
                     comment: str, fam_raw: object, vp_raw: object = "undeclared",
-                    mirrored_terms=None) -> dict:
+                    mirrored_terms=None, verdict=None) -> dict:
     """Assembles ONE Generation_Probe row as a dict KEYED BY COLUMN NAME
     (RESULTS_HEADER's names), not by position. [P68] The row used to be a
     positional list built to RESULTS_HEADER's own order and wired straight
@@ -565,7 +615,11 @@ def build_probe_row(probe_id: int, run_at: str, commit_sha: str, post_row: dict,
     projection rather than shifting a later value into the wrong column.
     vp_raw defaults to "undeclared" rather than None so an existing caller
     that has not been updated to pass it still produces a valid, honestly-
-    labeled row instead of silently mis-resolving via resolve_value_prop."""
+    labeled row instead of silently mis-resolving via resolve_value_prop.
+    [#361] verdict is an optional JudgeVerdict (the advisory judge's result,
+    a billed call main makes before calling this); it defaults to None so a
+    caller that does not judge still produces a valid row with two blank Judge
+    cells rather than a fabricated score."""
     fam_declared, fam_name = resolve_closer_family(fam_raw)
     vp_declared, vp_name = resolve_value_prop(vp_raw)
     icp = infer_icp(post_row.get("Author_Headline", ""))
@@ -587,6 +641,10 @@ def build_probe_row(probe_id: int, run_at: str, commit_sha: str, post_row: dict,
     imported = meeting_vocab_imported(post_meet, comment_meet)
     declarative = opens_declarative(comment)
     tmarks, tphrases = tentative_marker_count(comment)
+    # [#361] The advisory judge's verdict is passed in as DATA (the billed call
+    # lives in main, not here) so this row builder stays pure and unit-testable
+    # with a canned JudgeVerdict. None / undeclared -> blank cells.
+    judge_score, judge_rationale = _verdict_cells(verdict)
     return {
         "Probe_ID": probe_id,
         "Run_At": run_at,
@@ -625,6 +683,9 @@ def build_probe_row(probe_id: int, run_at: str, commit_sha: str, post_row: dict,
         "Hidden_System_Named": "",
         "Hits_The_Mark": "",
         "Reviewer_Notes": "",
+        # [#361] Advisory judge, blank when undeclared (see _verdict_cells).
+        "Judge_Score": judge_score,
+        "Judge_Rationale": judge_rationale,
     }
 
 
@@ -641,6 +702,109 @@ def project_row(row: dict, header: list[str]) -> list:
     return [row.get(col, "") for col in header]
 
 
+# --- [#361] Judge-vs-human agreement -----------------------------------------
+# STATED PROXIES, in full, because the repo rule is that a heuristic says what
+# it approximates. The judge returns a 1-5 fit score; the human Hits_The_Mark
+# column is a free-text quality call with no enforced vocabulary. To compare
+# them at all, BOTH are collapsed to one boolean -- "good" vs "not good" -- and
+# the collapse is a proxy on each side:
+#   * JUDGE_AGREE_GOOD_MIN: a judge score of 4 or 5 (of 5) reads as "good"; 1-3
+#     as "not good". A boundary, not a truth -- moving it moves the agreement
+#     number, which is why it is a named constant and printed in the report.
+#   * _human_good: only a small affirmative/negative token set maps; a blank,
+#     a shrug, or freeform prose is UNMAPPABLE (None) and the row is dropped
+#     from the comparison rather than guessed at -- an unmappable label is not
+#     a disagreement.
+# The whole report is ADVISORY calibration: the machine verdict checked AGAINST
+# the human, never a replacement for it. A proxy that looked authoritative here
+# would be worse than none, so the report states N, its threshold, and refuses
+# to call a rate on a small N (JUDGE_AGREE_MIN_N).
+JUDGE_AGREE_GOOD_MIN = 4      # judge score >= this = "good" (of JUDGE_SCORE_MAX)
+JUDGE_AGREE_MIN_N = 10        # fewer comparable rows than this is a LOOK, not a rate
+_HUMAN_GOOD_TOKENS = {"yes", "y", "true", "1", "hit", "hits", "hits the mark", "good"}
+_HUMAN_BAD_TOKENS = {"no", "n", "false", "0", "miss", "misses", "bad"}
+
+
+def _human_good(value: object) -> object:
+    """PURE. Map a human Hits_The_Mark cell to True/False, or None when the
+    cell is blank or carries anything outside the recognised token sets. None
+    means 'not comparable', never 'disagree' -- see the module-level proxy
+    note above."""
+    s = str(value or "").strip().lower()
+    if s in _HUMAN_GOOD_TOKENS:
+        return True
+    if s in _HUMAN_BAD_TOKENS:
+        return False
+    return None
+
+
+def _judge_good(score: object) -> object:
+    """PURE. Map a Judge_Score cell (read back from the sheet as a string, or
+    blank) to the same boolean domain via JUDGE_AGREE_GOOD_MIN, or None when it
+    is not a declared integer score in [JUDGE_SCORE_MIN, JUDGE_SCORE_MAX]. A
+    blank cell (the judge said nothing) is None, not a low score."""
+    try:
+        v = int(str(score).strip())
+    except (TypeError, ValueError):
+        return None
+    if JUDGE_SCORE_MIN <= v <= JUDGE_SCORE_MAX:
+        return v >= JUDGE_AGREE_GOOD_MIN
+    return None
+
+
+def rows_to_records(data_rows: list[list], header: list[str]) -> list[dict]:
+    """PURE. Turn raw get_values() DATA rows (header already split off) into
+    dicts keyed by `header`. Sheets returns ragged rows -- trailing blank cells
+    are omitted -- so a short row reads a missing trailing cell as "" rather
+    than raising IndexError, the same ragged-row hazard poster_canary.py
+    documents."""
+    return [
+        {h: (row[i] if i < len(row) else "") for i, h in enumerate(header)}
+        for row in data_rows
+    ]
+
+
+def judge_human_agreement(records: list[dict]) -> dict:
+    """PURE. Over rows keyed by header name, count how often the judge's
+    'good/not good' collapse matches the human's on rows where BOTH are
+    mappable. Returns {comparable, agree, rate}. rate is None when comparable
+    is 0 -- never a divide-by-zero, never a rate asserted over nothing. This is
+    the calibration the judge exists to earn; it gates nothing."""
+    comparable = 0
+    agree = 0
+    for r in records:
+        jg = _judge_good(r.get("Judge_Score"))
+        hg = _human_good(r.get("Hits_The_Mark"))
+        if jg is None or hg is None:
+            continue
+        comparable += 1
+        if jg == hg:
+            agree += 1
+    rate = (agree / comparable) if comparable else None
+    return {"comparable": comparable, "agree": agree, "rate": rate}
+
+
+def format_agreement(summary: dict) -> str:
+    """PURE. The printed JUDGE-vs-HUMAN block for a summary dict. Small-N
+    honest: 0 comparable rows says so and asks for human labels; a comparable
+    count below JUDGE_AGREE_MIN_N is reported as a LOOK with no rate; only at or
+    above the floor is an agreement rate stated. The judge never rescues a
+    small N -- the same posture the probe's own N-banner takes."""
+    n = summary["comparable"]
+    if n == 0:
+        return ("  no comparable rows yet -- a row is comparable only when it "
+                "carries BOTH a declared Judge_Score and a mapped Hits_The_Mark "
+                "(this run's fresh rows have a score but no human label yet). "
+                "Fill in Hits_The_Mark on judged rows and re-run.")
+    body = (f"  judge agrees with human on {summary['agree']}/{n} comparable "
+            f"rows ('good' vs 'not good'; judge score >= {JUDGE_AGREE_GOOD_MIN} "
+            f"= good).")
+    if n < JUDGE_AGREE_MIN_N:
+        return (body + f"\n  N={n} is BELOW {JUDGE_AGREE_MIN_N} -- a LOOK, not a "
+                f"calibrated rate. The judge does not rescue a small N.")
+    return body + f"\n  agreement rate = {summary['rate']:.0%} over N={n} comparable rows."
+
+
 def main() -> int:
     n = int(os.environ.get("PROBE_N", N_DEFAULT))
     commit_sha = _resolve_sha()
@@ -648,7 +812,9 @@ def main() -> int:
     print("GENERATION PROBE -- single arm, working tree, live billed calls.")
     print(f"  Reads candidates read-only; writes ONLY to the '{RESULTS_TAB}' tab.")
     print(f"  rubric={RUBRIC_PATH.name} ({RUBRIC_VERSION})  prompt={GEN_SYSTEM_PATH.name}")
-    print(f"  commit={commit_sha}  model={MODEL}  posts={n}  -> {n} generation calls")
+    print(f"  commit={commit_sha}  model={MODEL}  posts={n}")
+    print(f"  -> {n} generation calls + up to {n} advisory judge calls [#361] "
+          f"= up to {2 * n} billed calls (a post with no comment is not judged)")
     print(f"  Active rule labels for this run: {active_rule_labels_string()}")
     print(f"  (hand-maintained as of {ACTIVE_RULE_LABELS_ASOF} -- see ACTIVE_RULE_LABELS "
           f"docstring before trusting this on a later commit)")
@@ -675,8 +841,14 @@ def main() -> int:
           f"{funnel.get('candidates')}).")
 
     system = build_system()
+    # [#361] The SAME embedded rubric the generator got, for the advisory judge
+    # -- so the judge scores a comment against the exact standard it was written
+    # to, never a second copy.
+    rubric_text, _ = rubric_for_probe()
     run_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     probe_rows: list[dict] = []
+    judge_declared_count = 0
+    judge_scores: collections.Counter = collections.Counter()
     mech_pass = 0
     mech_fail_rules: collections.Counter = collections.Counter()
     imported_count = 0
@@ -708,8 +880,20 @@ def main() -> int:
         vp_raw = obj.get("value_prop")
         mirrored = set(obj.get("mirrored_terms") or [])
         probe_id = i
+        # [#361] Advisory judge -- one billed call, AFTER the comment exists.
+        # judge_comment already degrades to UNDECLARED on a malformed reply;
+        # this try also catches a send-layer failure (e.g. a network error in
+        # the default billed send) so one bad judge call blanks its two cells
+        # and never aborts the billed run. Same posture as the generation call
+        # above: a single bad draft is data, not a reason to lose the batch.
+        try:
+            verdict = judge_comment(row, comment, rubric_text)
+        except Exception as exc:  # noqa: BLE001 -- one bad judge call must not kill the probe
+            print(f"    [#361] judge call FAILED ({type(exc).__name__}: {exc}) "
+                  f"-- Judge cells left blank")
+            verdict = UNDECLARED
         prow = build_probe_row(probe_id, run_at, commit_sha, row, comment,
-                               fam_raw, vp_raw, mirrored)
+                               fam_raw, vp_raw, mirrored, verdict=verdict)
         probe_rows.append(prow)
 
         fam_declared, fam_name = prow["Closer_Family_Declared"], prow["Closer_Family_Name"]
@@ -739,6 +923,10 @@ def main() -> int:
             mirror_declared_count += 1
         if prow["Mirror_Terms_Unevidenced"] != "none":
             unevidenced_count += 1
+        judge_score = prow["Judge_Score"]
+        if judge_score != "":
+            judge_declared_count += 1
+            judge_scores[judge_score] += 1
 
         print(f"\n--- post {i} ({row.get('Author_Name', '')} -- "
               f"{row.get('Post_URL', '')}) ---")
@@ -766,6 +954,12 @@ def main() -> int:
         print(f"  mirrors declared={prow['Mirrored_Terms_Declared']}  "
               f"EVIDENCED={prow['Mirror_Terms_Evidenced']}  "
               f"UNEVIDENCED={prow['Mirror_Terms_Unevidenced']}")
+        # [#361] Advisory judge verdict, printed next to the comment for the
+        # same reason Mech_Result is -- a signal you have to open the sheet to
+        # read is a signal that does not get read.
+        _js = prow["Judge_Score"]
+        print(f"  [#361] judge_score={_js if _js != '' else 'UNDECLARED'}"
+              + (f"  rationale={prow['Judge_Rationale']}" if prow["Judge_Rationale"] else ""))
 
     print("\n" + "=" * 78)
     print("SUMMARY")
@@ -791,6 +985,11 @@ def main() -> int:
     print(f"  mirror exceptions declared [P70]: {mirror_declared_count} of "
           f"{len(probe_rows)} comments; UNEVIDENCED (post does not use the "
           f"word): {unevidenced_count}")
+    # [#361] The judge's own spread this run. NOT an agreement figure -- the
+    # calibration against the human comes below, off the read-back tab.
+    print(f"  [#361] advisory judge verdicts declared: {judge_declared_count} "
+          f"of {len(probe_rows)}; score spread: "
+          f"{dict(sorted(judge_scores.items(), key=str))}")
 
     print("\n" + "-" * 78)
     print(f"N={len(probe_rows)} comment{'s' if len(probe_rows) != 1 else ''} is a "
@@ -828,6 +1027,28 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001 -- billed work must survive a sheet failure
         print(f"\nSHEET LOG FAILED ({type(exc).__name__}: {exc}).")
         print("  The results are NOT lost -- the full text is printed above.")
+
+    # [#361] Judge-vs-human agreement, read back from the whole tab. This run's
+    # fresh rows carry a Judge_Score but a BLANK Hits_The_Mark (a human fills
+    # that in later), so they are NOT yet comparable -- the comparable rows are
+    # PRIOR runs a human has since annotated. On the first run after this lands
+    # there are zero, and format_agreement says so honestly rather than
+    # inventing a rate. This is the calibration the judge exists to earn: the
+    # machine verdict checked AGAINST the human, never replacing it. In its own
+    # try -- a read-back failure must not undo the billed rows just written.
+    print("\n" + "-" * 78)
+    print("JUDGE-vs-HUMAN AGREEMENT (advisory calibration, #361)")
+    try:
+        raw = sheets.get_values(RESULTS_TAB)
+        if raw:
+            records = rows_to_records(raw[1:], raw[0])
+            print(format_agreement(judge_human_agreement(records)))
+        else:
+            print("  (tab empty -- nothing to calibrate.)")
+    except Exception as exc:  # noqa: BLE001 -- report is advisory; never abort on it
+        print(f"  agreement read FAILED ({type(exc).__name__}: {exc}) -- "
+              f"skipped, no effect on the rows logged above.")
+    print("-" * 78)
 
     return 0
 
