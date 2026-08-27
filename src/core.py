@@ -522,7 +522,7 @@ PS_SKIPPED_EXPIRED = "Skipped: expired before posting"  # Phase B guard
                                       # "Failed:" value so it never counts
                                       # toward B2's consecutive-failure streak.
 
-RUBRIC_VERSION = "v1.32"
+RUBRIC_VERSION = "v1.33"
 SCORING_RUBRIC_VERSION = "v7_patched59"
 # The V2 multi-topic scoring rubric is a SEPARATE line from the literacy
 # v7_patched* rubric (3 factors / 100, not 5 / 80). It versions independently
