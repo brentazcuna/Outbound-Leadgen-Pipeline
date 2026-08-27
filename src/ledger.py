@@ -70,7 +70,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from .core import ET, PS_FAILED_PREFIX, PS_POSTED, PS_POSTING
+from .core import (
+    ET, PS_FAILED_PREFIX, PS_POSTED, PS_POSTING, is_benign_post_not_found,
+)
+
+# B8 rate guard [#373]: a FLOOD of benign-422 "post cannot be found" rows means
+# the activity-ID extraction is probably broken (every post resolving to a bad
+# ID), which is systemic even though each individual 422 is externally benign
+# and each is excused from the CONSECUTIVE B2 streak. Proxy: N of the last M
+# attempts. CODE constants, not Config keys -- editing them is real, not inert
+# (changing a raw.get() default the sheet defines would be a no-op; these are
+# not sheet-defined). In the supply-starved pipeline (~5-11 attempts/day) two
+# isolated deleted posts come nowhere near TRIP, while a real extraction
+# regression makes nearly every attempt a 422 and crosses it within a day.
+BENIGN_422_RATE_WINDOW = 8   # M: most-recent attempts to look back over
+BENIGN_422_RATE_TRIP = 5     # N: benign-422s within that window that trip B8
 
 
 def attributed_to(row: dict, account_id: str, fallback_account_id: str) -> bool:
@@ -333,7 +347,63 @@ class AccountLedger:
         rows that still have a blank Posted_At -- legacy rows written before
         that fix -- sort by insertion order relative to each other instead of
         all colliding on "".
+
+        [#373] The counter is no longer reason-blind. A benign, external 422
+        ("post cannot be found" -- author deleted/privatised the post; see
+        core.is_benign_post_not_found) is NOT a poster-health failure, so it is
+        skipped TRANSPARENTLY rather than counted: it neither increments the
+        streak nor breaks it, so two genuine health failures on either side of
+        one still accumulate (a real problem separated by external noise still
+        halts), while two isolated benign 422s ~18h apart no longer do -- the
+        exact 2026-08-27 false trip. Skipping these can only LOWER the streak
+        versus the old count-everything behaviour, which is the fail-safe
+        direction (delays a halt, never permits an extra post), the same
+        direction this method already relied on above. The flood an extraction
+        regression would produce is caught separately by benign_422_rate (B8),
+        which is why excusing the isolated case here does not blind us to it.
         """
+        streak = 0
+        for r in reversed(self._attempted_sorted()):
+            status = r.get("Posted_Status") or ""
+            is_failed = (
+                status.startswith(PS_FAILED_PREFIX.strip(": "))
+                or status.startswith("Failed")
+            )
+            if not is_failed:
+                break
+            if is_benign_post_not_found(status):
+                continue  # external row-death, not poster health -- transparent
+            streak += 1
+        return streak
+
+    def benign_422_rate(self) -> int:
+        """B8 [#373]: how many of the last BENIGN_422_RATE_WINDOW attempts are
+        the benign 422 "post cannot be found" signature.
+
+        A companion to failure_streak, not a subset of it: failure_streak
+        deliberately EXCUSES this signature from the consecutive count so two
+        isolated deleted posts never halt the pipeline. That excusal would also
+        hide a systemic activity-ID EXTRACTION regression -- which floods the
+        identical 422 (see core.is_benign_post_not_found) -- so this guard
+        counts the signature directly over a sliding window. The poster trips
+        B8 when the count reaches BENIGN_422_RATE_TRIP.
+
+        Rate, not streak, on purpose: an extraction regression makes nearly
+        every attempt a 422 but real successes/other failures may interleave,
+        so a consecutive run is the wrong shape. N-of-last-M catches "most
+        recent attempts are 422" without needing them adjacent.
+        """
+        recent = self._attempted_sorted()[-BENIGN_422_RATE_WINDOW:]
+        return sum(
+            1 for r in recent
+            if is_benign_post_not_found(r.get("Posted_Status") or "")
+        )
+
+    def _attempted_sorted(self) -> list[dict]:
+        """Attempted rows (non-blank Posted_Status, excluding the PS_POSTING
+        sentinel) sorted oldest-first, so [-1] is the most recent attempt.
+        Shared by failure_streak (reads it reversed) and benign_422_rate
+        (reads the tail) so both agree on what "the last N attempts" means."""
         attempted = [
             r for r in self._rows()
             if (r.get("Posted_Status") or "").strip()
@@ -342,14 +412,7 @@ class AccountLedger:
         attempted.sort(
             key=lambda r: ((_stamp_text(r)).strip(), int(float(r["Queue_ID"])))
         )
-        streak = 0
-        for r in reversed(attempted):
-            status = r.get("Posted_Status") or ""
-            if status.startswith(PS_FAILED_PREFIX.strip(": ")) or status.startswith("Failed"):
-                streak += 1
-            else:
-                break
-        return streak
+        return attempted
 
 
 class Ledger:
