@@ -3078,11 +3078,19 @@ try:
     check("P77 repair: closer_move=0 from repair is preserved, not overwritten by draft_move",
           _c == _P56_GOOD and _mv == 0, f"{_note} closer_move={_mv}")
 
-    # (e) Same, for value_prop=0.
-    row77e = _srow("https://x/p77-vp-zero")
+    # (e) Same, for value_prop=0. [#371 follow-up] The post must be GROUNDABLE
+    # (the default _srow text is "x"*500, which no VP-1-12 anchor can match) and
+    # both scripted attempts must carry anchors that satisfy the two-sided
+    # contract: attempt 0's value_prop 5 grounds to a verbatim span (so its ONLY
+    # failure is the banned-vocab hit -> a REPAIR, the path this test exercises),
+    # and the repaired attempt's value_prop 0 carries a non-empty no-problem
+    # declaration (0 is no longer allowed a blank anchor).
+    row77e = _srow("https://x/p77-vp-zero",
+                   text="Districts repeat the same training day playbook every year. " + "x" * 400)
     _p77_calls.clear()
-    _gen.complete_json = _p77_cj([{"comment": _P56_BAD, "value_prop": 5},
-                                  {"comment": _P56_GOOD, "value_prop": 0}])
+    _gen.complete_json = _p77_cj([
+        {"comment": _P56_BAD, "value_prop": 5, "vp_anchor": "the same training day playbook"},
+        {"comment": _P56_GOOD, "value_prop": 0, "vp_anchor": "a win — no problem to argue against"}])
     _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one("GENSYS", row77e, 2)
     check("P77 repair: value_prop=0 from repair is preserved, not overwritten by draft_vp",
           _c == _P56_GOOD and _vp == 0, f"{_note} value_prop={_vp}")
@@ -6759,6 +6767,104 @@ _srcgc = _insp.getsource(_g73.generate_comments)
 check("P73 vp: the recency tail is appended only for DECLARED value props",
       "if value_prop is not None:" in _srcgc and "recent_value_props.append" in _srcgc)
 
+# ---- P106 / #371 check_vp_anchor: THE PURCHASE CHECK made mechanical ----
+# The monoculture (#250/P102) is a SELECTION BIAS, not a menu problem: the
+# generator rationalizes a broad value proposition onto ambiguous/celebration
+# posts (live N=17 audit, run 33124162231). #368/P105 asked it to default to 0
+# and the soft flip did not take (P73/soft-flip lesson). P106 clones the P70
+# mirror shape one level up: a declared value proposition (1-12) must name a
+# VERBATIM span of the post it hooks onto (vp_anchor), verified like a mirrored
+# term; failure to ground routes to value_prop 0. The check enforces PRESENCE,
+# not relevance -- the honest ceiling, stated in the check's own docstring.
+from src.mechanical_checks import (check_vp_anchor as _vpa,
+                                   vp_anchor_grounded as _vpg,
+                                   VP_ANCHOR_MIN_WORDS as _VPAW)
+from src.quote_detect import MIN_RUN_WORDS as _QMRW
+_p106_post = ("We finally got the whole building trained in EF strategies this fall. "
+              "Best lunch ever, and GREAT JOB to the whole team.")
+
+# --- vp_anchor_grounded: the checkable half (same family as _post_uses) ---
+check("P106: a >=4-word verbatim span of the post is grounded",
+      _vpg("whole building trained in EF strategies", _p106_post))
+check("P106: grounding normalizes whitespace and strips surrounding quotes",
+      _vpg('  "Whole   building  TRAINED in EF"  ', _p106_post),
+      "a re-spaced, quoted, differently-cased verbatim lift must still match")
+check("P106: a <VP_ANCHOR_MIN_WORDS span is NOT grounded (presence != a stray run)",
+      not _vpg("EF strategies", _p106_post))
+check("P106: a span absent from the post is NOT grounded (the rationalized fit)",
+      not _vpg("October is where you find out whether it worked", _p106_post))
+check("P106: an empty anchor is NOT grounded", not _vpg("", _p106_post))
+check("P106: min-word bar equals quote_detect.MIN_RUN_WORDS (no second unmeasured constant)",
+      _VPAW == _QMRW, f"{_VPAW} vs {_QMRW}")
+
+# --- check_vp_anchor value_prop 0: NO PROBLEM PRESENT must be SPOKEN [#371 follow-up] ---
+# The two-sided contract: the first cut required 0 to carry an EMPTY anchor
+# (silence), which left "no problem present" unrepresented -- so the only content
+# -producing output was "quote a line" and the model anchored a value proposition
+# to a celebratory line rather than leave the field blank. 0 now REQUIRES a
+# non-empty, own-words declaration; the check enforces presence, not relevance.
+check("P106/#371: value_prop 0 with a NON-EMPTY no-problem declaration PASSES "
+      "(the honest answer, spoken)",
+      _vpa(0, "this post is a celebration of a completed EF training", _p106_post).ok)
+check("P106/#371: value_prop 0 does NOT need to GROUND -- its declaration is the "
+      "model's own words, never a lifted span",
+      _vpa(0, "a win, not a problem to argue against", _p106_post).ok)
+check("P106/#371: value_prop 0 with a BLANK anchor FAILS -- silence is no longer "
+      "a valid 'no problem present' (closes the celebratory-line escape)",
+      not _vpa(0, "", _p106_post).ok)
+_p106_vp0fail = _vpa(0, "   ", _p106_post).failures[0]
+check("P106/#371: the value_prop-0 failure names NO PROBLEM PRESENT and forbids "
+      "reaching for a value proposition just to quote a line",
+      "NO PROBLEM PRESENT" in _p106_vp0fail and "value proposition" in _p106_vp0fail,
+      _p106_vp0fail)
+check("P106/#371: value_prop 0 blank anchor is taken on TRUST when no post given "
+      "(offline-harness posture, both branches uniform)",
+      _vpa(0, "", None).ok)
+check("P106: None (undeclared) is EXEMPT -- same live-outage exemption as _parse_value_prop",
+      _vpa(None, "", _p106_post).ok)
+check("P106: post_text=None takes the anchor on trust (offline-harness posture, like the mirror)",
+      _vpa(1, "anything at all here", None).ok)
+
+# --- check_vp_anchor: a declared 1-12 must ground ---
+check("P106: a grounded value proposition passes",
+      _vpa(1, "whole building trained in EF strategies", _p106_post).ok)
+check("P106: a value proposition with a FAKE anchor fails (the manufactured-problem miss)",
+      not _vpa(1, "October is where you find out whether it worked", _p106_post).ok)
+check("P106: a value proposition with an EMPTY anchor fails",
+      not _vpa(7, "", _p106_post).ok)
+check("P106: a value proposition with a too-short anchor fails (presence != relevance floor)",
+      not _vpa(3, "EF strategies", _p106_post).ok)
+_p106_fail = _vpa(1, "not present here anywhere", _p106_post).failures[0]
+check("P106: the failure names the ticket and THE PURCHASE CHECK and the value_prop-0 route",
+      "#371" in _p106_fail and "PURCHASE CHECK" in _p106_fail and "value_prop 0" in _p106_fail,
+      _p106_fail)
+
+# --- _parse_vp_anchor: string discipline ---
+from src.generation import _parse_vp_anchor as _pva
+check("P106: _parse_vp_anchor strips a declared string", _pva({"vp_anchor": "  a span  "}) == "a span")
+check("P106: _parse_vp_anchor returns '' for a missing field", _pva({}) == "")
+check("P106: _parse_vp_anchor returns '' for a non-string (a live-outage-safe default)",
+      _pva({"vp_anchor": 5}) == "")
+
+# --- wiring in _generate_one: the gate must be CALLED and HARD, not merely defined ---
+# Same discipline as the P73 vp block above: assert the call site and the accept
+# condition by source, because a defined-but-unwired check is the worst failure
+# mode -- it passes every unit test and gates nothing.
+_src106 = _insp.getsource(_g73._generate_one)
+check("P106: check_vp_anchor is CALLED inside the generation ladder",
+      "check_vp_anchor(" in _src106)
+check("P106: the post text is passed to the anchor check (grounding needs the post)",
+      "check_vp_anchor(value_prop, vp_anchor, post_text=" in _src106)
+check("P106: anchor.ok gates ACCEPTANCE (it is HARD, in hard_ok) -- not advisory like the P101 family",
+      "and anchor.ok" in _src106, "gate computed but not in the accept condition")
+check("P106: the anchor failure reaches the regen feedback",
+      "anchor.failures" in _src106)
+check("P106: an anchor failure forces a full REGEN, never a contradictory repair (P77 shape)",
+      "or bool(anchor.failures)" in _src106,
+      "repair cannot re-ground an ungrounded VP; it must join draft_needs_new_closer")
+check("P106: the repair contract carries vp_anchor over unchanged",
+      "vp_anchor" in _src106 and "draft_vp_anchor" in _src106)
+
 # ---- reset_queue_decisions.plan: a destructive write, so it refuses ----
 from reset_queue_decisions import plan as _rqd_plan, VOID_DECISION as _VOID
 def _qrow(n, qid, dec="Approve", posted="", notes=""):
@@ -7035,6 +7141,8 @@ try:
           '"value_prop"' in _u)
     check("contract: asks for mirrored_terms",
           '"mirrored_terms"' in _u)
+    check("contract: asks for vp_anchor (THE PURCHASE CHECK made mechanical, P106/#371)",
+          '"vp_anchor"' in _u)
     check("contract: does NOT ask for the invented closer_family key",
           "closer_family" not in _u)
     check("contract: carries every P46-whitelisted field into the prompt",

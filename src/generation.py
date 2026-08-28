@@ -34,12 +34,12 @@ from .mechanical_checks import (COMMENT_SOFT_MAX_WORDS, check_closer_families,
                                 check_closer_novelty, check_comment,
                                 check_family_budget, check_run_lengths,
                                 check_semantic_novelty, check_thesis_budget,
-                                check_value_prop_budget,
+                                check_value_prop_budget, check_vp_anchor,
                                 closer_signature, family_allowance,
                                 family_share_report, over_soft_length,
                                 rule5_flags, uses_thesis_vocabulary)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_33.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_34.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 
@@ -358,7 +358,15 @@ GENERATION_USER_CONTRACT = (
     'this comment deliberately ends without a closer>, "value_prop": '
     "<the value proposition 1-12 from the VALUE PROPOSITIONS rule that "
     "you actually argued, or 0 if this comment is a deliberate "
-    'perspective comment with no assigned value proposition>}'
+    'perspective comment with no assigned value proposition>, '
+    '"vp_anchor": "<THE PURCHASE CHECK [#371]: when value_prop is 1-12, '
+    "quote the specific line or claim from THIS post, VERBATIM, that the "
+    "value proposition hooks onto -- at least four words, copied from the "
+    "post's own text. If you cannot point to one, the proposition has no "
+    "purchase here: return value_prop 0 (a perspective comment). When "
+    "value_prop is 0, vp_anchor is NOT blank -- state, in your own words, "
+    "what this post raises INSTEAD of a problem (a win, an announcement, a "
+    'reflection), so "no problem present" is a spoken judgment>}'
 )
 
 
@@ -625,6 +633,18 @@ def _parse_value_prop(result: dict) -> int | None:
     return vp if 0 <= vp <= 12 else None
 
 
+def _parse_vp_anchor(result: dict) -> str:
+    """PURE [#371]: the declared vp_anchor -- the verbatim post span the chosen
+    value proposition hooks onto (THE PURCHASE CHECK) -- as a stripped string,
+    or "" when the field is absent or not a string. Unlike _parse_value_prop
+    there is no None/0 distinction to preserve: the anchor is only ever consumed
+    by check_vp_anchor, which is a no-op for value_prop 0/None, so a missing
+    anchor is simply the empty string. An empty anchor on a value_prop of 1-12
+    is the very thing check_vp_anchor fails."""
+    raw = result.get("vp_anchor", "")
+    return raw.strip() if isinstance(raw, str) else ""
+
+
 def _generate_one(system: str, row: dict, max_cycles: int,
                   closer_counts: dict[str, int] | None = None,
                   family_counts: dict[int, int] | None = None,
@@ -682,6 +702,7 @@ def _generate_one(system: str, row: dict, max_cycles: int,
     draft_mirrored: list[str] = []
     draft_move: int | None = None
     draft_vp: int | None = None
+    draft_vp_anchor: str = ""       # [#371] the draft's declared purchase anchor
     # [P77] True when the PREVIOUS attempt's draft failed because it needs a
     # different closer/family, not a merely-different wording of the one it
     # already has. Set from the previous attempt's novelty/budget results
@@ -723,10 +744,12 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                 "Edit the draft MINIMALLY to fix exactly those failures. Preserve the "
                 "wording, angle, and closer everywhere a failure does not force a change. "
                 'Return JSON: {"comment": "...", "mirrored_terms": [...], "closer_move": N, '
-                '"value_prop": N} '
+                '"value_prop": N, "vp_anchor": "..."} '
                 f"-- carry over your original mirror declarations {draft_mirrored} for any "
-                f"term still present, and carry over closer_move {draft_move} and value_prop "
-                f"{draft_vp} unchanged."
+                f"term still present, and carry over closer_move {draft_move}, value_prop "
+                f"{draft_vp}, and vp_anchor {draft_vp_anchor!r} unchanged (a minimal edit "
+                f"does not change which value proposition the comment argues or the post "
+                f"span it hooks onto)."
             )
         else:
             call_system = system
@@ -753,6 +776,7 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         mirrored = [m for m in mirrored if isinstance(m, str)]
         closer_move = _parse_closer_move(result if isinstance(result, dict) else {})
         value_prop = _parse_value_prop(result if isinstance(result, dict) else {})
+        vp_anchor = _parse_vp_anchor(result if isinstance(result, dict) else {})
         # [P77] D2: 0 is a real declaration, not "undeclared". Family 0 means
         # a deliberate no-closer comment and value_prop 0 means a deliberate
         # perspective comment -- both documented in _parse_closer_move's and
@@ -767,6 +791,13 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             closer_move = draft_move   # repair must not change the move
         if repairing and value_prop is None:
             value_prop = draft_vp      # repair must not change the argument
+        if repairing and not vp_anchor:
+            # [#371] A minimal edit rarely re-quotes; inherit the draft's
+            # purchase anchor. Repair never runs on an anchor FAILURE (that
+            # sets draft_needs_new_closer below, forcing a full regen), so the
+            # inherited anchor was already grounded -- carrying it keeps the
+            # value proposition and its post span aligned across the edit.
+            vp_anchor = draft_vp_anchor
         if repairing and not mirrored:
             # A minimal edit rarely re-declares; inherit the draft's mirror
             # list (extra declarations are harmless -- the check only uses
@@ -803,6 +834,14 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         # audit could only reject finished comments, and rejecting enough of
         # them to fix a concentrated batch pushes the drop rate into B4.
         vp_budget = check_value_prop_budget(value_prop, recent_value_props or [])
+        # [#371] THE PURCHASE CHECK, mechanical: a declared value proposition
+        # (1-12) must name a verbatim span of the post it hooks onto, or it is
+        # regenerated -- told to quote a real line or declare value_prop 0.
+        # Inside the ladder for the same reason vp_budget is (a post-batch audit
+        # could only reject finished comments). value_prop 0/None are no-ops
+        # (check_vp_anchor). post_text is REQUIRED here exactly as it is for the
+        # mirror check; tests_logic.py asserts this call site by source.
+        anchor = check_vp_anchor(value_prop, vp_anchor, post_text=row.get("Post_Text") or "")
         # [P74] The house thesis as vocabulary -- one layer beneath the value
         # proposition, because P73 moved the LABEL (VP1 100% -> 59%) and the
         # verifier's wording-reuse flag rate did not move with it (94%).
@@ -831,7 +870,13 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         # thesis (P74) stay hard -- they are distinct rails with their own patches
         # and their own justifications, and #247 is about the closer-family
         # ratchet alone.
-        hard_ok = check.ok and novelty.ok and vp_budget.ok and thesis.ok
+        # [#371] anchor.ok is HARD (unlike the P101 closer-family advisory): an
+        # ungrounded value proposition is exactly the rationalized fit the
+        # purchase check exists to stop, so it forces a regen and, on exhaustion,
+        # a drop -- the same disposition as vp_budget/novelty/thesis. The
+        # feedback names value_prop 0 as the honest alternative, so the regen
+        # converges on a genuine perspective comment far more often than a drop.
+        hard_ok = check.ok and novelty.ok and vp_budget.ok and thesis.ok and anchor.ok
         soft = over_soft_length(comment)
         if hard_ok and soft is None:
             # short enough AND hard-clean -- accept fast path. [#223]
@@ -850,16 +895,24 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             soft_fallback = (comment, mirrored, closer_move, value_prop)
             feedback = f"shorten to at most {COMMENT_SOFT_MAX_WORDS} words (currently {soft})"
             draft, draft_mirrored, draft_move, draft_vp = comment, mirrored, closer_move, value_prop
+            draft_vp_anchor = vp_anchor
             draft_needs_new_closer = False
             continue
         feedback = "; ".join(check.failures + novelty.failures + budget.failures
-                             + vp_budget.failures + thesis.failures)
+                             + vp_budget.failures + thesis.failures + anchor.failures)
         draft, draft_mirrored, draft_move, draft_vp = comment, mirrored, closer_move, value_prop
+        draft_vp_anchor = vp_anchor
         # [P77] D1 continued: this attempt's closer-type failures decide
         # whether attempt+1 is allowed to repair. novelty/budget are the two
         # checks whose failure means the closer/move itself must change, so
         # a failure from either one disqualifies repair for the next attempt.
-        draft_needs_new_closer = bool(novelty.failures) or bool(budget.failures)
+        # [#371] An anchor failure joins them: repair is a minimal edit that
+        # preserves the argument, so it structurally cannot re-ground an
+        # ungrounded value proposition (the honest fix is a real quote or a
+        # switch to value_prop 0, both of which change the argument) -- sending
+        # it through repair would burn an attempt on a task repair forbids.
+        draft_needs_new_closer = (bool(novelty.failures) or bool(budget.failures)
+                                  or bool(anchor.failures))
     # [#221, from #220] Ladder exhausted. A hard-clean-but-over-soft fallback
     # is QUEUED, never dropped -- so a stubborn length overage costs no
     # supply and never enters the B4 >50% set. Only a genuine hard failure

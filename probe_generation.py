@@ -442,7 +442,7 @@ def tentative_marker_count(text: str) -> tuple[int, list[str]]:
 # current with RUBRIC_VERSION; it cannot verify the list CONTENTS match the
 # changelog -- that stays the human refresh this comment describes.
 #
-# Last hand-verified: 2026-08-28, against rubric v1.33 / RUBRIC_VERSION and
+# Last hand-verified: 2026-08-28, against rubric v1.34 / RUBRIC_VERSION and
 # prompts/generation_system.md as they stand at this commit. Live rule
 # surfaces span P62-P70 (below) plus the P73-P105 additions: the value-
 # proposition and house-thesis recency budgets, the count-windowed closer
@@ -458,7 +458,7 @@ ACTIVE_RULE_LABELS_ASOF = "2026-08-28"
 # src.core.RUBRIC_VERSION by surface_preflight.check_active_rule_labels(): a
 # rubric bump that does not refresh this stamp (and the labels + ASOF above)
 # fails the suite. MUST move in lockstep with the list above.
-ACTIVE_RULE_LABELS_RUBRIC_VERSION = "v1.33"
+ACTIVE_RULE_LABELS_RUBRIC_VERSION = "v1.34"
 ACTIVE_RULE_LABELS = [
     ("P62", "four verifier tests promoted"),
     ("P63", "Derek's family purposes"),
@@ -487,6 +487,7 @@ ACTIVE_RULE_LABELS = [
     ("P103", "surface-parity: both KNOWN_SURFACE_PROBLEMS gaps closed (no new rule)"),
     ("P104", "three moves both reviewers reject sharpened: closer-anchoring (NEW), no-know-it-all (extend not correct), no-projected-problem (follow the energy) (#366)"),
     ("P105", "perspective comment (value_prop 0) is the DEFAULT, not the fall-back exception -- reach for a VP only when THIS post forces it (#368)"),
+    ("P106", "THE PURCHASE CHECK is MECHANICAL and TWO-SIDED: a declared value_prop (1-12) must name a verbatim post span (vp_anchor), verified like the P70 mirror; value_prop 0 (NO PROBLEM PRESENT) must carry a non-empty own-words declaration, never a blank anchor; ungrounded -> regen -> value_prop 0 (#371)"),
 ]
 
 

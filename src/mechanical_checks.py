@@ -704,6 +704,139 @@ def check_value_prop_budget(vp: int | None, recent: list[int]) -> CheckResult:
     return CheckResult(ok=True)
 
 
+# [#371] THE PURCHASE CHECK, made mechanical. Rubric 2f states in prose:
+# "Reaching for a value proposition requires purchase you can point to. Name the
+# specific line or claim in THIS post it hooks onto. If you cannot point to one
+# ... the comment stays a perspective comment (0)." Prose is not enforcement --
+# the recurring drift lesson -- and the monoculture (#250/P102) is a SELECTION
+# BIAS, not a menu problem: the generator reads each post well enough to JUSTIFY
+# a visibility value proposition and keeps justifying the same ones, because a
+# broad thesis can always be made to look like it has purchase. #368 asked the
+# model to default to value_prop 0 and the live N=17 audit (run 33124162231)
+# confirmed the soft flip did not take on ambiguous/celebration posts.
+#
+# The proven cure shape in this pipeline is MECHANICAL GROUNDING against the
+# post text: mirrored_terms/P70 converts a CLAIM about the post ("this word is
+# the author's own") into a VERIFIABLE FACT (the post demonstrably uses it).
+# vp_anchor applies the same shape one level up: a declared value proposition
+# must name a verbatim span of the post it hooks onto, and failure to ground is
+# what routes to value_prop 0 -- not a request the model can decline.
+#
+# HONEST CEILING, stated because the mechanism does not certify what it cannot
+# see: a span existing in the post proves PRESENCE, not RELEVANCE. The model can
+# anchor to a real line and still rationalize a fit. This raises the floor; it
+# does not guarantee genuine purchase. The measurement of whether the argument
+# is FITTED (generic) vs FOUND is the swap/genericness signal (#360 quality
+# judge), deliberately kept elsewhere -- this check only enforces the checkable
+# half, exactly as _mirror_honored does.
+VP_ANCHOR_MIN_WORDS = 4  # a "specific line or claim", not a stray word. PROXY,
+                         # stated as one: it approximates "a substantive claim
+                         # from the post" and knowingly misses a genuinely
+                         # short claim (fails it closed -> value_prop 0, the
+                         # safe direction) and knowingly over-admits a 4-word
+                         # verbatim run that is not the real hook (presence, not
+                         # relevance -- the ceiling above). Deliberately equal to
+                         # quote_detect.MIN_RUN_WORDS: both mark the boundary
+                         # between a stray word-run and a real span, and a second
+                         # unmeasured constant would assert a difference nobody
+                         # has measured.
+
+
+def _normalize_span(s: str) -> str:
+    """Lowercase, collapse internal whitespace, and strip surrounding quotation
+    marks -- so a declared anchor the model wrapped in quotes or re-spaced still
+    matches the post's own words. Punctuation INSIDE the span is preserved: the
+    anchor is meant to be a verbatim lift, and loosening it further would trade
+    the floor this raises for false grounding."""
+    s = re.sub(r"\s+", " ", (s or "").strip())
+    return s.strip("\"'“”‘’").strip().lower()
+
+
+def vp_anchor_grounded(anchor: str, post_text: str) -> bool:
+    """[#371] Is `anchor` a substantive verbatim span of the post? True iff it
+    carries at least VP_ANCHOR_MIN_WORDS words AND appears as a normalized
+    substring of the post. Same family as _post_uses (mirrored_terms/P70): the
+    JUDGMENT (does this VP genuinely fit) stays upstream with the model; the
+    CHECKABLE half (is the named span really in the post) is checked here."""
+    a = _normalize_span(anchor)
+    if len(a.split()) < VP_ANCHOR_MIN_WORDS:
+        return False
+    return a in _normalize_span(post_text)
+
+
+def check_vp_anchor(value_prop: int | None, vp_anchor: str | None,
+                    post_text: str | None) -> CheckResult:
+    """[#371] THE PURCHASE CHECK, made mechanical -- and, per the #371 follow-up,
+    a two-sided one. `vp_anchor` no longer means only "quote a line"; it now has
+    a checkable shape for BOTH answers the purchase check can reach:
+
+      * value_prop 1-12 (a value proposition IS argued): `vp_anchor` must name a
+        VERBATIM span of the post it hooks onto (>= VP_ANCHOR_MIN_WORDS words,
+        normalized substring), verified exactly as the P70 mirror check verifies
+        a mirrored term.
+
+      * value_prop 0 (a deliberate PERSPECTIVE comment -- NO PROBLEM PRESENT):
+        `vp_anchor` must be a NON-EMPTY, affirmative statement, in the model's
+        own words, of what the post raises INSTEAD of a problem (a win, an
+        announcement, a reflection). This is the crux of the follow-up. Before
+        it, "no problem present" had no representation -- value_prop 0 required
+        an EMPTY anchor, i.e. silence -- so the only content-producing output
+        was "quote a line", and the model reached value_prop 1-12 and anchored
+        to a celebratory line rather than leave the field blank (the manufactured
+        -problem miss the live N=17 audit found: rows 547/544/555). Requiring 0
+        to SPEAK its judgment makes "no problem present" a first-class, equally
+        low-friction choice competing with -- and, on a genuine win, easier and
+        truer than -- rationalizing a value proposition onto a celebration.
+
+    HONEST CEILING, unchanged and stated so the mechanism is not oversold: this
+    checks that 0's declaration is PRESENT and spoken, not that the post truly
+    raises no problem -- relevance is not mechanically checkable (a span proves
+    presence, not relevance; likewise a "no problem" sentence proves the model
+    committed a judgment, not that the judgment is right). The relevance/
+    genericness measurement stays with the #360 advisory judge, deliberately
+    elsewhere; this check enforces only the checkable half of each side.
+
+    Two escapes still take the anchor on trust, both load-bearing:
+      * None -- undeclared value_prop. Same live-outage exemption every declared
+        -field check makes (see _parse_value_prop): an unknown argument cannot be
+        grounded, and treating a missing JSON key as an anchor failure would turn
+        one dropped field into a whole-batch regeneration loop.
+      * post_text=None -- no post was supplied to check against; the anchor is
+        taken on trust (the offline-harness posture, mirroring _mirror_honored).
+        The value_prop-0 non-empty requirement is post-INDEPENDENT, but it is
+        gated behind this same trust posture so the two branches stay uniform and
+        an offline harness that does not populate anchors never spuriously fails.
+    PRODUCTION MUST PASS THE POST -- src/generation.py has the row in scope at
+    the only call site, and tests_logic.py asserts that call site by source."""
+    if value_prop is None:
+        return CheckResult(ok=True)
+    if post_text is None:
+        return CheckResult(ok=True)
+    if value_prop == 0:
+        # NO PROBLEM PRESENT must be SPOKEN, not silence. A non-empty anchor is
+        # the whole requirement here -- relevance is the honest ceiling above.
+        if (vp_anchor or "").strip():
+            return CheckResult(ok=True)
+        return CheckResult(ok=False, failures=[
+            "#371 vp_anchor: value_prop 0 is a deliberate perspective comment "
+            "(NO PROBLEM PRESENT), but its vp_anchor is blank. State, in your own "
+            "words, what THIS post raises instead of a problem -- a win, an "
+            "announcement, a reflection -- so declaring 0 is a spoken judgment, "
+            "not a blank field. Do not leave vp_anchor empty; and do not reach "
+            "for a value proposition (1-12) merely to have a line to quote."
+        ])
+    if vp_anchor_grounded(vp_anchor or "", post_text):
+        return CheckResult(ok=True)
+    return CheckResult(ok=False, failures=[
+        f"#371 vp_anchor: value proposition {value_prop} names no verbatim span "
+        f"of THIS post it hooks onto (THE PURCHASE CHECK). Quote a specific line "
+        f"or claim -- at least {VP_ANCHOR_MIN_WORDS} words, verbatim from the "
+        f"post -- as vp_anchor, or return value_prop 0 (a deliberate perspective "
+        f"comment, stating what the post raises instead) because the post raises "
+        f"no problem this proposition hooks onto."
+    ])
+
+
 # [P74] The house thesis, as vocabulary. ONE definition, used by both the
 # run-report and the gate below, so the number a human reads and the number the
 # ladder enforces can never drift apart.
