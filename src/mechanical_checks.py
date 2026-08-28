@@ -837,6 +837,66 @@ def check_vp_anchor(value_prop: int | None, vp_anchor: str | None,
     ])
 
 
+def check_vp_why_not(value_prop: int | None, vp_why_not: str | None,
+                     post_text: str | None) -> CheckResult:
+    """[#377] CONTRASTIVE forcing, made a SPOKEN requirement. vp_anchor (#371)
+    proved a span requirement raises the floor but does NOT cure the dominant
+    live miss -- the manufactured-problem-on-a-win: on a pure celebration the
+    generator finds a real celebratory span, grounds a value proposition against
+    it, and STILL argues a problem the post never raised (probe run 33141382888,
+    Jennifer Lempp: grounded VP1, still projected a November fade). That is
+    honest-ceiling #1 of #371 -- a quote proves PRESENCE, not RELEVANCE.
+
+    The lever this check enforces: rationalizing why ONE value proposition hooks
+    is easy; rationalizing why the next-most-plausible ones do NOT hook is where
+    a fitted argument collapses -- on a post that raises no problem, there is
+    nothing for the alternatives to fail to hook onto, so an honest attempt at
+    the contrast surfaces that NONE hooks and the honest answer is value_prop 0.
+    So a declared value proposition (1-12) must SPEAK `vp_why_not`: name the
+    next-most-plausible value proposition(s) and why they do not hook onto THIS
+    post. Same shape as the two-sided vp_anchor (#371) and the closer-move
+    declaration -- the JUDGMENT stays with the generator (only it has seen the
+    post); the check makes the judgment be produced, not left implicit.
+
+    HONEST CEILING, stated because this is softer than vp_anchor and must not be
+    oversold: "the alternatives don't hook" is a JUDGMENT, not a checkable fact
+    -- the code cannot verify the contrast is honest the way it verifies a span
+    is a real substring. This check enforces only that the contrast is PRESENT
+    (non-empty), exactly as the value_prop-0 branch of check_vp_anchor enforces
+    that "no problem present" is spoken. Whether the why-not is genuine (vs a
+    token "VP2/VP4 don't fit" written to satisfy the field) is the relevance/
+    genericness measurement, which stays with the #360 advisory judge and the
+    #371 probe -- deliberately elsewhere. The teeth are STRUCTURAL: forcing the
+    model to attempt the contrast at decision time is the behavioural nudge, the
+    same one that flipped a celebration to value_prop 0 in the vp_anchor run.
+
+    Exemptions mirror check_vp_anchor exactly, so the two gates stay uniform:
+      * value_prop 0 -- a perspective comment already declares, via its vp_anchor
+        no-problem statement (#371 follow-up), WHY no value proposition hooks;
+        a separate why-not would be redundant. Exempt.
+      * None -- undeclared; the live-outage exemption every declared-field check
+        makes (see _parse_value_prop).
+      * post_text=None -- offline-harness trust posture (the requirement is
+        post-independent but gated behind the same trust as vp_anchor so an
+        offline harness that does not populate the field never spuriously fails).
+    PRODUCTION MUST PASS THE POST -- src/generation.py has the row in scope at
+    the only call site, and tests_logic.py asserts that call site by source."""
+    if value_prop is None or value_prop == 0:
+        return CheckResult(ok=True)
+    if post_text is None:
+        return CheckResult(ok=True)
+    if (vp_why_not or "").strip():
+        return CheckResult(ok=True)
+    return CheckResult(ok=False, failures=[
+        f"#377 vp_why_not: value proposition {value_prop} is declared but the "
+        f"contrast is unspoken. Name the next-most-plausible value proposition(s) "
+        f"and say why they do NOT hook onto THIS post, in vp_why_not. If you "
+        f"cannot rule the alternatives out -- if they hook as well as your choice "
+        f"-- that is the tell that the post forces no value proposition: return "
+        f"value_prop 0 (a perspective comment). Do not leave vp_why_not blank."
+    ])
+
+
 # [P74] The house thesis, as vocabulary. ONE definition, used by both the
 # run-report and the gate below, so the number a human reads and the number the
 # ladder enforces can never drift apart.

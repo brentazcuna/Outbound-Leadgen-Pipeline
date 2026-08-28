@@ -3089,7 +3089,8 @@ try:
                    text="Districts repeat the same training day playbook every year. " + "x" * 400)
     _p77_calls.clear()
     _gen.complete_json = _p77_cj([
-        {"comment": _P56_BAD, "value_prop": 5, "vp_anchor": "the same training day playbook"},
+        {"comment": _P56_BAD, "value_prop": 5, "vp_anchor": "the same training day playbook",
+         "vp_why_not": "VP1/VP3 don't hook: the post names no invisible-implementation or peer-visibility gap"},
         {"comment": _P56_GOOD, "value_prop": 0, "vp_anchor": "a win — no problem to argue against"}])
     _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one("GENSYS", row77e, 2)
     check("P77 repair: value_prop=0 from repair is preserved, not overwritten by draft_vp",
@@ -6865,6 +6866,60 @@ check("P106: an anchor failure forces a full REGEN, never a contradictory repair
 check("P106: the repair contract carries vp_anchor over unchanged",
       "vp_anchor" in _src106 and "draft_vp_anchor" in _src106)
 
+# ---- P107 / #377 check_vp_why_not: CONTRASTIVE forcing made a SPOKEN gate ----
+# The #371 probe (run 33141382888) proved vp_anchor raises the floor but does
+# NOT cure the manufactured-problem-on-a-win: a celebration drew a REAL span,
+# grounded a VP, and still projected a problem (honest-ceiling #1: presence !=
+# relevance). P107 forces the CONTRAST -- why the next-most-plausible VPs do NOT
+# hook -- to be SPOKEN; on a post with no problem there is nothing to rule out,
+# so an honest why-not routes to value_prop 0. Same shape/exemptions as the
+# two-sided vp_anchor: the check enforces the contrast is PRESENT (non-empty),
+# never that it is honest -- that is the #360 judge's call, deliberately elsewhere.
+from src.mechanical_checks import check_vp_why_not as _vpw
+_p107_post = _p106_post  # reuse the EF-training celebration fixture
+
+# --- the two exemptions mirror check_vp_anchor exactly ---
+check("P107: value_prop 0 is EXEMPT -- its vp_anchor no-problem statement already says why nothing hooks",
+      _vpw(0, "", _p107_post).ok)
+check("P107: None (undeclared) is EXEMPT -- the live-outage exemption every declared-field check makes",
+      _vpw(None, "", _p107_post).ok)
+check("P107: post_text=None takes the contrast on trust (offline-harness posture, like vp_anchor)",
+      _vpw(1, "", None).ok)
+
+# --- a declared 1-12 must SPEAK the contrast ---
+check("P107: a value proposition WITH a spoken contrast passes",
+      _vpw(7, "VP1 and VP3 don't hook: the post names no invisible-implementation gap", _p107_post).ok)
+check("P107: a value proposition with a BLANK contrast FAILS (the manufactured-problem tell)",
+      not _vpw(7, "", _p107_post).ok)
+check("P107: a whitespace-only contrast FAILS (non-empty means SPOKEN, not padded)",
+      not _vpw(3, "   ", _p107_post).ok)
+_p107_fail = _vpw(1, "", _p107_post).failures[0]
+check("P107: the failure names the ticket, vp_why_not, and the value_prop-0 route",
+      "#377" in _p107_fail and "vp_why_not" in _p107_fail and "value_prop 0" in _p107_fail,
+      _p107_fail)
+
+# --- _parse_vp_why_not: string discipline (mirrors _parse_vp_anchor) ---
+from src.generation import _parse_vp_why_not as _pvw
+check("P107: _parse_vp_why_not strips a declared string", _pvw({"vp_why_not": "  because X  "}) == "because X")
+check("P107: _parse_vp_why_not returns '' for a missing field", _pvw({}) == "")
+check("P107: _parse_vp_why_not returns '' for a non-string (live-outage-safe default)",
+      _pvw({"vp_why_not": 5}) == "")
+
+# --- wiring in _generate_one: the gate must be CALLED and HARD, asserted by source ---
+check("P107: check_vp_why_not is CALLED inside the generation ladder",
+      "check_vp_why_not(" in _src106)
+check("P107: the post text is passed to the why-not check",
+      "check_vp_why_not(value_prop, vp_why_not, post_text=" in _src106)
+check("P107: whynot.ok gates ACCEPTANCE (it is HARD, in hard_ok) -- same rail as anchor.ok",
+      "and whynot.ok" in _src106, "gate computed but not in the accept condition")
+check("P107: the why-not failure reaches the regen feedback",
+      "whynot.failures" in _src106)
+check("P107: a why-not failure forces a full REGEN, never a contradictory repair (P77 shape)",
+      "or bool(whynot.failures)" in _src106,
+      "repair cannot supply a contrast the draft never reasoned; it must join draft_needs_new_closer")
+check("P107: the repair contract carries vp_why_not over unchanged",
+      "vp_why_not" in _src106 and "draft_vp_why_not" in _src106)
+
 # ---- reset_queue_decisions.plan: a destructive write, so it refuses ----
 from reset_queue_decisions import plan as _rqd_plan, VOID_DECISION as _VOID
 def _qrow(n, qid, dec="Approve", posted="", notes=""):
@@ -7143,6 +7198,8 @@ try:
           '"mirrored_terms"' in _u)
     check("contract: asks for vp_anchor (THE PURCHASE CHECK made mechanical, P106/#371)",
           '"vp_anchor"' in _u)
+    check("contract: asks for vp_why_not (CONTRASTIVE forcing made spoken, P107/#377)",
+          '"vp_why_not"' in _u)
     check("contract: does NOT ask for the invented closer_family key",
           "closer_family" not in _u)
     check("contract: carries every P46-whitelisted field into the prompt",
