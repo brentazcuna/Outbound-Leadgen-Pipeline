@@ -3078,11 +3078,19 @@ try:
     check("P77 repair: closer_move=0 from repair is preserved, not overwritten by draft_move",
           _c == _P56_GOOD and _mv == 0, f"{_note} closer_move={_mv}")
 
-    # (e) Same, for value_prop=0.
-    row77e = _srow("https://x/p77-vp-zero")
+    # (e) Same, for value_prop=0. [#371 follow-up] The post must be GROUNDABLE
+    # (the default _srow text is "x"*500, which no VP-1-12 anchor can match) and
+    # both scripted attempts must carry anchors that satisfy the two-sided
+    # contract: attempt 0's value_prop 5 grounds to a verbatim span (so its ONLY
+    # failure is the banned-vocab hit -> a REPAIR, the path this test exercises),
+    # and the repaired attempt's value_prop 0 carries a non-empty no-problem
+    # declaration (0 is no longer allowed a blank anchor).
+    row77e = _srow("https://x/p77-vp-zero",
+                   text="Districts repeat the same training day playbook every year. " + "x" * 400)
     _p77_calls.clear()
-    _gen.complete_json = _p77_cj([{"comment": _P56_BAD, "value_prop": 5},
-                                  {"comment": _P56_GOOD, "value_prop": 0}])
+    _gen.complete_json = _p77_cj([
+        {"comment": _P56_BAD, "value_prop": 5, "vp_anchor": "the same training day playbook"},
+        {"comment": _P56_GOOD, "value_prop": 0, "vp_anchor": "a win — no problem to argue against"}])
     _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one("GENSYS", row77e, 2)
     check("P77 repair: value_prop=0 from repair is preserved, not overwritten by draft_vp",
           _c == _P56_GOOD and _vp == 0, f"{_note} value_prop={_vp}")
@@ -6789,12 +6797,29 @@ check("P106: an empty anchor is NOT grounded", not _vpg("", _p106_post))
 check("P106: min-word bar equals quote_detect.MIN_RUN_WORDS (no second unmeasured constant)",
       _VPAW == _QMRW, f"{_VPAW} vs {_QMRW}")
 
-# --- check_vp_anchor: the two exemptions are load-bearing ---
-check("P106: value_prop 0 (perspective comment) needs NO anchor -- the honest "
-      "answer on a post that raises no problem",
-      _vpa(0, "", _p106_post).ok)
-check("P106: value_prop 0 passes even with an ungrounded anchor string present",
-      _vpa(0, "not in the post at all", _p106_post).ok)
+# --- check_vp_anchor value_prop 0: NO PROBLEM PRESENT must be SPOKEN [#371 follow-up] ---
+# The two-sided contract: the first cut required 0 to carry an EMPTY anchor
+# (silence), which left "no problem present" unrepresented -- so the only content
+# -producing output was "quote a line" and the model anchored a value proposition
+# to a celebratory line rather than leave the field blank. 0 now REQUIRES a
+# non-empty, own-words declaration; the check enforces presence, not relevance.
+check("P106/#371: value_prop 0 with a NON-EMPTY no-problem declaration PASSES "
+      "(the honest answer, spoken)",
+      _vpa(0, "this post is a celebration of a completed EF training", _p106_post).ok)
+check("P106/#371: value_prop 0 does NOT need to GROUND -- its declaration is the "
+      "model's own words, never a lifted span",
+      _vpa(0, "a win, not a problem to argue against", _p106_post).ok)
+check("P106/#371: value_prop 0 with a BLANK anchor FAILS -- silence is no longer "
+      "a valid 'no problem present' (closes the celebratory-line escape)",
+      not _vpa(0, "", _p106_post).ok)
+_p106_vp0fail = _vpa(0, "   ", _p106_post).failures[0]
+check("P106/#371: the value_prop-0 failure names NO PROBLEM PRESENT and forbids "
+      "reaching for a value proposition just to quote a line",
+      "NO PROBLEM PRESENT" in _p106_vp0fail and "value proposition" in _p106_vp0fail,
+      _p106_vp0fail)
+check("P106/#371: value_prop 0 blank anchor is taken on TRUST when no post given "
+      "(offline-harness posture, both branches uniform)",
+      _vpa(0, "", None).ok)
 check("P106: None (undeclared) is EXEMPT -- same live-outage exemption as _parse_value_prop",
       _vpa(None, "", _p106_post).ok)
 check("P106: post_text=None takes the anchor on trust (offline-harness posture, like the mirror)",

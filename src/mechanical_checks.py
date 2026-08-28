@@ -766,34 +766,65 @@ def vp_anchor_grounded(anchor: str, post_text: str) -> bool:
 
 def check_vp_anchor(value_prop: int | None, vp_anchor: str | None,
                     post_text: str | None) -> CheckResult:
-    """[#371] A declared value proposition (1-12) must name a verbatim span of
-    the post it hooks onto (THE PURCHASE CHECK). Enforced in the generation
-    ladder like check_value_prop_budget, so an ungrounded argument is
-    regenerated -- told to quote a real line OR return value_prop 0 -- on the
-    existing regen budget.
+    """[#371] THE PURCHASE CHECK, made mechanical -- and, per the #371 follow-up,
+    a two-sided one. `vp_anchor` no longer means only "quote a line"; it now has
+    a checkable shape for BOTH answers the purchase check can reach:
 
-    Two values need NO anchor, and both exemptions are load-bearing:
-      * value_prop 0 -- the deliberate PERSPECTIVE comment. This is the honest
-        answer when the post raises no problem to hook onto (a celebration, an
-        announcement, a reflection). Requiring an anchor of 0 would invert the
-        whole point: the honest anchor on a win is "the post raises no problem",
-        which is precisely value_prop 0. The live N=17 audit found the dominant
-        failure is the generator MANUFACTURING a problem on such posts rather
-        than declaring 0 -- so a valid 0 must always pass, never be forced to
-        find a span.
-      * None -- undeclared. Same live-outage exemption every declared-field
-        check makes (see _parse_value_prop): an unknown argument cannot be
-        grounded, and treating a missing JSON key as an anchor failure would
-        turn one dropped field into a whole-batch regeneration loop.
+      * value_prop 1-12 (a value proposition IS argued): `vp_anchor` must name a
+        VERBATIM span of the post it hooks onto (>= VP_ANCHOR_MIN_WORDS words,
+        normalized substring), verified exactly as the P70 mirror check verifies
+        a mirrored term.
 
-    post_text=None means no post was supplied to check against; the anchor is
-    then taken on trust (the offline-harness posture, mirroring _mirror_honored).
+      * value_prop 0 (a deliberate PERSPECTIVE comment -- NO PROBLEM PRESENT):
+        `vp_anchor` must be a NON-EMPTY, affirmative statement, in the model's
+        own words, of what the post raises INSTEAD of a problem (a win, an
+        announcement, a reflection). This is the crux of the follow-up. Before
+        it, "no problem present" had no representation -- value_prop 0 required
+        an EMPTY anchor, i.e. silence -- so the only content-producing output
+        was "quote a line", and the model reached value_prop 1-12 and anchored
+        to a celebratory line rather than leave the field blank (the manufactured
+        -problem miss the live N=17 audit found: rows 547/544/555). Requiring 0
+        to SPEAK its judgment makes "no problem present" a first-class, equally
+        low-friction choice competing with -- and, on a genuine win, easier and
+        truer than -- rationalizing a value proposition onto a celebration.
+
+    HONEST CEILING, unchanged and stated so the mechanism is not oversold: this
+    checks that 0's declaration is PRESENT and spoken, not that the post truly
+    raises no problem -- relevance is not mechanically checkable (a span proves
+    presence, not relevance; likewise a "no problem" sentence proves the model
+    committed a judgment, not that the judgment is right). The relevance/
+    genericness measurement stays with the #360 advisory judge, deliberately
+    elsewhere; this check enforces only the checkable half of each side.
+
+    Two escapes still take the anchor on trust, both load-bearing:
+      * None -- undeclared value_prop. Same live-outage exemption every declared
+        -field check makes (see _parse_value_prop): an unknown argument cannot be
+        grounded, and treating a missing JSON key as an anchor failure would turn
+        one dropped field into a whole-batch regeneration loop.
+      * post_text=None -- no post was supplied to check against; the anchor is
+        taken on trust (the offline-harness posture, mirroring _mirror_honored).
+        The value_prop-0 non-empty requirement is post-INDEPENDENT, but it is
+        gated behind this same trust posture so the two branches stay uniform and
+        an offline harness that does not populate anchors never spuriously fails.
     PRODUCTION MUST PASS THE POST -- src/generation.py has the row in scope at
     the only call site, and tests_logic.py asserts that call site by source."""
-    if value_prop is None or value_prop == 0:
+    if value_prop is None:
         return CheckResult(ok=True)
     if post_text is None:
         return CheckResult(ok=True)
+    if value_prop == 0:
+        # NO PROBLEM PRESENT must be SPOKEN, not silence. A non-empty anchor is
+        # the whole requirement here -- relevance is the honest ceiling above.
+        if (vp_anchor or "").strip():
+            return CheckResult(ok=True)
+        return CheckResult(ok=False, failures=[
+            "#371 vp_anchor: value_prop 0 is a deliberate perspective comment "
+            "(NO PROBLEM PRESENT), but its vp_anchor is blank. State, in your own "
+            "words, what THIS post raises instead of a problem -- a win, an "
+            "announcement, a reflection -- so declaring 0 is a spoken judgment, "
+            "not a blank field. Do not leave vp_anchor empty; and do not reach "
+            "for a value proposition (1-12) merely to have a line to quote."
+        ])
     if vp_anchor_grounded(vp_anchor or "", post_text):
         return CheckResult(ok=True)
     return CheckResult(ok=False, failures=[
@@ -801,7 +832,8 @@ def check_vp_anchor(value_prop: int | None, vp_anchor: str | None,
         f"of THIS post it hooks onto (THE PURCHASE CHECK). Quote a specific line "
         f"or claim -- at least {VP_ANCHOR_MIN_WORDS} words, verbatim from the "
         f"post -- as vp_anchor, or return value_prop 0 (a deliberate perspective "
-        f"comment) because the post raises no problem this proposition hooks onto."
+        f"comment, stating what the post raises instead) because the post raises "
+        f"no problem this proposition hooks onto."
     ])
 
 

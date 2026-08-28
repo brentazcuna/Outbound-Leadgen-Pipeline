@@ -487,7 +487,7 @@ ACTIVE_RULE_LABELS = [
     ("P103", "surface-parity: both KNOWN_SURFACE_PROBLEMS gaps closed (no new rule)"),
     ("P104", "three moves both reviewers reject sharpened: closer-anchoring (NEW), no-know-it-all (extend not correct), no-projected-problem (follow the energy) (#366)"),
     ("P105", "perspective comment (value_prop 0) is the DEFAULT, not the fall-back exception -- reach for a VP only when THIS post forces it (#368)"),
-    ("P106", "THE PURCHASE CHECK is MECHANICAL: a declared value_prop must name a verbatim post span (vp_anchor), verified like the P70 mirror; ungrounded -> regen -> value_prop 0 (#371)"),
+    ("P106", "THE PURCHASE CHECK is MECHANICAL and TWO-SIDED: a declared value_prop (1-12) must name a verbatim post span (vp_anchor), verified like the P70 mirror; value_prop 0 (NO PROBLEM PRESENT) must carry a non-empty own-words declaration, never a blank anchor; ungrounded -> regen -> value_prop 0 (#371)"),
 ]
 
 

@@ -363,8 +363,10 @@ GENERATION_USER_CONTRACT = (
     "quote the specific line or claim from THIS post, VERBATIM, that the "
     "value proposition hooks onto -- at least four words, copied from the "
     "post's own text. If you cannot point to one, the proposition has no "
-    "purchase here: return value_prop 0 (a perspective comment) with an "
-    'empty vp_anchor. When value_prop is 0, vp_anchor is an empty string>}'
+    "purchase here: return value_prop 0 (a perspective comment). When "
+    "value_prop is 0, vp_anchor is NOT blank -- state, in your own words, "
+    "what this post raises INSTEAD of a problem (a win, an announcement, a "
+    'reflection), so "no problem present" is a spoken judgment>}'
 )
 
 
