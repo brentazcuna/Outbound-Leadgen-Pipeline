@@ -35,11 +35,12 @@ from .mechanical_checks import (COMMENT_SOFT_MAX_WORDS, check_closer_families,
                                 check_family_budget, check_run_lengths,
                                 check_semantic_novelty, check_thesis_budget,
                                 check_value_prop_budget, check_vp_anchor,
+                                check_vp_why_not,
                                 closer_signature, family_allowance,
                                 family_share_report, over_soft_length,
                                 rule5_flags, uses_thesis_vocabulary)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_34.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_35.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 
@@ -366,7 +367,12 @@ GENERATION_USER_CONTRACT = (
     "purchase here: return value_prop 0 (a perspective comment). When "
     "value_prop is 0, vp_anchor is NOT blank -- state, in your own words, "
     "what this post raises INSTEAD of a problem (a win, an announcement, a "
-    'reflection), so "no problem present" is a spoken judgment>}'
+    'reflection), so "no problem present" is a spoken judgment>, '
+    '"vp_why_not": "<CONTRASTIVE CHECK [#377]: when value_prop is 1-12, name '
+    "the next-most-plausible value proposition(s) and say why they do NOT hook "
+    "onto THIS post. If you cannot rule the alternatives out -- if they hook as "
+    "well as your choice -- the post forces no value proposition: return "
+    'value_prop 0. When value_prop is 0, vp_why_not is an empty string>}'
 )
 
 
@@ -645,6 +651,17 @@ def _parse_vp_anchor(result: dict) -> str:
     return raw.strip() if isinstance(raw, str) else ""
 
 
+def _parse_vp_why_not(result: dict) -> str:
+    """PURE [#377]: the declared vp_why_not -- the contrast, why the next-most-
+    plausible value proposition(s) do not hook onto this post -- as a stripped
+    string, or "" when absent or not a string. Same shape as _parse_vp_anchor:
+    it is only ever consumed by check_vp_why_not, a no-op for value_prop 0/None,
+    so a missing field is simply the empty string, which is exactly what
+    check_vp_why_not fails for a declared value_prop of 1-12."""
+    raw = result.get("vp_why_not", "")
+    return raw.strip() if isinstance(raw, str) else ""
+
+
 def _generate_one(system: str, row: dict, max_cycles: int,
                   closer_counts: dict[str, int] | None = None,
                   family_counts: dict[int, int] | None = None,
@@ -703,6 +720,7 @@ def _generate_one(system: str, row: dict, max_cycles: int,
     draft_move: int | None = None
     draft_vp: int | None = None
     draft_vp_anchor: str = ""       # [#371] the draft's declared purchase anchor
+    draft_vp_why_not: str = ""      # [#377] the draft's declared contrast
     # [P77] True when the PREVIOUS attempt's draft failed because it needs a
     # different closer/family, not a merely-different wording of the one it
     # already has. Set from the previous attempt's novelty/budget results
@@ -744,12 +762,13 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                 "Edit the draft MINIMALLY to fix exactly those failures. Preserve the "
                 "wording, angle, and closer everywhere a failure does not force a change. "
                 'Return JSON: {"comment": "...", "mirrored_terms": [...], "closer_move": N, '
-                '"value_prop": N, "vp_anchor": "..."} '
+                '"value_prop": N, "vp_anchor": "...", "vp_why_not": "..."} '
                 f"-- carry over your original mirror declarations {draft_mirrored} for any "
                 f"term still present, and carry over closer_move {draft_move}, value_prop "
-                f"{draft_vp}, and vp_anchor {draft_vp_anchor!r} unchanged (a minimal edit "
-                f"does not change which value proposition the comment argues or the post "
-                f"span it hooks onto)."
+                f"{draft_vp}, vp_anchor {draft_vp_anchor!r}, and vp_why_not "
+                f"{draft_vp_why_not!r} unchanged (a minimal edit does not change which "
+                f"value proposition the comment argues, the post span it hooks onto, or "
+                f"why the alternatives do not)."
             )
         else:
             call_system = system
@@ -777,6 +796,7 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         closer_move = _parse_closer_move(result if isinstance(result, dict) else {})
         value_prop = _parse_value_prop(result if isinstance(result, dict) else {})
         vp_anchor = _parse_vp_anchor(result if isinstance(result, dict) else {})
+        vp_why_not = _parse_vp_why_not(result if isinstance(result, dict) else {})
         # [P77] D2: 0 is a real declaration, not "undeclared". Family 0 means
         # a deliberate no-closer comment and value_prop 0 means a deliberate
         # perspective comment -- both documented in _parse_closer_move's and
@@ -798,6 +818,12 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             # inherited anchor was already grounded -- carrying it keeps the
             # value proposition and its post span aligned across the edit.
             vp_anchor = draft_vp_anchor
+        if repairing and not vp_why_not:
+            # [#377] Same as vp_anchor: a minimal edit rarely re-derives the
+            # contrast, so inherit the draft's. Repair never runs on a why-not
+            # FAILURE (it joins draft_needs_new_closer below, forcing a full
+            # regen), so the inherited contrast was already spoken.
+            vp_why_not = draft_vp_why_not
         if repairing and not mirrored:
             # A minimal edit rarely re-declares; inherit the draft's mirror
             # list (extra declarations are harmless -- the check only uses
@@ -842,6 +868,14 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         # (check_vp_anchor). post_text is REQUIRED here exactly as it is for the
         # mirror check; tests_logic.py asserts this call site by source.
         anchor = check_vp_anchor(value_prop, vp_anchor, post_text=row.get("Post_Text") or "")
+        # [#377] CONTRASTIVE forcing, spoken: a declared value proposition (1-12)
+        # must name why the next-most-plausible VPs do NOT hook onto this post,
+        # or it is regenerated. Same ladder placement, disposition, and post_text
+        # requirement as check_vp_anchor; value_prop 0/None are no-ops. The
+        # teeth are STRUCTURAL (the contrast must be produced) -- whether it is
+        # honest is the #360 judge's call, not this gate's. tests_logic.py
+        # asserts this call site by source.
+        whynot = check_vp_why_not(value_prop, vp_why_not, post_text=row.get("Post_Text") or "")
         # [P74] The house thesis as vocabulary -- one layer beneath the value
         # proposition, because P73 moved the LABEL (VP1 100% -> 59%) and the
         # verifier's wording-reuse flag rate did not move with it (94%).
@@ -876,7 +910,10 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         # a drop -- the same disposition as vp_budget/novelty/thesis. The
         # feedback names value_prop 0 as the honest alternative, so the regen
         # converges on a genuine perspective comment far more often than a drop.
-        hard_ok = check.ok and novelty.ok and vp_budget.ok and thesis.ok and anchor.ok
+        # [#377] whynot.ok is HARD, same rail as anchor.ok: an unspoken contrast
+        # is the manufactured-problem tell the vp_anchor probe left uncured.
+        hard_ok = (check.ok and novelty.ok and vp_budget.ok and thesis.ok
+                   and anchor.ok and whynot.ok)
         soft = over_soft_length(comment)
         if hard_ok and soft is None:
             # short enough AND hard-clean -- accept fast path. [#223]
@@ -896,12 +933,15 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             feedback = f"shorten to at most {COMMENT_SOFT_MAX_WORDS} words (currently {soft})"
             draft, draft_mirrored, draft_move, draft_vp = comment, mirrored, closer_move, value_prop
             draft_vp_anchor = vp_anchor
+            draft_vp_why_not = vp_why_not
             draft_needs_new_closer = False
             continue
         feedback = "; ".join(check.failures + novelty.failures + budget.failures
-                             + vp_budget.failures + thesis.failures + anchor.failures)
+                             + vp_budget.failures + thesis.failures + anchor.failures
+                             + whynot.failures)
         draft, draft_mirrored, draft_move, draft_vp = comment, mirrored, closer_move, value_prop
         draft_vp_anchor = vp_anchor
+        draft_vp_why_not = vp_why_not
         # [P77] D1 continued: this attempt's closer-type failures decide
         # whether attempt+1 is allowed to repair. novelty/budget are the two
         # checks whose failure means the closer/move itself must change, so
@@ -911,8 +951,12 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         # ungrounded value proposition (the honest fix is a real quote or a
         # switch to value_prop 0, both of which change the argument) -- sending
         # it through repair would burn an attempt on a task repair forbids.
+        # [#377] A why-not failure joins them for the same reason as anchor:
+        # repair preserves the argument, so it cannot supply a contrast the
+        # draft never reasoned (the honest fix is to produce the why-not or
+        # switch to value_prop 0) -- route it to a full regen, not repair.
         draft_needs_new_closer = (bool(novelty.failures) or bool(budget.failures)
-                                  or bool(anchor.failures))
+                                  or bool(anchor.failures) or bool(whynot.failures))
     # [#221, from #220] Ladder exhausted. A hard-clean-but-over-soft fallback
     # is QUEUED, never dropped -- so a stubborn length overage costs no
     # supply and never enters the B4 >50% set. Only a genuine hard failure
