@@ -1,0 +1,33 @@
+name: Probe vp_anchor (#371, manual, one-off)
+
+# Regenerates four still-UNPOSTED live-queue rows under the P106 vp_anchor
+# mechanism and prints old-vs-new to the log. READ-ONLY: writes nothing to the
+# sheet or any pipeline tab, needs no Google credentials -- only ANTHROPIC_API_KEY.
+# A bare dispatch is a DRY RUN (plan only); set confirm=yes to make billed calls.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type yes to make LIVE billed Anthropic calls (<=12). Blank = dry run, no spend."
+        required: false
+        default: ""
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      # CONFIRM goes through env, not ${{ }} interpolation into the shell:
+      # a workflow_dispatch input is attacker-controllable by anyone who can
+      # trigger the workflow, so interpolating it directly would be injection.
+      # probe_vp_anchor_371.py re-checks PROBE_CONFIRM itself.
+      - run: python probe_vp_anchor_371.py
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          PROBE_CONFIRM: ${{ inputs.confirm }}
