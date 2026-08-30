@@ -778,6 +778,10 @@ MODEL_KEYS_CONSUMED = frozenset({
     # Arm-independent: these registries account for what assemble_row consumes,
     # not for which arm produced it.
     "Qualification_Type",
+    # Primary_Conversation_Lane [#382] -- assemble_row reads it (scored.get) into
+    # the Conversation_Lane column on V2 rows; absent on V1, where the rubric_id
+    # gate leaves the lane blank. One of the few fields that comes FROM the model.
+    "Primary_Conversation_Lane",
 })
 
 # Model keys we KNOWINGLY throw away, with the reason for each. Being on this
@@ -806,16 +810,26 @@ MODEL_KEYS_CONSUMED = frozenset({
 # schema drift) still surfaces in the unmapped report:
 #   Core_Score           recomputed by _verify_scores_v2 into Total_Score (the
 #                        reused carry field); the model's own value is advisory.
-#   Primary_Conversation_Lane, Secondary_Lane, Lane_Priority, Lane_Reason
-#                        conversation-lane CLASSIFICATION -- descriptive only,
-#                        never changes score/qualification. Conversation_Lane /
-#                        Lane_Priority COLUMNS ride from the lane's own metadata
-#                        (a go-live wiring), not from these advisory model keys.
+#   Primary_Conversation_Lane
+#                        NO LONGER DROPPED (#382): CONSUMED by assemble_row into
+#                        the Conversation_Lane column. It is one of the few fields
+#                        that legitimately comes FROM the model. Removed from this
+#                        set so the row's lane classification is a real mapping,
+#                        not a silent discard, and so a schema change to it would
+#                        surface. Descriptive only -- never changes score/quals.
+#   Secondary_Lane, Lane_Reason
+#                        conversation-lane CLASSIFICATION detail with no column;
+#                        descriptive only, never changes score/qualification.
+#   Lane_Priority        the MODEL's own priority output -- deliberately NOT
+#                        trusted: the Lane_Priority column is looked up from the
+#                        ratified taxonomy (apify_client.lane_priority_for) for the
+#                        classified lane, so the model's value is discarded on
+#                        purpose (#382).
 #   Primary_HU_Signal, Comment_Angle
 #                        advisory generation hints; no column consumes them yet.
 #   Missing_Timing_Data  a model self-report; the orchestrator computes timing.
 MODEL_KEYS_INTENTIONALLY_DROPPED_V2 = frozenset({
-    "Core_Score", "Primary_Conversation_Lane", "Secondary_Lane", "Lane_Priority",
+    "Core_Score", "Secondary_Lane", "Lane_Priority",
     "Lane_Reason", "Primary_HU_Signal", "Comment_Angle", "Missing_Timing_Data",
 })
 MODEL_KEYS_INTENTIONALLY_DROPPED = frozenset({
@@ -861,6 +875,21 @@ def assemble_row(record: dict, scored: dict, scrape_time: datetime,
     removing it."""
     age_hours, engage_before = compute_times(record, scrape_time)
     full_text = record["POST_TEXT_FULL"] or ""
+    # Conversation lane (#382): on V2 rows the lane is one of the few fields that
+    # legitimately comes FROM the model -- the V2 rubric classifies a
+    # Primary_Conversation_Lane on every row and it was previously DROPPED. The
+    # Conversation_Lane /
+    # Lane_Priority sheet columns used to ride from record lane metadata, which is
+    # blank because one keyword scrape lane spans every topic. Persist the model's
+    # classification instead; look Lane_Priority up from the ratified taxonomy
+    # (never trust the model's own Lane_Priority output). Descriptive only -- this
+    # touches no score/qualification/ACTION. V1 rows have no lane taxonomy, so they
+    # stay blank exactly as before (rubric_id gate + V1 rubric never emits the key).
+    v2_lane = ""
+    v2_lane_priority = ""
+    if rubric_id == apify_client.RUBRIC_V2:
+        v2_lane = (scored.get("Primary_Conversation_Lane") or "").strip()
+        v2_lane_priority = apify_client.lane_priority_for(v2_lane) if v2_lane else ""
     return {
         "Scrape_Date": scrape_time.date().isoformat(),
         "Post_Date": record["POST_DATE"],
@@ -909,12 +938,12 @@ def assemble_row(record: dict, scored: dict, scrape_time: datetime,
         # V2 dual-output fields [#293/#296]. The arm stamp is ALWAYS written,
         # keyed by rubric_id (V1 rows carry the V1 pin, V2 rows the V2 pin), so
         # every row self-describes its scorer. Conversation_Lane/Lane_Priority
-        # ride from the record's lane metadata when a V2 lane supplies it (blank
-        # today, blank on V1 -- see core.SCORED_POSTS_COLUMNS). Qualification_Type
-        # is what _verify_scores_v2 DERIVED (blank on V1, which never sets it).
+        # carry the model's per-post classification on V2 rows (#382, computed
+        # above); blank on V1, which has no lane taxonomy. Qualification_Type is
+        # what _verify_scores_v2 DERIVED (blank on V1, which never sets it).
         "Scoring_Rubric_Version": RUBRIC_STAMPS[rubric_id],
-        "Conversation_Lane": record.get("CONVERSATION_LANE", ""),
-        "Lane_Priority": record.get("LANE_PRIORITY", ""),
+        "Conversation_Lane": v2_lane,
+        "Lane_Priority": v2_lane_priority,
         "Qualification_Type": scored.get("Qualification_Type", ""),
         # Discovery_Source [#347] -- the SOURCING axis. Rides from the record's
         # own DISCOVERY_SOURCE when a lane supplies it (the #348 PW lane sets
