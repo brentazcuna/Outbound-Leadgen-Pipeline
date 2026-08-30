@@ -865,6 +865,58 @@ check("assemble_row: the V2 pin differs from the V1 pin (the two arms are "
       _asm_v2_row["Scoring_Rubric_Version"] != _asm_row_out["Scoring_Rubric_Version"],
       str((_asm_v2_row["Scoring_Rubric_Version"], _asm_row_out["Scoring_Rubric_Version"])))
 
+# ---- Conversation lane persisted from the model on V2 rows [#382] -----------
+# The model classifies Primary_Conversation_Lane on every V2 row; before #382 it
+# was DROPPED and Conversation_Lane/Lane_Priority rode from blank scrape-lane
+# metadata, so both columns were empty on every live V2 row (audit Aug 24-29).
+# Now the model's classification fills Conversation_Lane, and Lane_Priority is
+# LOOKED UP from the ratified taxonomy for that lane -- never the model's own
+# Lane_Priority output.
+from src.apify_client import lane_priority_for as _lpf
+# The model deliberately reports a WRONG Lane_Priority to prove the row ignores it.
+_asm_v2_lane_scored = {"F1_Score": 30, "F2_Score": 22, "F3_Score": 10,
+                       "ACTION": "Skip", "Qualification_Type": "model-said-wrong",
+                       "Primary_Conversation_Lane": "Accreditation",
+                       "Lane_Priority": "P3-WRONG"}
+_verify_scores(_asm_v2_lane_scored, "v2")
+_asm_v2_lane_row = _asm_row(_asm_record, _asm_v2_lane_scored, _asm_scrape_time, "v2")
+check("assemble_row: a V2 row's Conversation_Lane is the model's "
+      "Primary_Conversation_Lane, no longer blank (#382)",
+      _asm_v2_lane_row["Conversation_Lane"] == "Accreditation",
+      _asm_v2_lane_row["Conversation_Lane"])
+check("assemble_row: a V2 row's Lane_Priority is looked up from the taxonomy "
+      "(P1 for Accreditation), NOT the model's own Lane_Priority output",
+      _asm_v2_lane_row["Lane_Priority"] == _lpf("Accreditation") == "P1",
+      str((_asm_v2_lane_row["Lane_Priority"], _lpf("Accreditation"))))
+# Descriptive only: adding the lane changes NOTHING about the scored decision.
+# Same F-scores as _asm_v2_scored above (which carried no lane) -> identical
+# ACTION and derived Qualification_Type.
+check("assemble_row: persisting the lane leaves ACTION and Qualification_Type "
+      "untouched -- classification is descriptive only (#382 / rubric rule)",
+      _asm_v2_lane_row["ACTION"] == _asm_v2_row["ACTION"]
+      and _asm_v2_lane_row["Qualification_Type"] == _asm_v2_row["Qualification_Type"],
+      str((_asm_v2_lane_row["ACTION"], _asm_v2_lane_row["Qualification_Type"])))
+# A lane the model invents outside the taxonomy carries a blank priority, never a
+# fabricated one (exceptions default closed).
+_asm_v2_badlane = dict(_asm_v2_lane_scored, Primary_Conversation_Lane="Made Up Lane")
+_verify_scores(_asm_v2_badlane, "v2")
+_asm_v2_badlane_row = _asm_row(_asm_record, _asm_v2_badlane, _asm_scrape_time, "v2")
+check("assemble_row: an off-taxonomy lane name keeps Conversation_Lane (the "
+      "model's word) but leaves Lane_Priority blank, never guessed (#382)",
+      _asm_v2_badlane_row["Conversation_Lane"] == "Made Up Lane"
+      and _asm_v2_badlane_row["Lane_Priority"] == "",
+      str((_asm_v2_badlane_row["Conversation_Lane"], _asm_v2_badlane_row["Lane_Priority"])))
+# The rubric_id gate is load-bearing: a V1 row IGNORES a model lane even if one
+# is present, because V1 has no conversation-lane taxonomy.
+_asm_v1_withlane = _asm_row(
+    _asm_record, dict(_asm_scored_bare, Primary_Conversation_Lane="Accreditation"),
+    _asm_scrape_time)   # default rubric_id -> V1
+check("assemble_row: a V1 row leaves Conversation_Lane/Lane_Priority blank even "
+      "when a model lane is present (the rubric_id gate, #382)",
+      _asm_v1_withlane["Conversation_Lane"] == ""
+      and _asm_v1_withlane["Lane_Priority"] == "",
+      str((_asm_v1_withlane["Conversation_Lane"], _asm_v1_withlane["Lane_Priority"])))
+
 # ---- unmapped model keys: name the silent drop [2026-08-06] ----------------
 # assemble_row is a hand-written dict and SCORED_POSTS_COLUMNS is a separate
 # statement of the same schema, so a key the model produces and the row omits

@@ -589,6 +589,26 @@ V2_CONVERSATION_LANES: list[tuple[str, str, tuple[str, ...]]] = [
 ]
 
 
+# name -> priority, derived from the ratified taxonomy so the two cannot drift.
+# The lane NAMES here are exactly the strings the V2 rubric's Lane Classification
+# table tells the model to emit as Primary_Conversation_Lane (rubric rows for
+# Strategic Planning ... Other), which is what makes the model's classification
+# resolvable here without a translation table.
+_LANE_PRIORITY_BY_NAME: dict[str, str] = {
+    name: priority for name, priority, _terms in V2_CONVERSATION_LANES
+}
+
+
+def lane_priority_for(lane_name: str) -> str:
+    """Resolve a conversation-lane NAME to its ratified Lane_Priority. Pure, no I/O.
+    The taxonomy (V2_CONVERSATION_LANES) is the single source of truth for the
+    priority; the model's own Lane_Priority output is NOT trusted (#382). An
+    unknown/blank/unmatched name -> "" (blank), never a guessed priority: a lane
+    the model invents outside the taxonomy carries no priority rather than a
+    fabricated one."""
+    return _LANE_PRIORITY_BY_NAME.get((lane_name or "").strip(), "")
+
+
 def _v2_query_pool() -> list[str]:
     """The V2 lane's scrape queries: every term of every ACTIVE (non-Inactive)
     conversation lane, deduped and order-preserved. Pure, derived from the
