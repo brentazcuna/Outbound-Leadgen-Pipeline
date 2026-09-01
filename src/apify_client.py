@@ -647,25 +647,35 @@ def lane_priority_for(lane_name: str) -> str:
     return _LANE_PRIORITY_BY_NAME.get((lane_name or "").strip(), "")
 
 
-def _v2_query_pool() -> list[str]:
-    """The V2 lane's scrape queries: every term of every ACTIVE (non-Inactive)
-    conversation lane, deduped and order-preserved. Pure, derived from the
-    taxonomy so the two cannot drift. These were Derek's concept terms verbatim
-    (#304 fire-verbatim), and the SURVIVORS still ship exactly as written -- no
-    hygiene, no reweighting. #389 is the one authorised exception to "no
-    dropping": 15 P1+P2 terms measured wrong-population (13 mode-2 with 0 eligible
-    AND 0 ICP authors, plus 2 borderline cut after an author re-check -- see the
-    prune header on V2_CONVERSATION_LANES) were pruned, Brent-owned, because the
-    trial has now produced the data #304 was waiting on. Cost is
-    still handled lane-neutrally by the maxPosts depth cut on V2_LANE (#309), not
-    by trimming this list further."""
+def _v2_dedup_terms(include) -> list[str]:
+    """Deduped, order-preserved terms of every ACTIVE (non-Inactive) conversation
+    lane for which include(name, priority) is True. The single scan both the full
+    pool and each #388 sub-pool are derived from, so their dedup/order rule cannot
+    drift apart. Pure, derived from the taxonomy."""
     seen: dict[str, None] = {}
-    for _name, priority, terms in V2_CONVERSATION_LANES:
+    for name, priority, terms in V2_CONVERSATION_LANES:
         if priority == LANE_PRIORITY_INACTIVE:
+            continue
+        if not include(name, priority):
             continue
         for term in terms:
             seen.setdefault(term, None)
     return list(seen)
+
+
+def _v2_query_pool() -> list[str]:
+    """The full V2 topic pool: every term of every ACTIVE conversation lane,
+    deduped and order-preserved. These were Derek's concept terms verbatim (#304
+    fire-verbatim), and the SURVIVORS still ship exactly as written -- no hygiene,
+    no reweighting. #389 is the one authorised exception to "no dropping": 15
+    P1+P2 terms measured wrong-population (13 mode-2 with 0 eligible AND 0 ICP
+    authors, plus 2 borderline cut after an author re-check -- see the prune
+    header on V2_CONVERSATION_LANES) were pruned, Brent-owned, because the trial
+    has now produced the data #304 was waiting on. Since #388 this union is no
+    longer a lane's query list itself -- it is the P94 marker source and the thing
+    the two sub-pools partition -- but it is still derived from the same one scan
+    (_v2_dedup_terms), so it cannot drift from them."""
+    return _v2_dedup_terms(lambda _name, _priority: True)
 
 
 # count: v2_queries = 71
@@ -684,9 +694,12 @@ V2_QUERIES = _v2_query_pool()
 #     cross-code dup with 67 = ZERO by construction -> a ["67","69"] union is
 #     cleanly additive, only the existing post-id dedup needed).
 #   * Literacy + all P3 (43 terms) -> V2_LANE, UNCHANGED: code ["67"], maxPosts 3.
-#     Code 69 adds no LITERACY supply (the industry-code-lanes-add-no-eligible
-#     finding still holds for that population) and P3 was never probed, so
-#     neither the code nor the depth moves here.
+#     Two SEPARATE reasons, one per lever (do not conflate them): the CODE stays
+#     ["67"] because code 69 adds no LITERACY supply (the industry-code-lanes-add-
+#     no-eligible finding still holds for that population) and P3 was never
+#     probed; the DEPTH stays 3 because Literacy is already scraped at maxPosts 20
+#     by Lane A (code 67), so raising it here would be redundant, and P3 has no
+#     measured pin. So neither lever moves on this remainder.
 # Population-breadth (67+69) and depth (maxPosts) are ORTHOGONAL levers that
 # STACK (#388): 69 feeds exactly the P1+P2 lanes V2P deepens. This is the
 # ticket's preferred "dedicated P1+P2 lane" cut, NOT a lane-wide maxPosts bump
@@ -709,19 +722,13 @@ def _v2_is_p1p2_nonlit(name: str, priority: str) -> bool:
 
 
 def _v2_query_subpool(want_p1p2_nonlit: bool) -> list[str]:
-    """One side of the #388 split of _v2_query_pool(), same dedup/order rule.
-    want_p1p2_nonlit True -> the 28 P1+P2-non-literacy terms (V2P_LANE); False ->
-    the 43 Literacy+P3 terms (V2_LANE). The two are disjoint and their union is
+    """One side of the #388 split of _v2_query_pool(), via the SAME scan
+    (_v2_dedup_terms) so the dedup/order rule cannot diverge. want_p1p2_nonlit
+    True -> the 28 P1+P2-non-literacy terms (V2P_LANE); False -> the 43
+    Literacy+P3 terms (V2_LANE). The two are disjoint and their union is
     V2_QUERIES (a test pins both)."""
-    seen: dict[str, None] = {}
-    for name, priority, terms in V2_CONVERSATION_LANES:
-        if priority == LANE_PRIORITY_INACTIVE:
-            continue
-        if _v2_is_p1p2_nonlit(name, priority) != want_p1p2_nonlit:
-            continue
-        for term in terms:
-            seen.setdefault(term, None)
-    return list(seen)
+    return _v2_dedup_terms(
+        lambda name, priority: _v2_is_p1p2_nonlit(name, priority) == want_p1p2_nonlit)
 
 
 # count: v2p_queries = 28
