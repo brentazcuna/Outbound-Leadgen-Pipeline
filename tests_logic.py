@@ -5494,6 +5494,8 @@ check("V2 binding: an unmapped lane still fails safe to V1 (never V2)",
       str(_ap.rubric_id_for_lane("nonesuch")))
 # BINDING (#385): Lane A now routes to the V2 rubric -- the V1 literacy scorer is
 # retired. The fail-safe default above is the ONLY remaining path to RUBRIC_V1.
+# Mutation-verified: reverting LANE_RUBRICS["A"] to RUBRIC_V1 fails EXACTLY this
+# check and nothing else (the #296 seam tests build their own "V1T" arm).
 check("A binding: Lane A's id is 'A' and routes to the V2 rubric (#385)",
       _ap.lane_id_of(_ap.LANES[0][0]) == "A"
       and _ap.rubric_id_for_lane("A") == _ap.RUBRIC_V2, str(_ap.LANE_RUBRICS))

@@ -777,9 +777,8 @@ LANES = [
 # TOMBSTONE (#385, 2026-09-01): no ACTIVE lane scores on "v1" any more -- Lane A
 # was repointed to RUBRIC_V2 when the V1 literacy scorer was retired. RUBRIC_V1
 # and the v7_patched59 rubric FILE are KEPT DELIBERATELY: DEFAULT_RUBRIC_ID below
-# still resolves every unmapped lane to v1 (the fail-safe), and several checks
-# (surface_preflight.SCORING_PROMPT_PATH, tests' Patch-54 / _umk_declared_v1)
-# read the file. Deleting them is a separate follow-up, not this change.
+# still resolves every unmapped lane to v1 (the fail-safe), and surface_preflight
+# + the offline suite still read the rubric FILE. Deletion is a separate follow-up.
 RUBRIC_V1 = "v1"
 RUBRIC_V2 = "v2"
 
