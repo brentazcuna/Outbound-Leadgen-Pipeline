@@ -283,9 +283,9 @@ TIER2_QUERIES = [
 # count: tier2_queries = 5
 # count: candidate_queries = 13
 # LIVE_QUERIES is the WHOLE-CONFIG sum across LANES, not lane A alone: with the
-# V2 arm (#312) and the PW arm (#343 T6) now active it is lane A's 31 + V2's 73
-# + PW's 20 author URLs = 124.
-# count: live_queries = 124
+# V2 arm (#312) and the PW arm (#343 T6) now active it is lane A's 31 + V2's 71
+# + PW's 20 author URLs = 122.
+# count: live_queries = 122
 # `cell phone policy school district` is still excluded and is now one of FOUR
 # mandate topics that are not queried -- it was excluded on measurement before
 # ever shipping, the other three on measurement after. It was FIVE until P84
@@ -548,25 +548,32 @@ LANE_PRIORITY_INACTIVE = "Inactive"
 # still governs how the surviving terms ship (no reweighting, no hygiene) -- only
 # the membership of the P1+P2 lanes changed, on measured evidence, Brent-owned.
 #
-# #389 PRUNED (13 mode-2 wrong-population terms, 0 eligible AND 0 ICP authors):
-#   Strategic Planning: "board/community input tied to future direction"
-#   Accreditation: "WASC", "Middle States / MSA-CESS", "Cognia", "CIS",
-#     "re-accreditation", "criteria", "commendations", "action plan",
-#     "progress report" (homonym/international-accreditor/generic-jargon noise)
-#   School Improvement: "change management", "evidence of progress"
-#   Curriculum: "program rollout"
+# #389 PRUNED, 15 terms total (V2_QUERIES 86 -> 71):
+#   13 mode-2 wrong-population (0 eligible AND 0 ICP authors):
+#     Strategic Planning: "board/community input tied to future direction"
+#     Accreditation: "WASC", "Middle States / MSA-CESS", "Cognia", "CIS",
+#       "re-accreditation", "criteria", "commendations", "action plan",
+#       "progress report" (homonym/international-accreditor/generic-jargon noise)
+#     School Improvement: "change management", "evidence of progress"
+#     Curriculum: "program rollout"
+#   2 borderline mode-1, cut after the author re-check (#389 action item 3):
+#     Accreditation: "NEASC" (1 unique ICP author but otherwise international-
+#       accreditor noise, same failure mode as WASC/Cognia), "recommendations"
+#       (0 UNIQUE ICP authors -- its one real author is also caught by
+#       "institutional priorities" -- rest generic-word student/SEO/intl tail).
 # Evidence: 'V2 Industry Code Probe' tab §8 (depth-10 month probe, code 67) x
-# 'V2 Yield Rollup' tab (live 7-day, depth 3), cross-validated. See #389.
-# The 9 mode-1 author-discovery survivors are named in V2_AUTHOR_DISCOVERY_TERMS.
+# 'V2 Yield Rollup' tab (live 7-day, depth 3), cross-validated; the borderline
+# re-check joined dataset lKIUVl9DxxvTipea6 per-query to author F1/geo. See #389.
+# The 7 mode-1 author-discovery survivors are named in V2_AUTHOR_DISCOVERY_TERMS.
 V2_CONVERSATION_LANES: list[tuple[str, str, tuple[str, ...]]] = [
     ("Strategic Planning", LANE_PRIORITY_P1, (
         "strategic plan", "strategic planning", "institutional priorities",
         "mission/vision", "future priorities", "planning process",
         "strategy retreat", "schoolwide goals", "action planning")),
     ("Accreditation", LANE_PRIORITY_P1, (
-        "NEASC", "accreditation", "self-study", "visiting team",
+        "accreditation", "self-study", "visiting team",
         "visiting committee", "accreditation review", "standards",
-        "recommendations", "evidence")),
+        "evidence")),
     ("Literacy / Science of Reading", LANE_PRIORITY_P2, (
         "literacy", "Science of Reading", "SoR", "structured literacy",
         "phonics", "LETRS", "reading implementation", "literacy coaching",
@@ -606,14 +613,17 @@ V2_CONVERSATION_LANES: list[tuple[str, str, tuple[str, ...]]] = [
 # the #387 F1=45 tracked-author promotion loop. They are kept in the query pool
 # for that reason, NOT because they yield comment supply; do not read a low
 # eligible-post yield on these as a reason to cut them (that is the #387 signal,
-# not noise). The four marked BORDERLINE surfaced only 1-2 ICP authors and skew
-# generic/international -- re-check against live author data before the next
-# prune (open item on #389). This set is a proper subset of V2_QUERIES; a test
-# pins that so the annotation cannot drift out of the pool silently.
+# not noise). The 4 originally-borderline terms were re-checked against live
+# author data (#389 action item 3): "visiting team" and "visiting committee" are
+# KEPT -- each surfaces unique US school leaders (a Head of School at F1=45, two
+# Exec Directors), and "visiting team" even yielded an eligible post; "NEASC" and
+# "recommendations" were CUT (see the prune header above). This set is a proper
+# subset of V2_QUERIES; a test pins that so the annotation cannot drift out of
+# the pool silently.
 V2_AUTHOR_DISCOVERY_TERMS: frozenset[str] = frozenset({
     "mission/vision", "planning process", "strategy retreat", "action planning",
     "continuous improvement",
-    "NEASC", "visiting team", "visiting committee", "recommendations",  # BORDERLINE
+    "visiting team", "visiting committee",  # re-checked, kept (#389 item 3)
 })
 
 
@@ -657,7 +667,7 @@ def _v2_query_pool() -> list[str]:
     return list(seen)
 
 
-# count: v2_queries = 73
+# count: v2_queries = 71
 V2_QUERIES = _v2_query_pool()
 
 # The V2 lane, ready to activate. Same keyword actor and same industry code (67)
@@ -684,7 +694,7 @@ V2_QUERIES = _v2_query_pool()
 V2_LANE = ("V2: multi-topic Topic Discovery",
            V2_QUERIES,
            # maxPosts 3 is the cost-fit (#309, raised 2->3 on activation by
-           # Brent's call, 2026-08-24): all 73 terms still fire every day
+           # Brent's call, 2026-08-24): all 71 terms still fire every day
            # (lane-neutral, #304 as narrowed by #389's prune), only at reduced
            # depth, so spend stays within the Apify cap (the lane at depth 20 was
            # ~$206/mo when it held 86 terms; at depth 3 the whole V1+V2 envelope
@@ -692,7 +702,7 @@ V2_LANE = ("V2: multi-topic Topic Discovery",
            # the ceiling). Applied LANE-WIDE -- one key on the lane's overrides,
            # not per-term -- and _run_scrape + theoretical_max_records both
            # already honour a lane's own maxPosts, so B7's ceiling recomputes to
-           # 31x20 + 73x3 = 839 automatically, with no hand-edited threshold.
+           # 31x20 + 71x3 = 833 automatically, with no hand-edited threshold.
            {"authorsIndustryId": ["67"], "postedLimit": "24h", "maxPosts": 3})
 # === end V2 wiring =========================================================
 
@@ -712,9 +722,9 @@ V2_LANE = ("V2: multi-topic Topic Discovery",
 # (Brent's call, accepting that a cap exhaustion can starve the live V1 lane
 # until the Apify reset). main.py scrapes V2_LANE exactly like lane A, records
 # carry LANE "V2", rubric_id_for_lane routes them to the V2 rubric (LANE_RUBRICS),
-# and scoring stamps every row V2. It ADDS 73 queries at maxPosts 3 (the #309
-# cost-fit -- all 73 fire daily, only at reduced depth; was 86 before #389's
-# 13-term prune), so theoretical_max_records is now 31x20 + 73x3 = 839 and B7's
+# and scoring stamps every row V2. It ADDS 71 queries at maxPosts 3 (the #309
+# cost-fit -- all 71 fire daily, only at reduced depth; was 86 before #389's
+# 15-term prune), so theoretical_max_records is now 31x20 + 71x3 = 833 and B7's
 # ceiling recomputes automatically (no hand-edited threshold).
 #
 # TO REVERT: re-comment the `V2_LANE,` line below -- a one-line, control-flow-free
@@ -896,8 +906,8 @@ def is_profile_lane(lane_id: str) -> bool:
 
 # B7 (volume anomaly) ceiling, DERIVED from the configuration it bounds rather
 # than written down. A literal just moves the trap: the live config is now lane A
-# (31 queries x 20) + the V2 arm (73 queries x 3) + the PW arm (20 authors x 3)
-# = 899, so a literal tuned to yesterday's 620 would trip on the first run, and
+# (31 queries x 20) + the V2 arm (71 queries x 3) + the PW arm (20 authors x 3)
+# = 893, so a literal tuned to yesterday's 620 would trip on the first run, and
 # any literal trips again the
 # moment someone changes a lane -- and whoever changes it will not be thinking
 # about B7.
@@ -916,9 +926,9 @@ def is_profile_lane(lane_id: str) -> bool:
 # is unchanged: it reads BASE_INPUT["maxPosts"], not the lanes, and PW's maxPosts
 # 3 is below lane A's 20 anyway. check_query_count_claims derives all three by
 # CALLING the code, so a stale marker fails the build.
-# count: live_queries = 124
+# count: live_queries = 122
 # count: max_posts = 20
-# count: theoretical_max_records = 899
+# count: theoretical_max_records = 893
 #
 # Derived, B7 is structurally untrippable by any legitimate config change, while
 # still catching exactly what it was built for: the actor returning far more than
@@ -936,8 +946,8 @@ B7_HEADROOM = 1.35   # judgment margin for benign over-delivery, not a measureme
 
 def theoretical_max_records() -> int:
     """The most records one cycle can legitimately return: every query in every
-    lane saturating that LANE'S maxPosts cap. Lane A (31 x 20) + V2 (73 x 3) +
-    PW (20 x 3) = 899 today, with the V2 arm (#312, #389-pruned to 73) and the
+    lane saturating that LANE'S maxPosts cap. Lane A (31 x 20) + V2 (71 x 3) +
+    PW (20 x 3) = 893 today, with the V2 arm (#312, #389-pruned to 71) and the
     PW arm (#343 T6) active.
 
     Per-lane, not BASE_INPUT-wide, because maxPosts is an overridable key and

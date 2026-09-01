@@ -158,15 +158,16 @@ Reconcile against `usageTotalUsd` across the whole run list, always.
 
 ## 3. Keywords
 
-**Live set: 124 queries** — lane A's 31 (`TIER1_QUERIES` 5 + `TIER2_QUERIES` 5 +
+**Live set: 122 queries** — lane A's 31 (`TIER1_QUERIES` 5 + `TIER2_QUERIES` 5 +
 `MANDATE_QUERIES` 8 + `CANDIDATE_QUERIES` 13, on trial since P86) plus the V2
-multi-topic arm's 73 (`V2_QUERIES`), active since #312 (2026-08-24) and pruned
-from 86 by #389 (13 measured wrong-population terms cut), plus the Profile
-Watchlist arm's 20 curated author URLs (`PW_AUTHOR_URLS`), active since #343 T6 —
-author URLs occupy the `queries` slot, so they count here. `src/apify_client.py`.
-<!-- count: live_queries=124 --><!-- count: tier1_queries=5 -->
+multi-topic arm's 71 (`V2_QUERIES`), active since #312 (2026-08-24) and pruned
+from 86 by #389 (15 measured wrong-population terms cut: 13 mode-2 + 2 borderline
+after an author re-check), plus the Profile Watchlist arm's 20 curated author
+URLs (`PW_AUTHOR_URLS`), active since #343 T6 — author URLs occupy the `queries`
+slot, so they count here. `src/apify_client.py`.
+<!-- count: live_queries=122 --><!-- count: tier1_queries=5 -->
 <!-- count: tier2_queries=5 --><!-- count: mandate_queries=8 -->
-<!-- count: candidate_queries=13 --><!-- count: v2_queries=73 -->
+<!-- count: candidate_queries=13 --><!-- count: v2_queries=71 -->
 
 **This line said 18 until 2026-08-13** — it predated P86's 13 candidate
 strings and understated the live set by 42%, in the file CLAUDE.md and the
