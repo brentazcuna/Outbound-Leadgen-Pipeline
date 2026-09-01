@@ -769,10 +769,16 @@ LANES = [
 # (map_record's lane_id arg). scoring resolves record -> lane -> rubric id ->
 # rubric FILE + version pin.
 #
-# TWO RUBRIC IDS today. "v1" is the live literacy /80 rubric every current lane
-# scores on; "v2" is the multi-topic /100 arm (#294/#295). They are strings, not
-# the rubric FILES, so this module stays free of scoring's file paths -- scoring
-# owns the id->path registry (RUBRIC_PATHS).
+# TWO RUBRIC IDS. "v1" is the legacy literacy /80 rubric; "v2" is the multi-topic
+# /100 arm (#294/#295). They are strings, not the rubric FILES, so this module
+# stays free of scoring's file paths -- scoring owns the id->path registry
+# (RUBRIC_PATHS).
+#
+# TOMBSTONE (#385, 2026-09-01): no ACTIVE lane scores on "v1" any more -- Lane A
+# was repointed to RUBRIC_V2 when the V1 literacy scorer was retired. RUBRIC_V1
+# and the v7_patched59 rubric FILE are KEPT DELIBERATELY: DEFAULT_RUBRIC_ID below
+# still resolves every unmapped lane to v1 (the fail-safe), and surface_preflight
+# + the offline suite still read the rubric FILE. Deletion is a separate follow-up.
 RUBRIC_V1 = "v1"
 RUBRIC_V2 = "v2"
 
@@ -792,15 +798,14 @@ DISCOVERY_PROFILE_WATCHLIST = "Profile Watchlist"
 # that risk; do not.
 DEFAULT_RUBRIC_ID = RUBRIC_V1
 
-# The binding itself. Lane A is on V1 explicitly (it would default there anyway;
-# stated so the live arm's rubric is legible, not inferred). The V2 Topic-
-# Discovery lane (V2_LANE, lane id "V2") is bound to RUBRIC_V2 here (#298 go-live)
-# -- a DATA edit, no control-flow change in scoring.run(). This binding is
-# present even while V2_LANE is commented out of LANES: it is harmless when the
-# lane never runs (no record ever carries LANE "V2"), and it means the arm is
-# fully routed the instant the lane is uncommented -- one flip, not two.
+# The binding itself. Lane A is bound to RUBRIC_V2 (#385): the V1 literacy scorer
+# was retired by repointing Lane A here -- a one-line DATA edit, no control-flow
+# change in scoring.run(). V2 is now the sole ACTIVE scorer across every lane
+# (A, V2, PW). The V2 Topic-Discovery lane (V2_LANE, lane id "V2") and the PW
+# lane are bound to RUBRIC_V2 as well; the binding is present even while a lane
+# is commented out of LANES, so uncommenting stays one flip, not two.
 LANE_RUBRICS: dict[str, str] = {
-    "A": RUBRIC_V1,
+    "A": RUBRIC_V2,   # #385: repointed from RUBRIC_V1 (V1 literacy scorer retired)
     "V2": RUBRIC_V2,
     # PW (#348): the Profile Watchlist arm scores on the SAME multi-topic V2
     # rubric as the keyword V2 lane -- the pilot's economic case is measured

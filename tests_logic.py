@@ -3614,6 +3614,10 @@ try:
     _prompts_seen = []          # (system_prompt) captured per model call
     try:
         _ac296.LANE_RUBRICS["V2T"] = _ac296.RUBRIC_V2   # a V2 lane, as data
+        # A V1 lane, as data. Since #385 no PRODUCTION lane is bound to V1 (Lane
+        # A was repointed to V2), so the V1 arm of this routing-seam test is
+        # constructed here rather than borrowed from LANES -- symmetric with V2T.
+        _ac296.LANE_RUBRICS["V1T"] = _ac296.RUBRIC_V1
         # Distinct prompt per rubric FILE, so the two arms are separable by the
         # system string the model receives.
         _sc.build_system_prompt = lambda path=None: (
@@ -3640,9 +3644,9 @@ try:
             append_rows=lambda tab, data, expected_width=None: (
                 _mix_appended.extend(data), len(data))[1],
         )
-        # Two V1-lane records (LANE "A") and one V2-lane record (LANE "V2T").
-        _r_v1a = dict(_comp_record(11, url="https://li/v1a"), LANE="A")
-        _r_v1b = dict(_comp_record(12, url="https://li/v1b"), LANE="A")
+        # Two V1-lane records (LANE "V1T") and one V2-lane record (LANE "V2T").
+        _r_v1a = dict(_comp_record(11, url="https://li/v1a"), LANE="V1T")
+        _r_v1b = dict(_comp_record(12, url="https://li/v1b"), LANE="V1T")
         _r_v2 = dict(_comp_record(13, url="https://li/v2"), LANE="V2T")
         _mix_sum = _sc.run([_r_v1a, _r_v2, _r_v1b], _iso_t, _NS2(scoring_batch_size=12))
         _by_url = {r["Post_URL"]: r for r in _mix_sum["rows"]}
@@ -5488,6 +5492,13 @@ check("V2 binding: an unmapped lane still fails safe to V1 (never V2)",
       _ap.rubric_id_for_lane("nonesuch") == _ap.RUBRIC_V1
       and _ap.rubric_id_for_lane("") == _ap.RUBRIC_V1,
       str(_ap.rubric_id_for_lane("nonesuch")))
+# BINDING (#385): Lane A now routes to the V2 rubric -- the V1 literacy scorer is
+# retired. The fail-safe default above is the ONLY remaining path to RUBRIC_V1.
+# Mutation-verified: reverting LANE_RUBRICS["A"] to RUBRIC_V1 fails EXACTLY this
+# check and nothing else (the #296 seam tests build their own "V1T" arm).
+check("A binding: Lane A's id is 'A' and routes to the V2 rubric (#385)",
+      _ap.lane_id_of(_ap.LANES[0][0]) == "A"
+      and _ap.rubric_id_for_lane("A") == _ap.RUBRIC_V2, str(_ap.LANE_RUBRICS))
 
 # OVERRIDES: freshness is a real actor key; geography is NOT an actor key here
 # (it lives in the V2 rubric), so the third tuple carries no country/geo field --

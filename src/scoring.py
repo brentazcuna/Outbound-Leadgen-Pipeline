@@ -34,6 +34,11 @@ from .core import (
     normalize_url, parse_date, rows_to_dicts,
 )
 
+# TOMBSTONE (#385): the v7 literacy rubric is RETIRED as an active scorer -- no
+# lane routes to RUBRIC_V1 since Lane A was repointed to V2. This path and the
+# RUBRIC_V1 entries in the registries below are kept ONLY for the fail-safe
+# (apify_client.DEFAULT_RUBRIC_ID -> v1) and surface_preflight parity. Marking
+# the rubric FILE itself + deleting these is a separate follow-up (via rubric-patcher).
 RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_v7_patched59.md"
 # The V2 multi-topic scoring rubric FILE (#295). Same directory / naming as V1;
 # surface_preflight.SCORING_PROMPT_PATH_V2 is the parity-checked twin of this
