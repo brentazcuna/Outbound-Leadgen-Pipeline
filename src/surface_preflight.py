@@ -1910,6 +1910,10 @@ def _derived_counts() -> dict[str, int]:
         # is inert (commented out of LANES) so the marker beside V2_QUERIES stays
         # honest; it is NOT part of live_queries until the lane is activated.
         "v2_queries": len(ac.V2_QUERIES),
+        # #388 split of the V2 topic pool: two sub-pools that partition V2_QUERIES.
+        # Counted here so the `count:` markers on their definitions are checked.
+        "v2p_queries": len(ac.V2_P1P2_QUERIES),
+        "v2_remainder_queries": len(ac.V2_REMAINDER_QUERIES),
         "live_queries": sum(len(queries) for _, queries, _ in ac.LANES),
         "lanes": len(ac.LANES),
         "max_posts": ac.BASE_INPUT["maxPosts"],

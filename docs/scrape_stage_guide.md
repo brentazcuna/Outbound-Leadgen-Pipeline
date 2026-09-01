@@ -147,7 +147,12 @@ change, not after it.
 3. **`authorsIndustryId: ["67"]` is the most load-bearing filter in lane A.**
    Both candidates lacked it and both returned vendor-heavy, off-ICP
    populations immediately (9 of 10 vendor promos on sandhive). Code 69 instead
-   of 67 once produced **1 eligible post in a day**.
+   of 67 once produced **1 eligible post in a day** — but that was code 69 as a
+   *replacement* for 67 on the **literacy** lane. #381 §8 / #388 measured code 69
+   *paired with* 67 on the **P1+P2** query set at **12.2% US/CA-eligible** (2nd
+   after 67), so it now runs as an ADDITIVE code on `V2P_LANE` (`["67","69"]`).
+   The "1/day" finding is scoped to literacy-lane replacement; do not read it as
+   an argument against the P1+P2 pairing.
 
 **Also: undisclosed child actors exist.** lofomachines silently spawns a Google
 SERP scraper billed separately; it made a $0.073 estimate land at $0.090.
@@ -165,9 +170,20 @@ from 86 by #389 (15 measured wrong-population terms cut: 13 mode-2 + 2 borderlin
 after an author re-check), plus the Profile Watchlist arm's 20 curated author
 URLs (`PW_AUTHOR_URLS`), active since #343 T6 — author URLs occupy the `queries`
 slot, so they count here. `src/apify_client.py`.
+
+**#388 split the 71 V2 terms across TWO lanes (query total unchanged):** the 28
+P1+P2-non-literacy terms (`V2_P1P2_QUERIES`) run in **`V2P_LANE`** at **codes
+`["67","69"]`, maxPosts 10** — measured pinning the depth-3 cap 75% of query-days
+at ~8.7 eligible/day (#388), with code 69 measured 12.2% US/CA-eligible and 93%
+of its eligibles in P1+P2 (#381 §8). The 43 Literacy+P3 terms
+(`V2_REMAINDER_QUERIES`) stay in **`V2_LANE`** at **code `["67"]`, maxPosts 3**.
+So `theoretical_max_records` is now **1089** (31×20 + 28×10 + 43×3 + 20×3), up
+from 893. Both lanes score on the V2 rubric and carry Discovery_Source "Topic
+Discovery"; the P1+P2 slice is recoverable from the Query column.
 <!-- count: live_queries=122 --><!-- count: tier1_queries=5 -->
 <!-- count: tier2_queries=5 --><!-- count: mandate_queries=8 -->
 <!-- count: candidate_queries=13 --><!-- count: v2_queries=71 -->
+<!-- count: v2p_queries=28 --><!-- count: v2_remainder_queries=43 -->
 
 **This line said 18 until 2026-08-13** — it predated P86's 13 candidate
 strings and understated the live set by 42%, in the file CLAUDE.md and the
