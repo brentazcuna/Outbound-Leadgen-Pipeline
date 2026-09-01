@@ -671,9 +671,68 @@ def _v2_query_pool() -> list[str]:
 # count: v2_queries = 71
 V2_QUERIES = _v2_query_pool()
 
-# The V2 lane, ready to activate. Same keyword actor and same industry code (67)
-# as literacy so the trial is not confounded by a new data source at first (spec
-# #292 user story 3); a broader/different code is a later sourcing decision.
+# #388 LANE SPLIT: the V2 topic pool divides into TWO sourcing lanes on measured
+# evidence, WITHOUT touching the taxonomy or the 71-term union (V2_QUERIES stays
+# the P94 marker source and the two sub-pools partition it exactly). The split
+# axis is priority x population:
+#   * P1+P2 non-literacy (28 terms) -> V2P_LANE, the pipeline's best-converting
+#     queries. #388 measured them PINNING the maxPosts=3 cap 75% of query-days
+#     (live Scored Posts, ET 08-24..31) while already yielding ~8.7 eligible/day
+#     -- depth 3 was truncating them. So they get their OWN lane at maxPosts 10,
+#     paired industry codes ["67","69"] (#381 probe §8: code 69 = 12.2% US/CA-
+#     eligible -- 2nd-densest after 67; 93% of its 14 eligibles land in P1+P2;
+#     cross-code dup with 67 = ZERO by construction -> a ["67","69"] union is
+#     cleanly additive, only the existing post-id dedup needed).
+#   * Literacy + all P3 (43 terms) -> V2_LANE, UNCHANGED: code ["67"], maxPosts 3.
+#     Code 69 adds no LITERACY supply (the industry-code-lanes-add-no-eligible
+#     finding still holds for that population) and P3 was never probed, so
+#     neither the code nor the depth moves here.
+# Population-breadth (67+69) and depth (maxPosts) are ORTHOGONAL levers that
+# STACK (#388): 69 feeds exactly the P1+P2 lanes V2P deepens. This is the
+# ticket's preferred "dedicated P1+P2 lane" cut, NOT a lane-wide maxPosts bump
+# (which would pay depth on the weak-converting P3/Literacy terms and ~double the
+# cost). Analytics do NOT separate V2P from V2 -- both score on the V2 rubric and
+# both carry Discovery_Source "Topic Discovery"; the P1+P2 slice is recoverable
+# from the Query column (its terms are disjoint from V2_LANE's), which is all the
+# #291 measurement needs. A dedicated Discovery_Source is out of scope here.
+_LITERACY_LANE_NAME = "Literacy / Science of Reading"
+
+
+def _v2_is_p1p2_nonlit(name: str, priority: str) -> bool:
+    """True iff a conversation lane belongs to the #388 P1+P2 DEPTH lane: a P1 or
+    P2 lane OTHER than Literacy. Literacy is P2 but stays with V2_LANE (code 69
+    adds no literacy supply). Pure; derived from the taxonomy so the split cannot
+    drift from it. A test pins that _LITERACY_LANE_NAME names a real lane, so a
+    rename of the literacy lane cannot silently fold it into V2P."""
+    return (priority in (LANE_PRIORITY_P1, LANE_PRIORITY_P2)
+            and name != _LITERACY_LANE_NAME)
+
+
+def _v2_query_subpool(want_p1p2_nonlit: bool) -> list[str]:
+    """One side of the #388 split of _v2_query_pool(), same dedup/order rule.
+    want_p1p2_nonlit True -> the 28 P1+P2-non-literacy terms (V2P_LANE); False ->
+    the 43 Literacy+P3 terms (V2_LANE). The two are disjoint and their union is
+    V2_QUERIES (a test pins both)."""
+    seen: dict[str, None] = {}
+    for name, priority, terms in V2_CONVERSATION_LANES:
+        if priority == LANE_PRIORITY_INACTIVE:
+            continue
+        if _v2_is_p1p2_nonlit(name, priority) != want_p1p2_nonlit:
+            continue
+        for term in terms:
+            seen.setdefault(term, None)
+    return list(seen)
+
+
+# count: v2p_queries = 28
+V2_P1P2_QUERIES = _v2_query_subpool(True)     # P1 + P2-non-literacy -> V2P_LANE
+# count: v2_remainder_queries = 43
+V2_REMAINDER_QUERIES = _v2_query_subpool(False)  # Literacy + P3 -> V2_LANE
+
+# The V2 lane. Same keyword actor and industry code (67) as literacy; since #388
+# it carries the REMAINDER pool (Literacy + all P3), NOT the full 71 -- the 28
+# P1+P2-non-literacy terms moved to V2P_LANE (codes 67+69, maxPosts 10). See the
+# #388 LANE SPLIT block above.
 #
 # OVERRIDES (third tuple), per spec #298:
 #   postedLimit 24h -- WAS "48h" (#298's intended V2 freshness), but "48h" is NOT
@@ -693,18 +752,32 @@ V2_QUERIES = _v2_query_pool()
 # handled by the lane->rubric binding (#296), not by a third-tuple key. Nothing
 # to add on the actor side.
 V2_LANE = ("V2: multi-topic Topic Discovery",
-           V2_QUERIES,
+           V2_REMAINDER_QUERIES,
            # maxPosts 3 is the cost-fit (#309, raised 2->3 on activation by
-           # Brent's call, 2026-08-24): all 71 terms still fire every day
-           # (lane-neutral, #304 as narrowed by #389's prune), only at reduced
-           # depth, so spend stays within the Apify cap (the lane at depth 20 was
-           # ~$206/mo when it held 86 terms; at depth 3 the whole V1+V2 envelope
-           # is ~$21-31/mo -- research #303, and cost tracks results RETURNED, not
-           # the ceiling). Applied LANE-WIDE -- one key on the lane's overrides,
-           # not per-term -- and _run_scrape + theoretical_max_records both
-           # already honour a lane's own maxPosts, so B7's ceiling recomputes to
-           # 31x20 + 71x3 = 833 automatically, with no hand-edited threshold.
+           # Brent's call, 2026-08-24): the 43 remainder terms (Literacy + P3)
+           # still fire every day, only at reduced depth, so spend stays within
+           # the Apify cap. #388 measured the P1+P2 terms pinning this cap 75% of
+           # query-days and moved THEM to V2P_LANE at depth 10; the remainder is
+           # kept at 3 because Literacy-code-69 adds nothing and P3 was unprobed.
+           # Applied LANE-WIDE -- one key on the lane's overrides -- and
+           # _run_scrape + theoretical_max_records both honour a lane's own
+           # maxPosts, so B7's ceiling recomputes automatically, no hand edit.
            {"authorsIndustryId": ["67"], "postedLimit": "24h", "maxPosts": 3})
+
+# The #388 P1+P2 DEPTH lane. Same actor/rubric/discovery axis as V2_LANE (it is a
+# keyword lane, scores on the V2 rubric, sources by Topic Discovery), differing
+# only in its two DECISION values: paired industry codes ["67","69"] and maxPosts
+# 10. Lane id "V2P" (label before the first ':'), distinct from "V2", so
+# lane_id_of/rubric_id_for_lane/discovery_source_for_lane/is_profile_lane all key
+# off it exactly. authorsIndustryId is an ARRAY -> a clean OR-union of the two
+# author populations (#381 §7); no per-code attribution in production, which is
+# fine (we only needed arms separate to MEASURE). postedLimit "24h" matches
+# lane A / V2. maxPosts 10 = the probe-saturated depth (#381: 36/43 P1+P2 queries
+# filled at cap 10), a bounded ~+$21/mo of Apify at ~$0.004/returned post.
+V2P_LANE = ("V2P: P1+P2 depth (codes 67+69)",
+            V2_P1P2_QUERIES,
+            {"authorsIndustryId": ["67", "69"], "postedLimit": "24h",
+             "maxPosts": 10})
 # === end V2 wiring =========================================================
 
 # Scrape lanes as DATA, so main.py's control flow does not change when a lane is
@@ -723,10 +796,11 @@ V2_LANE = ("V2: multi-topic Topic Discovery",
 # (Brent's call, accepting that a cap exhaustion can starve the live V1 lane
 # until the Apify reset). main.py scrapes V2_LANE exactly like lane A, records
 # carry LANE "V2", rubric_id_for_lane routes them to the V2 rubric (LANE_RUBRICS),
-# and scoring stamps every row V2. It ADDS 71 queries at maxPosts 3 (the #309
-# cost-fit -- all 71 fire daily, only at reduced depth; was 86 before #389's
-# 15-term prune), so theoretical_max_records is now 31x20 + 71x3 = 833 and B7's
-# ceiling recomputes automatically (no hand-edited threshold).
+# and scoring stamps every row V2. Since #388 the V2 topic terms are SPLIT across
+# two lanes -- V2P (28 P1+P2-non-lit terms, codes 67+69, maxPosts 10) and V2 (43
+# Literacy+P3 terms, code 67, maxPosts 3) -- so theoretical_max_records is now
+# 31x20 + 28x10 + 43x3 + 20x3 = 1089 and B7's ceiling recomputes automatically
+# (no hand-edited threshold).
 #
 # TO REVERT: re-comment the `V2_LANE,` line below -- a one-line, control-flow-free
 # flip back to lane A only (live theoretical_max returns to 620). The observation
@@ -797,7 +871,8 @@ LANES = [
     ("A: code 67, literacy + mandate",
      TIER1_QUERIES + TIER2_QUERIES + MANDATE_QUERIES + CANDIDATE_QUERIES,
      {"authorsIndustryId": ["67"]}),
-    V2_LANE,   # <-- ACTIVE (#312). Re-comment this line to turn the V2 arm off.
+    V2P_LANE,  # <-- ACTIVE (#388). P1+P2 depth lane, codes 67+69, maxPosts 10. Re-comment to turn off.
+    V2_LANE,   # <-- ACTIVE (#312). Now the Literacy+P3 remainder (#388). Re-comment to turn the V2 arm off.
     PW_LANE,   # <-- ACTIVE (#343 T6). Re-comment this line to turn the Profile Watchlist arm off.
 ]
 
@@ -848,6 +923,8 @@ DEFAULT_RUBRIC_ID = RUBRIC_V1
 LANE_RUBRICS: dict[str, str] = {
     "A": RUBRIC_V2,   # #385: repointed from RUBRIC_V1 (V1 literacy scorer retired)
     "V2": RUBRIC_V2,
+    "V2P": RUBRIC_V2,  # #388: P1+P2 depth lane -- same V2 rubric as V2_LANE
+
     # PW (#348): the Profile Watchlist arm scores on the SAME multi-topic V2
     # rubric as the keyword V2 lane -- the pilot's economic case is measured
     # against V2 scoring. Present even while PW_LANE is commented out of LANES
@@ -907,9 +984,9 @@ def is_profile_lane(lane_id: str) -> bool:
 
 # B7 (volume anomaly) ceiling, DERIVED from the configuration it bounds rather
 # than written down. A literal just moves the trap: the live config is now lane A
-# (31 queries x 20) + the V2 arm (71 queries x 3) + the PW arm (20 authors x 3)
-# = 893, so a literal tuned to yesterday's 620 would trip on the first run, and
-# any literal trips again the
+# (31 queries x 20) + the V2P arm (28 queries x 10, #388) + the V2 arm (43
+# queries x 3) + the PW arm (20 authors x 3) = 1089, so a literal tuned to a
+# prior total would trip on the first run, and any literal trips again the
 # moment someone changes a lane -- and whoever changes it will not be thinking
 # about B7.
 #
@@ -929,7 +1006,7 @@ def is_profile_lane(lane_id: str) -> bool:
 # CALLING the code, so a stale marker fails the build.
 # count: live_queries = 122
 # count: max_posts = 20
-# count: theoretical_max_records = 893
+# count: theoretical_max_records = 1089
 #
 # Derived, B7 is structurally untrippable by any legitimate config change, while
 # still catching exactly what it was built for: the actor returning far more than
@@ -947,9 +1024,9 @@ B7_HEADROOM = 1.35   # judgment margin for benign over-delivery, not a measureme
 
 def theoretical_max_records() -> int:
     """The most records one cycle can legitimately return: every query in every
-    lane saturating that LANE'S maxPosts cap. Lane A (31 x 20) + V2 (71 x 3) +
-    PW (20 x 3) = 893 today, with the V2 arm (#312, #389-pruned to 71) and the
-    PW arm (#343 T6) active.
+    lane saturating that LANE'S maxPosts cap. Lane A (31 x 20) + V2P (28 x 10,
+    #388) + V2 (43 x 3) + PW (20 x 3) = 1089 today, with the V2P + V2 arms (the
+    #388 split of the #312/#389 topic pool) and the PW arm (#343 T6) active.
 
     Per-lane, not BASE_INPUT-wide, because maxPosts is an overridable key and
     _run_scrape applies each lane's overrides to the payload (scrape_probe's arm A
