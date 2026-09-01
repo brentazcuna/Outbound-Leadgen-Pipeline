@@ -544,7 +544,7 @@ LANE_PRIORITY_INACTIVE = "Inactive"
 
 # (name, priority, terms). Was Derek's ratified table verbatim (#304
 # fire-verbatim); #389 SUPERSEDES fire-verbatim FOR TERM SELECTION on the P1+P2
-# lanes: 13 measured wrong-population terms are pruned (see below). Fire-verbatim
+# lanes: 15 measured wrong-population terms are pruned (see below). Fire-verbatim
 # still governs how the surviving terms ship (no reweighting, no hygiene) -- only
 # the membership of the P1+P2 lanes changed, on measured evidence, Brent-owned.
 #
@@ -653,9 +653,10 @@ def _v2_query_pool() -> list[str]:
     taxonomy so the two cannot drift. These were Derek's concept terms verbatim
     (#304 fire-verbatim), and the SURVIVORS still ship exactly as written -- no
     hygiene, no reweighting. #389 is the one authorised exception to "no
-    dropping": 13 P1+P2 terms measured wrong-population (0 eligible AND 0 ICP
-    authors across the code-67 probe and the live lane) were pruned, Brent-owned,
-    because the trial has now produced the data #304 was waiting on. Cost is
+    dropping": 15 P1+P2 terms measured wrong-population (13 mode-2 with 0 eligible
+    AND 0 ICP authors, plus 2 borderline cut after an author re-check -- see the
+    prune header on V2_CONVERSATION_LANES) were pruned, Brent-owned, because the
+    trial has now produced the data #304 was waiting on. Cost is
     still handled lane-neutrally by the maxPosts depth cut on V2_LANE (#309), not
     by trimming this list further."""
     seen: dict[str, None] = {}
