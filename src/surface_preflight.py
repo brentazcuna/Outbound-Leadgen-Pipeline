@@ -66,7 +66,7 @@ SCORING_PROMPT_PATH = (
 # V2 arm, guarded against drift the same way SCORING_PROMPT_PATH is for V1.
 SCORING_PROMPT_PATH_V2 = (
     Path(__file__).parent.parent / "rubrics"
-    / "HuddleUp_Claude_Scoring_Prompt_V2_multitopic_v2_patched0.md"
+    / "HuddleUp_Claude_Scoring_Prompt_V2_multitopic_v2_patched1.md"
 )
 FIELD_MAP_PATH = Path(__file__).parent.parent / "rubrics" / "field_map.md"
 
@@ -460,6 +460,8 @@ def check_scoring_v2_gate_parity(rubric_text: str | None = None) -> list[str]:
         ("ICP Path F3", f"F3 ≥ {at.V2_ICP_F3_MIN}"),
         ("Exceptional Post F2", f"F2 = {at.V2_EXCEPTIONAL_F2}"),
         ("Exceptional Post F3", f"F3 ≥ {at.V2_EXCEPTIONAL_F3_MIN}"),
+        ("Watchlist Path F1", f"F1 ≥ {at.V2_WATCHLIST_F1_MIN}"),
+        ("Watchlist Path F3", f"F3 ≥ {at.V2_WATCHLIST_F3_MIN}"),
     ]
     for label, needle in required:
         if needle not in rubric_text:
@@ -470,7 +472,8 @@ def check_scoring_v2_gate_parity(rubric_text: str | None = None) -> list[str]:
 
     # The Qualification types must all be named verbatim, so the file's labels
     # and the code's analytics strings cannot diverge.
-    for label in (at.V2_QUAL_DOUBLE, at.V2_QUAL_ICP, at.V2_QUAL_EXCEPTIONAL):
+    for label in (at.V2_QUAL_DOUBLE, at.V2_QUAL_ICP, at.V2_QUAL_EXCEPTIONAL,
+                  at.V2_QUAL_WATCHLIST):
         if label not in rubric_text:
             problems.append(
                 f"V2 gate parity: the V2 rubric file does not name the "

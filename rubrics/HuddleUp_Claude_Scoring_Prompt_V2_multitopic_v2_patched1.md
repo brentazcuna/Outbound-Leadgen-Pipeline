@@ -1,6 +1,6 @@
 # HuddleUp LinkedIn Post Scoring — V2 Multi-Topic System Prompt + Rubric
-**Rubric version:** v2_patched0
-**Last updated:** 2026-08-23
+**Rubric version:** v2_patched1
+**Last updated:** 2026-09-02
 
 > **This is the V2 multi-topic rubric (3 factors / 100 points) and is a SEPARATE
 > line from the literacy 5-factor / 80-point rubric
@@ -176,15 +176,19 @@ Score how strongly the POST connects to work HuddleUp is designed to support. Do
 
 `Core_Score` = F1_Score + F2_Score + F3_Score, **max 100** (F1 max 45 + F2 max 35 + F3 max 20). Do not add lane-priority points to `Core_Score`. Qualification and campaign preference are separate.
 
-**Numeric gates (Stage 1 · QUALIFY).** Evaluate two independent gates:
+**Numeric gates (Stage 1 · QUALIFY).** Evaluate the independent gates:
 - **ICP Path** = F1 ≥ 30 AND F2 ≥ 22 AND F3 ≥ 10.
 - **Exceptional Post Path** = F2 = 35 AND F3 ≥ 16, regardless of F1.
+- **Watchlist Path** [Patch 1] = F1 ≥ 30 AND F3 ≥ 16, regardless of F2 — **but ONLY for `Discovery_Source` = Profile Watchlist rows.** A watchlist author is a pre-vetted named target, so list inclusion IS the ICP evidence the ICP Path's F2 ≥ 22 term stands in for; the F3 ≥ 16 floor keeps a forced-opening watchlist post out. This gate NEVER applies to Topic-Discovery inventory, and it is a RESCUE: it only fires on a watchlist row that clears none of the other gates.
 
 **Qualification types.**
-- **Double Priority** = passes BOTH gates (ICP Path AND Exceptional Post Path).
+- **Double Priority** = passes BOTH the ICP Path AND the Exceptional Post Path.
 - **Priority ICP** = passes only the ICP Path.
 - **Priority Exceptional Post** = passes only the Exceptional Post Path.
-- A post that passes neither gate is unqualified: blank `Qualification_Type`, `ACTION` = `Skip`.
+- **Priority Watchlist** [Patch 1] = a Profile-Watchlist row that passes none of the above but clears the Watchlist Path. Topic-Discovery rows can never receive this label.
+- A post that passes no applicable gate is unqualified: blank `Qualification_Type`, `ACTION` = `Skip`.
+
+> **DOWNSTREAM AUTHORITY, geo interaction [Patch 1].** The pipeline's code geography gate (`_verify_scores_v2`) currently runs before qualification and drops any present non-US/CA author code regardless of `Discovery_Source`, so today the Watchlist Path can only rescue US/CA-coded (or blank-coded) watchlist rows even though this rubric admits international named targets for Profile Watchlist. Making the code geo gate source-aware is a tracked follow-up, out of Patch 1's scope.
 
 `Qualification_Type` is recorded per qualified post and never adds points. A qualified post maps to an eligible `ACTION`; an unqualified post maps to `Skip`. **The pipeline derives `Qualification_Type` and `ACTION` in code from F1/F2/F3 (`src/action_tier.py`); the labels you output are advisory and are overwritten.**
 
@@ -193,10 +197,10 @@ Score how strongly the POST connects to work HuddleUp is designed to support. Do
 | 1 · QUALIFY | Evaluate the two gates above. Lane priority does not affect qualification and adds no points. |
 | 2 · CLASSIFY | Assign `Qualification_Type` and exactly one `Primary_Conversation_Lane` (most specific applicable lane per the Lane Classification Rules) plus an optional `Secondary_Lane`. Classification is descriptive only; it never changes F1/F2/F3 or `Core_Score`. |
 | 3 · PRIORITIZE | Look up the configured `Lane_Priority` for the `Primary_Conversation_Lane`. Lane priority is campaign preference, NOT bonus points. Within the same `Qualification_Type`, order lanes P1 → P2 → P3. Inactive lanes are not selected. |
-| 4 · RANK / SELECT | Sort hierarchy: (1) `Qualification_Type`: Double Priority → Priority ICP → Priority Exceptional Post; then (2) `Lane_Priority`: P1 → P2 → P3; then (3) `Core_Score`: highest → lowest. A P1 post can outrank a higher-Core P2 post within the SAME `Qualification_Type`, but a lower qualification class does not jump ahead merely because its lane is P1. **FUTURE (Ch3 / Ch4 — Person & Account watchlists, not yet built; inert until then):** add TARGET PRIORITY as a tier between (1) and (2), so the order becomes `Qualification_Type` → Target Priority → `Lane_Priority` → `Core_Score`. Target Priority never rescues an unqualified post and never changes `Core_Score`. |
+| 4 · RANK / SELECT | Sort hierarchy: (1) `Qualification_Type`: Double Priority → Priority ICP → Priority Exceptional Post → Priority Watchlist; then (2) `Lane_Priority`: P1 → P2 → P3; then (3) `Core_Score`: highest → lowest. A P1 post can outrank a higher-Core P2 post within the SAME `Qualification_Type`, but a lower qualification class does not jump ahead merely because its lane is P1. **FUTURE (Ch3 / Ch4 — Person & Account watchlists, not yet built; inert until then):** add TARGET PRIORITY as a tier between (1) and (2), so the order becomes `Qualification_Type` → Target Priority → `Lane_Priority` → `Core_Score`. Target Priority never rescues an unqualified post and never changes `Core_Score`. |
 | 5 · FILL / WATERFALL | Initial total run capacity = 50 selected posts / comments per 48-hour Topic run (configurable). Select in ranked order until capacity is filled, respecting per-lane caps (caps are MAXIMUMS, not quotas, and need not sum to capacity). If higher-priority inventory is insufficient, broaden through remaining qualified P2 / P3 lanes. Do NOT lower qualification thresholds merely to fill capacity. |
 
-**Action notes.** `Core_Score` stays stable; `Qualification_Type` records WHY the post earned attention; `Conversation_Lane` records WHAT it is about; `Lane_Priority` records HOW MUCH the campaign currently wants that subject. Double Priority is highest-value inventory. Priority ICP protects the decision-maker objective. Priority Exceptional Post rescues unusually strong direct-use-case conversations from lower-ICP authors. Lane priority never rescues an unqualified post and never changes historical `Core_Score`.
+**Action notes.** `Core_Score` stays stable; `Qualification_Type` records WHY the post earned attention; `Conversation_Lane` records WHAT it is about; `Lane_Priority` records HOW MUCH the campaign currently wants that subject. Double Priority is highest-value inventory. Priority ICP protects the decision-maker objective. Priority Exceptional Post rescues unusually strong direct-use-case conversations from lower-ICP authors. Priority Watchlist [Patch 1] rescues a pre-vetted named target (Profile Watchlist) whose post has a real comment opening (F3 ≥ 16) but whose use-case relevance (F2) falls short of the ICP Path — the relationship, not this post's topic, is the reason to engage. Lane priority never rescues an unqualified post and never changes historical `Core_Score`.
 
 ---
 
@@ -267,7 +271,7 @@ Return a JSON array. One object per post. All fields required. Before outputting
     "F3_Score": 0,
     "F3_Reason": "string or null",
     "Core_Score": 0,
-    "Qualification_Type": "Double Priority | Priority ICP | Priority Exceptional Post | ",
+    "Qualification_Type": "Double Priority | Priority ICP | Priority Exceptional Post | Priority Watchlist | ",
     "ACTION": "Engage | Usually Engage | Skip",
     "Primary_Conversation_Lane": "string",
     "Secondary_Lane": "string or null",
@@ -302,6 +306,24 @@ Return a JSON array. One object per post. All fields required. Before outputting
 ---
 
 ## PATCH LOG
+
+---
+
+### Patch 1 — Watchlist qualification path (Profile Watchlist relaxes the F2 gate)
+
+**Gap identified:** The two base gates both require F2 (ICP Path: F2 ≥ 22; Exceptional Post Path: F2 = 35). A Person-Watchlist author is a pre-vetted, curated named target — the ICP question is already answered by list inclusion — yet a watchlist row still had to clear the same F2 use-case bar as anonymous Topic-Discovery inventory. **Triggering cases** (V2 Precision Review of Scored Posts, Scrape 08-24…09-02; tab in spreadsheet 1B7V9o1SWgZBNl8TsVLvcRPP4qlGW1WJ7auxOtsgT5Rg): of 6 Profile-Watchlist near-misses (rows 3059, 3060, 3231, 3568, 3571, 3572), **5 were sitting Heads of School** (Kristy Lundström ×3, Jackie Westerfield, Cinde Lock) scoring F1 = 45, F3 = 16, and **F2 = 14 < 22** — killed only by the F2 term, despite on-thesis posts (Cinde Lock's centered on "connecting students with people and problems beyond the walls of school," HuddleUp's own thesis). The current rule fired `Qualification_Type` = blank / `ACTION` = Skip for all five.
+
+**Resolution:** Add a third qualification gate, the **Watchlist Path = F1 ≥ 30 AND F3 ≥ 16**, active **only** when `Discovery_Source` = Profile Watchlist. It drops the F2 term (list inclusion is the ICP evidence F2 stood in for) but keeps F1 (a real buyer floor) and F3 ≥ 16 (a genuine comment opening, so the touch is not a forced reply). A row that clears it but no other gate is labeled **Priority Watchlist** (a new `Qualification_Type`, eligible `ACTION` = Usually Engage). It is a RESCUE only — a watchlist row that already earns Double / ICP / Exceptional keeps that stronger label. Topic-Discovery rows are structurally untouched (default `Discovery_Source`, and any non-watchlist value, leaves every prior outcome byte-for-byte identical).
+
+**Rejected alternatives:** (1) Blanket F2 relaxation for watchlist rows with no F3 floor — rejected: it would admit thin, forced-opening posts (the sixth PW near-miss, Chris Hobbs' link-teaser, is exactly that shape; F3 is the term meant to catch it). (2) Admit watchlist rows on F1 alone — rejected: engaging a genuinely off-topic post produces a forced comment; F3 ≥ 16 is the guard. (3) Lower the global ICP-Path F2 threshold — rejected (house rule: don't move a global boundary to fix one population); Topic-Discovery precision must not change. (4) Reclassify the seller/consultant population out of Tier C — considered and **withdrawn**: consultants at F1 = 30 is a deliberate channel-partner design, and Derek's stance is that such authors are partnership opportunities, not exclusions; no scoring change there.
+
+**Verified blast radius:** **Class 3 (can change what qualifies).** Requires a rescore/re-derivation of the Profile-Watchlist population before go-live; the five named near-misses are expected to flip Skip → Priority Watchlist (Usually Engage), and no Topic-Discovery row can change (the path is source-gated and default-inert). NOT YET RESCORED — see Deployment.
+
+**Location:** This file — Qualification & Selection Logic (numeric gates, qualification types, Stage 4 RANK order, Action notes), Output Schema `Qualification_Type` enum. Code — `src/action_tier.py` (`V2_WATCHLIST_F1_MIN`, `V2_WATCHLIST_F3_MIN`, `V2_WATCHLIST_DISCOVERY_SOURCE`, `V2_QUAL_WATCHLIST`, `passes_watchlist_path`, `is_watchlist_source`, `v2_tier` gains a `discovery_source` arg); `src/scoring.py` (`_verify_scores` / `_verify_scores_v2` thread the record `DISCOVERY_SOURCE`); `src/core.py` (`SCORING_RUBRIC_VERSION_V2` → `v2_patched1`); `src/surface_preflight.py` (`check_scoring_v2_gate_parity` gains the Watchlist gate + `Priority Watchlist` label; version-pin filename). Version token bumped `v2_patched0` → `v2_patched1` in filename, header, and `src/core.py`.
+
+**Known limitation (tracked follow-up, out of scope):** the code geography gate runs before qualification and drops any present non-US/CA code regardless of source, so today the Watchlist Path only rescues US/CA-coded (or blank-coded) watchlist rows even though this rubric admits international named targets for Profile Watchlist. All five triggering cases are US/CA, so nothing is lost now; making the code geo gate source-aware is a separate patch.
+
+**Deployed:** Documentation + code + parity guards written; **NOT deployed / NOT live-verified.** Pipeline is PAUSED and the change is inert until (a) Derek signs off on the gate change, and (b) a billed rescore of the Profile-Watchlist population confirms the blast radius. Surface preflight must pass before any go-live.
 
 ---
 

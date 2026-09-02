@@ -165,12 +165,36 @@ V2_ICP_F3_MIN = 10
 V2_EXCEPTIONAL_F2 = 35
 V2_EXCEPTIONAL_F3_MIN = 16
 
+# WATCHLIST PATH gate [V2 Patch 1] -- applies ONLY to Person-Watchlist-sourced
+# rows (Discovery_Source == "Profile Watchlist"). A watchlist author is a
+# pre-vetted named target, so list inclusion IS the ICP evidence the ICP path's
+# F2 >= 22 term otherwise stands in for; this gate drops F2 and keeps F1 (a real
+# buyer floor) and F3 (a genuine comment opening, so a relationship touch is not
+# a forced reply). Measured trigger (V2 Precision Review, Scrape 08-27..08-31):
+# 5 of 6 Profile-Watchlist near-misses were sitting Heads of School (F1=45,
+# F3=16) qualified out only by F2=14 < 22. The F3 >= 16 floor is the safeguard
+# that keeps thin/forced-opening watchlist posts out. STATED PROXY: watchlist
+# inclusion approximates "verified buyer worth a relationship"; it knowingly
+# misses a post that is genuinely off-topic, which is why F3 (a real opening)
+# is still required rather than admitting on F1 alone.
+V2_WATCHLIST_F1_MIN = 30
+V2_WATCHLIST_F3_MIN = 16
+# The Discovery_Source value that ARMS the watchlist path. Must equal
+# apify_client.DISCOVERY_PROFILE_WATCHLIST; action_tier is deliberately pure
+# (no src/ imports), so the two strings are pinned equal by a test in
+# tests_logic.py instead of importing across the boundary.
+V2_WATCHLIST_DISCOVERY_SOURCE = "Profile Watchlist"
+
 # Qualification_Type labels -- the tab's exact analytics strings (they are
 # written verbatim into the Scored Posts / queue Qualification_Type column and
 # read by Derek, so they match the design tab, not the ticket's shorthand).
 V2_QUAL_DOUBLE = "Double Priority"
 V2_QUAL_ICP = "Priority ICP"
 V2_QUAL_EXCEPTIONAL = "Priority Exceptional Post"
+# [V2 Patch 1] The watchlist-rescue label. A Profile-Watchlist row that passes
+# NO factor gate but clears the watchlist path (F1 >= 30 AND F3 >= 16) carries
+# this instead of a blank/Skip. Written verbatim into Qualification_Type.
+V2_QUAL_WATCHLIST = "Priority Watchlist"
 # The unqualified sentinel. Empty string == "no qualification"; a V2 row that
 # does not pass either gate carries a blank Qualification_Type and a Skip ACTION.
 V2_QUAL_NONE = ""
@@ -187,6 +211,7 @@ V2_ACTION_BY_QUAL = {
     V2_QUAL_DOUBLE: "Engage",
     V2_QUAL_ICP: "Usually Engage",
     V2_QUAL_EXCEPTIONAL: "Usually Engage",
+    V2_QUAL_WATCHLIST: "Usually Engage",
     V2_QUAL_NONE: "Skip",
 }
 
@@ -207,6 +232,24 @@ def passes_exceptional_path(f2: int, f3: int) -> bool:
     post from a lower-ICP author, so an F1 term would defeat its reason to
     exist."""
     return f2 == V2_EXCEPTIONAL_F2 and f3 >= V2_EXCEPTIONAL_F3_MIN
+
+
+def passes_watchlist_path(f1: int, f3: int) -> bool:
+    """Watchlist Path gate: F1 >= 30 AND F3 >= 16. Pure; F2 is DELIBERATELY
+    absent -- a watchlist author's ICP fit is settled by list inclusion, not by
+    this post's use-case wording, so an F2 term would defeat the path's reason to
+    exist (the same structural move `passes_exceptional_path` makes with F1).
+    This function does NOT decide sourcing; the caller (`v2_tier`) applies it
+    ONLY to Profile-Watchlist rows, never to Topic-Discovery inventory."""
+    return f1 >= V2_WATCHLIST_F1_MIN and f3 >= V2_WATCHLIST_F3_MIN
+
+
+def is_watchlist_source(discovery_source: str) -> bool:
+    """True when a row's Discovery_Source arms the watchlist path. Trimmed exact
+    match on the analytics string; anything else (blank, Topic Discovery, an
+    unknown value) is False -- exception default CLOSED, so only a positively
+    identified watchlist row ever relaxes the F2 gate."""
+    return (discovery_source or "").strip() == V2_WATCHLIST_DISCOVERY_SOURCE
 
 
 def v2_qualification_type(f1: int, f2: int, f3: int) -> str:
@@ -264,17 +307,31 @@ def v2_geo_verdict(location: str) -> str:
     return GEO_ALLOW if code in V2_GEO_ALLOWED else GEO_DROP
 
 
-def v2_tier(f1: int, f2: int, f3: int) -> tuple[str, str]:
+def v2_tier(f1: int, f2: int, f3: int,
+            discovery_source: str = "") -> tuple[str, str]:
     """The whole V2 qualification decision as a pair: (Qualification_Type,
     ACTION). Both are derived in code from the factor gates; the caller
-    (`scoring._verify_scores`, a later ticket) writes them over whatever the
-    model produced. ACTION is routed so `is_eligible` stays the single
-    supply gate -- a qualified row maps to an eligible ACTION, an unqualified
-    row to Skip.
+    (`scoring._verify_scores_v2`) writes them over whatever the model produced.
+    ACTION is routed so `is_eligible` stays the single supply gate -- a qualified
+    row maps to an eligible ACTION, an unqualified row to Skip.
 
-    Lane priority is deliberately NOT a parameter: it is a selection-order
-    input only and adds ZERO points to Core, so it cannot reach this decision.
-    A test pins the signature to (f1, f2, f3) so a priority term cannot be
-    smuggled in later."""
+    `discovery_source` is a SOURCING axis (which feed found the post), NOT lane
+    priority. It arms exactly one thing: the watchlist rescue [V2 Patch 1]. A
+    Profile-Watchlist row that clears none of the factor gates but passes the
+    watchlist path (F1 >= 30 AND F3 >= 16) is rescued to `Priority Watchlist`
+    rather than Skip -- mirroring how the Exceptional path rescues a low-F1 row.
+    The rescue fires ONLY when the row is otherwise unqualified, so a watchlist
+    row that already earns Double / ICP / Exceptional keeps that stronger label.
+    Default "" (and any non-watchlist source) leaves every existing outcome
+    byte-for-byte unchanged.
+
+    Lane priority is deliberately NOT a parameter: it is a selection-order input
+    only, adds ZERO points to Core, and must not reach this decision. A test
+    pins the signature to (f1, f2, f3, discovery_source) -- sourcing, never
+    priority -- so a priority term still cannot be smuggled in."""
     qual = v2_qualification_type(f1, f2, f3)
+    if (qual == V2_QUAL_NONE
+            and is_watchlist_source(discovery_source)
+            and passes_watchlist_path(f1, f3)):
+        qual = V2_QUAL_WATCHLIST
     return qual, V2_ACTION_BY_QUAL[qual]

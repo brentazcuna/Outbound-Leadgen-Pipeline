@@ -562,7 +562,7 @@ SCORING_RUBRIC_VERSION = "v7_patched59"
 # Stamped onto V2-armed rows via Scoring_Rubric_Version so a V2-vs-V1 yield
 # trial can be sliced by arm. Nothing scores on it until the V2 lane routing
 # lands (#296/#297); this pin + the rubric FILE are the #295 go-live gate.
-SCORING_RUBRIC_VERSION_V2 = "v2_patched0"
+SCORING_RUBRIC_VERSION_V2 = "v2_patched1"
 
 # ---- scoring-rubric rule invariants -------------------------------------
 # NEITHER of these constants is read on the runtime path, and that is not an
