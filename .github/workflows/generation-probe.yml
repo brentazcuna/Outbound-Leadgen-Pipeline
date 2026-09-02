@@ -1,59 +1,46 @@
-name: Generation probe (manual, billed)
-# What does the CURRENT working tree produce after P62-P65, and which rule
-# shaped each comment? Single arm (the working tree), N posts, no A/B --
-# see probe_generation.py's module docstring for why this is not
-# test_stem_ablation.py and should not be read like it.
+name: Generation Probe (manual, targeted)
+
+# Runs probe_generation.py against SPECIFIC Scored Posts rows (by sheet row
+# number), bypassing the eligibility funnel, to preview the comments the
+# generator produces for posts a rubric change would newly make eligible
+# (e.g. the V2 Patch 1 watchlist path). LIVE, BILLED Anthropic calls: up to
+# 2 per targeted row (generation + advisory judge). Writes ONLY to the
+# read-only 'Generation_Probe' tab -- never Scored Posts / queue / Run_Log.
 #
-# LIVE, BILLED ANTHROPIC CALLS. N posts = N generation calls (one arm, not
-# two). Nothing runs unless `confirm` is exactly "yes" -- the default is a
-# dry run that prints the plan and exits 0. WRITES ONLY to the
-# 'Generation_Probe' tab -- never Scored Posts, Comment_Review_Queue,
-# Run_Log, Config, or Derek's Data Dashboard, and it touches no queue row and
-# no Config value. Never touches Apify.
-#
-# SECRETS, same asymmetry as stem-ablation.yml. APIFY_TOKEN is absent, so no
-# scrape can happen by construction. ANTHROPIC_API_KEY is required (this is
-# a generation probe) and GOOGLE_SERVICE_ACCOUNT_JSON is required (it reads
-# real candidate rows through the real eligible_funnel() and appends to the
-# dedicated tab above). The sheet-write scope is a CODE-level guarantee, not
-# an env-level one, exactly as stem-ablation.yml states for itself.
-#
-# fetch-depth: 0 -- probe_generation.py shells out to `git rev-parse --short
-# HEAD` to stamp Commit_SHA on every row, so a row is traceable to the exact
-# prompt/rubric surfaces that produced it. A shallow clone still resolves
-# HEAD's own SHA, but fetch-depth: 0 is kept for parity with stem-ablation.yml
-# and so this workflow never has to be revisited if the script's git usage
-# grows.
+# Two-key gate: nothing bills unless BOTH `rows` is non-empty AND
+# `confirm` == "yes". A run with confirm left blank prints the plan (true
+# call count) and exits without spending.
+
 on:
   workflow_dispatch:
     inputs:
-      posts:
-        description: "Comments to generate (single arm). 3 default -- this is a look, not a measurement."
-        required: false
-        default: "3"
+      rows:
+        description: "Comma-separated Scored Posts SHEET row numbers to generate against (e.g. 3059,3060,3231)."
+        required: true
+        default: ""
       confirm:
-        description: 'Type "yes" to actually spend. Anything else is a dry run.'
+        description: 'Type "yes" to actually run the billed generation. Blank = dry run (plan only, no spend).'
         required: false
-        default: "no"
+        default: ""
+
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      # Inputs go through env, never ${{ }} interpolated into the shell: a
-      # workflow_dispatch input is controllable by anyone who can trigger the
-      # workflow. The script validates them again itself.
-      - name: Generation probe
-        run: python probe_generation.py
+      # Inputs go through env, never ${{ }} interpolation into the shell:
+      # workflow_dispatch inputs are attacker-controllable by anyone who can
+      # trigger the workflow, so interpolating them into the run script would
+      # be shell injection. probe_generation.py re-validates PROBE_TARGET_ROWS
+      # (int parse) and enforces the PROBE_CONFIRM=yes gate itself.
+      - run: python probe_generation.py
         env:
-          PROBE_N: ${{ inputs.posts }}
-          PROBE_CONFIRM: ${{ inputs.confirm }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PROBE_TARGET_ROWS: ${{ inputs.rows }}
+          PROBE_CONFIRM: ${{ inputs.confirm }}

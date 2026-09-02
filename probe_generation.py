@@ -95,9 +95,10 @@ import sys
 from datetime import datetime, timezone
 
 sys.path.insert(0, ".")
-from src import sheets
+from src import sheets, action_tier
 from src.claude_api import _FENCE_RE, _send
-from src.core import RUBRIC_VERSION
+from src.core import (RUBRIC_VERSION, SCORED, SCORED_POSTS_COLUMNS,
+                      rows_to_dicts)
 from src.generation import (GEN_SYSTEM_PATH, P46_WHITELIST, RUBRIC_PATH,
                             build_generation_user, _rubric_for_model,
                             eligible_funnel)
@@ -125,6 +126,39 @@ N_DEFAULT = 3
 # LinkedIn post body in full; anything longer is truncated with an ellipsis
 # so the reviewer knows it was cut, not that the post was actually short.
 POST_TEXT_PROBE_CAP = 2000
+
+
+def _target_rows(rownum_csv: str) -> list[dict]:
+    """[targeted probe] Load SPECIFIC Scored Posts rows by their 1-based SHEET
+    ROW number, bypassing `eligible_funnel`, so the probe can look at the
+    comment the generator would produce for chosen posts REGARDLESS of their
+    stored ACTION.
+
+    Why this exists: a rubric change can newly make rows eligible that read
+    Skip under the score already in the sheet (V2 Patch 1 watchlist path: the
+    Profile-Watchlist Heads of School at F2=14 were Skip under v2_patched0), so
+    the eligibility funnel never returns them and there is nothing to generate
+    against. This loads them directly and RE-DERIVES ACTION / Qualification_Type
+    with `action_tier.v2_tier` under the row's own Discovery_Source, so the
+    payload the generator sees matches what the row would carry under the
+    current gate. Read-only on Scored Posts; writes nothing there. Row numbers
+    are used (not URLs) because they are short integers an operator can pass
+    without transcription risk. Sheet row = list index + 2 (header is row 1)."""
+    wanted = {int(x) for x in rownum_csv.split(",") if x.strip()}
+    values = sheets.get_values(SCORED.all())
+    rows = rows_to_dicts(values, SCORED_POSTS_COLUMNS)
+    out: list[dict] = []
+    for i, r in enumerate(rows):
+        sheet_row = i + 2
+        if sheet_row not in wanted:
+            continue
+        f1 = int(r.get("F1_Score", 0) or 0)
+        f2 = int(r.get("F2_Score", 0) or 0)
+        f3 = int(r.get("F3_Score", 0) or 0)
+        qual, action = action_tier.v2_tier(f1, f2, f3, r.get("Discovery_Source", ""))
+        out.append(dict(r, ACTION=action, Qualification_Type=qual,
+                        Total_Score=f1 + f2 + f3, _sheet_row=sheet_row))
+    return out
 
 
 def truncate_post_text(text: str, limit: int = POST_TEXT_PROBE_CAP) -> str:
@@ -812,10 +846,20 @@ def format_agreement(summary: dict) -> str:
 
 
 def main() -> int:
-    n = int(os.environ.get("PROBE_N", N_DEFAULT))
+    # Targeted mode: PROBE_TARGET_ROWS = comma-separated Scored Posts SHEET row
+    # numbers. When set, the probe generates against exactly those rows
+    # (bypassing eligible_funnel) so it can preview comments for posts a rubric
+    # change would newly make eligible. n is then the count of targeted rows so
+    # the billed-call plan below stays accurate.
+    target_csv = os.environ.get("PROBE_TARGET_ROWS", "").strip()
+    target_list = [x.strip() for x in target_csv.split(",") if x.strip()]
+    n = len(target_list) if target_list else int(os.environ.get("PROBE_N", N_DEFAULT))
     commit_sha = _resolve_sha()
 
     print("GENERATION PROBE -- single arm, working tree, live billed calls.")
+    if target_list:
+        print(f"  TARGETED mode: Scored Posts rows {', '.join(target_list)} "
+              f"(bypasses eligible_funnel; ACTION re-derived under the current gate).")
     print(f"  Reads candidates read-only; writes ONLY to the '{RESULTS_TAB}' tab.")
     print(f"  rubric={RUBRIC_PATH.name} ({RUBRIC_VERSION})  prompt={GEN_SYSTEM_PATH.name}")
     print(f"  commit={commit_sha}  model={MODEL}  posts={n}")
@@ -834,17 +878,28 @@ def main() -> int:
     # read-only measurement the operator already authorised spend for, so a
     # same-day FM-1 staleness flag should be reported and stepped over, not
     # allowed to abort the probe.
-    workable, funnel = eligible_funnel(catch_fm1=True)
-    if funnel.get("fm1_halted"):
-        print(f"  NOTE: FM-1 staleness flagged ({funnel.get('fm1_detail', '')}). "
-              f"Continuing on fresh rows -- this is a read-only measurement.")
-    rows = workable[:n]
-    if not rows:
-        print(f"\nNo eligible candidates to generate against (funnel: {funnel}). "
-              f"Nothing billed.")
-        return 4
-    print(f"\nPulled {len(rows)} candidate rows read-only (funnel candidates="
-          f"{funnel.get('candidates')}).")
+    if target_list:
+        rows = _target_rows(target_csv)
+        found = {str(r["_sheet_row"]) for r in rows}
+        missing = [x for x in target_list if x not in found]
+        if missing:
+            print(f"\nNo Scored Posts row for: {', '.join(missing)}. Nothing billed.")
+            return 4
+        print(f"\nTargeted {len(rows)} row(s) read-only; ACTION/Qualification "
+              f"re-derived under the current gate "
+              f"({', '.join(sorted(set(r['Qualification_Type'] or 'Skip' for r in rows)))}).")
+    else:
+        workable, funnel = eligible_funnel(catch_fm1=True)
+        if funnel.get("fm1_halted"):
+            print(f"  NOTE: FM-1 staleness flagged ({funnel.get('fm1_detail', '')}). "
+                  f"Continuing on fresh rows -- this is a read-only measurement.")
+        rows = workable[:n]
+        if not rows:
+            print(f"\nNo eligible candidates to generate against (funnel: {funnel}). "
+                  f"Nothing billed.")
+            return 4
+        print(f"\nPulled {len(rows)} candidate rows read-only (funnel candidates="
+              f"{funnel.get('candidates')}).")
 
     system = build_system()
     # [#361] The SAME embedded rubric the generator got, for the advisory judge
