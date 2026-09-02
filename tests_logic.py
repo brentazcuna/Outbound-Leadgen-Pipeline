@@ -962,7 +962,7 @@ def _umk_schema_keys(fname):
 
 _umk_declared_v1 = _umk_schema_keys("HuddleUp_Claude_Scoring_Prompt_v7_patched59.md")
 _umk_declared_v2 = _umk_schema_keys(
-    "HuddleUp_Claude_Scoring_Prompt_V2_multitopic_v2_patched0.md")
+    "HuddleUp_Claude_Scoring_Prompt_V2_multitopic_v2_patched1.md")
 _umk_declared = _umk_declared_v1 | _umk_declared_v2
 check("V1 rubric Output Schema parsed non-trivially (guards the regex itself)",
       len(_umk_declared_v1) == 21, f"{len(_umk_declared_v1)}: {sorted(_umk_declared_v1)}")
@@ -14520,15 +14520,75 @@ for _vt_f, _vt_q, _vt_a, _vt_elig in _v2_tier_cases:
     check(f"v2_tier{_vt_f} ACTION eligibility via is_eligible is {_vt_elig}",
           action_tier.is_eligible(_vt_got_a) is _vt_elig)
 
+# [V2 Patch 1] Watchlist Path gate: F1 >= 30 AND F3 >= 16, F2 structurally absent.
+check("V2 watchlist constants pinned (F1>=30, F3>=16)",
+      action_tier.V2_WATCHLIST_F1_MIN == 30 and action_tier.V2_WATCHLIST_F3_MIN == 16)
+check("V2 watchlist F1 boundary: 30 qualifies",
+      action_tier.passes_watchlist_path(30, 16) is True)
+check("V2 watchlist F1 boundary: 29 does NOT",
+      action_tier.passes_watchlist_path(29, 16) is False)
+check("V2 watchlist F3 boundary: 16 qualifies",
+      action_tier.passes_watchlist_path(30, 16) is True)
+check("V2 watchlist F3 boundary: 15 does NOT",
+      action_tier.passes_watchlist_path(30, 15) is False)
+check("V2 watchlist path ignores F2 (2 params only)",
+      len(_v2_inspect.signature(action_tier.passes_watchlist_path).parameters) == 2)
+
+# is_watchlist_source: exact, trimmed, default-CLOSED.
+check("V2 is_watchlist_source: 'Profile Watchlist' arms it",
+      action_tier.is_watchlist_source("Profile Watchlist") is True)
+check("V2 is_watchlist_source: surrounding whitespace trimmed",
+      action_tier.is_watchlist_source("  Profile Watchlist  ") is True)
+check("V2 is_watchlist_source: Topic Discovery / blank do NOT arm it",
+      action_tier.is_watchlist_source("Topic Discovery") is False
+      and action_tier.is_watchlist_source("") is False)
+
+# The watchlist source string must equal apify_client's canonical value.
+# action_tier is import-free (pure), so this test is the parity pin across the
+# boundary (imported here where the coupling is allowed).
+from src.apify_client import DISCOVERY_PROFILE_WATCHLIST as _DPW_CANON
+check("V2 watchlist source string equals apify_client.DISCOVERY_PROFILE_WATCHLIST",
+      action_tier.V2_WATCHLIST_DISCOVERY_SOURCE == _DPW_CANON,
+      action_tier.V2_WATCHLIST_DISCOVERY_SOURCE)
+
+# v2_tier watchlist rescue on the exact PW near-miss shape (F1=45,F2=14,F3=16):
+# Skip on default / Topic Discovery, Priority Watchlist (eligible) on Profile
+# Watchlist. This is the measured triggering case for Patch 1.
+check("v2_tier watchlist: F1 45 F2 14 F3 16 DEFAULT -> Skip (source-gated, inert)",
+      action_tier.v2_tier(45, 14, 16) == (action_tier.V2_QUAL_NONE, "Skip"))
+check("v2_tier watchlist: F1 45 F2 14 F3 16 Topic Discovery -> Skip",
+      action_tier.v2_tier(45, 14, 16, "Topic Discovery") == (action_tier.V2_QUAL_NONE, "Skip"))
+check("v2_tier watchlist: F1 45 F2 14 F3 16 Profile Watchlist -> Priority Watchlist / Usually Engage",
+      action_tier.v2_tier(45, 14, 16, "Profile Watchlist")
+      == (action_tier.V2_QUAL_WATCHLIST, "Usually Engage"))
+check("v2_tier watchlist: Priority Watchlist ACTION is eligible supply",
+      action_tier.is_eligible(action_tier.V2_ACTION_BY_QUAL[action_tier.V2_QUAL_WATCHLIST]) is True)
+# The F3 >= 16 safeguard: a thin watchlist post (F3 15) is NOT rescued.
+check("v2_tier watchlist: F1 45 F2 14 F3 15 Profile Watchlist -> still Skip (F3<16 safeguard)",
+      action_tier.v2_tier(45, 14, 15, "Profile Watchlist") == (action_tier.V2_QUAL_NONE, "Skip"))
+# Rescue fires ONLY when otherwise unqualified: a watchlist row that already
+# passes the ICP Path keeps the stronger Priority ICP label.
+check("v2_tier watchlist: F1 30 F2 22 F3 10 Profile Watchlist -> Priority ICP (not overwritten by rescue)",
+      action_tier.v2_tier(30, 22, 10, "Profile Watchlist")[0] == action_tier.V2_QUAL_ICP)
+
 # AC #5: lane priority is NOT an input to Core / qualification here. Structural
-# proof -- every V2 decision function takes exactly the three factor scores and
+# proof -- the pure factor gates take exactly the three factor scores and
 # nothing else, so a priority term cannot reach the score or the gate.
 for _v2_fn in (action_tier.passes_icp_path,
-               action_tier.v2_qualification_type,
-               action_tier.v2_tier):
+               action_tier.v2_qualification_type):
     _v2_params = list(_v2_inspect.signature(_v2_fn).parameters)
     check(f"action_tier.{_v2_fn.__name__} takes only (f1, f2, f3) -- no lane priority",
           _v2_params == ["f1", "f2", "f3"], str(_v2_params))
+
+# [V2 Patch 1] v2_tier gains `discovery_source` -- a SOURCING axis (which feed
+# found the post), used only to arm the watchlist rescue. It is NOT lane
+# priority. Pin the exact signature, AND assert no priority/lane term crept in,
+# so the anti-smuggling guarantee survives the added parameter.
+_vt_params = list(_v2_inspect.signature(action_tier.v2_tier).parameters)
+check("action_tier.v2_tier signature is (f1, f2, f3, discovery_source) -- sourcing, not priority",
+      _vt_params == ["f1", "f2", "f3", "discovery_source"], str(_vt_params))
+check("action_tier.v2_tier has no lane/priority parameter",
+      not any(("priorit" in _p or "lane" in _p) for _p in _vt_params), str(_vt_params))
 
 # --- poster_canary.py + the external dispatcher [2026-08-07] ---------------
 # The canary exists to alert on ABSENCE, which is the one thing nothing else

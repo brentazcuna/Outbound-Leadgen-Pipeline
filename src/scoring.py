@@ -43,7 +43,7 @@ RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scorin
 # The V2 multi-topic scoring rubric FILE (#295). Same directory / naming as V1;
 # surface_preflight.SCORING_PROMPT_PATH_V2 is the parity-checked twin of this
 # path, and check_scoring_version_pins_v2 guards its version pin against drift.
-RUBRIC_PATH_V2 = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_V2_multitopic_v2_patched0.md"
+RUBRIC_PATH_V2 = Path(__file__).parent.parent / "rubrics" / "HuddleUp_Claude_Scoring_Prompt_V2_multitopic_v2_patched1.md"
 
 # RUBRIC ROUTING REGISTRIES (#296), keyed by the rubric id apify_client resolves
 # a lane to (rubric_id_for_lane). One id -> one FILE and one version STAMP. Kept
@@ -331,7 +331,8 @@ def score_batch(batch: list[dict], scrape_time: datetime, system_prompt: str,
     # A / #322; the provenance rule at assemble_row). The length check above
     # guarantees batch and result align by index.
     for rec, obj in zip(batch, result):
-        _verify_scores(obj, rubric_id, rec.get("AUTHOR_LOCATION", ""))
+        _verify_scores(obj, rubric_id, rec.get("AUTHOR_LOCATION", ""),
+                       rec.get("DISCOVERY_SOURCE", ""))
     return result
 
 
@@ -377,7 +378,8 @@ def _fit_with_audit(prose: str, trail: str, cap: int = F4_REASON_CAP) -> str:
     return prose[:budget] + PROSE_ELIDED + trail
 
 
-def _verify_scores_v2(obj: dict, author_location: str = "") -> None:
+def _verify_scores_v2(obj: dict, author_location: str = "",
+                      discovery_source: str = "") -> None:
     """The V2 multi-topic arm's post-scoring correction (#296), the counterpart
     to the V1 five-guard path below. Three things, all in code, never trusting
     the model's own label (the Patch-46 lesson generalized to the whole V2
@@ -403,7 +405,19 @@ def _verify_scores_v2(obj: dict, author_location: str = "") -> None:
 
     2. DERIVE Qualification_Type AND ACTION from the factor gates
        (action_tier.v2_tier), overwriting whatever the model produced. A
-       mislabelled gate can neither admit nor drop a row.
+       mislabelled gate can neither admit nor drop a row. `discovery_source`
+       (the authoritative record DISCOVERY_SOURCE) is threaded in only to arm
+       the watchlist path [V2 Patch 1]: a Profile-Watchlist row otherwise
+       unqualified is rescued to `Priority Watchlist` when F1 >= 30 AND F3 >= 16.
+       On any non-watchlist source (the default) the outcome is unchanged.
+
+    KNOWN LIMITATION [V2 Patch 1, geo interaction]: the geography gate above
+    runs FIRST and drops any present non-US/CA code regardless of source, so a
+    watchlist path can currently only rescue US/CA-coded (or blank-coded)
+    Profile-Watchlist rows. The V2 rubric states Profile-Watchlist geography is
+    unrestricted; making the CODE geo gate source-aware is a separate follow-up
+    (the measured Patch-1 triggering cases are all US/CA, so nothing is lost
+    here today) and is deliberately out of this patch's blast radius.
 
     AUTO-SKIP is honored, exception default CLOSED: if the model fired an
     auto-skip (Auto_Skip_Reason set), the row is Skip with a blank
@@ -434,20 +448,23 @@ def _verify_scores_v2(obj: dict, author_location: str = "") -> None:
         obj["ACTION"] = "Skip"
         return
 
-    qual, action = action_tier.v2_tier(f1, f2, f3)
+    qual, action = action_tier.v2_tier(f1, f2, f3, discovery_source)
     obj["Qualification_Type"] = qual
     obj["ACTION"] = action
 
 
 def _verify_scores(obj: dict, rubric_id: str = apify_client.RUBRIC_V1,
-                   author_location: str = "") -> None:
+                   author_location: str = "", discovery_source: str = "") -> None:
     """Post-scoring correction, branched by arm (#296). V2 rows go to
     _verify_scores_v2 (geography gate + arithmetic Core + derived
     qualification); everything below is the V1 literacy /80 path, unchanged.
     `rubric_id` defaults to V1 so every existing bare caller and unit test keeps
     the V1 behavior verbatim. `author_location` is the authoritative record
     AUTHOR_LOCATION (Fix A / #322); it is used ONLY by the V2 geo gate and is
-    ignored on the V1 path, so V1 callers may keep omitting it.
+    ignored on the V1 path, so V1 callers may keep omitting it. `discovery_source`
+    is the authoritative record DISCOVERY_SOURCE; it arms the V2 watchlist path
+    [V2 Patch 1] and is likewise ignored on the V1 path, so V1 callers may keep
+    omitting it too.
 
     V1 -- FIVE correction rules, enforced in code and applied in this order:
     (1) Patch 41 arithmetic, (2) the invalid-Skip invariant, (3) the
@@ -468,7 +485,7 @@ def _verify_scores(obj: dict, rubric_id: str = apify_client.RUBRIC_V1,
     than writing straight into obj: the composition at the bottom is what
     keeps the trail inside the write-boundary cap. See _fit_with_audit."""
     if rubric_id == apify_client.RUBRIC_V2:
-        _verify_scores_v2(obj, author_location)
+        _verify_scores_v2(obj, author_location, discovery_source)
         return
     notes: dict[str, list[str]] = {"F1_Reason": [], "F4_Reason": []}
 
