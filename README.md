@@ -75,7 +75,7 @@ src/                  the pipeline (see stage table above)
   ...                 quality_judge, thesis_detect, quote_detect, spend_gate, etc.
 
 prompts/              generation, repair, verifier, and inbound system prompts
-rubrics/              scoring rubric (v7_patched59), comment rubric (v1.35), field_map
+rubrics/              scoring rubric (v7_patched59), comment rubric (v1.36), field_map
 docs/                 specs, handoffs, measurement records, ADRs
 dev_loop/             autonomous dev-loop bricks (built, deliberately OFF)
 dispatcher/           Cloudflare Worker that drives poster.yml
@@ -95,7 +95,7 @@ unchecked fifth copy is how the pipeline drifts.
 
 | Surface | Reaches the model as |
 |---|---|
-| `rubrics/comment_rubric_v1_35.md` | embedded verbatim into the generation prompt |
+| `rubrics/comment_rubric_v1_36.md` | embedded verbatim into the generation prompt |
 | `prompts/generation_system.md` | the generator's system prompt |
 | `prompts/repair_system.md` | the mechanical-repair pass |
 | `prompts/verifier_system.md` | the verifier's system prompt |
