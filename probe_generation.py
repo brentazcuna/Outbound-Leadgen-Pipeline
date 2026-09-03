@@ -442,7 +442,7 @@ def tentative_marker_count(text: str) -> tuple[int, list[str]]:
 # current with RUBRIC_VERSION; it cannot verify the list CONTENTS match the
 # changelog -- that stays the human refresh this comment describes.
 #
-# Last hand-verified: 2026-08-28, against rubric v1.35 / RUBRIC_VERSION and
+# Last hand-verified: 2026-09-03, against rubric v1.36 / RUBRIC_VERSION and
 # prompts/generation_system.md as they stand at this commit. Live rule
 # surfaces span P62-P70 (below) plus the P73-P105 additions: the value-
 # proposition and house-thesis recency budgets, the count-windowed closer
@@ -453,12 +453,12 @@ def tentative_marker_count(text: str) -> tuple[int, list[str]]:
 # problem), and the P105 perspective-comment-as-default flip. See
 # rubrics/comment_rubric_v1_33.md's changelog rows for the full text each
 # phrase below compresses.
-ACTIVE_RULE_LABELS_ASOF = "2026-08-28"
+ACTIVE_RULE_LABELS_ASOF = "2026-09-03"
 # [#359] The rubric version this snapshot was last verified against. Pinned to
 # src.core.RUBRIC_VERSION by surface_preflight.check_active_rule_labels(): a
 # rubric bump that does not refresh this stamp (and the labels + ASOF above)
 # fails the suite. MUST move in lockstep with the list above.
-ACTIVE_RULE_LABELS_RUBRIC_VERSION = "v1.35"
+ACTIVE_RULE_LABELS_RUBRIC_VERSION = "v1.36"
 ACTIVE_RULE_LABELS = [
     ("P62", "four verifier tests promoted"),
     ("P63", "Derek's family purposes"),
@@ -489,6 +489,8 @@ ACTIVE_RULE_LABELS = [
     ("P105", "perspective comment (value_prop 0) is the DEFAULT, not the fall-back exception -- reach for a VP only when THIS post forces it (#368)"),
     ("P106", "THE PURCHASE CHECK is MECHANICAL and TWO-SIDED: a declared value_prop (1-12) must name a verbatim post span (vp_anchor), verified like the P70 mirror; value_prop 0 (NO PROBLEM PRESENT) must carry a non-empty own-words declaration, never a blank anchor; ungrounded -> regen -> value_prop 0 (#371)"),
     ("P107", "CONTRASTIVE forcing made SPOKEN: a declared value_prop (1-12) must name why the next-most-plausible VPs do NOT hook onto this post (vp_why_not), verified present (non-empty); blank -> regen -> value_prop 0. Softer than vp_anchor (a judgment, not a checkable fact); relevance stays with the #360 judge (#377)"),
+    ("P108", "rule 5 bans two more AI-tell phrases: 'I keep chewing on' and 'the question I'd sit with' (prose, stems not literals) (Derek 2026-09-03)"),
+    ("P108", "THE THREE MOVES sharpening: an ANCHORED closer can still probe for a gap -- direction test (deepen the author's move, not test whether they accounted for something); anchoring necessary not sufficient (Derek 2026-09-03)"),
 ]
 
 
