@@ -307,20 +307,47 @@ class UnipileClient:
             )
         return resp.body if isinstance(resp.body, dict) else {}
 
-    def post_comment(self, social_id: str, text: str) -> str:
+    def post_comment(
+        self, social_id: str, text: str, mentions: list[dict] | None = None
+    ) -> str:
         """POST the comment. multipart/form-data, social_id URL-encoded in
         path. Returns Unipile comment_id. Moved verbatim from poster.py's old
         `post_comment`, except the URL-encoding now goes through
         `urllib.parse.quote` instead of `requests.utils.quote` -- identical
         behaviour (`requests.utils.quote` is itself a thin wrapper around
         urllib's `quote`), and it means this class has no need to import
-        `requests` at all."""
+        `requests` at all.
+
+        `mentions` (#402) is an optional list of Unipile mention objects, each
+        `{"name": <display name>, "profile_id": <ACo/ADo...>}` (LinkedIn only;
+        docs/unipile_capability_map.md, Unipile sendComment reference). When a
+        non-empty list is passed this method OWNS the placeholder anchoring: it
+        prepends a single `{{0}}` to `text` (referencing `mentions[0]`) and
+        emits a `mentions` multipart field carrying the list JSON-encoded --
+        the two travel together so they can never fall out of sync. When
+        `mentions` is None or empty the payload is byte-for-byte the old
+        text-only form: same two fields, no placeholder, no `mentions` field.
+        The caller degrades closed (passes None when it has no confident
+        individual provider_id); this method adds no fallback of its own.
+
+        The JSON encoding of the multipart `mentions` field is the one
+        UNCONFIRMED wire detail here -- the reference declares the field an
+        array but does not spell out its multipart serialization. Verified by
+        the #402 live testing-account post before the Config flag is flipped
+        on; the flag stays default-off until that render+notify is confirmed.
+        Only `mentions[0]` is ever referenced (v1 mentions the post author
+        only), so exactly one `{{0}}` is emitted regardless of list length."""
         encoded = urllib.parse.quote(social_id, safe="")
+        files: dict[str, tuple] = {"account_id": (None, self.account_id)}
+        if mentions:
+            text = "{{0}} " + text
+            files["mentions"] = (None, json.dumps(mentions))
+        files["text"] = (None, text)
         resp = self._transport.request(
             "POST",
             f"{self._resolved_base()}/api/v1/posts/{encoded}/comments",
             headers=self._headers(),
-            files={"account_id": (None, self.account_id), "text": (None, text)},
+            files=files,
             timeout=60,
         )
         if resp.status != 201:

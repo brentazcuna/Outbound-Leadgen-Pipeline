@@ -574,6 +574,33 @@ def _set_actioned(post_url: str) -> None:
     raise RuntimeError(f"Actioned write: no Scored Posts row for {post_url}")
 
 
+def _author_mention(author_name: str, author_provider_id: str) -> list[dict] | None:
+    """#402 -- build the Unipile `mentions` list that tags the post author, or
+    None when we cannot tag confidently. Degrade-closed: this is the single
+    place the "should we mention?" decision is made, so both the flag-off and
+    flag-on paths route through the same rules.
+
+    Returns None (post the comment untagged, NEVER a plain-text "@Name"
+    fallback -- a fake tag reads worse) when:
+      - `author_provider_id` is empty/whitespace -- the field is best-effort
+        and blank on older rows (src/unipile.py:200-207); and
+      - the id is not an INDIVIDUAL id. Individuals begin `ACo`/`ADo`; a
+        company profile_id is numeric and out of scope for v1 (the ticket
+        limits mentions to individuals -- tagging a company page is a
+        different, unvalidated shape).
+
+    A blank display name still tags: Unipile takes the visible label from
+    `name`, so an empty name would render an empty tag; fall back to the id
+    only to avoid that, but a real name is expected on every queue row."""
+    pid = (author_provider_id or "").strip()
+    if not pid:
+        return None
+    if not (pid.startswith("ACo") or pid.startswith("ADo")):
+        return None
+    name = (author_name or "").strip() or pid
+    return [{"name": name, "profile_id": pid}]
+
+
 def run(cfg: Config) -> dict:
     now = now_et()
     summary = {"posted": 0, "skipped_reason": "", "failures": 0}
@@ -889,7 +916,19 @@ def run(cfg: Config) -> dict:
         try:
             social_id, count_before, author_provider_id = client.resolve_post(target["Post_URL"])
             sheets.update_values(QUEUE.cell("Posted_Status", sheet_row), [[PS_POSTING]])  # sentinel
-            comment_id = client.post_comment(social_id, target["Generated_Comment"])
+            # #402: tag the author only when the flag is ON *and* we hold a
+            # confident individual provider_id -- degrade-closed on both. The
+            # flag defaults FALSE, so with no Config change the mentions arg is
+            # None and post_comment emits the byte-for-byte old text-only
+            # payload.
+            mentions = (
+                _author_mention(target["Author_Name"], author_provider_id)
+                if cfg.mention_author_enabled
+                else None
+            )
+            comment_id = client.post_comment(
+                social_id, target["Generated_Comment"], mentions=mentions
+            )
             # Fresh timestamp per post [2026-08-04]: `now` is frozen at wake
             # start and stays that way for the gate checks and the rolling-
             # hour count above (mid-wake re-gating is not wanted -- see the
