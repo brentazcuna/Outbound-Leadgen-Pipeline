@@ -75,8 +75,13 @@ class HttpTransport:
     This class -- and only this class -- may import or call into `requests`;
     every other line in this module works purely off `Response`."""
 
-    def request(self, method, url, *, headers, params=None, files=None, timeout=60) -> Response:
-        r = requests.request(method, url, headers=headers, params=params, files=files, timeout=timeout)
+    def request(self, method, url, *, headers, params=None, files=None, json=None, timeout=60) -> Response:
+        # `json` and `files` are mutually exclusive: `files` sends
+        # multipart/form-data, `json` sends an application/json body (requests
+        # sets that Content-Type itself). The comment endpoint needs JSON when
+        # it carries a `mentions` array -- multipart cannot express an array of
+        # objects in a shape Unipile accepts (live 400, #402).
+        r = requests.request(method, url, headers=headers, params=params, files=files, json=json, timeout=timeout)
         try:
             body = r.json()
         except (ValueError, json.JSONDecodeError):
@@ -105,18 +110,18 @@ class FakeTransport:
         self._responses.append(response)
 
     def set_responder(self, fn) -> None:
-        """`fn(method, url, *, headers, params, files, timeout) -> Response`,
+        """`fn(method, url, *, headers, params, files, json, timeout) -> Response`,
         called instead of popping from the queue. Set once; overrides
         `queue()` entirely for the lifetime of this transport."""
         self._responder = fn
 
-    def request(self, method, url, *, headers, params=None, files=None, timeout=60) -> Response:
+    def request(self, method, url, *, headers, params=None, files=None, json=None, timeout=60) -> Response:
         self.calls.append({
             "method": method, "url": url, "headers": headers,
-            "params": params, "files": files, "timeout": timeout,
+            "params": params, "files": files, "json": json, "timeout": timeout,
         })
         if self._responder is not None:
-            return self._responder(method, url, headers=headers, params=params, files=files, timeout=timeout)
+            return self._responder(method, url, headers=headers, params=params, files=files, json=json, timeout=timeout)
         if not self._responses:
             raise AssertionError(f"FakeTransport: no queued response for {method} {url}")
         return self._responses.pop(0)
@@ -323,33 +328,46 @@ class UnipileClient:
         docs/unipile_capability_map.md, Unipile sendComment reference). When a
         non-empty list is passed this method OWNS the placeholder anchoring: it
         prepends a single `{{0}}` to `text` (referencing `mentions[0]`) and
-        emits a `mentions` multipart field carrying the list JSON-encoded --
-        the two travel together so they can never fall out of sync. When
-        `mentions` is None or empty the payload is byte-for-byte the old
-        text-only form: same two fields, no placeholder, no `mentions` field.
-        The caller degrades closed (passes None when it has no confident
-        individual provider_id); this method adds no fallback of its own.
+        sends the whole comment as an application/json body carrying
+        `account_id`, `text` and `mentions` -- the placeholder and the array
+        travel together so they can never fall out of sync. Only `mentions[0]`
+        is ever referenced (v1 mentions the post author only), so exactly one
+        `{{0}}` is emitted regardless of list length.
 
-        The JSON encoding of the multipart `mentions` field is the one
-        UNCONFIRMED wire detail here -- the reference declares the field an
-        array but does not spell out its multipart serialization. Verified by
-        the #402 live testing-account post before the Config flag is flipped
-        on; the flag stays default-off until that render+notify is confirmed.
-        Only `mentions[0]` is ever referenced (v1 mentions the post author
-        only), so exactly one `{{0}}` is emitted regardless of list length."""
+        WHY JSON, not multipart: the mention-free path below sends
+        multipart/form-data (unchanged, as it has always posted). But an array
+        of objects cannot be expressed in multipart in a shape Unipile's
+        comment endpoint accepts -- a JSON-string multipart field returned a
+        live 400 `errors/invalid_parameters` on the mentions param (#402, first
+        real testing-account attempt). Unipile's own sendComment example sends
+        `mentions` in an application/json body, so the mention path does too.
+
+        When `mentions` is None or empty the payload is byte-for-byte the old
+        text-only multipart form: same two fields, no placeholder, no JSON
+        body. The caller degrades closed (passes None when it has no confident
+        individual provider_id); this method adds no fallback of its own."""
         encoded = urllib.parse.quote(social_id, safe="")
-        files: dict[str, tuple] = {"account_id": (None, self.account_id)}
+        url = f"{self._resolved_base()}/api/v1/posts/{encoded}/comments"
         if mentions:
-            text = "{{0}} " + text
-            files["mentions"] = (None, json.dumps(mentions))
-        files["text"] = (None, text)
-        resp = self._transport.request(
-            "POST",
-            f"{self._resolved_base()}/api/v1/posts/{encoded}/comments",
-            headers=self._headers(),
-            files=files,
-            timeout=60,
-        )
+            resp = self._transport.request(
+                "POST",
+                url,
+                headers=self._headers(),
+                json={
+                    "account_id": self.account_id,
+                    "text": "{{0}} " + text,
+                    "mentions": mentions,
+                },
+                timeout=60,
+            )
+        else:
+            resp = self._transport.request(
+                "POST",
+                url,
+                headers=self._headers(),
+                files={"account_id": (None, self.account_id), "text": (None, text)},
+                timeout=60,
+            )
         if resp.status != 201:
             raise RuntimeError(f"Unipile returned {resp.status}: {resp.text[:300]}")
         body = resp.body if isinstance(resp.body, dict) else {}

@@ -4266,18 +4266,25 @@ _uc("acct-9", transport=_ut402a, base="https://x", api_key="k").post_comment("si
 check("post_comment #402: mentions=None -> payload identical to text-only (no mentions field, no placeholder)",
       _ut402a.calls[0]["files"] == {"account_id": (None, "acct-9"), "text": (None, "hello")},
       _ut402a.calls[0]["files"])
-# (b) mentions present -> {{0}} is prepended to text AND a JSON-encoded mentions
-# multipart field is emitted. Discriminates a mutant that sends the field but
-# forgets the placeholder (a mention Unipile would drop with no {{0}} to bind).
+# (b) mentions present -> an application/json body (NOT multipart -- a JSON
+# string in a multipart field is what returned a live 400 on the mentions
+# param, #402). The body carries account_id, the {{0}}-prefixed text, and the
+# mentions list; `files` is not used. Discriminates a mutant that forgets the
+# placeholder (a mention Unipile drops with no {{0}} to bind) and one that
+# reverts to the multipart encoding.
 _m402 = [{"name": "Jane Doe", "profile_id": "ACoAAB123"}]
 _ut402b = _uft([_ur(201, {"object": "CommentSent", "comment_id": "b1"}, "")])
 _uc("acct-9", transport=_ut402b, base="https://x", api_key="k").post_comment("sid", "hello", mentions=_m402)
-check("post_comment #402: mention present -> text gets a leading {{0}} placeholder",
-      _ut402b.calls[0]["files"]["text"] == (None, "{{0}} hello"),
-      _ut402b.calls[0]["files"]["text"])
-check("post_comment #402: mention present -> mentions multipart field is the JSON-encoded list",
-      _ut402b.calls[0]["files"].get("mentions") == (None, _json402.dumps(_m402)),
-      _ut402b.calls[0]["files"].get("mentions"))
+check("post_comment #402: mention present -> sent as a JSON body, not multipart files",
+      _ut402b.calls[0]["files"] is None and _ut402b.calls[0]["json"] is not None,
+      (_ut402b.calls[0]["files"], _ut402b.calls[0]["json"]))
+check("post_comment #402: mention present -> JSON body text gets a leading {{0}} placeholder",
+      _ut402b.calls[0]["json"].get("text") == "{{0}} hello",
+      _ut402b.calls[0]["json"].get("text"))
+check("post_comment #402: mention present -> JSON body carries account_id and the mentions list",
+      _ut402b.calls[0]["json"].get("account_id") == "acct-9"
+      and _ut402b.calls[0]["json"].get("mentions") == _m402,
+      _ut402b.calls[0]["json"])
 # (c) empty mentions list is treated as absent (falsy) -> text-only, no placeholder.
 _ut402c = _uft([_ur(201, {"object": "CommentSent", "comment_id": "c1"}, "")])
 _uc("acct-9", transport=_ut402c, base="https://x", api_key="k").post_comment("sid", "hi", mentions=[])
