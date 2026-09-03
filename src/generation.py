@@ -47,6 +47,15 @@ REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.m
 P46_WHITELIST = [
     "Post_Text", "Author_Name", "Author_Headline", "Post_Date", "Post_URL",
     "Total_Score", "ACTION", "Engage_Before",
+    # [B/T1 #397] Qualification_Type is the V2 qualification path DERIVED in code
+    # (action_tier.v2_tier), so it is safe to show the generator -- unlike the
+    # factor scores or F4_Reason, it is not a lever the model can talk itself
+    # past. Exposed here so T2 (#398) can key a gen-only warmer-tone clause on
+    # "Priority Watchlist" (a near-miss rescued row). INERT until then: no
+    # surface references the field yet, so the model sees one extra labelled line
+    # it has no instruction about. Blank on every V1 row (the column exists in
+    # SCORED_POSTS_COLUMNS for all rows), so _payload's row[k] never KeyErrors.
+    "Qualification_Type",
 ]
 
 # [P72] The rubric embed carried its own changelog to the model. MEASURED at

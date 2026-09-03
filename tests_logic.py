@@ -2085,10 +2085,15 @@ check("regen guard: short/blank queue rows are ignored safely",
 # preview, and the cost estimator. Retires the drift class that bit three times
 # (a preview/estimate applying fewer filters than run() and overstating).
 _FUT = (date.today() + timedelta(days=9)).isoformat()
-def _srow(url, eb=_FUT, text="x" * 500, scrape=None):
+def _srow(url, eb=_FUT, text="x" * 500, scrape=None, qual=""):
+    # Qualification_Type [B/T1 #397]: blank models the common non-watchlist row.
+    # It is a P46-whitelisted generation input, so every generation fixture must
+    # carry the key (the live path always does -- rows_to_dicts fills every
+    # SCORED column -- but hand-built dicts do not, and _payload fails LOUD).
     return {"Post_Text": text, "Author_Name": "A", "Author_Headline": "",
             "Post_Date": "2026-07-01", "Post_URL": url, "Total_Score": "50",
             "ACTION": "Engage", "Engage_Before": eb, "_sheet_row": 2,
+            "Qualification_Type": qual,
             "Scrape_Date": scrape if scrape is not None else date.today().isoformat()}
 
 # --- read_eligible's OWN filter, executed for real [2026-08-06] -------------
@@ -7327,7 +7332,8 @@ try:
     _u = _gen358.build_generation_user(
         {"Post_Text": "t", "Author_Name": "a", "Author_Headline": "h",
          "Post_Date": "d", "Post_URL": "u", "Total_Score": "1",
-         "ACTION": "Engage", "Engage_Before": "e"})
+         "ACTION": "Engage", "Engage_Before": "e",
+         "Qualification_Type": "Priority Watchlist"})
     check("contract: asks for the comment field",
           '"comment"' in _u)
     check("contract: asks for closer_move (the key production uses)",
@@ -7344,6 +7350,34 @@ try:
           "closer_family" not in _u)
     check("contract: carries every P46-whitelisted field into the prompt",
           all(f"{k}:" in _u for k in _gen358.P46_WHITELIST), _u[:120])
+    # [B/T1 #397] Qualification_Type must be on the whitelist -- the whole ticket.
+    # The carry check above proves any whitelisted field reaches the prompt; this
+    # pins that Qualification_Type specifically IS whitelisted, so T2 (#398) can
+    # rely on the generator seeing it. Mutation: drop it from P46_WHITELIST and
+    # this FAILs.
+    check("B/T1: Qualification_Type is on the P46 whitelist",
+          "Qualification_Type" in _gen358.P46_WHITELIST,
+          str(_gen358.P46_WHITELIST))
+    check("B/T1: the derived Qualification_Type VALUE reaches the prompt, not "
+          "just the key -- a watchlist row's label is what T2 keys on",
+          "Qualification_Type: Priority Watchlist" in _u, _u[-160:])
+    # [B/T1 #397] The whitelist stays a hygiene boundary [P46]: the model-facing
+    # payload must NOT carry the model's own scoring rationale (F4_Reason) or the
+    # suggested comment (Comment_Suggestion) -- those are the leak fields the
+    # whitelist exists to physically exclude, so adding a field must not quietly
+    # reopen the door. Both are real SCORED_POSTS_COLUMNS, so a broadened
+    # whitelist could smuggle either in.
+    check("B/T1: F4_Reason is NOT on the whitelist (leak hygiene, P46)",
+          "F4_Reason" not in _gen358.P46_WHITELIST, str(_gen358.P46_WHITELIST))
+    check("B/T1: Comment_Suggestion is NOT on the whitelist (leak hygiene, P46)",
+          "Comment_Suggestion" not in _gen358.P46_WHITELIST,
+          str(_gen358.P46_WHITELIST))
+    # Qualification_Type is a legitimate SCORED column (else _payload's row[k]
+    # would KeyError on the live path), so a whitelist reference is real, not a
+    # typo that fails LOUD only in production.
+    check("B/T1: Qualification_Type is a real SCORED_POSTS column, so the live "
+          "_payload read never KeyErrors",
+          "Qualification_Type" in _core92.SCORED_POSTS_COLUMNS)
     # [#358] The harnesses must hold NO hand-copied contract string of their own
     # -- that is the whole point. If either re-grows one it can drift again
     # (probe once said "the comment" for production's "this comment"; the
