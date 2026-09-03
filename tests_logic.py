@@ -4257,6 +4257,63 @@ _ur7_result = _uc("acct-x", transport=_uft([_ur(201, {"object": "CommentSent", "
 check("UnipileClient.post_comment: a good 201 CommentSent response returns comment_id",
       _ur7_result == "abc", _ur7_result)
 
+# --- #402 mentions: post_comment carries the mention field + {{0}} placeholder ---
+import json as _json402
+# (a) mentions absent -> BYTE-FOR-BYTE the old text-only payload. Pins that the
+# feature is inert on the default path: no `mentions` key, no {{0}} prefix.
+_ut402a = _uft([_ur(201, {"object": "CommentSent", "comment_id": "a1"}, "")])
+_uc("acct-9", transport=_ut402a, base="https://x", api_key="k").post_comment("sid", "hello")
+check("post_comment #402: mentions=None -> payload identical to text-only (no mentions field, no placeholder)",
+      _ut402a.calls[0]["files"] == {"account_id": (None, "acct-9"), "text": (None, "hello")},
+      _ut402a.calls[0]["files"])
+# (b) mentions present -> {{0}} is prepended to text AND a JSON-encoded mentions
+# multipart field is emitted. Discriminates a mutant that sends the field but
+# forgets the placeholder (a mention Unipile would drop with no {{0}} to bind).
+_m402 = [{"name": "Jane Doe", "profile_id": "ACoAAB123"}]
+_ut402b = _uft([_ur(201, {"object": "CommentSent", "comment_id": "b1"}, "")])
+_uc("acct-9", transport=_ut402b, base="https://x", api_key="k").post_comment("sid", "hello", mentions=_m402)
+check("post_comment #402: mention present -> text gets a leading {{0}} placeholder",
+      _ut402b.calls[0]["files"]["text"] == (None, "{{0}} hello"),
+      _ut402b.calls[0]["files"]["text"])
+check("post_comment #402: mention present -> mentions multipart field is the JSON-encoded list",
+      _ut402b.calls[0]["files"].get("mentions") == (None, _json402.dumps(_m402)),
+      _ut402b.calls[0]["files"].get("mentions"))
+# (c) empty mentions list is treated as absent (falsy) -> text-only, no placeholder.
+_ut402c = _uft([_ur(201, {"object": "CommentSent", "comment_id": "c1"}, "")])
+_uc("acct-9", transport=_ut402c, base="https://x", api_key="k").post_comment("sid", "hi", mentions=[])
+check("post_comment #402: empty mentions list -> text-only (falsy, no placeholder/field)",
+      _ut402c.calls[0]["files"] == {"account_id": (None, "acct-9"), "text": (None, "hi")},
+      _ut402c.calls[0]["files"])
+
+# --- #402 poster._author_mention: the degrade-closed tagging decision ---
+from src.poster import _author_mention as _am402
+check("_author_mention #402: individual ACo id -> mention list with name+profile_id",
+      _am402("Jane Doe", "ACoAAB123") == [{"name": "Jane Doe", "profile_id": "ACoAAB123"}],
+      _am402("Jane Doe", "ACoAAB123"))
+check("_author_mention #402: individual ADo id -> mention list",
+      _am402("Jo", "ADoAAB9") == [{"name": "Jo", "profile_id": "ADoAAB9"}],
+      _am402("Jo", "ADoAAB9"))
+check("_author_mention #402: empty provider_id -> None (never a plain-text fallback)",
+      _am402("Jane Doe", "") is None, _am402("Jane Doe", ""))
+check("_author_mention #402: whitespace-only provider_id -> None",
+      _am402("Jane Doe", "   ") is None, _am402("Jane Doe", "   "))
+check("_author_mention #402: numeric (company) profile_id -> None (individuals only in v1)",
+      _am402("Acme Inc", "1234567") is None, _am402("Acme Inc", "1234567"))
+check("_author_mention #402: blank name falls back to the id so the tag never renders empty",
+      _am402("", "ACoAAB123") == [{"name": "ACoAAB123", "profile_id": "ACoAAB123"}],
+      _am402("", "ACoAAB123"))
+
+# --- #402 Config flag defaults OFF (outward-facing; absence means disabled) ---
+from src.config import Config as _Cfg402
+check("mention_author_enabled #402: absent key -> FALSE (default-off, degrade-closed)",
+      _Cfg402(raw={}).mention_author_enabled is False, _Cfg402(raw={}).mention_author_enabled)
+check("mention_author_enabled #402: 'TRUE' -> True",
+      _Cfg402(raw={"mention_author_enabled": "TRUE"}).mention_author_enabled is True, None)
+check("mention_author_enabled #402: 'true' (any case) -> True",
+      _Cfg402(raw={"mention_author_enabled": " true "}).mention_author_enabled is True, None)
+check("mention_author_enabled #402: 'FALSE' -> False",
+      _Cfg402(raw={"mention_author_enabled": "FALSE"}).mention_author_enabled is False, None)
+
 # `python -c "import src.unipile"` proves lazy env reads -- this in-process
 # check is the same guarantee, exercised here so a regression fails a NAMED
 # test rather than only being caught by the separate import-time spot check.
@@ -10202,6 +10259,7 @@ class _PostCfg3:
     next_post_not_before = None
     spacing_minutes = (35, 60)
     posting_window = ("08:00", "20:00")  # needed by the catch-up anchor clamp
+    mention_author_enabled = False  # #402: default-off, feature inert here
 
 # eng_schema check [2026-08-15, issue #201]: poster.run() no longer passes
 # ENGAGEMENT to verify_schemas -- it resolves the Engagement Log via
@@ -10753,6 +10811,7 @@ class _PWCfg:
     next_post_not_before = None
     spacing_minutes = (20, 40)
     posting_window = ("08:00", "20:00")
+    mention_author_enabled = False  # #402: default-off, feature inert here
     # raw [2026-08-06]: only touched by run() when a NON-fallback account is
     # in the roster (its npnb is read via cfg.raw.get(pacing.npnb_key(...)),
     # since Config.next_post_not_before only ever reads the bare key -- see
@@ -10773,7 +10832,7 @@ def _pw_eb(rows):
     return {r["Post_URL"]: (_date2(2099, 1, 1), 900 + i) for i, r in enumerate(rows)}
 
 def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW,
-            raise_on_set_value=False):
+            raise_on_set_value=False, author_provider_id=""):
     """Run poster.run() with sheets/network mocked at the same boundary the
     _p3_* header-check tests use. Returns (summary, writes, set_calls,
     breaker_calls, eb_calls, post_calls).
@@ -10830,17 +10889,21 @@ def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW,
             # count_after > count_before for every post, however many happen
             # in this wake, without needing per-post bookkeeping here.
             post_calls.append(url)
-            return ("sid", len(post_calls), "")
+            return ("sid", len(post_calls), author_provider_id)
 
-        def _post_stub(sid, text):
+        def _post_stub(sid, text, mentions=None):
             # A dedicated counter of POST attempts (not resolve calls), so
             # fail_on_post_n names "the Nth comment we tried to post", matching
             # how the tests below describe it.
             _post_stub.calls += 1
+            # #402: record the mentions arg the poster passed, so a wiring test
+            # can assert the flag+id gate reached post_comment.
+            _post_stub.mentions.append(mentions)
             if fail_on_post_n is not None and _post_stub.calls == fail_on_post_n:
                 raise RuntimeError("boom")
             return f"cid-{_post_stub.calls}"
         _post_stub.calls = 0
+        _post_stub.mentions = []
 
         class _FakeClient:
             # Stands in for unipile.UnipileClient: poster.run() constructs
@@ -10852,12 +10915,16 @@ def _pw_run(cfg, rows, fail_on_post_n=None, gap=30, wake_now=_PW_NOW,
                 self.account_id = account_id
             def resolve_post(self, url):
                 return _resolve_stub(url)
-            def post_comment(self, sid, text):
-                return _post_stub(sid, text)
+            def post_comment(self, sid, text, mentions=None):
+                return _post_stub(sid, text, mentions)
 
         _poster.unipile.UnipileClient = _FakeClient
 
         summary = _poster.run(cfg)
+        # #402: stash the per-post mentions args so a wiring test can read them
+        # without widening this function's return tuple (many callers unpack it
+        # positionally).
+        _pw_run.last_mentions = list(_post_stub.mentions)
         return summary, writes, set_calls, breaker_calls, eb_calls, post_calls
     finally:
         (_poster._queue_rows, _poster._inside_window, _poster._scored_eb_index,
@@ -10877,6 +10944,31 @@ check("poster.run: on schedule -> exactly 1 post this wake",
       _pw1_sum["posted"] == 1, str(_pw1_sum))
 check("poster.run: on schedule -> queue_id names the one row posted",
       _pw1_sum["queue_id"] == "1", str(_pw1_sum))
+
+# 1a-#402. Mention wiring end-to-end through poster.run: the cfg flag AND a
+# confident individual provider_id both gate the mention that reaches
+# post_comment. The three cases pin the whole gate, not just its pieces.
+# (i) flag ON + ACo author id -> post_comment receives the mention list.
+_pw402_cfg = _PWCfg(); _pw402_cfg.next_post_not_before = None
+_pw402_cfg.mention_author_enabled = True
+_pw_run(_pw402_cfg, [_pw_row(1, 2)], author_provider_id="ACoAAB402")
+check("poster.run #402: flag ON + ACo id -> post_comment gets a mention for the author",
+      _pw_run.last_mentions and _pw_run.last_mentions[0] == [{"name": "A", "profile_id": "ACoAAB402"}],
+      _pw_run.last_mentions)
+# (ii) flag ON but BLANK author id -> degrade closed: no mention (never a
+#      plain-text @Name). This is the common path -- older rows carry no id.
+_pw402b_cfg = _PWCfg(); _pw402b_cfg.next_post_not_before = None
+_pw402b_cfg.mention_author_enabled = True
+_pw_run(_pw402b_cfg, [_pw_row(1, 2)], author_provider_id="")
+check("poster.run #402: flag ON + blank id -> no mention passed (degrade closed)",
+      _pw_run.last_mentions == [None], _pw_run.last_mentions)
+# (iii) flag OFF + ACo id present -> still no mention (the flag is the master
+#       gate; a present id must not tag until someone flips the flag on).
+_pw402c_cfg = _PWCfg(); _pw402c_cfg.next_post_not_before = None
+_pw402c_cfg.mention_author_enabled = False
+_pw_run(_pw402c_cfg, [_pw_row(1, 2)], author_provider_id="ACoAAB402")
+check("poster.run #402: flag OFF -> no mention even when a good id is present",
+      _pw_run.last_mentions == [None], _pw_run.last_mentions)
 
 # 1b. ATTRIBUTION [2026-08-05]. Posted_By_Account records WHICH account posted,
 #     on the success path and ONLY there. Before this column the pipeline's
@@ -11155,7 +11247,7 @@ try:
             self.account_id = account_id
         def resolve_post(self, url):
             return _pdt_resolve(url)
-        def post_comment(self, sid, text):
+        def post_comment(self, sid, text, mentions=None):
             return "cid"
 
     _poster.unipile.UnipileClient = _PdtFakeClient
@@ -11595,7 +11687,7 @@ def _pw_run_multi(cfg, rows, accounts, fail_on_post_n=None, gap=30, wake_now=_PW
             post_calls.append(url)
             return ("sid", len(post_calls), "")
 
-        def _post_stub(sid, text):
+        def _post_stub(sid, text, mentions=None):
             _post_stub.calls += 1
             if fail_on_post_n is not None and _post_stub.calls == fail_on_post_n:
                 raise RuntimeError("boom")
@@ -11607,8 +11699,8 @@ def _pw_run_multi(cfg, rows, accounts, fail_on_post_n=None, gap=30, wake_now=_PW
                 self.account_id = account_id
             def resolve_post(self, url):
                 return _resolve_stub(url)
-            def post_comment(self, sid, text):
-                return _post_stub(sid, text)
+            def post_comment(self, sid, text, mentions=None):
+                return _post_stub(sid, text, mentions)
 
         _poster.unipile.UnipileClient = _FakeClient
 

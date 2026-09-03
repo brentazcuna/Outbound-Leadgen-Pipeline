@@ -74,6 +74,29 @@ class Config:
         return self.raw.get("verifier_enabled", "TRUE").strip().upper() != "FALSE"
 
     @property
+    def mention_author_enabled(self) -> bool:
+        """#402 -- auto @mention the post author (a real Unipile LinkedIn tag,
+        blue-link + notification) at the top of each generated comment.
+
+        Default FALSE, the pipeline_enabled direction, NOT the
+        generation/verifier direction. The asymmetry is deliberate: this is an
+        outward-facing posting-behaviour change (an unconditional mention on
+        every comment reads as automated -- see the ticket's product-risk
+        note), it rests on the UNCONFIRMED `author_provider_id` extraction path
+        AND the UNCONFIRMED multipart `mentions` wire shape, and its silent
+        failure mode is "we tagged real people on every post before anyone
+        decided to." A missing/partial Config read must therefore leave
+        mentioning OFF, not on. Absence means disabled; enabling requires
+        SAYING so -- after the live testing-account render+notify verification
+        the ticket requires, and a Derek/Brent decision to flip it.
+
+        Degrade-closed is enforced at the call site too (poster passes no
+        mention when the author's provider_id is empty or non-individual), so
+        this flag being on never forces a mention onto a row that lacks a
+        confident individual id."""
+        return self.raw.get("mention_author_enabled", "FALSE").strip().upper() == "TRUE"
+
+    @property
     def daily_post_cap(self) -> int:
         return int(float(self.raw.get("daily_post_cap", "0")))
 
