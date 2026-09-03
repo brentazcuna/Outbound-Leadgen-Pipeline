@@ -1,0 +1,48 @@
+name: mention-test-402
+# THROWAWAY, #402. Posts ONE comment with a real Unipile @mention to verify the
+# tag renders as a blue link + fires a notification, before mention_author_enabled
+# is ever flipped on. Manual dispatch only -- never scheduled. Delete this
+# workflow and scripts/live_test_mention_402.py once the gate is recorded on the PR.
+on:
+  workflow_dispatch:
+    inputs:
+      post_url:
+        description: "LinkedIn post URL to comment on (one of your own test posts)"
+        required: true
+      mention_name:
+        description: "Visible tag label (the author's name)"
+        required: true
+      comment_body:
+        description: "Comment text after the tag"
+        required: false
+        default: "quick test of author tagging, please ignore."
+      account_id:
+        description: "Override account id (blank = testing account from Config)"
+        required: false
+        default: ""
+      confirm:
+        description: "Type 'yes' to actually post. Anything else = dry run (resolve + preview only)."
+        required: true
+        default: "no"
+jobs:
+  mention-test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -m scripts.live_test_mention_402
+        env:
+          POST_URL: ${{ inputs.post_url }}
+          MENTION_NAME: ${{ inputs.mention_name }}
+          COMMENT_BODY: ${{ inputs.comment_body }}
+          ACCOUNT_ID: ${{ inputs.account_id }}
+          CONFIRM: ${{ inputs.confirm }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
+          UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
