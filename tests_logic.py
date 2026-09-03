@@ -7378,6 +7378,34 @@ try:
     check("B/T1: Qualification_Type is a real SCORED_POSTS column, so the live "
           "_payload read never KeyErrors",
           "Qualification_Type" in _core92.SCORED_POSTS_COLUMNS)
+    # [B/T2 #398] The gen-only warmer-tone clause + LABEL PIN. The clause keys on
+    # the per-post Qualification_Type reading exactly action_tier.V2_QUAL_WATCHLIST,
+    # so pin the code constant's VALUE into the generation surface: rename the
+    # constant without re-wording the clause (or the reverse) and this FAILs --
+    # exactly the label drift the pin exists to catch. Mutation: change either side.
+    _gen_sys = _gen358.GEN_SYSTEM_PATH.read_text(encoding="utf-8")
+    check("B/T2: the generation surface names the watchlist label VERBATIM, "
+          "pinned to action_tier.V2_QUAL_WATCHLIST (not a hand-typed copy) [#398]",
+          _at296.V2_QUAL_WATCHLIST in _gen_sys, _at296.V2_QUAL_WATCHLIST)
+    # The label alone is not the rule: pin that the clause actually instructs the
+    # WARMER stance, so an edit that guts the instruction but leaves the label
+    # line trips this. Mutation: delete the clause -> both markers vanish.
+    check("B/T2: the generation surface carries the warmer-tone clause keyed on "
+          "the watchlist label [#398]",
+          "B/T2 #398" in _gen_sys and "WARMER" in _gen_sys)
+    # GEN-ONLY guard: the verifier and repair passes never receive
+    # Qualification_Type (it is a P46 generation input, not a scored field they
+    # read), so the clause must live ONLY on the generation surface. Copying it
+    # onto a surface that cannot see the field is the silent-fork mechanism the
+    # four-surface discipline exists to stop.
+    _ver_sys = open("prompts/verifier_system.md", encoding="utf-8").read()
+    _rep_sys = open("prompts/repair_system.md", encoding="utf-8").read()
+    check("B/T2: the warmer-tone clause is GEN-ONLY -- absent from the verifier "
+          "surface, which never receives Qualification_Type [#398]",
+          "B/T2 #398" not in _ver_sys)
+    check("B/T2: the warmer-tone clause is GEN-ONLY -- absent from the repair "
+          "surface [#398]",
+          "B/T2 #398" not in _rep_sys)
     # [#358] The harnesses must hold NO hand-copied contract string of their own
     # -- that is the whole point. If either re-grows one it can drift again
     # (probe once said "the comment" for production's "this comment"; the
