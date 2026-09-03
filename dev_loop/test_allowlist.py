@@ -28,10 +28,10 @@ check("all-reversible change is allowed", _v.allowed, str(_v.blocked))
 check("allowed change names no blocked paths", _v.blocked == [])
 
 # --- one forbidden path blocks the whole set ---
-_v = classify_change(["src/pricing.py", "rubrics/comment_rubric_v1_36.md"])
+_v = classify_change(["src/pricing.py", "rubrics/comment_rubric_v1_37.md"])
 check("one forbidden path blocks the set", not _v.allowed)
 check("blocked list names the offending path",
-      any(p == "rubrics/comment_rubric_v1_36.md" for p, _ in _v.blocked),
+      any(p == "rubrics/comment_rubric_v1_37.md" for p, _ in _v.blocked),
       str(_v.blocked))
 check("blocked list does NOT name the innocent path",
       all(p != "src/pricing.py" for p, _ in _v.blocked), str(_v.blocked))
