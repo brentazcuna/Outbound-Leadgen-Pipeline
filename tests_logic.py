@@ -12812,6 +12812,58 @@ check("recent_scraped_counts: a row shorter than column D is skipped safely",
 
 sheets.get_values = _sv_saved_gv
 
+# --- run_log.ran_today_utc: the same-UTC-day double-run guard ----------------
+# main.daily() calls this after preflight and before any Apify scrape: when the
+# Cloudflare dispatcher and daily_cycle.yml's GitHub-cron backstop both fire on
+# one day, the second cycle must no-op rather than re-scrape (post-id dedup
+# stops a double-POST, but Apify runs before dedup). Reads the SAME A2:D range
+# and the SAME column A run_date that append() writes as datetime.now().date().
+# Offline throughout -- sheets.get_values stubbed, never the real call.
+_rtu_today = date.today().isoformat()
+_rtu_yesterday = (date.today() - timedelta(days=1)).isoformat()
+
+# Most recent row dated today -> a cycle already ran today -> block.
+sheets.get_values = lambda rng: [
+    [_rtu_yesterday, "OK", "A", "70"], [_rtu_today, "OK", "A", "65"]]
+check("ran_today_utc: most-recent row dated today -> True (blocks the 2nd fire)",
+      _rl.ran_today_utc() is True)
+
+# Most recent row dated yesterday -> today's cycle has not run -> proceed.
+sheets.get_values = lambda rng: [
+    [(_rtu_yesterday), "OK", "A", "70"]]
+check("ran_today_utc: most-recent row dated yesterday -> False (day may run)",
+      _rl.ran_today_utc() is False)
+
+# It is the MOST RECENT row that decides, not merely any today row: a today
+# cycle followed (impossibly, but defends the reversed-scan) by nothing keeps
+# True; an older today row under a newer yesterday row would NOT block -- but
+# the realistic shape is chronological, so the newest row is the last one.
+sheets.get_values = lambda rng: [
+    [_rtu_today, "OK", "A", "65"], [_rtu_yesterday, "OK", "A", "70"]]
+check("ran_today_utc: scans from the newest row -> a newer yesterday row -> False",
+      _rl.ran_today_utc() is False)
+
+# Empty tab -> nothing ran -> False (fail-open: never skip the only cycle).
+sheets.get_values = lambda rng: []
+check("ran_today_utc: empty tab -> False", _rl.ran_today_utc() is False)
+
+# Trailing blank rows are skipped to reach the real newest run_date.
+sheets.get_values = lambda rng: [[_rtu_today, "OK", "A", "65"], []]
+check("ran_today_utc: trailing blank row skipped, real newest row wins -> True",
+      _rl.ran_today_utc() is True)
+
+# FAIL-OPEN on transport error: a Sheets outage must let the day PROCEED, not
+# abort it -- this runs before daily()'s try/finally, so an escaping error would
+# lose the whole cycle. (recent_scraped_counts re-raises; this deliberately does
+# not -- see the docstring.)
+def _rtu_boom(rng):
+    raise RuntimeError("sheets down")
+sheets.get_values = _rtu_boom
+check("ran_today_utc: transport error is swallowed -> False (day proceeds)",
+      _rl.ran_today_utc() is False)
+
+sheets.get_values = _sv_saved_gv
+
 # --- _scrape_volume_problems: pure, no I/O ----------------------------------
 
 # Below the floor with sufficient history -> alerts exactly once.
