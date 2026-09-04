@@ -201,14 +201,14 @@ export default {
       return;
     }
     // event.cron is the literal cron string from wrangler.toml, which is how
-    // one Worker now serves FOUR schedules. Matching on a leading prefix
+    // one Worker now serves FIVE schedules. Matching on a leading prefix
     // rather than the whole string keeps this from breaking if any one
     // cadence is retuned elsewhere in its own field (e.g. the poster's UTC
     // hour span). Poster is the else branch, so its exact string never gates
-    // routing; the three MATCHED prefixes -- canary `20 5`, detection `0 */8`,
-    // account-monitor `13 */12` -- are distinct from each other and from the
-    // poster cron (`0 12-...`, thinned from `*/30` on 2026-08-26), so this
-    // dispatch cannot be ambiguous between them.
+    // routing; the four MATCHED prefixes -- canary `20 5`, detection `0 */8`,
+    // account-monitor `13 */12`, daily-cycle `5 10` -- are distinct from each
+    // other and from the poster cron (`0 12-...`, thinned from `*/30` on
+    // 2026-08-26), so this dispatch cannot be ambiguous between them.
     //
     // DETECTION (Inbound Stage 4, `0 */8`) and the ACCOUNT-SAFETY MONITOR
     // (wayfinder #185, `13 */12`) are both read-only wrt posting: a dropped
@@ -216,12 +216,22 @@ export default {
     // account-monitor.yml each carry their own GitHub-cron backstop, same as
     // the poster's -- unlike a missed poster wake, which is why neither gets
     // special handling beyond routing to its own workflow file.
+    //
+    // DAILY-CYCLE (`5 10`) is NOT read-only: it scrapes, scores and generates
+    // the day's supply and it SPENDS. A dropped dispatch here means the day's
+    // supply falls back to daily_cycle.yml's own GitHub cron, which drops/delays
+    // that single daily slot heavily (the whole reason this dispatch exists) --
+    // late supply, not no supply. What keeps a DOUBLE dispatch (this + the
+    // backstop, ~10% of days) safe is not this Worker but a same-UTC-day guard
+    // in main.daily(): the second cycle no-ops before any Apify call. See there.
     const workflow = event.cron.startsWith("20 5 ")
       ? env.CANARY_WORKFLOW
       : event.cron.startsWith("0 */8 ")
       ? env.DETECT_WORKFLOW
       : event.cron.startsWith("13 ")
       ? env.MONITOR_WORKFLOW
+      : event.cron.startsWith("5 10 ")
+      ? env.DAILY_WORKFLOW
       : env.POSTER_WORKFLOW;
     ctx.waitUntil(dispatch(env, token, workflow));
   },

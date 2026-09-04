@@ -37,6 +37,7 @@ routing rule) and once AFTER the verifier (so today's decisions land on
 Scored Posts in the same cycle)."""
 from __future__ import annotations
 
+import os
 import sys
 from datetime import datetime
 
@@ -57,6 +58,21 @@ def daily() -> None:
     apify_client.reset_retry_stats()  # same lifecycle for Apify retry pressure
     claude_api.reset_cache_stats()  # prompt-cache hit/miss accounting, same lifecycle
     preflight(cfg)
+    # Same-UTC-day double-run guard. daily-cycle is PRIMARY-driven by the
+    # Cloudflare dispatcher (dispatcher/) with daily_cycle.yml's GitHub cron kept
+    # as backstop; on the ~10% of days both fire, this stops the second cycle
+    # BEFORE any Apify scrape (post-id dedup already stops a double-POST, but
+    # Apify runs before dedup, so an unguarded second cycle re-bills ~$1-2 for
+    # nothing). AFTER preflight so a paused day still exits there unchanged -- a
+    # paused cycle raises in preflight and writes no Run_Log row, so it never
+    # trips this. ANY today-dated row blocks (a mid-scrape failure still wrote one
+    # and already spent on scraping, so re-running would re-scrape). FORCE_DAILY
+    # (workflow_dispatch `force`) overrides for a deliberate manual re-scrape.
+    if os.environ.get("FORCE_DAILY", "").strip().lower() not in ("true", "1"):
+        if run_log.ran_today_utc():
+            print("daily cycle already ran today (UTC); skipping. "
+                  "FORCE_DAILY=true to override.")
+            return
     notes, breakers = [], []
     counts: dict = {}
     status = "OK"

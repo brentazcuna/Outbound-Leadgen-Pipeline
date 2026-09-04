@@ -72,6 +72,23 @@ crons = [
   # in this file, so a dropped dispatch never masks as a dropped one for a
   # different workflow when reading Cloudflare's own cron logs.
   "13 */12 * * *",
+
+  # DAILY-CYCLE (scrape -> score -> generate the day's supply). Once a day at
+  # 10:05 UTC = 06:05 EDT / 05:05 EST, matching daily_cycle.yml's own GitHub
+  # cron (`0 10 * * *`), which STAYS as the backstop. This Worker dispatch is the
+  # PRIMARY driver, same relationship as the schedules above. Measured
+  # 2026-08-28..09-03, GitHub delayed that single daily slot 4-11h (fired
+  # 10:00-17:00 ET instead of ~06:00 ET), so the day's supply was not generated
+  # until afternoon; a Cloudflare dispatch is not subject to GitHub's drop policy.
+  #
+  # UNLIKE the read-only schedules above, daily-cycle SPENDS, so a double-fire is
+  # not free. It is made safe NOT here but in main.daily(): a same-UTC-day guard
+  # no-ops the second cycle (this dispatch + the backstop, ~10% of days) before
+  # any Apify call. Post-id dedup already prevents a double-POST; the guard is
+  # what prevents the double-SCRAPE. FORCE_DAILY (a manual `force` dispatch of
+  # daily_cycle.yml) bypasses the guard. The :05 minute keeps it off :00 and, per
+  # the account-monitor note above, distinct from every other schedule here.
+  "5 10 * * *",
 ]
 
 # NO SECRETS IN THIS FILE. The GitHub token is set out-of-band with
@@ -85,3 +102,4 @@ POSTER_WORKFLOW = "poster.yml"
 CANARY_WORKFLOW = "poster-canary.yml"
 DETECT_WORKFLOW = "detect_replies.yml"
 MONITOR_WORKFLOW = "account-monitor.yml"
+DAILY_WORKFLOW = "daily_cycle.yml"

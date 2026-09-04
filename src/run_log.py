@@ -263,6 +263,36 @@ def recent_scraped_counts(limit: int = SCRAPE_VOLUME_WINDOW) -> list[int]:
     return values[-limit:] if limit > 0 else []
 
 
+def ran_today_utc() -> bool:
+    """READ-ONLY: True if the most recent Run_Log row is dated today's (UTC on
+    CI) day. Guards main.daily() against a SECOND same-day cycle when the
+    Cloudflare dispatcher and daily_cycle.yml's GitHub-cron backstop both fire.
+
+    Compares column A (run_date), which append() writes as datetime.now().date()
+    -- the runner's UTC day on CI -- against date.today(), the SAME clock, so
+    guard and write never disagree by timezone. Both daily fires land on one UTC
+    day (dispatch ~10:xx UTC, backstop delayed to <=~21:xx UTC), so UTC-day
+    equality is exact here: no ET conversion, no midnight wrap. Reads the same
+    A2:D range as recent_scraped_counts and never writes.
+
+    FAIL-OPEN, deliberately asymmetric: any read/parse failure -- OR an empty tab
+    -- returns False so the cycle PROCEEDS. A missed guard costs one extra Apify
+    scrape; a false positive would silently skip the ONLY cycle of the day.
+    Unlike recent_scraped_counts, a transport failure is swallowed here too (not
+    re-raised): this runs before the cycle's try/finally, so an escaping error
+    would abort the day rather than degrade a metric."""
+    try:
+        rows = sheets.get_values(f"{RUN_LOG_TAB}!{_SCRAPED_RANGE}")
+    except Exception:  # noqa: BLE001 -- a Sheets outage must not skip the day
+        return False
+    today = date.today().isoformat()
+    for row in reversed(rows):
+        run_date = str(row[_RUN_DATE_IDX]).strip() if row and row[_RUN_DATE_IDX:] else ""
+        if run_date:
+            return run_date == today
+    return False
+
+
 def recent_cost_totals(limit: int = COST_PER_POST_WINDOW_DAYS) -> list[tuple[str, float]]:
     """READ-ONLY: up to `limit` trailing (run_date, cost_total) pairs from the
     Run_Log tab, oldest first / most recent last. run_date is column A; the

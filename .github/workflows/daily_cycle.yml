@@ -5,7 +5,12 @@ on:
     # (summer). In winter this fires at 05:00 EST, which is acceptable for a
     # pre-window stage; tighten to 11:00 UTC in November if it matters.
     - cron: "0 10 * * *"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Re-run even if a cycle already completed today (bypass same-day guard)"
+        type: boolean
+        default: false
 jobs:
   daily:
     runs-on: ubuntu-latest
@@ -49,3 +54,7 @@ jobs:
           # block above. Without `issues: write` there the token is read-only
           # and every alert degrades to a printed [ALERT FAILED] line.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Bypasses main.daily()'s same-UTC-day guard. Empty (falsy) on a
+          # `schedule` event, so scheduled fires are ALWAYS guarded; set TRUE
+          # only via a manual `force` dispatch to compel a same-day re-scrape.
+          FORCE_DAILY: ${{ inputs.force }}
