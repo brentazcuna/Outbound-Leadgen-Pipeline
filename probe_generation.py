@@ -453,12 +453,12 @@ def tentative_marker_count(text: str) -> tuple[int, list[str]]:
 # problem), and the P105 perspective-comment-as-default flip. See
 # rubrics/comment_rubric_v1_33.md's changelog rows for the full text each
 # phrase below compresses.
-ACTIVE_RULE_LABELS_ASOF = "2026-09-04"
+ACTIVE_RULE_LABELS_ASOF = "2026-09-05"
 # [#359] The rubric version this snapshot was last verified against. Pinned to
 # src.core.RUBRIC_VERSION by surface_preflight.check_active_rule_labels(): a
 # rubric bump that does not refresh this stamp (and the labels + ASOF above)
 # fails the suite. MUST move in lockstep with the list above.
-ACTIVE_RULE_LABELS_RUBRIC_VERSION = "v1.38"
+ACTIVE_RULE_LABELS_RUBRIC_VERSION = "v1.39"
 ACTIVE_RULE_LABELS = [
     ("P62", "four verifier tests promoted"),
     ("P63", "Derek's family purposes"),
