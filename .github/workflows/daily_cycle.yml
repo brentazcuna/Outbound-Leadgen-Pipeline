@@ -11,6 +11,20 @@ on:
         description: "Re-run even if a cycle already completed today (bypass same-day guard)"
         type: boolean
         default: false
+# Serialize daily-cycle runs. main.daily()'s same-UTC-day guard
+# (run_log.ran_today_utc) is checked at START but the Run_Log row it looks for
+# is written at END, so two cycles that OVERLAP both pass the guard and both
+# scrape -- exactly what happened 2026-09-05, when a manual workflow_dispatch
+# (12:53-13:36 UTC) was still running when the ~3h-late backstop cron fired at
+# 13:18 and re-scraped, double-billing Apify ~$1-2. This lock queues the second
+# run behind the first; by the time it starts the first has written its row, so
+# the guard no-ops it before any Apify call. cancel-in-progress: false so a
+# real mid-scrape cycle is never killed -- the queued one exits cheaply. A
+# FORCE_DAILY re-scrape still overrides the guard by design (it runs AFTER the
+# first completes, so this lock just orders them rather than blocking it).
+concurrency:
+  group: daily-cycle
+  cancel-in-progress: false
 jobs:
   daily:
     runs-on: ubuntu-latest
