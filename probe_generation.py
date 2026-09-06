@@ -453,12 +453,12 @@ def tentative_marker_count(text: str) -> tuple[int, list[str]]:
 # problem), and the P105 perspective-comment-as-default flip. See
 # rubrics/comment_rubric_v1_33.md's changelog rows for the full text each
 # phrase below compresses.
-ACTIVE_RULE_LABELS_ASOF = "2026-09-04"
+ACTIVE_RULE_LABELS_ASOF = "2026-09-06"
 # [#359] The rubric version this snapshot was last verified against. Pinned to
 # src.core.RUBRIC_VERSION by surface_preflight.check_active_rule_labels(): a
 # rubric bump that does not refresh this stamp (and the labels + ASOF above)
 # fails the suite. MUST move in lockstep with the list above.
-ACTIVE_RULE_LABELS_RUBRIC_VERSION = "v1.38"
+ACTIVE_RULE_LABELS_RUBRIC_VERSION = "v1.40"
 ACTIVE_RULE_LABELS = [
     ("P62", "four verifier tests promoted"),
     ("P63", "Derek's family purposes"),
@@ -491,7 +491,7 @@ ACTIVE_RULE_LABELS = [
     ("P107", "CONTRASTIVE forcing made SPOKEN: a declared value_prop (1-12) must name why the next-most-plausible VPs do NOT hook onto this post (vp_why_not), verified present (non-empty); blank -> regen -> value_prop 0. Softer than vp_anchor (a judgment, not a checkable fact); relevance stays with the #360 judge (#377)"),
     ("P108", "rule 5 bans two more AI-tell phrases: 'I keep chewing on' and 'the question I'd sit with' (prose, stems not literals) (Derek 2026-09-03)"),
     ("P108", "THE THREE MOVES sharpening: an ANCHORED closer can still probe for a gap -- direction test (deepen the author's move, not test whether they accounted for something); anchoring necessary not sufficient (Derek 2026-09-03)"),
-    ("P109", "PERSON-FIRST OPENER (sharpens Rule 19 / new §3f(2)): first sentence's subject is the author (name or you/your) or their point, with a specific reaction -- not an analytic verdict on a post fragment; bans the 'The [X] is the part I keep coming back to' opener monoculture as a CONSTRUCTION, name-first and you-first equal; describable, not code-enforced; Derek-gated draft 2026-09-03"),
+    ("P109", "PERSON-FIRST OPENER (sharpens Rule 19 / §3f(2); amended P113): first sentence's subject is the author (you/your -- NOT by first name, P113) or their point, with a specific reaction -- not an analytic verdict on a post fragment; bans the 'The [X] is the part I keep coming back to' opener monoculture as a CONSTRUCTION; you-first only (name-first retired P113 -- the auto-@mention #402 already names the author, so a name opener doubles it); describable, not code-enforced; Derek-gated draft 2026-09-06"),
     ("P110", "P52 Hormozi test REGISTER-SCOPED + milestone SHORT MODE: full five-part test applies to Standard/analytical posts only; a Personal/Milestone (win/announcement) post is EXEMPT from the test -- a short genuine congratulations is a complete comment; do NOT manufacture a problem, tension, or an argument on a win (collided with the no-projected-problem/follow-the-energy rules; bloated Marrero congrats into a lecture). Milestone SHORT MODE = a short genuine congratulations (~45 words or fewer), specific touch welcome but NOT required, no closing question, no stacked mechanism paragraph, no need to argue. P30->P53 content-free guard DROPPED for this register per Brent 2026-09-04 (bare congrats compliant); Derek live-batch read is the gate. Verifier scope DEFERRED (spend-gated). Derek-gated draft 2026-09-04 (#210)"),
 ]
 
