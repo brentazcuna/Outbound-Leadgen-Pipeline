@@ -1,0 +1,32 @@
+name: Latest reply drafts (manual, read-only)
+# Prints the N latest reply drafts for authors who replied to our comments, so
+# Derek can review how the drafted replies are looking. Reads the Engagement
+# Log and nothing else.
+#
+# GOOGLE_SERVICE_ACCOUNT_JSON is the ONLY secret in the env. ANTHROPIC_API_KEY
+# and APIFY_TOKEN are deliberately absent, so neither a billed model call nor a
+# scrape is possible by construction. latest_reply_drafts.py imports no write
+# function -- the read-only property is enforced at the code level too, not just
+# by which credentials are present.
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: "How many of the latest drafts to show"
+        required: true
+        default: "10"
+jobs:
+  drafts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Latest ${{ inputs.count }} reply drafts
+        run: python latest_reply_drafts.py
+        env:
+          REPLY_DRAFTS_N: ${{ inputs.count }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
