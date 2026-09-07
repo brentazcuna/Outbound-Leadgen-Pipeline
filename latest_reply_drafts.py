@@ -109,6 +109,7 @@ def main() -> int:
         sheet_row = idx + 2  # +1 for header, +1 for 1-based sheet rows
         print(f"\n{'-' * 78}\n#{rank}  (Engagement Log row {sheet_row})")
         for col in ("Author_Name", "Author_Network_Distance", "Author_Reply_Date",
+                    "Posted_By", "Posted_By_Account",
                     "Reply_Status", "Reply_Sent_Date", "Current_Status", "Post_URL"):
             val = str(r.get(col, "") or "").strip()
             if val:
