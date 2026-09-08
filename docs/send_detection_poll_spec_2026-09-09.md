@@ -220,8 +220,55 @@ Folded in from a gap review — all cheap, none gold-plating:
     via API — reconfirm the green-light covers the API path before running.
 - **T2** Auto-reply: `post_comment` reply + mechanical gate + spacing +
   `autosend_reply` flag + `Reply_Sent_Date` logging. Fresh replies only.
-- **T3** Auto-connect+follow: invite + ICP-rank column + 5/day cap + spacing +
-  `autosend_connect` flag.
+- **T3** Auto-connect (+follow). SCOPED 2026-09-09. Sends the top-5-by-ICP
+  invites/account/ET-day from send-ready candidates. Unblocked by T1.
+  - *Architectural constraint (drives the shape):* the connector is a WORKFLOW
+    (mechanical `send_invite`), so it CANNOT rewrite an over-cap note — no model
+    there. Trimming and ICP-ranking are PLAN-session jobs (the drafting commands).
+    So T3 splits:
+    - **Plan-prep** (`/draft-inbound` + `/icp-worklist`, already plan-usage):
+      write an ICP rank + ensure the note is `< account cap` (the just-in-time
+      trim Brent folded in — trims the backlog incrementally, only notes about to
+      matter; going-forward drafts are already capped).
+    - **Workflow** (`auto-connect.yml` → `src/auto_connect.py`): read send-ready
+      candidates, dedup, cap, space, `send_invite` (+follow), log AF+AE.
+  - *Send-ready candidate* (all gates by header): **`Connection_Status ==
+    "ready"`** (the plan-set verification flag — see below) AND `Connection_Draft`
+    present AND `len < account cap` (Brent <200 / Derek <300);
+    `Connection_Request_Sent_Date` blank; ICP rank present; **provider not already
+    invited** (dedup).
+  - *The "ready" flag solves the OLD-DRAFT problem (Brent, 2026-09-09).* The V2
+    connection pass only overwrote B/C rows; **non-B/C rows still hold OLD
+    billed-generator `Connection_Draft` notes**, and content can't reliably tell
+    an old bridge from a V2 bridge (both are link-free — a link/pitch/"huddle"
+    scan on 2026-09-09 found ZERO hits, so detection-by-content is out). So the
+    workflow NEVER trusts a bare non-blank `Connection_Draft`. It sends ONLY notes
+    a plan pass has freshly VERIFIED (current KB-14.5, references the exchange,
+    <cap, ranked) and stamped `Connection_Status="ready"`. Old drafts are never
+    stamped ready → can never be auto-sent. This makes old-vs-new moot without
+    needing to detect it. The plan pass verifies/trims/ranks only the top batch
+    it is about to make ready (incremental, not all 78).
+  - *Dedup (HARD):* group by `Author_Provider_ID`; if ANY row for that provider
+    has `Connection_Request_Sent_Date` set, skip ALL its rows. One invite/person
+    (Justin ×2 is the live case).
+  - *Cap:* ≤5 sends/account/ET-day, counted from today's `Connection_Request_Sent_Date`
+    stamps (reuse ledger's count discipline), best-ICP-rank first.
+  - *Over-cap note handling (the folded-in trim):* the workflow does NOT rewrite;
+    it SKIPS an over-cap note and marks `Connection_Status="needs-trim <cap>"`.
+    The next plan-prep pass trims those to `<cap`, making them send-ready. So the
+    trim is enforced by the gate here and executed by the plan session.
+  - *Spacing:* reuse the poster's `posting_window`/pacing so the ≤5 are spread,
+    not bursted.
+  - *Follow:* endpoint UNVERIFIED — its own make-or-break probe first (mirror T1);
+    pair it if it works, else connect-only and defer follow.
+  - *Guards:* `autosend_connect` Config flag (default FALSE); testing account;
+    extend B2 failure-streak to halt on invite failures.
+  - *ICP-rank source — DECISION NEEDED:* new `ICP_Rank` column (#201 care on the
+    hand-managed tab) vs reuse an existing free cell vs a simple proxy (verdict +
+    recency). Pick before build.
+  - *Vertical first slice:* run the connector at **cap=1** first (like T1) to
+    prove the orchestration — dedup, cap-count, spacing, logging — on real data,
+    THEN open to 5.
 - **T4** Auto-DM: `POST /chats` + gate + spacing + `autosend_dm` flag.
 - **T5** Inbound outcome detection: `DM_Reply_Date` + `Meeting_Booked_Date`
   columns + DM-reply detection. Measures the goal.
