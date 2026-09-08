@@ -38,6 +38,14 @@ PREMIUM_NOTE_CAP = 300
 DAILY_INVITE_CAP = 5
 READY_STATUS = "ready"
 
+# Live send is restricted to these Unipile accounts until each is explicitly
+# cleared for auto-send. Brent's TESTING account only for now; Derek's real
+# account (eKQKCexvSMGP3V5ss9GbQQ, seen in the 2026-09-09 dry-run) is HIGHER
+# STAKES and stays DRY-RUN-ONLY until Brent/Derek decide (spec T3 step 4). A pick
+# on any other account is skipped, never sent -- a second, independent gate on
+# top of the autosend_connect Config flag.
+ALLOWED_LIVE_ACCOUNTS = {"rQIliTedRbOpg93c7373TA"}
+
 # Premium accounts get LinkedIn's 300-char note limit; free accounts get <200
 # (T1-verified 2026-09-09). We do NOT hold Derek's Unipile account_id in-repo
 # (CLAUDE.md), so tier is keyed on Posted_By as a PROXY: known-premium display
@@ -173,12 +181,13 @@ def pick_batch(ordered_candidates: list[dict], sent_today: dict[str, int],
     return picks
 
 
-def select(rows: list[dict], today: date) -> dict:
+def select(rows: list[dict], today: date, daily_cap: int = DAILY_INVITE_CAP) -> dict:
     """PURE. The whole selection, composed: from every Engagement Log row (each
     carrying `_sheet_row`), compute the invites to send this run. Returns a dict
-    with the picks and the intermediate counts, so both the dry-run log and (T3
-    step 4) the live sender read the SAME selection. No I/O -- the caller reads
-    the sheet and passes `rows` + `today` (the current ET date)."""
+    with the picks and the intermediate counts, so both the dry-run log and the
+    live sender read the SAME selection. `daily_cap` lets the live vertical slice
+    run at 1 before opening to DAILY_INVITE_CAP. No I/O -- the caller reads the
+    sheet and passes `rows` + `today` (the current ET date)."""
     invited_providers = {
         str(r.get("Author_Provider_ID", "")).strip()
         for r in rows
@@ -188,7 +197,7 @@ def select(rows: list[dict], today: date) -> dict:
     candidates = [r for r in rows if is_send_ready(r)]
     deduped = dedup_by_provider(order_candidates(candidates), invited_providers)
     sent_today = sent_today_by_account(rows, today)
-    picks = pick_batch(deduped, sent_today)
+    picks = pick_batch(deduped, sent_today, daily_cap=daily_cap)
     return {
         "ready_candidates": len(candidates),
         "after_dedup": len(deduped),
@@ -197,23 +206,36 @@ def select(rows: list[dict], today: date) -> dict:
     }
 
 
-def run(cfg=None, *, dry_run: bool = True) -> dict:
-    """I/O orchestrator (T3 step 3). DRY-RUN ONLY for now: it reads the
-    Engagement Log, runs `select`, and LOGS the invites it WOULD send -- writing
-    nothing, sending nothing. This is the safe way to verify dedup/cap/picks on
-    live data before any real send. The live-send path is deliberately NOT in
-    this function yet (T3 step 4 adds it behind the `autosend_connect` Config
-    gate + real-send auth); calling with dry_run=False raises rather than
-    silently doing nothing, so the gap is loud.
+def live_allowed(picks: list[dict], allowed_accounts: set[str]) -> tuple[list[dict], list[dict]]:
+    """PURE. Split `picks` into (to_send, skipped) by the live-account allowlist:
+    a pick whose Posted_By_Account is in `allowed_accounts` may be sent live;
+    anything else is HELD BACK (dry-run-only accounts, e.g. Derek's real account
+    until it is cleared). Preserves order within each list."""
+    to_send: list[dict] = []
+    skipped: list[dict] = []
+    for p in picks:
+        acct = str(p.get("Posted_By_Account", "")).strip()
+        (to_send if acct in allowed_accounts else skipped).append(p)
+    return to_send, skipped
 
-    Read-only: the ONLY thing it touches is a bulk Engagement Log read. It never
-    calls Unipile (the workflow that runs it carries no UNIPILE key, so a send is
-    impossible by construction, not merely unused)."""
-    if not dry_run:
-        raise NotImplementedError(
-            "auto_connect.run live send is T3 step 4 (not wired). Run dry_run=True."
-        )
-    from . import sheets
+
+def run(cfg=None, *, dry_run: bool = True, daily_cap: int = DAILY_INVITE_CAP) -> dict:
+    """I/O orchestrator. Reads the Engagement Log, runs `select`, and either
+    LOGS the picks (dry_run, the default) or SENDS them (dry_run=False).
+
+    DRY-RUN: writes nothing, sends nothing -- the safe verification of
+    dedup/cap/picks. The workflow that runs it carries no UNIPILE key, so a send
+    is impossible by construction there.
+
+    LIVE (dry_run=False): TWO independent gates, both fail-closed --
+      1. `cfg.autosend_connect` must be TRUE (Config flag, defaults FALSE); and
+      2. each pick's account must be in ALLOWED_LIVE_ACCOUNTS (Brent testing
+         only for now; Derek's account is held back).
+    A pick that clears both is sent via `send_invite` and its
+    Connection_Request_Sent_Date + Connection_Status logged. Fail-soft per pick
+    (one bad invite is caught, recorded, alerted; the loop continues), same
+    contract as detection.run. `daily_cap` starts the live slice at 1."""
+    from . import run_log, sheets
     from .core import now_et, rows_to_dicts
 
     eng_schema = sheets.load_engagement_schema()
@@ -221,26 +243,61 @@ def run(cfg=None, *, dry_run: bool = True) -> dict:
     for i, r in enumerate(rows):
         r["_sheet_row"] = i + 2
 
-    sel = select(rows, now_et().date())
+    sel = select(rows, now_et().date(), daily_cap=daily_cap)
     picks = sel["picks"]
-    print(f"DRY-RUN auto-connect: {sel['ready_candidates']} ready, "
-          f"{sel['after_dedup']} after dedup, sent_today={sel['sent_today']}, "
-          f"would send {len(picks)} (cap {DAILY_INVITE_CAP}/account/ET-day):")
-    for p in picks:
-        note = str(p.get("Connection_Draft", "")).strip()
-        print(f"  row {p['_sheet_row']} {p.get('Author_Name','')!r} "
-              f"acct={p.get('Posted_By_Account','')} "
-              f"provider={p.get('Author_Provider_ID','')} note={len(note)}ch")
-    return {
-        "dry_run": True,
-        "ready_candidates": sel["ready_candidates"],
-        "after_dedup": sel["after_dedup"],
-        "sent_today": sel["sent_today"],
-        "would_send": len(picks),
-        "picks": [
-            {"row": p["_sheet_row"], "name": p.get("Author_Name", ""),
-             "account": p.get("Posted_By_Account", ""),
-             "provider": p.get("Author_Provider_ID", "")}
-            for p in picks
-        ],
-    }
+
+    if dry_run:
+        print(f"DRY-RUN auto-connect: {sel['ready_candidates']} ready, "
+              f"{sel['after_dedup']} after dedup, sent_today={sel['sent_today']}, "
+              f"would send {len(picks)} (cap {daily_cap}/account/ET-day):")
+        for p in picks:
+            note = str(p.get("Connection_Draft", "")).strip()
+            print(f"  row {p['_sheet_row']} {p.get('Author_Name','')!r} "
+                  f"acct={p.get('Posted_By_Account','')} "
+                  f"provider={p.get('Author_Provider_ID','')} note={len(note)}ch")
+        return {
+            "dry_run": True, "ready_candidates": sel["ready_candidates"],
+            "after_dedup": sel["after_dedup"], "sent_today": sel["sent_today"],
+            "would_send": len(picks),
+            "picks": [{"row": p["_sheet_row"], "name": p.get("Author_Name", ""),
+                       "account": p.get("Posted_By_Account", ""),
+                       "provider": p.get("Author_Provider_ID", "")} for p in picks],
+        }
+
+    # ---- LIVE SEND (dry_run=False) ----
+    summary = {"dry_run": False, "autosend_connect": bool(getattr(cfg, "autosend_connect", False)),
+               "picked": len(picks), "sent": 0, "skipped_account": 0, "errors": []}
+    if not summary["autosend_connect"]:
+        print("LIVE send REFUSED: autosend_connect Config flag is OFF. Nothing sent.")
+        return summary
+
+    to_send, held = live_allowed(picks, ALLOWED_LIVE_ACCOUNTS)
+    summary["skipped_account"] = len(held)
+    for p in held:
+        print(f"HELD (account not in live allowlist) row {p['_sheet_row']} "
+              f"acct={p.get('Posted_By_Account','')} {p.get('Author_Name','')!r}")
+
+    from .unipile import UnipileClient
+    for p in to_send:
+        acct = str(p.get("Posted_By_Account", "")).strip()
+        provider = str(p.get("Author_Provider_ID", "")).strip()
+        note = str(p.get("Connection_Draft", "")).strip() or None
+        try:
+            UnipileClient(acct).send_invite(provider, message=note)
+            sheets.verify_engagement_schema_fresh(eng_schema)
+            stamp = now_et().isoformat(timespec="seconds")
+            sheets.update_values(eng_schema.cell("Connection_Request_Sent_Date", p["_sheet_row"]), [[stamp]])
+            sheets.update_values(eng_schema.cell("Connection_Status", p["_sheet_row"]), [["Request sent (auto)"]])
+            summary["sent"] += 1
+            print(f"SENT row {p['_sheet_row']} {p.get('Author_Name','')!r} acct={acct} at {stamp}")
+        except Exception as exc:  # noqa: BLE001 - fail-soft per pick, must never halt the batch
+            summary["errors"].append((p["_sheet_row"], f"{type(exc).__name__}: {exc}"))
+            print(f"ERROR row {p['_sheet_row']}: {exc}")
+
+    if summary["errors"]:
+        run_log.alert(
+            f"Auto-connect: {len(summary['errors'])} invite error(s)",
+            "\n".join(f"Engagement Log row {r}: {e}" for r, e in summary["errors"]),
+        )
+    print(summary)
+    return summary

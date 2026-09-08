@@ -603,8 +603,29 @@ def auto_connect_run() -> None:
     print(summary)
 
 
+def auto_connect_live() -> None:
+    """Auto-connector LIVE wake (T3 step 4): SENDS the selected connection
+    requests -- but only through auto_connect.run's two fail-closed gates (the
+    autosend_connect Config flag AND the ALLOWED_LIVE_ACCOUNTS allowlist). Both
+    default OFF, so this is a no-op until deliberately enabled. `daily_cap` comes
+    from AUTOSEND_CAP (default 1, the vertical slice). Fail-soft per send inside
+    run(); a top-level failure (schema drift / Sheets outage) alerts and re-raises
+    loud, same as detect()."""
+    cfg = config_mod.load()
+    try:
+        cap = int(os.environ.get("AUTOSEND_CAP", "1") or "1")
+    except ValueError:
+        cap = 1
+    try:
+        summary = auto_connect.run(cfg, dry_run=False, daily_cap=cap)
+    except Exception as exc:  # noqa: BLE001 - alert, then fail the run loudly
+        run_log.alert("Auto-connect (live) ABORTED", f"{type(exc).__name__}: {exc}")
+        raise
+    print(summary)
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "daily"
     {"daily": daily, "post": post, "detect": detect,
      "generate-replies": generate_replies, "monitor": monitor,
-     "auto-connect": auto_connect_run}[mode]()
+     "auto-connect": auto_connect_run, "auto-connect-live": auto_connect_live}[mode]()

@@ -18584,6 +18584,31 @@ _sel = _ac_select([
 check("auto_connect.select: excludes not-ready + already-invited, dedups per provider, across accounts",
       [p["_sheet_row"] for p in _sel["picks"]] == [2, 7], [p["_sheet_row"] for p in _sel["picks"]])
 
+# select daily_cap: cap=1 limits to one invite per account.
+_sel1 = _ac_select([_srow(2, "ready", "", "P1"), _srow(3, "ready", "", "P2")], _d3(2026, 9, 9), daily_cap=1)
+check("auto_connect.select: daily_cap=1 limits to one per account",
+      [p["_sheet_row"] for p in _sel1["picks"]] == [2], [p["_sheet_row"] for p in _sel1["picks"]])
+
+# live_allowed: splits picks by the live-account allowlist (Derek held back).
+from src.auto_connect import live_allowed as _la
+_send, _held = _la(
+    [{"Posted_By_Account": "rQIliTedRbOpg93c7373TA", "tag": "brent"},
+     {"Posted_By_Account": "eKQKCexvSMGP3V5ss9GbQQ", "tag": "derek"}],
+    {"rQIliTedRbOpg93c7373TA"},
+)
+check("auto_connect.live_allowed: allowlisted account -> send, others -> held",
+      [r["tag"] for r in _send] == ["brent"] and [r["tag"] for r in _held] == ["derek"],
+      ([r["tag"] for r in _send], [r["tag"] for r in _held]))
+
+# Config.autosend_connect: fail-closed -- missing key and "FALSE" are OFF; only "TRUE" is on.
+from src.config import Config as _Cfg
+check("Config.autosend_connect: missing key defaults OFF (fail-closed)",
+      _Cfg(raw={}).autosend_connect is False, _Cfg(raw={}).autosend_connect)
+check("Config.autosend_connect: explicit FALSE is OFF",
+      _Cfg(raw={"autosend_connect": "FALSE"}).autosend_connect is False, True)
+check("Config.autosend_connect: TRUE (any case) is ON",
+      _Cfg(raw={"autosend_connect": " true "}).autosend_connect is True, True)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

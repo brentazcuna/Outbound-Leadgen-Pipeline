@@ -29,6 +29,16 @@ class Config:
         return self.raw.get("pipeline_enabled", "FALSE").strip().upper() == "TRUE"
 
     @property
+    def autosend_connect(self) -> bool:
+        """Auto-connect LIVE send on/off (T3 step 4). Defaults FALSE -- fail
+        CLOSED, like pipeline_enabled and the DELIBERATE OPPOSITE of
+        generation_enabled/verifier_enabled: a missing key must mean 'do NOT
+        auto-send connection requests', never accidentally on. The auto-connector
+        runs its DRY-RUN regardless; only auto_connect.run's live-send path reads
+        this, and even then only sends to accounts in ALLOWED_LIVE_ACCOUNTS."""
+        return self.raw.get("autosend_connect", "FALSE").strip().upper() == "TRUE"
+
+    @property
     def generation_enabled(self) -> bool:
         """Stage 3 on/off. Note the default is TRUE, the OPPOSITE of
         pipeline_enabled's FALSE, and the asymmetry is deliberate.
