@@ -33,8 +33,12 @@ pull the **live Drive KB**, neither of which the billed path had.
   discovery question. Classify each reply **A/B/C** per its rule 13.
 - Connection note: **KB 14.5 meeting-chain bridge** + `prompts/inbound_reply_system.md`
   (`connection_draft` rules). **NOT V2** — V2 governs the reply only. The note is
-  a short bridge that references the specific exchange, **≤300 chars, NO pitch,
-  NO link, HuddleUp never named**, voice per account. It may borrow V2's habit of
+  a short bridge that references the specific exchange, **under the account's
+  invite-note cap (free tier <200 chars, Premium <300 chars — LinkedIn-enforced,
+  T1-verified 2026-09-09: a 275-char note got a live 400 too_many_characters on
+  the free account), NO pitch, NO link, HuddleUp never named**, voice per
+  account. Posting is on Brent's FREE testing account, so **<200 applies now**.
+  It may borrow V2's habit of
   anchoring on the exact idea they raised, but never V2's pitch/link. Drafted
   ONLY when the reply is substantive; defaults closed (empty when not substantive
   or unclear).

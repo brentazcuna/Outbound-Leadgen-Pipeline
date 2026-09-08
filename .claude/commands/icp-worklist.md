@@ -59,7 +59,9 @@ leaders and their advisers are core; vendors pitching their own product are NO.
 
 Governor: **KB 14.5 bridge** (same as `/draft-inbound`'s connection note, **NOT
 V2**). Since there is no reply, anchor on **our comment + their post** rather than
-an exchange: reference the specific idea, ≤300 chars, **NO pitch, NO link,
+an exchange: reference the specific idea, **under the account's invite-note cap
+(free tier <200 chars, Premium <300 chars — LinkedIn-enforced, T1-verified
+2026-09-09; posting is on Brent's FREE account, so <200 now), NO pitch, NO link,
 HuddleUp never named**, voice per `Posted_By` (Derek HoS ≤20-30%; Brent/non-Derek
 = org-observer, never first-person school leadership), no em/en dash, no markdown.
 NO-ICP rows: no draft.

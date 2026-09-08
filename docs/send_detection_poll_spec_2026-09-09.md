@@ -49,9 +49,13 @@ and there is no human backstop, so each send passes a gate first:
 - **Per-artifact governor (each stage checks against ITS own rules — not one
   shared ruleset):**
   - Reply → **V2 rules** (forward: names a problem, one one-pager, discovery Q).
-  - Connection note → **KB 14.5 bridge** — ≤300 chars, NO pitch, NO link,
-    HuddleUp never named, references the exchange. **NOT V2** (a connection
-    request must not pitch or link). Applying V2 here is a defect.
+  - Connection note → **KB 14.5 bridge** — **under the account's invite-note cap
+    (free tier <200, Premium <300; LinkedIn-enforced, T1-verified 2026-09-09 —
+    275 chars got a live 400 too_many_characters on the free account)**, NO pitch,
+    NO link, HuddleUp never named, references the exchange. **NOT V2** (a
+    connection request must not pitch or link). Applying V2 here is a defect.
+    ⚠️ The existing 68 connection drafts were written to ≤300 on Brent's FREE
+    account → they need a re-trim pass to <200 before auto-connect can send them.
   - DM → `inbound_dm_system.md` (soft: no pitch, no HuddleUp mention, no meeting
     ask; at most one conditional layer).
 - **Qualitative adherence:** default = trust the plan-usage draft's own
@@ -168,8 +172,15 @@ Folded in from a gap review — all cheap, none gold-plating:
 
 ## Tickets (vertical, one notch at a time)
 
-- **T1 — single Justin invite (make-or-break, cap=1). SCOPED + BUILT 2026-09-09,
-  NOT YET RUN.** Proves `POST /users/invite` works on the testing account and the
+- **T1 — single Justin invite (make-or-break, cap=1). ✅ PASSED 2026-09-09.**
+  Ran via `send-invite-probe.yml` on master. `POST /api/v1/users/invite` returned
+  `{object: UserInvitationSent, invitation_id: 7503192671059017729}`; AF454 +
+  AE454 logged, arming the acceptance watch for Justin. Findings: (a) endpoint +
+  request shape `{provider_id, account_id, message}` are CORRECT; (b) free-account
+  note cap is <200 (a 275-char note 400'd, a 186-char one sent); (c) one person
+  spans multiple rows (Justin L-0453 + L-0514) → resolve by Lead_ID, dedup is a
+  T3 job (PR #419). Remaining live confirm: Justin's acceptance → next `detect`
+  wake writes AG454. Original build notes: Proves `POST /users/invite` works on the testing account and the
   accept chain fires, on ONE lead. Deliberately NOT the general connector.
   Built: `UnipileClient.send_invite` (`src/unipile.py`), `probe_send_invite.py`,
   `send-invite-probe.yml` (manual dispatch), + `send_invite` unit tests
