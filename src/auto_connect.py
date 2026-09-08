@@ -171,3 +171,76 @@ def pick_batch(ordered_candidates: list[dict], sent_today: dict[str, int],
             picks.append(row)
             remaining[acct] -= 1
     return picks
+
+
+def select(rows: list[dict], today: date) -> dict:
+    """PURE. The whole selection, composed: from every Engagement Log row (each
+    carrying `_sheet_row`), compute the invites to send this run. Returns a dict
+    with the picks and the intermediate counts, so both the dry-run log and (T3
+    step 4) the live sender read the SAME selection. No I/O -- the caller reads
+    the sheet and passes `rows` + `today` (the current ET date)."""
+    invited_providers = {
+        str(r.get("Author_Provider_ID", "")).strip()
+        for r in rows
+        if str(r.get("Connection_Request_Sent_Date", "")).strip()
+        and str(r.get("Author_Provider_ID", "")).strip()
+    }
+    candidates = [r for r in rows if is_send_ready(r)]
+    deduped = dedup_by_provider(order_candidates(candidates), invited_providers)
+    sent_today = sent_today_by_account(rows, today)
+    picks = pick_batch(deduped, sent_today)
+    return {
+        "ready_candidates": len(candidates),
+        "after_dedup": len(deduped),
+        "sent_today": sent_today,
+        "picks": picks,
+    }
+
+
+def run(cfg=None, *, dry_run: bool = True) -> dict:
+    """I/O orchestrator (T3 step 3). DRY-RUN ONLY for now: it reads the
+    Engagement Log, runs `select`, and LOGS the invites it WOULD send -- writing
+    nothing, sending nothing. This is the safe way to verify dedup/cap/picks on
+    live data before any real send. The live-send path is deliberately NOT in
+    this function yet (T3 step 4 adds it behind the `autosend_connect` Config
+    gate + real-send auth); calling with dry_run=False raises rather than
+    silently doing nothing, so the gap is loud.
+
+    Read-only: the ONLY thing it touches is a bulk Engagement Log read. It never
+    calls Unipile (the workflow that runs it carries no UNIPILE key, so a send is
+    impossible by construction, not merely unused)."""
+    if not dry_run:
+        raise NotImplementedError(
+            "auto_connect.run live send is T3 step 4 (not wired). Run dry_run=True."
+        )
+    from . import sheets
+    from .core import now_et, rows_to_dicts
+
+    eng_schema = sheets.load_engagement_schema()
+    rows = rows_to_dicts(sheets.get_values(eng_schema.all()), list(eng_schema.columns))
+    for i, r in enumerate(rows):
+        r["_sheet_row"] = i + 2
+
+    sel = select(rows, now_et().date())
+    picks = sel["picks"]
+    print(f"DRY-RUN auto-connect: {sel['ready_candidates']} ready, "
+          f"{sel['after_dedup']} after dedup, sent_today={sel['sent_today']}, "
+          f"would send {len(picks)} (cap {DAILY_INVITE_CAP}/account/ET-day):")
+    for p in picks:
+        note = str(p.get("Connection_Draft", "")).strip()
+        print(f"  row {p['_sheet_row']} {p.get('Author_Name','')!r} "
+              f"acct={p.get('Posted_By_Account','')} "
+              f"provider={p.get('Author_Provider_ID','')} note={len(note)}ch")
+    return {
+        "dry_run": True,
+        "ready_candidates": sel["ready_candidates"],
+        "after_dedup": sel["after_dedup"],
+        "sent_today": sel["sent_today"],
+        "would_send": len(picks),
+        "picks": [
+            {"row": p["_sheet_row"], "name": p.get("Author_Name", ""),
+             "account": p.get("Posted_By_Account", ""),
+             "provider": p.get("Author_Provider_ID", "")}
+            for p in picks
+        ],
+    }

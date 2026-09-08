@@ -18567,6 +18567,23 @@ check("auto_connect.pick_batch: caps a single account at daily_cap",
       len(_pb([{"Posted_By_Account": "A", "tag": f"a{i}"} for i in range(8)], {}, daily_cap=5)) == 5,
       "single-account cap not enforced")
 
+# select: composes ready-gate + dedup + cap over a small Engagement Log.
+from src.auto_connect import select as _ac_select
+def _srow(r, status, af, prov, acct="A", by="Brent Azcuna"):
+    return {"_sheet_row": r, "Connection_Status": status, "Connection_Draft": "x" * 100,
+            "Connection_Request_Sent_Date": af, "Posted_By": by, "Posted_By_Account": acct,
+            "Author_Provider_ID": prov}
+_sel = _ac_select([
+    _srow(2, "ready", "", "P1"),
+    _srow(3, "ready", "", "P1"),                              # dup provider -> dropped
+    _srow(4, "", "", "P2"),                                   # not ready -> excluded
+    _srow(5, "ready", "2026-09-08T10:00:00-04:00", "P3"),     # already invited -> marks P3 invited
+    _srow(6, "ready", "", "P3"),                              # P3 invited elsewhere -> dropped
+    _srow(7, "ready", "", "P4", acct="B", by="Derek Luebbe"),
+], _d3(2026, 9, 9))
+check("auto_connect.select: excludes not-ready + already-invited, dedups per provider, across accounts",
+      [p["_sheet_row"] for p in _sel["picks"]] == [2, 7], [p["_sheet_row"] for p in _sel["picks"]])
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
