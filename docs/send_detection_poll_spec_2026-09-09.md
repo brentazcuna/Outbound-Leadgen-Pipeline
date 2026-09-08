@@ -168,9 +168,14 @@ Folded in from a gap review — all cheap, none gold-plating:
 
 ## Tickets (vertical, one notch at a time)
 
-- **T1 — single Justin invite (make-or-break, cap=1).** SCOPED 2026-09-09.
-  Proves `POST /users/invite` works on the testing account and the accept chain
-  fires, on ONE lead. Deliberately NOT the general connector.
+- **T1 — single Justin invite (make-or-break, cap=1). SCOPED + BUILT 2026-09-09,
+  NOT YET RUN.** Proves `POST /users/invite` works on the testing account and the
+  accept chain fires, on ONE lead. Deliberately NOT the general connector.
+  Built: `UnipileClient.send_invite` (`src/unipile.py`), `probe_send_invite.py`,
+  `send-invite-probe.yml` (manual dispatch), + `send_invite` unit tests
+  (mutation-verified). To run: dispatch `send-invite-probe.yml` (defaults target
+  Justin). Reminder: the invite endpoint/body is spec-only — a live 4xx means the
+  spec shape is wrong; the probe log raises the raw Unipile text to show what.
   - *Finding that shrinks it:* the acceptance watch is ALREADY scheduled —
     `main.detect()` calls `detection.run_acceptance_watch()` and
     `detect_replies.yml` runs it ~3x/day. So writing `Connection_Request_Sent_Date`

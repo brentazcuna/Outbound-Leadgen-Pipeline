@@ -374,3 +374,39 @@ class UnipileClient:
         if body.get("object") != "CommentSent":
             raise RuntimeError(f"Unexpected Unipile body: {body}")
         return body.get("comment_id", "")
+
+    def send_invite(self, provider_id: str, message: str | None = None) -> dict:
+        """POST /api/v1/users/invite -- send a LinkedIn connection request FROM
+        this account TO `provider_id`, with an optional note (`message`).
+        Returns the parsed response body dict.
+
+        ⚠️ SHAPE UNVERIFIED against the live provider. docs/unipile_capability_map.md
+        §3 lists this endpoint from the OpenAPI spec ONLY; it has never been
+        executed, and this project has been burned by spec-vs-provider disagreement
+        before (§1a). This method is written to the best-known spec -- a JSON body
+        of {provider_id, account_id, message} -- and T1's probe
+        (`probe_send_invite.py`) is the make-or-break that confirms it live. A
+        wrong field name or endpoint surfaces as a 4xx whose raw text this method
+        raises verbatim, so the probe log shows exactly what to correct. Same
+        status/body discipline as `post_comment` above.
+
+        The note may NOT attach on a free LinkedIn seat (LinkedIn restricts
+        connection-request notes by tier) -- that is a provider-side outcome the
+        probe checks, not a failure this method can see."""
+        resp = self._transport.request(
+            "POST",
+            f"{self._resolved_base()}/api/v1/users/invite",
+            headers=self._headers(),
+            json={
+                "provider_id": provider_id,
+                "account_id": self.account_id,
+                **({"message": message} if message else {}),
+            },
+            timeout=60,
+        )
+        if not (200 <= resp.status < 300):
+            raise RuntimeError(
+                f"Unipile returned {resp.status} inviting {provider_id} "
+                f"on account {self.account_id}: {resp.text[:300]}"
+            )
+        return resp.body if isinstance(resp.body, dict) else {}
