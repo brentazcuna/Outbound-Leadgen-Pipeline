@@ -4292,6 +4292,36 @@ check("post_comment #402: empty mentions list -> text-only (falsy, no placeholde
       _ut402c.calls[0]["files"] == {"account_id": (None, "acct-9"), "text": (None, "hi")},
       _ut402c.calls[0]["files"])
 
+# --- T1 send_invite: request shape + status discipline (docs/send_detection_poll_spec_2026-09-09.md) ---
+# The invite endpoint/body is SPEC-ONLY, unverified live -- that is exactly what
+# probe_send_invite.py confirms. These tests pin what the CLIENT BUILDS, so if the
+# live probe 4xxs, we know the spec is wrong, not our request assembly.
+_uti1 = _uft([_ur(200, {"object": "UserInvited"}, "")])
+_uti1_result = _uc("acct-9", transport=_uti1, base="https://x", api_key="k").send_invite("ACoAAB123", message="hi there")
+check("UnipileClient.send_invite: POST to /api/v1/users/invite",
+      _uti1.calls[0]["method"] == "POST" and _uti1.calls[0]["url"] == "https://x/api/v1/users/invite",
+      (_uti1.calls[0]["method"], _uti1.calls[0]["url"]))
+check("UnipileClient.send_invite: JSON body carries provider_id, account_id, message",
+      _uti1.calls[0]["json"] == {"provider_id": "ACoAAB123", "account_id": "acct-9", "message": "hi there"},
+      _uti1.calls[0]["json"])
+check("UnipileClient.send_invite: returns the parsed body dict",
+      _uti1_result == {"object": "UserInvited"}, _uti1_result)
+# message=None -> no "message" key at all (pins the falsy-omit, not an empty string).
+_uti2 = _uft([_ur(200, {}, "")])
+_uc("acct-9", transport=_uti2, base="https://x", api_key="k").send_invite("ACoAAB123")
+check("UnipileClient.send_invite: message=None -> no 'message' key in the JSON body",
+      _uti2.calls[0]["json"] == {"provider_id": "ACoAAB123", "account_id": "acct-9"},
+      _uti2.calls[0]["json"])
+# A non-2xx raises, embedding the numeric status AND the raw text (so the probe
+# log names what to fix). Discriminates a mutant that drops the status guard.
+try:
+    _uc("acct-x", transport=_uft([_ur(400, {"error": "bad"}, "invalid_parameters: provider_id")]),
+        base="https://x", api_key="k").send_invite("ACoAAB123")
+    check("UnipileClient.send_invite: non-2xx status raises", False, "did not raise")
+except RuntimeError as exc:
+    check("UnipileClient.send_invite: non-2xx raises, message embeds status + raw text",
+          "400" in str(exc) and "invalid_parameters" in str(exc), str(exc))
+
 # --- #402 poster._author_mention: the degrade-closed tagging decision ---
 from src.poster import _author_mention as _am402
 check("_author_mention #402: individual ACo id -> mention list with name+profile_id",
