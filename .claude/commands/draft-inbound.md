@@ -31,9 +31,13 @@ pull the **live Drive KB**, neither of which the billed path had.
   THE REPLY.** It supersedes KB 14.1: the public reply now names a HuddleUp
   problem, frames the experiment, shares at most ONE one-pager, and ends on a
   discovery question. Classify each reply **A/B/C** per its rule 13.
-- Connection note: `prompts/inbound_reply_system.md` (the `connection_draft`
-  rules) — a **short bridge, drafted ONLY when the author's reply is
-  substantive**; defaults closed (empty string when not substantive or unclear).
+- Connection note: **KB 14.5 meeting-chain bridge** + `prompts/inbound_reply_system.md`
+  (`connection_draft` rules). **NOT V2** — V2 governs the reply only. The note is
+  a short bridge that references the specific exchange, **≤300 chars, NO pitch,
+  NO link, HuddleUp never named**, voice per account. It may borrow V2's habit of
+  anchoring on the exact idea they raised, but never V2's pitch/link. Drafted
+  ONLY when the reply is substantive; defaults closed (empty when not substantive
+  or unclear).
 - DM: `prompts/inbound_dm_system.md` — **soft**: deepen the exchange, one real
   question, **no pitch, no HuddleUp mention, no meeting ask**; at most one
   conditional layer, only on an explicit signal in their reply.

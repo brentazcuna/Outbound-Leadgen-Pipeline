@@ -1,113 +1,93 @@
 ---
-description: Proactive every-other-day ICP pass across both accounts' posted comments — builds a follow / connect / light-reply worklist for Derek to execute by hand. Read-only, never sends, never writes.
+description: Proactive ICP pass — for authors we commented on who HAVEN'T replied, drafts a KB 14.5 connection note + ICP rank into the Engagement Log, feeding the auto-connect queue. Writes drafts, never sends.
 ---
 
-# /icp-worklist — proactive ICP outreach worklist
+# /icp-worklist — proactive ICP connect candidates
 
-Derek's every-other-day routine: go through the authors we've posted automated
-comments to (both accounts) and, for the ICPs, **follow**, **connect**, and send
-a few **short complimentary replies**. This command does the hunting and the ICP
-judgment so his ~90 minutes is spent executing clicks, not scanning.
+Derek wants us reaching the ICP authors we've commented on even when they never
+replied. This is the **proactive** sibling of `/draft-inbound`:
 
-This is the **proactive** sibling of `/draft-inbound`. `/draft-inbound` fires
-when an author *replies* to us (→ forward V2 reply). This fires on authors
-*regardless of reply* (→ follow / connect / light nudge). Do not double-handle:
-a row that already has a captured reply belongs to `/draft-inbound`.
+- `/draft-inbound` = **reactive** — authors who *replied* → reply + connection + DM.
+- `/icp-worklist` = **proactive** — authors who *haven't* replied → a connection
+  note + ICP rank, so they enter the connect funnel too.
+
+Both are plan-usage **drafters** that write to the Engagement Log; the **pipeline
+auto-sends** what they draft (5/account/ET-day, best-ICP first — see
+`docs/send_detection_poll_spec_2026-09-09.md`). This command does **not** ask
+anyone to click, and does **not** send.
 
 ## Non-negotiables
 
-- **READ-ONLY. This command sends nothing and writes nothing** — no Unipile
-  calls, no sheet writes. It produces a worklist; **Derek executes every action
-  by hand** in LinkedIn. That is the gate and the ToS-safe arrangement.
-- **Account caveat:** the accounts here include **Brent's testing account**
-  (`unipile_account_id`). Mass-connecting from it carries real ban risk — keep
-  connect volume conservative (see the rate guardrail below).
+- **DRAFTS ONLY. Never sends.** Writes exactly `Connection_Draft` + the ICP-rank
+  cell, by live header name (#201/#205). **Never** any `*_Status`, `*_Sent_Date`,
+  `*_Accepted_Date`, `Reply_Draft`, or posting cell.
+- **Idempotent** — only fill a blank `Connection_Draft`; never overwrite.
+- **Dedup by `Author_Provider_ID` (HARD).** One connection candidate per PERSON,
+  even when they have many rows (repeat authors are common). Pick the row with
+  the strongest/most-recent context; leave the duplicates' `Connection_Draft`
+  blank so the auto-connector never double-invites one person.
+- **No cap here.** The 5/account/ET-day cap + spacing live in the auto-connector,
+  which ranks ALL candidates (this command's + `/draft-inbound`'s) and sends the
+  best 5. This command just drafts + ranks; it never rations.
+- **Testing account** (`unipile_account_id`) — mechanics, not Derek's real leads.
 
-## Step 1 — Scope the run (keep it bounded)
+## Step 1 — Scope (bounded, non-repliers only)
 
-Default window: authors we commented on in the **last 14 days** (or the window
-Brent names when invoking). Do NOT re-scan the whole 489-row history every run —
-this is a recurring pass, not a backfill.
+Engagement Log rows with a non-blank `Lead_ID` where:
+- `Author_Reply_ID` is **blank** (no reply — reply rows belong to `/draft-inbound`),
+- `Connection_Request_Sent_Date` is **blank** (not already invited),
+- `Connection_Draft` is **blank** (not already drafted),
+- commented on within the recency window (default last 14 days, or as invoked).
 
-## Step 2 — Read the data
+## Step 2 — Read
 
-Spreadsheet `1B7V9o1SWgZBNl8TsVLvcRPP4qlGW1WJ7auxOtsgT5Rg` (google-sheets MCP).
-- **Engagement Log** tab — per Lead row: `Author_Name`, `Author_LI_URL`
-  (one-click profile), `Post_URL`, `Posted_By` (display name of the commenting
-  account), `Posted_By_Account`, `Author_Provider_ID`, `Author_Reply_ID`,
-  `Connection_Request_Sent_Date`, `Connection_Accepted_Date`. Resolve columns by
-  live header name, not letter (#201/#205).
-- **Scored Posts** tab — join on `Post_URL` for `Author_Headline` + `Post_Text`
-  (the ICP signal + what they posted).
-- Load the Drive **GTM Knowledge Base** ICP references if the Drive MCP is
-  available: **14.3 ICP signals**, **02 ICP Playbooks**, **00.0 voice** (folder
-  IDs in `/draft-inbound`). If absent, assess from headline + post + note it.
+Spreadsheet `1B7V9o1SWgZBNl8TsVLvcRPP4qlGW1WJ7auxOtsgT5Rg` (google-sheets MCP):
+- **Engagement Log** — `Author_Name`, `Author_LI_URL`, `Post_URL`, `Posted_By`,
+  `Posted_By_Account`, `Author_Provider_ID`, plus the gate cells above.
+- **Scored Posts** — join on `Post_URL` for `Author_Headline` + `Post_Text`.
+- Drive **GTM KB** (ICP: 14.3 signals, 02 playbooks; voice: 00.0) if the Drive
+  MCP is available (folder IDs in `/draft-inbound`); else note it and use
+  headline + post.
 
-## Step 3 — Assess ICP per author
+## Step 3 — Assess ICP + rank
 
-From `Author_Headline` + `Post_Text` against KB 14.3 / 02: verdict
-**STRONG / POSSIBLE / NO**, with a one-line why (who they are, which ICP
-territory). School / district / org leaders and the people who advise them are
-the core; pure vendors pitching their own product are usually NO.
+Per author (deduped): verdict **STRONG / POSSIBLE / NO** with a one-line why, and
+an **ICP rank score** the auto-connector can sort on. School / district / org
+leaders and their advisers are core; vendors pitching their own product are NO.
 
-## Step 4 — Recommend one action per author
+## Step 4 — Draft the connection note (STRONG or POSSIBLE only)
 
-Decide, defaults-closed:
+Governor: **KB 14.5 bridge** (same as `/draft-inbound`'s connection note, **NOT
+V2**). Since there is no reply, anchor on **our comment + their post** rather than
+an exchange: reference the specific idea, ≤300 chars, **NO pitch, NO link,
+HuddleUp never named**, voice per `Posted_By` (Derek HoS ≤20-30%; Brent/non-Derek
+= org-observer, never first-person school leadership), no em/en dash, no markdown.
+NO-ICP rows: no draft.
 
-- **FOLLOW + CONNECT (paired)** — one action on the best ICPs, from the
-  commenting account (`Posted_By`), only when `Connection_Request_Sent_Date` is
-  blank (not already invited). Since we only connect with the best ICPs, the
-  follow rides along with the connect on the same person (Brent, 2026-09-09) —
-  not a separate broad tier. **Cap: the top 5 by ICP fit per account per ET day**
-  — rank the candidates and surface only the best 5 for each account; the rest
-  wait for the next ET day. Settles "connect with almost all" → **follow+connect
-  the 5/day/account best ICP first**, under LinkedIn's invite ceiling and safe on
-  the testing account.
-- **LIGHT REPLY** — a *few* only (cap ~5 per run), where a short complimentary
-  or carry-forward line genuinely adds warmth. Draft the one-liner in the
-  **light register** (compliment / build one step), **not** the V2 problem-and-
-  link register — this author has not engaged yet. ⚠️ Register is a Derek flag.
-- **SKIP** — NO-ICP; already invited/connected; or `Author_Reply_ID` present
-  (→ note "replied — V2 reply queued via /draft-inbound", so Derek handles it
-  in the richer flow, not here).
+> **Light complimentary replies (Derek's "reply to a few") are DEFERRED, not
+> automated.** Auto-replying to someone who never engaged = commenting twice on
+> their thread (fingerprint/spam risk). Keep it a later human-optional touch, out
+> of this automated path.
 
-**Rate guardrail:** **FOLLOW+CONNECT is capped at the top 5 by ICP per account
-per ET day.** ICPs above the 5 are **deferred to the next ET day** (they keep
-their place in the ranked queue), not actioned this run. Say in the digest how
-many were deferred per account.
+Follow is **paired with the connect at send time** (auto), not a separate action
+here.
 
-**Dedup:** one action per *person*, even across multiple posts or both accounts.
-If both accounts commented on the same author, pick ONE commenting account
-(default: the one with the stronger/most-recent context) and say which.
+## Step 5 — Write back
 
-## Step 5 — Mechanical caveats (on any drafted reply line)
+Blank cells only, by resolved header: `Connection_Draft` + the ICP-rank cell,
+deduped per person. Re-verify the live header before writing (#205). Nothing else.
 
-No em/en dashes, no markdown (spell out `→` / `+`), and voice per `Posted_By`:
-Derek account may go first-person Head-of-School ~20-30%; Brent / any non-Derek
-account is an org-observer, never first-person school leadership.
+## Step 6 — Report
 
-## Step 6 — Output the worklist (Derek's execution surface)
+- Candidates drafted (per account), ICP-rank distribution.
+- **Dedup collisions collapsed** — how many repeat-author rows were left blank so
+  one person gets one candidate.
+- Skipped + why (NO-ICP / already invited / already drafted / has a reply → in
+  `/draft-inbound`'s lane). KB availability.
+- Note that these now sit in the shared auto-connect queue; the pipeline sends
+  the top 5/account/ET-day. Nothing to click.
 
-Group by action (FOLLOW+CONNECT, LIGHT REPLY), each as a table:
+## Open Derek item (surface, don't resolve)
 
-| Author | ICP (why) | From account | Profile | Draft line (reply only) |
-
-Then:
-- Counts per action; how many SKIPPED and why (already-invited / replied / non-ICP).
-- Whether the 5/account/day cap bit, and how many ICPs were deferred to the next ET day.
-- KB availability.
-- **Decisions:**
-  1. **Connect volume — DECIDED (Brent, 2026-09-09):** top 5 by ICP per account
-     per ET day. Report how many deferred. (FYI to Derek, not a blocker.)
-  2. **Reply register — OPEN (Derek):** LIGHT touch here (not V2 forward).
-     Confirm the split (light when they haven't engaged, V2 once they reply), or
-     change it?
-
-## Known gap (surface once, don't re-solve each run)
-
-There is **no follow-tracking column** in the Engagement Log, so a followed
-author will resurface next run. Options for later: add a lightweight
-`Proactive_Status` marker (Engagement Log is a hand-managed tab — treat any
-column add with #201 care), or keep this read-only and rely on the recency
-window. `Connection_Request_Sent_Date` DOES gate CONNECT, so invites don't
-re-surface once that cell is logged.
+The light complimentary reply (Derek's step 2) is parked — confirm whether he
+wants it at all under automation, or only the connect+follow path.

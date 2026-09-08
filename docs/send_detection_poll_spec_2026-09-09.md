@@ -1,233 +1,180 @@
-# Send-detection poll — spec (2026-09-09)
+# Inbound auto-send funnel — spec (2026-09-09)
 
-**Status:** SPEC, not built. Author: plan session with Brent. Effort, gated
-(spec → tickets → implement → review).
+**Status:** SPEC, not built. Effort, gated. Author: plan session with Brent.
+**(Filename is legacy — this started as a "send-detection poll" spec; the design
+pivoted to full auto-send, below, which supersedes the poll entirely.)**
 
-## Why
+## Decision (Brent, 2026-09-09)
 
-The `/draft-inbound` run on 2026-09-09 proved the funnel is 100% stalled at the
-**send/log** step: across all 489 leads, `Reply_Sent_Date` (AC),
-`Connection_Request_Sent_Date` (AF), and `Connection_Accepted_Date` (AG) are
-**entirely empty**. ~100 reply drafts and ~68 connection-note drafts sit ready
-and unsent; no DM can ever draft because no connection is logged as accepted.
+Automate the inbound funnel **send/log/advance**. The pipeline auto-sends the
+reply, the connection request (+ follow), and the DM; it **logs at send time**
+(no detection needed). Runs on **Brent's testing account** (`unipile_account_id`
+unchanged).
 
-Derek sends by hand in LinkedIn. Nothing logs what he sent, so nothing advances.
-This poll **reads the account's actual state via Unipile and back-fills the
-sent/accepted dates**, turning hand-sent actions into logged funnel state — with
-no new manual logging and no automated sending.
+**Autonomy is qualified — the drafting stays a human-run plan session.**
+Drafting (`/draft-inbound`, and the reconciled `/icp-worklist`) is plan-usage
+and **cannot run in a cloud cron** (no MCP there; billed was rejected for
+quality). So the real loop is: **Brent runs the draft pass on a cadence → the
+pipeline auto-sends what's drafted.** The human is out of the *per-message
+send/log* loop, not the drafting loop, and **monitors after-the-fact** (the
+digest) + handles meetings. Do not describe this as fully hands-off.
 
-## The unlock (why this is cheap)
+**Why the poll is gone:** the send-detection poll existed to detect Derek's
+*hand* sends. With every send automated, there is nothing to detect on the
+outbound side — we are the sender, so we log directly. The "does `invite/sent`
+see hand-invites?" make-or-break is moot.
 
-**`detection.run_acceptance_watch()` already exists and works** — it polls
-`GET /users/{provider_id}` → `is_relationship` → writes `Connection_Accepted_Date`,
-which already triggers `inbound_generation.run_dm()` to draft the DM. It is
-**inert only because its gate is a non-blank `Connection_Request_Sent_Date`**,
-and that column is empty everywhere.
+## The funnel, automated
 
-**So the single highest-value detection is logging `Connection_Request_Sent_Date`
-(AF).** The moment AF is populated, the already-built AG→DM chain runs on its
-own. This poll's Phase 1 is therefore small and unblocks a lot.
-
-## What the poll detects (three sub-tasks, priority order)
-
-The match key throughout is **`Author_Provider_ID`** (Engagement Log col U),
-already captured at post time. Query **as the owning account**
-(`Posted_By_Account`, col J) — an invite/DM is only visible to the account that
-sent it.
-
-| # | Detect | Log to | Endpoint (route) | Gates anything downstream? |
+| Stage | Fires when | Action (Unipile) | Cap / pacing | Logs |
 |---|---|---|---|---|
-| **B** | connection request sent to the author | `Connection_Request_Sent_Date` (AF), `Connection_Status` (AE) | `GET /users/invite/sent` (batch per account) — fallback `GET /users/{id}` → `invitation.type==SENT` | ✅ **YES — unblocks the existing acceptance watch → AG → DM draft.** The linchpin. |
-| **C** | DM sent to the author (now 1st-degree) | `DM_Sent_Date` (AJ), `DM_Status` (AI) | `GET /chats` per account → match attendee provider_id → latest outbound message in that chat | metric only |
-| **A** | our reply posted under our comment | `Reply_Sent_Date` (AC), `Reply_Status` (AB) | reuse `resolve_post` + `list_comment_replies`; find a reply authored by **our** account under our comment | metric only |
+| **Auto-reply** | reply captured + V2 `Reply_Draft` ready + passes gate | `post_comment` under the author's reply (parent comment_id) | spaced across ET window | `Reply_Sent_Date`, `Reply_Status` |
+| **Auto-connect + follow** | substantive reply + `Connection_Draft` ready + in top-5 ICP + passes gate | `POST /users/invite` (+ follow, paired) | **hard 5/account/ET-day**, spaced | `Connection_Request_Sent_Date`, `Connection_Status` |
+| **Accept** (existing) | `run_acceptance_watch` sees `is_relationship` | `GET /users/{id}` | — (built) | `Connection_Accepted_Date` |
+| **Auto-DM** | accepted + `DM_Draft` ready + passes gate | `POST /chats` (new 1st-degree chat) | spaced; naturally throttled by accept rate | `DM_Sent_Date`, `DM_Status` |
 
-**Priority: B ≫ C ≈ A.** B gates the whole DM branch; C and A are tracking
-metrics that gate nothing. Ship B first.
+Acceptance → DM chain already exists (`run_acceptance_watch` → `run_dm`); it was
+inert only for lack of `Connection_Request_Sent_Date`, which auto-connect now
+writes. Feeding AF lights the rest up.
 
-## Explicitly NOT the poll's job
+## Verification gate (before ANY auto-send)
 
-- **`Connection_Accepted_Date` (AG)** — already owned by
-  `detection.run_acceptance_watch()`. The poll only feeds it its trigger (AF).
-  Do not duplicate.
-- **`DM_Reply_Date` / `Meeting_Booked_Date`** — the actual outcome signals, and
-  **neither column exists yet**. Adding them is a separate schema change (treat
-  the Engagement Log with #201/#205 care — it is hand-managed). The goal ("do
-  they end up in a meeting") cannot be measured until these exist. Track as a
-  follow-on, not part of this poll.
+V2/DM drafts bypass the pipeline's normal parity + dash checks (V2 doc says so),
+and there is no human backstop, so each send passes a gate first:
 
-## MAKE-OR-BREAK verification (do this FIRST, read-only probe)
+- **Mechanical HARD gate (non-negotiable, blocks the send):** no em/en dash
+  (`core.BANNED_DASH_RE`), no markdown, connection note ≤ 300 chars, no
+  link/pitch in the note, reply/DM well-formed. A draft failing this is **not
+  sent** — flagged for human, never auto-repaired-and-sent blind.
+- **Per-artifact governor (each stage checks against ITS own rules — not one
+  shared ruleset):**
+  - Reply → **V2 rules** (forward: names a problem, one one-pager, discovery Q).
+  - Connection note → **KB 14.5 bridge** — ≤300 chars, NO pitch, NO link,
+    HuddleUp never named, references the exchange. **NOT V2** (a connection
+    request must not pitch or link). Applying V2 here is a defect.
+  - DM → `inbound_dm_system.md` (soft: no pitch, no HuddleUp mention, no meeting
+    ask; at most one conditional layer).
+- **Qualitative adherence:** default = trust the plan-usage draft's own
+  Final-Quality-Check (it drafted per the governor above and self-checked). An
+  **independent verifier pass** (fresh-context governor-compliance check, plan
+  usage) is a later add if drafts ever drift — deferred, not day-one (Brent,
+  2026-09-09; he can pull it forward).
 
-Everything above assumes Unipile reflects **hand-taken** actions. Two of the
-three are safe assumptions; one is not:
+## ICP ranking must be machine-readable
 
-1. **⚠️ Does `GET /users/invite/sent` return invitations Derek sent through the
-   LinkedIn UI — or only invites sent via Unipile's own `POST /users/invite`?**
-   If it only sees API-sent invites, Phase 1 cannot detect hand-sends and the
-   approach fails (we would need Derek to invite via API — which we are avoiding
-   — or keep logging AF by hand). **This is the gating question; probe it before
-   building anything.**
-2. `GET /chats` / `GET /messages` — the mailbox reflects all messages regardless
-   of how sent, so C is low-risk; still confirm the outbound-message shape and
-   how to tell "we sent it."
-3. Shapes of `invite/sent`, `chats`, `messages` are **spec-only, never observed**
-   (capability map §3). Confirm live before designing on any field.
+For auto-connect to pick the "best 5," ranking cannot stay a per-run human
+judgment. **`/draft-inbound` writes an ICP score/rank** (new column, #201 care)
+when it drafts; the auto-connector sorts by it and takes the top 5 per account
+per ET day. **Judgment stays plan-usage; execution is mechanical.**
 
-**Probe design** (mirror `probe_reply_shape.py` / `probe_connection_shape.py`):
-a read-only script + workflow, `UNIPILE_*` creds only, against Brent's testing
-account, no writes, no sends. It answers Q1 by: send one invite by hand from the
-account, then read `invite/sent` and confirm it appears. Authorize with Brent
-first (it is a hand-action on the real account, then a GET).
+## Guardrails (this is now autonomous outbound — these are load-bearing)
 
-> The Unipile **MCP** is disabled in this session's connector settings, but the
-> probe does not use it — it uses the pipeline's own `src/unipile.py` with
-> `UNIPILE_API_KEY`, exactly like the existing probes.
+- **Config kill-switch `inbound_autosend_enabled` (default FALSE).** Instant
+  pause of ALL auto-send, same discipline as `generation_enabled`. Consider
+  per-stage flags (`autosend_reply` / `autosend_connect` / `autosend_dm`) so
+  stages can be enabled one at a time during the pilot.
+- **Hard 5/account/ET-day invite cap**, counted from
+  `Connection_Request_Sent_Date`, refuses the 6th. Best-ICP first.
+- **Spacing, not bursts** — space sends across the ET window (5 invites in one
+  minute reads as a bot; spread over hours does not). Reuse the poster's pacing
+  discipline.
+- **Testing account only.** Moving `unipile_account_id` to Derek re-opens every
+  safety question (CLAUDE.md) — do not.
+- **Breaker.** Extend the B2 failure-streak logic: if invites/DMs start failing
+  (rate-limit, restriction), HALT auto-send rather than hammer a flagged account.
+- **Monitoring is now the safety net** (human is out of the loop): a **daily
+  digest of everything auto-sent** + alerts on gate-fails and breaker trips.
+  Without it, a bad auto-send is discovered late, from the account itself.
 
-## Design discipline (mirror `detection.py`)
+## Still detection — but INBOUND (measures the goal)
 
-- **READ + NARROW WRITE only.** Never posts, never sends, never halts posting,
-  never touches the frozen legacy columns or any queue posting cell. No latch,
-  no breaker. Its only writes are the specific date/status cells above.
-- **Fail-soft per row.** One row's bad Unipile call is caught, recorded,
-  loop continues; one alert naming the count; top-level schema/Sheets failure
-  propagates (same contract as `detection.run`).
-- **Idempotent.** Only ever write a blank target cell; a row already dated is
-  skipped and never re-checked.
-- **Resolve columns by live header name**, never fixed letter (#201/#205);
-  re-verify the header immediately before writing.
-- **Per-account client** keyed on `Posted_By_Account`, like `detection.run`.
-- **Horizon gate.** Reuse `is_expired`: stop polling a row some bounded time
-  after the relevant draft/prior-stage date, so the poll's per-run work stays
-  bounded and old rows fall off.
-- **No model call, no scrape.** `UNIPILE_*` + `GOOGLE_SERVICE_ACCOUNT_JSON` +
-  `GITHUB_TOKEN` (alert) only — deliberately no `ANTHROPIC_API_KEY`/`APIFY`,
-  same as `detect_replies.yml`.
+- `run_acceptance_watch` → `Connection_Accepted_Date` (built).
+- **`DM_Reply_Date`** — did the author reply to our DM? (`message_received` /
+  poll `/messages`). New.
+- **`Meeting_Booked_Date`** — the actual goal. Human/outcome; coordinate with
+  Derek's reformatted-log `Meeting Booked?` / `Current Stage`. New column.
 
-## Efficiency: batch, don't per-row
+## Send capability to build
 
-- **B** and **C** are **one call per account** (`invite/sent`, `chats`), then a
-  local match against every waiting row by `Author_Provider_ID` — not one call
-  per row. Two accounts ⇒ ~2 calls each per wake.
-- **A** is unavoidably per-post (`resolve_post` + `list_comment_replies`), the
-  same cost profile as `detection.run`. Because A gates nothing, run it last and
-  only within a tight horizon.
+- Reply: extend `post_comment` with a parent comment_id (mostly there).
+- Invite (+follow): `POST /users/invite`, follow endpoint — **NEW**, shapes
+  unverified. Probe before wiring (read the OpenAPI once the Unipile MCP tools
+  are re-enabled, or via `src/unipile.py`).
+- DM: `POST /chats` — **NEW**, shape unverified. Probe.
 
-## Code shape
+## Vertical pilot — open the tap one notch at a time (Brent: stay safe)
 
-New module `src/send_detection.py` (sibling to `detection.py`), pure helpers +
-I/O orchestrators:
-- `sent_invite_index(invites) -> {provider_id: date}` (pure) + `run_invite_watch(cfg)`
-- `sent_dm_index(chats) -> {provider_id: date}` (pure) + `run_dm_sent_watch(cfg)`
-- `our_reply_in_thread(replies, our_account_id) -> date|None` (pure) + `run_reply_sent_watch(cfg)`
-- new `UnipileClient` methods as the probe confirms: `list_sent_invites()`,
-  `list_chats()` / `list_messages(chat_id)`.
+1. **Single invite (Justin, cap=1).** Auto/test-send ONE invite via
+   `POST /users/invite` to confirm it works + the accept → DM chain runs. NOT
+   5/day yet. This is the make-or-break for `POST /users/invite`.
+2. **Auto-reply on**, fresh replies only, spaced, kill-switch armed. Watch a few.
+3. **Auto-connect to 5/day**, ICP-ranked, spaced. Watch.
+4. **Auto-DM on accept**, spaced. Watch.
 
-Wiring: add a `send-watch` command to `src/main.py`. Run it in the **existing
-`detect_replies.yml` wake** (append a step) so acceptance-watch, reply-capture,
-and send-detection all ride one dispatch and one schedule — or a sibling
-workflow if we want independent failure isolation (decide at ticket time; the
-shared-wake option is cheaper and these are all read-only).
+Each notch behind the kill-switch, monitored, testing account. Prove the slice
+before opening the next.
 
-## Columns + gates (all by header name)
+## Make-or-break
 
-| Sub-task | Skip when | Needs | Writes |
-|---|---|---|---|
-| B invite-sent | Lead_ID blank · Posted_By_Account blank · Author_Provider_ID blank · **AF already set** · past horizon | AF blank, provider_id | AF (date), AE ("Request sent") |
-| C dm-sent | …· **AJ already set** · Connection_Accepted_Date blank (no 1st-degree chat expected before accept) | AJ blank, provider_id, AG set | AJ (date), AI ("DM sent") |
-| A reply-sent | …· **AC already set** · no queue join (our comment id) · past horizon | AC blank, our comment id | AC (date), AB ("Reply sent") |
+Does **`POST /users/invite` (and the follow endpoint)** work on the account?
+Everything rests on it. Confirm first (Unipile MCP tools are disabled this
+session; use a probe workflow via `src/unipile.py`, or re-enable the tools).
 
-## Testing approach: VERTICAL slice, not horizontal (Brent, 2026-09-09)
+## Design refinements (critique pass, 2026-09-09)
 
-Do **not** build B broadly, then C, then A across all rows. Build a **thin
-walking skeleton of every stage and drive ONE real lead all the way through** —
-reply sent → connection sent → accepted → DM sent → reply/meeting — proving the
-entire chain (all three detections + the already-built acceptance→DM chain + the
-outcome columns) works end-to-end on a single person before scaling to 489.
+Folded in from a gap review — all cheap, none gold-plating:
 
-The vertical test also **absorbs the make-or-break probe**: step 2 below is
-exactly the `invite/sent`-sees-hand-sends question, answered in situ.
+- **Person-level dedup (HARD, highest-value).** Reply is per-thread (fine to
+  reply on each). **Connect and DM are per-PERSON** — one author has many rows
+  (e.g. Malia ×7). Auto-connect/DM MUST dedup by `Author_Provider_ID` before
+  sending, or it fires N invites at one person (LinkedIn allows one pending
+  invite; the rest fail, burn cap, look botty). The manual process leaned on
+  human "one per person"; automation has to enforce it.
+- **Stage delay (don't collapse the meeting-chain).** KB 14.5 is comment →
+  engage → connection → DM. Auto-reply and auto-connect must NOT fire on the
+  same wake. Connect fires a **deliberate delay after the reply** (hours/a day);
+  DM fires a **small delay after acceptance**, not the instant they accept
+  (instant reads as a bot).
+- **Backlog freshness cutoff.** ~100 drafted replies + 68 connection notes exist
+  now; some replies are 4-5 weeks stale. Auto-reply has no cap (only spacing), so
+  flipping it on would burst the whole backlog including cold ones. Auto-reply
+  gates on a **freshness horizon** (only replies newer than X days); the existing
+  **backlog gets a ONE-TIME human release/abandon decision**, it does not
+  auto-fire.
+- **Failed-gate destination.** A draft that fails the verification gate is not
+  sent — but there is no human pre-reviewing, so it must land somewhere:
+  write `*_Status = "gate-failed: <reason>"` and surface it in the daily digest.
+  Never auto-repair-and-send blind.
+- **REUSE existing pipeline infra — do not rebuild.** Spacing → the poster's
+  `posting_window`/pacing. The 5/day cap → `ledger`'s cap-count discipline
+  (union of status+evidence — do NOT reintroduce a new counter). Breaker →
+  extend **B2 failure-streak**. Kill-switch → a Config flag like
+  `generation_enabled`. Alerting → `run_log.alert` (GitHub issue). Building fresh
+  pacing/cap/breaker code is the over-engineering to avoid.
+- **Cap mechanics.** 5/account/ET-day counts actual sends (rows with an
+  `Connection_Request_Sent_Date` bearing today's ET date), resets at ET midnight,
+  best-ICP first. One ranked queue, now fed by BOTH auto-sources (reactive
+  `/draft-inbound` repliers + proactive `/icp-worklist` non-repliers).
+- **Follow tracking.** No follow column exists; do NOT add one just for this —
+  accept re-follows (LinkedIn no-ops them). Follow rides paired with the connect.
 
-**The one-lead vertical run:**
-1. Pick **one best-ICP lead** (see pacing below) that already has a ready
-   `Reply_Draft`.
-2. Derek hand-sends the reply → poll's **A** detects → logs `Reply_Sent_Date`.
-3. Derek hand-sends the connection request → poll's **B** detects → logs
-   `Connection_Request_Sent_Date`. **← this is the make-or-break check: does the
-   hand-sent invite show up in `invite/sent`?**
-4. Author accepts → the **existing** `run_acceptance_watch` logs
-   `Connection_Accepted_Date` (no new code) → `run_dm` drafts `DM_Draft`.
-5. Derek hand-sends the DM → poll's **C** detects → logs `DM_Sent_Date`.
-6. Author replies / books → Phase-3 `DM_Reply_Date` / `Meeting_Booked_Date`.
+## Open items
 
-Each step is the thinnest code that logs that one transition. When the single
-slice is green end-to-end, THEN harden and scale each detection (batch matching,
-horizons, fail-soft breadth). Scaling a stage before the slice proves out is the
-linear trap we're avoiding.
+- Verification depth (default self-check; independent verifier later).
+- DM cap/spacing values (invites are 5/day; DM likely just spaced).
+- ICP-rank column + `DM_Reply_Date` + `Meeting_Booked_Date` schema adds (#201).
+- Per-stage vs single kill-switch.
+- Breaker scope for auto-send failures.
 
-**Sequencing note:** the skeleton still needs B before C is reachable (no
-accepted connection → no DM), so within the vertical slice the stages are built
-in funnel order — but the goal each step is "advance THIS lead," not "finish
-this detection for everyone."
+## Tickets (vertical, one notch at a time)
 
-## Connection-request pacing (Brent, 2026-09-09)
-
-Sends are Derek's hand-actions, so this is a **worklist/queue rule**, not a poll
-rule (the poll only reads). Governs which pending connection requests surface:
-
-- **Cap: 5 connection requests per account per ET day.** Under LinkedIn's invite
-  ceiling with wide margin, and safe on the testing account. Counts per ET day
-  (this pipeline's day boundary — see `work-in-et`), per `Posted_By_Account`.
-- **Prioritize best ICP for each account.** Rank the pending connect candidates
-  by ICP fit (the plan-usage STRONG/POSSIBLE assessment, same as `/icp-worklist`)
-  and surface the **top 5 per account**; the rest wait for the next ET day.
-- **One ranked connect queue, two sources.** Both the proactive ICP pass
-  (`/icp-worklist`) and the reply-substantive connection drafts (`/draft-inbound`)
-  produce connect candidates; they feed the SAME per-account top-5 queue so the
-  cap is global per account, not per surface.
-- This supersedes `/icp-worklist`'s earlier "~15/account" placeholder cap and
-  settles the "connect with almost all" question: **5/day/account, best ICP first.**
-
-## Phasing (after the vertical slice is green)
-
-- **Scale B** — batch `invite/sent` matching across all waiting rows, horizon,
-  fail-soft breadth.
-- **Scale C + A** — same hardening for dm-sent and reply-sent.
-- **Outcome columns** — `DM_Reply_Date` + `Meeting_Booked_Date` (schema add,
-  #201 care) + `DM_Reply` detection off `/messages`. What finally measures the
-  goal; coordinate with Derek's reformatted-log `Meeting Booked?` / `Current Stage`.
-
-## Cost / cadence / account
-
-- Rides the `detect_replies.yml` cadence (~3×/day cron + dispatcher). No model
-  cost. ~2 batch calls/account for B+C per wake, plus A's per-post cost within
-  horizon.
-- **Account caveat unchanged:** this reads **Brent's testing account**; the
-  funnel it logs is mechanics, not Derek's real leads (capability map §6).
-
-## Open questions for ticket time
-
-1. Probe Q1 result — does `invite/sent` see hand-sent invites? (gates all)
-2. Shared `detect_replies.yml` wake vs sibling workflow.
-3. `Connection_Status` / `Reply_Status` / `DM_Status` vocabulary — free text or a
-   small fixed set? (they are human-facing; nothing branches on them.)
-4. Horizon lengths per sub-task (reuse HORIZON_DAYS=14 / ACCEPT_HORIZON_DAYS=28,
-   or new values).
-5. Phase-3 column names/positions — coordinate with Derek's own reformatted log
-   (`Meeting Booked?` + `Current Stage` already exist there per memory).
-
-## Tickets (outline) — vertical slice first
-
-- **T1 — the vertical slice (one lead, all stages, thin).** Pick one best-ICP
-  lead with a ready `Reply_Draft`. Build the thinnest `list_sent_invites()` +
-  `list_chats()` + our-reply-in-thread + their `*_index`/`run_*` just enough to
-  log THIS lead's Reply_Sent → Connection_Request_Sent → (existing accept→DM) →
-  DM_Sent. Wire a `send-watch` command into `main.py`. **Answers the make-or-break
-  invite/sent question in step 3.** Authorize the hand-sent test invite with
-  Brent. Success = the one lead advances the full chain, dates logged, DM drafted.
-- **T2 — connect queue + pacing.** The per-account top-5-by-ICP ranked connect
-  queue (5/ET-day/account), fed by both `/icp-worklist` and `/draft-inbound`;
-  update `/icp-worklist`'s cap from ~15 to 5. Read-only surface for Derek.
-- **T3 — scale B** to all rows (batch match, horizon, fail-soft breadth) + ride
-  `detect_replies.yml`.
-- **T4 — scale C + A** to all rows.
-- **T5 — outcome columns** `DM_Reply_Date` + `Meeting_Booked_Date` (#201 care) +
-  `DM_Reply` detection off `/messages` (separate effort; measures the goal).
+- **T1** Single-invite API send (Justin) + confirm `POST /users/invite` + follow
+  + acceptance-watch → DM-draft chain end-to-end. Kill-switch + cap=1.
+- **T2** Auto-reply: `post_comment` reply + mechanical gate + spacing +
+  `autosend_reply` flag + `Reply_Sent_Date` logging. Fresh replies only.
+- **T3** Auto-connect+follow: invite + ICP-rank column + 5/day cap + spacing +
+  `autosend_connect` flag.
+- **T4** Auto-DM: `POST /chats` + gate + spacing + `autosend_dm` flag.
+- **T5** Inbound outcome detection: `DM_Reply_Date` + `Meeting_Booked_Date`
+  columns + DM-reply detection. Measures the goal.
+- **T6** Monitoring: daily auto-send digest + gate/breaker alerts.
