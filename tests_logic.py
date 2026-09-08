@@ -18488,6 +18488,102 @@ check("#361 hot-path: the judge is wired into the PROBE, and the probe states "
       "from src.quality_judge import" in _probe_src361
       and "up to" in _probe_src361 and "judge call" in _probe_src361)
 
+# === T3 auto_connect: PURE selection core (docs/send_detection_poll_spec_2026-09-09 T3) ===
+from src.auto_connect import (
+    account_note_cap as _anc, is_send_ready as _isr, dedup_by_provider as _ddp,
+    sent_today_by_account as _stba, order_candidates as _oc, pick_batch as _pb,
+    FREE_NOTE_CAP as _FCAP, PREMIUM_NOTE_CAP as _PCAP,
+)
+from datetime import date as _d3
+
+# account_note_cap: premium (Derek) 300, free (Brent / testing id / unknown) 200.
+check("auto_connect.account_note_cap: Derek -> premium 300",
+      _anc("Derek Luebbe", "") == _PCAP, _anc("Derek Luebbe", ""))
+check("auto_connect.account_note_cap: Brent -> free 200",
+      _anc("Brent Azcuna", "rQIliTedRbOpg93c7373TA") == _FCAP, _anc("Brent Azcuna", "x"))
+check("auto_connect.account_note_cap: unknown account fails CLOSED to free 200",
+      _anc("", "") == _FCAP, _anc("", ""))
+
+# is_send_ready: the plan-set "ready" flag is REQUIRED (the old-draft safeguard).
+_ready_row = {"Connection_Status": "ready", "Connection_Draft": "x" * 150,
+              "Connection_Request_Sent_Date": "", "Posted_By": "Brent Azcuna"}
+check("auto_connect.is_send_ready: ready + under-cap + not-invited -> True",
+      _isr(_ready_row) is True, _isr(_ready_row))
+check("auto_connect.is_send_ready: a non-blank draft WITHOUT ready is NOT sendable (old-draft guard)",
+      _isr({**_ready_row, "Connection_Status": ""}) is False, "sent an unstamped draft")
+check("auto_connect.is_send_ready: already invited (AF set) -> False",
+      _isr({**_ready_row, "Connection_Request_Sent_Date": "2026-09-08T10:00:00-04:00"}) is False, "sent twice")
+check("auto_connect.is_send_ready: over the free cap (>=200 chars) -> False even if ready",
+      _isr({**_ready_row, "Connection_Draft": "x" * 205}) is False, "sent over-cap")
+check("auto_connect.is_send_ready: a 205-char note IS ok on Derek (premium <300)",
+      _isr({**_ready_row, "Connection_Draft": "x" * 205, "Posted_By": "Derek Luebbe"}) is True, "premium rejected")
+check("auto_connect.is_send_ready: blank draft -> False",
+      _isr({**_ready_row, "Connection_Draft": ""}) is False, "sent blank")
+
+# dedup_by_provider: drop already-invited providers, within-list dups (first wins), blank provider.
+_ddp_out = _ddp([
+    {"Author_Provider_ID": "P1", "tag": "a"},
+    {"Author_Provider_ID": "P1", "tag": "b"},   # dup of P1 -> dropped
+    {"Author_Provider_ID": "P2", "tag": "c"},
+    {"Author_Provider_ID": "", "tag": "d"},     # blank -> dropped
+    {"Author_Provider_ID": "P3", "tag": "e"},   # already invited -> dropped
+], {"P3"})
+check("auto_connect.dedup_by_provider: one per provider (first wins), drops invited + blank",
+      [r["tag"] for r in _ddp_out] == ["a", "c"], [r["tag"] for r in _ddp_out])
+
+# sent_today_by_account: count today's ET stamps per account; ignore other days + unparseable.
+_st = _stba([
+    {"Connection_Request_Sent_Date": "2026-09-08T10:00:00-04:00", "Posted_By_Account": "A"},
+    {"Connection_Request_Sent_Date": "2026-09-08T23:30:00-04:00", "Posted_By_Account": "A"},
+    {"Connection_Request_Sent_Date": "2026-09-07T10:00:00-04:00", "Posted_By_Account": "A"},  # yesterday
+    {"Connection_Request_Sent_Date": "2026-09-08T09:00:00-04:00", "Posted_By_Account": "B"},
+    {"Connection_Request_Sent_Date": "garbage", "Posted_By_Account": "A"},                    # unparseable
+    {"Connection_Request_Sent_Date": "", "Posted_By_Account": "A"},                           # blank
+], _d3(2026, 9, 8))
+check("auto_connect.sent_today_by_account: counts only today's ET stamps, per account",
+      _st == {"A": 2, "B": 1}, _st)
+
+# order_candidates: ICP_Rank ascending, missing rank last, stable ties.
+_ord = _oc([
+    {"ICP_Rank": "3", "tag": "three"},
+    {"ICP_Rank": "", "tag": "none1"},
+    {"ICP_Rank": "1", "tag": "one"},
+    {"ICP_Rank": "", "tag": "none2"},
+    {"ICP_Rank": "2", "tag": "two"},
+])
+check("auto_connect.order_candidates: sorts by ICP_Rank asc, missing last, stable ties",
+      [r["tag"] for r in _ord] == ["one", "two", "three", "none1", "none2"],
+      [r["tag"] for r in _ord])
+
+# pick_batch: per-account cap minus sent_today; a capped account is skipped, not a stop.
+_batch = _pb([
+    {"Posted_By_Account": "A", "tag": "a1"},
+    {"Posted_By_Account": "A", "tag": "a2"},  # A has 1 slot left -> only a1 fits
+    {"Posted_By_Account": "B", "tag": "b1"},
+], {"A": 4}, daily_cap=5)
+check("auto_connect.pick_batch: honors per-account remaining slots; different account still picked",
+      [r["tag"] for r in _batch] == ["a1", "b1"], [r["tag"] for r in _batch])
+check("auto_connect.pick_batch: caps a single account at daily_cap",
+      len(_pb([{"Posted_By_Account": "A", "tag": f"a{i}"} for i in range(8)], {}, daily_cap=5)) == 5,
+      "single-account cap not enforced")
+
+# select: composes ready-gate + dedup + cap over a small Engagement Log.
+from src.auto_connect import select as _ac_select
+def _srow(r, status, af, prov, acct="A", by="Brent Azcuna"):
+    return {"_sheet_row": r, "Connection_Status": status, "Connection_Draft": "x" * 100,
+            "Connection_Request_Sent_Date": af, "Posted_By": by, "Posted_By_Account": acct,
+            "Author_Provider_ID": prov}
+_sel = _ac_select([
+    _srow(2, "ready", "", "P1"),
+    _srow(3, "ready", "", "P1"),                              # dup provider -> dropped
+    _srow(4, "", "", "P2"),                                   # not ready -> excluded
+    _srow(5, "ready", "2026-09-08T10:00:00-04:00", "P3"),     # already invited -> marks P3 invited
+    _srow(6, "ready", "", "P3"),                              # P3 invited elsewhere -> dropped
+    _srow(7, "ready", "", "P4", acct="B", by="Derek Luebbe"),
+], _d3(2026, 9, 9))
+check("auto_connect.select: excludes not-ready + already-invited, dedups per provider, across accounts",
+      [p["_sheet_row"] for p in _sel["picks"]] == [2, 7], [p["_sheet_row"] for p in _sel["picks"]])
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

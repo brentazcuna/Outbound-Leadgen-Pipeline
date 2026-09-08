@@ -1,0 +1,34 @@
+name: Auto-connect (T3 DRY-RUN, no send)
+# T3 step 3 (docs/send_detection_poll_spec_2026-09-09.md): selects the connection
+# invites the auto-connector WOULD send -- top-5-by-ICP per account per ET day
+# from PLAN-VERIFIED `Connection_Status="ready"` rows, deduped by provider -- and
+# LOGS them. Sends nothing, writes nothing. Verifies dedup/cap/picks on live data
+# before any real send (live send is T3 step 4, behind the autosend_connect gate).
+#
+# READ-ONLY BY CONSTRUCTION: carries GOOGLE_SERVICE_ACCOUNT_JSON only. NO UNIPILE
+# key -> a send is impossible, not merely unused. NO ANTHROPIC/APIFY. `src.main
+# auto-connect` runs auto_connect.run(dry_run=True), which raises if asked to send.
+# Manual dispatch only.
+on:
+  workflow_dispatch: {}
+concurrency:
+  group: auto-connect
+  cancel-in-progress: false
+permissions:
+  contents: read
+  issues: write        # run_log.alert on a top-level abort
+jobs:
+  auto-connect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Auto-connect DRY-RUN (Sheets read only; no Unipile key -> cannot send)
+        run: python -m src.main auto-connect
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

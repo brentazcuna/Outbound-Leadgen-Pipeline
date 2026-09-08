@@ -41,7 +41,7 @@ import os
 import sys
 from datetime import datetime
 
-from . import account_monitor, apify_client, claude_api, config as config_mod, core, detection, generation, inbound_generation, poster, pricing, queue_sync, run_log, scoring, sheets, verifier
+from . import account_monitor, apify_client, auto_connect, claude_api, config as config_mod, core, detection, generation, inbound_generation, poster, pricing, queue_sync, run_log, scoring, sheets, verifier
 
 
 def preflight(cfg) -> None:
@@ -586,7 +586,25 @@ def monitor() -> None:
     print(summary)
 
 
+def auto_connect_run() -> None:
+    """Auto-connector wake (T3 step 3): DRY-RUN selection of connection invites
+    it WOULD send (top-5-by-ICP/account/ET-day from plan-verified `ready` rows),
+    logged, sending and writing NOTHING. Live send is T3 step 4 (behind the
+    autosend_connect Config gate). Same top-level shape as detect(): the dry-run
+    does no per-row alerting of its own, so a top-level failure (schema drift via
+    load_engagement_schema, or a Sheets outage on the bulk read) propagates loud
+    rather than being swallowed."""
+    cfg = config_mod.load()
+    try:
+        summary = auto_connect.run(cfg, dry_run=True)
+    except Exception as exc:  # noqa: BLE001 - alert, then fail the run loudly
+        run_log.alert("Auto-connect (dry-run) ABORTED", f"{type(exc).__name__}: {exc}")
+        raise
+    print(summary)
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "daily"
     {"daily": daily, "post": post, "detect": detect,
-     "generate-replies": generate_replies, "monitor": monitor}[mode]()
+     "generate-replies": generate_replies, "monitor": monitor,
+     "auto-connect": auto_connect_run}[mode]()
