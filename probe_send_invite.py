@@ -38,27 +38,32 @@ EXPECT_LEAD_ID = os.environ.get("PROBE_LEAD_ID", "L-0453")
 
 
 def _resolve_row(eng_schema) -> int:
-    """The ONE Engagement Log row whose Author_Provider_ID == PROVIDER_ID.
-    Refuses on 0 or >1 matches, and cross-checks Lead_ID == EXPECT_LEAD_ID
-    (#205: never infer a row from the Lead_ID number; resolve from live data).
-    `col()` ranges start at sheet row 2, so list index i -> sheet row i+2."""
-    providers = sheets.get_values(eng_schema.col("Author_Provider_ID"))
+    """The Engagement Log row for EXPECT_LEAD_ID, cross-checked to carry
+    PROVIDER_ID. Keys on Lead_ID (the UNIQUE key), NOT provider: one PERSON can
+    hold several rows -- Justin is L-0453 (row 454) AND L-0514 (row 515), both
+    the same provider_id -- so resolving by provider is ambiguous (the first run
+    refused here, 2026-09-09). #205: the row is found by MATCHING the Lead_ID
+    value in column A on live data, never by arithmetic on the number. `col()`
+    ranges start at sheet row 2, so list index i -> sheet row i+2. Sending ONE
+    invite per PERSON across their many rows is the connector's job (T3 dedup);
+    T1 invites the one named lead."""
     lead_ids = sheets.get_values(eng_schema.col("Lead_ID"))
+    providers = sheets.get_values(eng_schema.col("Author_Provider_ID"))
     matches = [
-        i + 2 for i, row in enumerate(providers)
-        if (row[0] if row else "").strip() == PROVIDER_ID
+        i + 2 for i, row in enumerate(lead_ids)
+        if (row[0] if row else "").strip() == EXPECT_LEAD_ID
     ]
     if len(matches) != 1:
         raise SystemExit(
-            f"REFUSE: expected exactly 1 row for provider {PROVIDER_ID}, "
+            f"REFUSE: expected exactly 1 row for Lead_ID {EXPECT_LEAD_ID}, "
             f"found {len(matches)}: {matches}"
         )
     sheet_row = matches[0]
     idx = sheet_row - 2
-    lead = (lead_ids[idx][0].strip() if idx < len(lead_ids) and lead_ids[idx] else "")
-    if lead != EXPECT_LEAD_ID:
+    prov = (providers[idx][0].strip() if idx < len(providers) and providers[idx] else "")
+    if prov != PROVIDER_ID:
         raise SystemExit(
-            f"REFUSE: row {sheet_row} Lead_ID {lead!r} != expected {EXPECT_LEAD_ID!r}"
+            f"REFUSE: row {sheet_row} Author_Provider_ID {prov!r} != expected {PROVIDER_ID!r}"
         )
     return sheet_row
 
