@@ -168,8 +168,40 @@ Folded in from a gap review — all cheap, none gold-plating:
 
 ## Tickets (vertical, one notch at a time)
 
-- **T1** Single-invite API send (Justin) + confirm `POST /users/invite` + follow
-  + acceptance-watch → DM-draft chain end-to-end. Kill-switch + cap=1.
+- **T1 — single Justin invite (make-or-break, cap=1).** SCOPED 2026-09-09.
+  Proves `POST /users/invite` works on the testing account and the accept chain
+  fires, on ONE lead. Deliberately NOT the general connector.
+  - *Finding that shrinks it:* the acceptance watch is ALREADY scheduled —
+    `main.detect()` calls `detection.run_acceptance_watch()` and
+    `detect_replies.yml` runs it ~3x/day. So writing `Connection_Request_Sent_Date`
+    is all it takes to start the accept-watch on Justin; no new accept wiring.
+  - *Deliverables:* (a) `UnipileClient.send_invite(provider_id, message=None)` in
+    `src/unipile.py` — `POST /api/v1/users/invite`, JSON `{account_id,
+    provider_id, message}`, same status/body-shape error handling as
+    `post_comment`. (b) a one-shot probe (`probe_send_invite.py` +
+    manual-dispatch `send-invite-probe.yml`, mirroring the existing shape probes;
+    UNIPILE + GOOGLE creds) that sends EXACTLY ONE invite to Justin with his
+    existing note, then writes `Connection_Request_Sent_Date` (AF454) +
+    `Connection_Status` (AE454). Hardcoded + idempotent: refuses if AF454 already
+    set; sends to no one but Justin.
+  - *Justin params (confirmed):* L-0453 / row 454 · account
+    `rQIliTedRbOpg93c7373TA` (testing) · provider
+    `ACoAAA3VeJoBwP0EdUFOtt0D0lEvQ4-ABGv_bXw` · note = the KB 14.5 draft already
+    in AD454.
+  - *Verify, in order:* (1) `send_invite` returns 200/201; (2) `get_user(Justin)`
+    now shows `invitation: {type: SENT}` (reuse existing `get_user`); (3) does the
+    note attach? (LinkedIn restricts free-tier notes — sub-check, not a blocker);
+    (4) on acceptance, the next `detect` wake writes `Connection_Accepted_Date`
+    (AG454) — chain proven.
+  - *NOT in T1:* general connector / 5-day cap / ranking / dedup (T3), follow
+    (T3 or best-effort), auto-reply (T2), auto-DM (T4), DM drafting (plan
+    session). No new drafting — Justin's note exists.
+  - *Outcomes:* ✅ invite + `invitation: SENT` → design viable, proceed. ❌ fails
+    (endpoint missing / 4xx / restriction) → fall back to hand-send + detection
+    poll. Learn it on one invite, not after building the connector.
+  - *Gate:* T1 SENDS a real connection request ("explicit permission" category).
+    Brent green-lit the Justin invite (hand-send framing); this is the SAME action
+    via API — reconfirm the green-light covers the API path before running.
 - **T2** Auto-reply: `post_comment` reply + mechanical gate + spacing +
   `autosend_reply` flag + `Reply_Sent_Date` logging. Fresh replies only.
 - **T3** Auto-connect+follow: invite + ICP-rank column + 5/day cap + spacing +
