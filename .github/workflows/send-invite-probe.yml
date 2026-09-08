@@ -1,0 +1,52 @@
+name: Send-invite probe (T1 make-or-break, ONE invite)
+# T1 [2026-09-09, docs/send_detection_poll_spec_2026-09-09.md]: sends EXACTLY ONE
+# LinkedIn connection request (Justin Walker, L-0453) from the testing account via
+# POST /api/v1/users/invite, then logs Connection_Request_Sent_Date +
+# Connection_Status on his row. The make-or-break that proves POST /users/invite
+# works and un-inerts the ALREADY-scheduled acceptance watch (main.detect ->
+# detection.run_acceptance_watch) for that one row.
+#
+# NOT read-only: it SENDS an invite and WRITES the sheet, so it carries UNIPILE_*
+# AND GOOGLE_SERVICE_ACCOUNT_JSON. NO ANTHROPIC/APIFY key -- no model call, no
+# scrape, by construction. MANUAL DISPATCH ONLY (no schedule): a human runs it
+# once, deliberately. Idempotent -- probe_send_invite.py refuses if the resolved
+# row already has Connection_Request_Sent_Date set.
+on:
+  workflow_dispatch:
+    inputs:
+      account_id:
+        description: "Sender Unipile account_id (default: Brent testing account)"
+        required: false
+        default: "rQIliTedRbOpg93c7373TA"
+      provider_id:
+        description: "Recipient provider_id (default: Justin Walker, L-0453)"
+        required: false
+        default: "ACoAAA3VeJoBwP0EdUFOtt0D0lEvQ4-ABGv_bXw"
+      lead_id:
+        description: "Expected Lead_ID on the resolved row (safety cross-check)"
+        required: false
+        default: "L-0453"
+concurrency:
+  group: send-invite-probe
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  send-invite-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Send ONE invite + log (Unipile POST + Sheets write; no Anthropic/Apify key in env)
+        run: python probe_send_invite.py
+        env:
+          UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
+          UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PROBE_ACCOUNT_ID: ${{ inputs.account_id }}
+          PROBE_PROVIDER_ID: ${{ inputs.provider_id }}
+          PROBE_LEAD_ID: ${{ inputs.lead_id }}
