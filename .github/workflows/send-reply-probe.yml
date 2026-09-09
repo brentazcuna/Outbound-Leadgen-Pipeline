@@ -1,0 +1,39 @@
+name: Send-reply probe (T2 make-or-break, ONE threaded reply)
+# T2 [2026-09-09]: posts EXACTLY ONE threaded reply (Justin, L-0453) via
+# UnipileClient.send_reply -> POST /posts/{social_id}/comments with a comment_id
+# (parent) field, then logs Reply_Sent_Date + Reply_Status. The make-or-break
+# that proves Unipile can post a REPLY to a comment (not just a top-level
+# comment) before the auto-reply sender (T2) is built.
+#
+# NOT read-only: SENDS a public reply and WRITES the sheet, so it carries
+# UNIPILE_* AND GOOGLE_SERVICE_ACCOUNT_JSON. NO ANTHROPIC/APIFY. MANUAL DISPATCH
+# ONLY. Idempotent -- probe_reply_send.py refuses if Reply_Sent_Date is set.
+on:
+  workflow_dispatch:
+    inputs:
+      lead_id:
+        description: "Lead_ID to reply for (default Justin L-0453)"
+        required: false
+        default: "L-0453"
+concurrency:
+  group: send-reply-probe
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  send-reply-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Post ONE threaded reply + log (Unipile POST + Sheets write; no Anthropic/Apify key)
+        run: python probe_reply_send.py
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
+          UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
+          PROBE_LEAD_ID: ${{ inputs.lead_id }}
