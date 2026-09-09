@@ -7,6 +7,14 @@ name: Auto-reply LIVE (T2 - POSTS replies)
 # (default 5). Replies are comments, a DIFFERENT LinkedIn limit than invites, so
 # they are not affected by the invite 422; still spaced to be safe.
 on:
+  schedule:
+    # Offset :09/:39, ET business hours (13-22 UTC ~= 9am-6pm ET), 2x/hour.
+    # Replies are COMMENTS -- a higher LinkedIn limit than invites (Benjamin +
+    # Eduardo sent clean, no throttle, 2026-09-09), so 2x/hr wakes + the reply
+    # spacing gate (<=1/account/wake, 20-40 min) + 5/account/day cap stay safe.
+    # Minute offset from the connector's :27 cron. Gated by autosend_reply +
+    # ALLOWED_LIVE_ACCOUNTS, bounded by how many replies /reply-prep stamped ready.
+    - cron: "9,39 13-22 * * *"
   workflow_dispatch:
     inputs:
       daily_cap:
