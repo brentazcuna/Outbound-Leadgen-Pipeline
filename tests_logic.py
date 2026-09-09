@@ -18600,6 +18600,24 @@ check("auto_connect.live_allowed: allowlisted account -> send, others -> held",
       [r["tag"] for r in _send] == ["brent"] and [r["tag"] for r in _held] == ["derek"],
       ([r["tag"] for r in _send], [r["tag"] for r in _held]))
 
+# Spacing helpers: per-account key, not-before parse, and the send-now gate.
+from src.auto_connect import next_connect_key as _nck, parse_not_before as _pnb, is_spaced_out as _iso
+from src.core import ET as _ET3
+from datetime import datetime as _dt3
+check("auto_connect.next_connect_key: per-account suffixed key",
+      _nck("acctX") == "next_connect_not_before:acctX", _nck("acctX"))
+check("auto_connect.parse_not_before: blank/garbage -> None",
+      _pnb("") is None and _pnb("nonsense") is None, (_pnb(""), _pnb("nonsense")))
+_naive_nb = _pnb("2026-09-08T20:00:00")
+check("auto_connect.parse_not_before: naive stamp assumed ET (tz attached)",
+      _naive_nb is not None and _naive_nb.tzinfo is not None, _naive_nb)
+_nowsp = _dt3(2026, 9, 8, 20, 0, 0, tzinfo=_ET3)
+check("auto_connect.is_spaced_out: no stamp -> True (no gate)", _iso(None, _nowsp) is True, True)
+check("auto_connect.is_spaced_out: now BEFORE not-before -> False (hold the send)",
+      _iso(_dt3(2026, 9, 8, 20, 30, 0, tzinfo=_ET3), _nowsp) is False, "sent too early")
+check("auto_connect.is_spaced_out: now AT/AFTER not-before -> True",
+      _iso(_dt3(2026, 9, 8, 19, 30, 0, tzinfo=_ET3), _nowsp) is True, "blocked wrongly")
+
 # Config.autosend_connect: fail-closed -- missing key and "FALSE" are OFF; only "TRUE" is on.
 from src.config import Config as _Cfg
 check("Config.autosend_connect: missing key defaults OFF (fail-closed)",
