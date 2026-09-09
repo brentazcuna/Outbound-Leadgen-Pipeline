@@ -410,3 +410,35 @@ class UnipileClient:
                 f"on account {self.account_id}: {resp.text[:300]}"
             )
         return resp.body if isinstance(resp.body, dict) else {}
+
+    def send_reply(self, social_id: str, text: str, parent_comment_id: str) -> str:
+        """POST a THREADED reply -- a reply to comment `parent_comment_id` under
+        the post `social_id` -- and return the new reply's comment_id. Same
+        `POST /posts/{social_id}/comments` multipart form as `post_comment`, PLUS
+        a `comment_id` field naming the parent comment (that field is what turns a
+        top-level comment into a reply).
+
+        ⚠️ SHAPE UNVERIFIED against the live provider -- the `comment_id`-to-reply
+        mapping comes from the OpenAPI spec only, never executed (like send_invite
+        before T1). `probe_reply_send.py` is the make-or-break that confirms it: a
+        wrong field or a comment that lands top-level instead of threaded shows in
+        the probe. Same 201/CommentSent discipline as `post_comment`."""
+        encoded = urllib.parse.quote(social_id, safe="")
+        url = f"{self._resolved_base()}/api/v1/posts/{encoded}/comments"
+        resp = self._transport.request(
+            "POST",
+            url,
+            headers=self._headers(),
+            files={
+                "account_id": (None, self.account_id),
+                "text": (None, text),
+                "comment_id": (None, parent_comment_id),
+            },
+            timeout=60,
+        )
+        if resp.status != 201:
+            raise RuntimeError(f"Unipile returned {resp.status}: {resp.text[:300]}")
+        body = resp.body if isinstance(resp.body, dict) else {}
+        if body.get("object") != "CommentSent":
+            raise RuntimeError(f"Unexpected Unipile body: {body}")
+        return body.get("comment_id", "")

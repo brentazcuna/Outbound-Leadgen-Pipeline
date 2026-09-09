@@ -4322,6 +4322,26 @@ except RuntimeError as exc:
     check("UnipileClient.send_invite: non-2xx raises, message embeds status + raw text",
           "400" in str(exc) and "invalid_parameters" in str(exc), str(exc))
 
+# --- T2 send_reply: threaded-reply request shape (probe_reply_send target) ---
+# The comment_id (parent) field is what turns a top-level comment into a REPLY.
+# Shape is spec-only until probe_reply_send confirms it live.
+_utr1 = _uft([_ur(201, {"object": "CommentSent", "comment_id": "r9"}, "")])
+_utr1_res = _uc("acct-9", transport=_utr1, base="https://x", api_key="k").send_reply("urn:li:activity:1", "hello", "PARENT7")
+check("UnipileClient.send_reply: POST to /posts/{social_id}/comments, social_id URL-encoded",
+      _utr1.calls[0]["url"] == "https://x/api/v1/posts/urn%3Ali%3Aactivity%3A1/comments",
+      _utr1.calls[0]["url"])
+check("UnipileClient.send_reply: multipart carries account_id, text, AND comment_id (parent)",
+      _utr1.calls[0]["files"] == {"account_id": (None, "acct-9"), "text": (None, "hello"), "comment_id": (None, "PARENT7")},
+      _utr1.calls[0]["files"])
+check("UnipileClient.send_reply: a good 201 CommentSent returns the new reply comment_id",
+      _utr1_res == "r9", _utr1_res)
+try:
+    _uc("acct-x", transport=_uft([_ur(500, {"object": "CommentSent"}, "boom")]),
+        base="https://x", api_key="k").send_reply("sid", "hi", "P")
+    check("UnipileClient.send_reply: non-201 raises", False, "did not raise")
+except RuntimeError as exc:
+    check("UnipileClient.send_reply: non-201 raises with the status embedded", "500" in str(exc), str(exc))
+
 # --- #402 poster._author_mention: the degrade-closed tagging decision ---
 from src.poster import _author_mention as _am402
 check("_author_mention #402: individual ACo id -> mention list with name+profile_id",
