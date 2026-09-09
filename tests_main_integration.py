@@ -34,6 +34,11 @@ class _FakeCfg:
     # Mirrors the real Config default. Every pre-existing scenario relies on
     # Stage 3 running, so a wrong default here would silently gut them.
     generation_enabled = True
+    # [#433] main.daily() paces generation with limit=cfg.daily_post_cap. A
+    # DISTINCTIVE value (not the production 25) so the gate-ON assertion proves
+    # the limit is wired FROM the cap, not a hardcoded constant that happens to
+    # match.
+    daily_post_cap = 17
     # Same reasoning, Stage 4: every pre-existing scenario relies on the
     # verifier having run (no skip note, counts populated), so this must
     # default True or every scenario before Scenario K would silently change
@@ -251,8 +256,10 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
     # so a gated cycle's 0 cannot be mistaken for the mock's own default.
     gen_calls = []
 
-    def fake_generation_run(cfg):
-        gen_calls.append(cfg)
+    def fake_generation_run(cfg, limit=None):
+        # [#433] main.daily() now paces generation with limit=cfg.daily_post_cap;
+        # the fake must accept the kwarg or the real call site raises TypeError.
+        gen_calls.append((cfg, limit))
         if inject_generation:
             inject_generation()
         summary = {"generated": 7, "dropped": [], "gist_flagged": 0,
@@ -330,6 +337,8 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
     appended["_order"] = order
     appended["_crash"] = crash
     appended["_gen_calls"] = len(gen_calls)
+    # [#433] the limit main.daily() paced generation with (last call), or None.
+    appended["_gen_limit"] = gen_calls[-1][1] if gen_calls else None
     appended["_ver_calls"] = len(ver_calls)
     appended["_ver_work_calls"] = len(ver_work_calls)
     appended["_spy"] = spy
@@ -557,6 +566,12 @@ check("I gate OFF: Stage-3 notes are absent (no bookkeeping is claimed)",
 appended, alerts, exit_code = run_daily_capturing(inject=None, gen_enabled=True)
 check("I gate ON: generation.run IS called",
       appended["_gen_calls"] == 1, f"gen_calls={appended['_gen_calls']}")
+# [#433] Generation is paced to the daily post cap, not the whole eligible
+# backlog. _FakeCfg.daily_post_cap is 17 (deliberately not 25), so this fails
+# for a mutant that drops the limit (None), hardcodes a number, or reads the
+# wrong Config key.
+check("I gate ON: generation.run is paced with limit=cfg.daily_post_cap (#433)",
+      appended["_gen_limit"] == 17, f"gen_limit={appended['_gen_limit']}")
 check("I gate ON: the real generated count reaches Run_Log",
       appended.get("counts", {}).get("generated") == 7, str(appended.get("counts")))
 check("I gate ON: no skip note is written",
