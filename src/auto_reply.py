@@ -54,6 +54,32 @@ def is_reply_ready(row: dict) -> bool:
     return bool(str(row.get("Reply_Draft", "")).strip())
 
 
+def already_replied(thread_replies, author_provider_id: str) -> bool:
+    """PURE. True when we must NOT auto-post a reply because the thread under our
+    comment already has a reply from someone OTHER than the post author -- i.e.
+    we (or Derek/Brent) already replied by hand, or a third party jumped in.
+    Prevents a duplicate reply on top of a manual one, without any manual checking.
+
+    Fail-CLOSED: any reply whose author is not clearly the post author
+    (`author_provider_id`), any reply with a missing/odd author id, and a blank
+    `author_provider_id` (we cannot tell who the author is) all return True ->
+    skip. Only when EVERY thread reply is clearly the post author's (or there are
+    none) does it return False = safe to auto-post. Uses only what we already
+    hold: the thread (list_comment_replies, live-verified shape #160) and the
+    row's Author_Provider_ID -- no need to resolve our own account identity."""
+    apid = (author_provider_id or "").strip()
+    if not apid:
+        return True
+    for reply in thread_replies or []:
+        if not isinstance(reply, dict):
+            return True
+        details = reply.get("author_details")
+        rid = details.get("id") if isinstance(details, dict) else None
+        if rid is None or str(rid).strip() != apid:
+            return True
+    return False
+
+
 def next_reply_key(account_id: str) -> str:
     """PURE. Config key for an account's next-reply-not-before stamp -- separate
     from posting (next_post_not_before) and connecting (next_connect_not_before)
@@ -118,7 +144,8 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = REPLY_DAILY_CAP) -> 
     # ---- LIVE ----
     summary = {"dry_run": False, "autosend_reply": bool(getattr(cfg, "autosend_reply", False)),
                "picked": len(picks), "sent": 0, "skipped_account": 0,
-               "skipped_spacing": 0, "skipped_no_parent": 0, "errors": []}
+               "skipped_spacing": 0, "skipped_no_parent": 0,
+               "skipped_already_replied": 0, "errors": []}
     if not summary["autosend_reply"]:
         print("LIVE reply REFUSED: autosend_reply Config flag is OFF. Nothing sent.")
         return summary
@@ -162,6 +189,18 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = REPLY_DAILY_CAP) -> 
         try:
             client = UnipileClient(acct)
             social_id, _count, _author = client.resolve_post(post_url)
+            # ALREADY-REPLIED GUARD: if the thread under our comment already has a
+            # reply from anyone but the post author (a manual reply by us, or a
+            # third party), skip -- never post a duplicate on top of a hand reply.
+            thread = client.list_comment_replies(social_id, parent)
+            if already_replied(thread, str(p.get("Author_Provider_ID", "")).strip()):
+                summary["skipped_already_replied"] += 1
+                sheets.verify_engagement_schema_fresh(eng_schema)
+                sheets.update_values(eng_schema.cell("Reply_Status", p["_sheet_row"]),
+                                     [["already replied (thread active)"]])
+                print(f"ALREADY REPLIED row {p['_sheet_row']} {p.get('Author_Name','')!r}: "
+                      f"thread has a non-author reply -> skipping (no duplicate)")
+                continue
             client.send_reply(social_id, text, parent)
             sheets.verify_engagement_schema_fresh(eng_schema)
             stamp = now.isoformat(timespec="seconds")
