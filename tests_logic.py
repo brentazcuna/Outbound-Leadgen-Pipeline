@@ -18675,6 +18675,19 @@ _DEREK_ACCT = "eKQKCexvSMGP3V5ss9GbQQ"
 check("allowlist split: Derek's account CAN reply (in reply allowlist)", _DEREK_ACCT in _RAA, _RAA)
 check("allowlist split: Derek's account CANNOT connect (held out of connect allowlist)",
       _DEREK_ACCT not in _CAA, _CAA)
+# Already-replied guard: skip auto-reply if the thread has a non-author reply.
+from src.auto_reply import already_replied as _ar
+_AUTHR = {"author_details": {"id": "AUTHOR"}}
+_USR = {"author_details": {"id": "US"}}
+check("auto_reply.already_replied: only post-author replies -> False (safe to post)",
+      _ar([_AUTHR, _AUTHR], "AUTHOR") is False, _ar([_AUTHR, _AUTHR], "AUTHOR"))
+check("auto_reply.already_replied: a non-author reply present -> True (we/someone replied, skip)",
+      _ar([_AUTHR, _USR], "AUTHOR") is True, "did not detect a manual reply")
+check("auto_reply.already_replied: empty thread -> False (safe)", _ar([], "AUTHOR") is False, True)
+check("auto_reply.already_replied: blank author_provider_id -> True (fail-closed)",
+      _ar([_AUTHR], "") is True, "did not fail closed on unknown author")
+check("auto_reply.already_replied: reply with missing author_details -> True (fail-closed)",
+      _ar([{"text": "hi"}], "AUTHOR") is True, "did not fail closed on missing author")
 
 # Config.autosend_connect: fail-closed -- missing key and "FALSE" are OFF; only "TRUE" is on.
 from src.config import Config as _Cfg
