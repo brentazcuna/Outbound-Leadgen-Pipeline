@@ -1,0 +1,27 @@
+name: Auto-reply (T2 DRY-RUN, no send)
+# T2: logs the threaded replies the auto-reply sender WOULD post (plan-verified
+# Reply_Status="ready" rows). Sends nothing, writes nothing. GOOGLE key only --
+# NO UNIPILE key, so a post is impossible by construction. Manual dispatch only.
+on:
+  workflow_dispatch: {}
+concurrency:
+  group: auto-reply
+  cancel-in-progress: false
+permissions:
+  contents: read
+  issues: write        # run_log.alert on a top-level abort
+jobs:
+  auto-reply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Auto-reply DRY-RUN (Sheets read only; no Unipile key -> cannot post)
+        run: python -m src.main auto-reply
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

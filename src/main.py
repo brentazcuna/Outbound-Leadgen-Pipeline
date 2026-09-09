@@ -41,7 +41,7 @@ import os
 import sys
 from datetime import datetime
 
-from . import account_monitor, apify_client, auto_connect, claude_api, config as config_mod, core, detection, generation, inbound_generation, poster, pricing, queue_sync, run_log, scoring, sheets, verifier
+from . import account_monitor, apify_client, auto_connect, auto_reply, claude_api, config as config_mod, core, detection, generation, inbound_generation, poster, pricing, queue_sync, run_log, scoring, sheets, verifier
 
 
 def preflight(cfg) -> None:
@@ -624,8 +624,40 @@ def auto_connect_live() -> None:
     print(summary)
 
 
+def auto_reply_run() -> None:
+    """Auto-reply DRY-RUN wake (T2): logs the threaded replies it WOULD post
+    (plan-verified Reply_Status="ready" rows), sending/writing nothing. Same
+    top-level shape as auto_connect_run."""
+    cfg = config_mod.load()
+    try:
+        summary = auto_reply.run(cfg, dry_run=True)
+    except Exception as exc:  # noqa: BLE001 - alert, then fail the run loudly
+        run_log.alert("Auto-reply (dry-run) ABORTED", f"{type(exc).__name__}: {exc}")
+        raise
+    print(summary)
+
+
+def auto_reply_live() -> None:
+    """Auto-reply LIVE wake (T2): POSTS the ready replies, gated by
+    auto_reply.run's two fail-closed checks (autosend_reply Config flag +
+    ALLOWED_LIVE_ACCOUNTS) and the reply spacing. daily_cap from AUTOSEND_REPLY_CAP
+    (default 5). No-op until the flag is set. Fail-soft per send inside run()."""
+    cfg = config_mod.load()
+    try:
+        cap = int(os.environ.get("AUTOSEND_REPLY_CAP", "5") or "5")
+    except ValueError:
+        cap = 5
+    try:
+        summary = auto_reply.run(cfg, dry_run=False, daily_cap=cap)
+    except Exception as exc:  # noqa: BLE001 - alert, then fail the run loudly
+        run_log.alert("Auto-reply (live) ABORTED", f"{type(exc).__name__}: {exc}")
+        raise
+    print(summary)
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "daily"
     {"daily": daily, "post": post, "detect": detect,
      "generate-replies": generate_replies, "monitor": monitor,
-     "auto-connect": auto_connect_run, "auto-connect-live": auto_connect_live}[mode]()
+     "auto-connect": auto_connect_run, "auto-connect-live": auto_connect_live,
+     "auto-reply": auto_reply_run, "auto-reply-live": auto_reply_live}[mode]()

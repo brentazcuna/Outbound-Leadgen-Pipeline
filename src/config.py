@@ -39,6 +39,14 @@ class Config:
         return self.raw.get("autosend_connect", "FALSE").strip().upper() == "TRUE"
 
     @property
+    def autosend_reply(self) -> bool:
+        """Auto-REPLY live send on/off (T2). Defaults FALSE -- fail-closed, same
+        as autosend_connect: a missing key means 'do NOT auto-post replies'. Only
+        auto_reply.run's live path reads it, and even then only posts to accounts
+        in ALLOWED_LIVE_ACCOUNTS."""
+        return self.raw.get("autosend_reply", "FALSE").strip().upper() == "TRUE"
+
+    @property
     def generation_enabled(self) -> bool:
         """Stage 3 on/off. Note the default is TRUE, the OPPOSITE of
         pipeline_enabled's FALSE, and the asymmetry is deliberate.
@@ -192,6 +200,18 @@ class Config:
         return (
             int(float(self.raw.get("min_spacing_minutes", "20"))),
             int(float(self.raw.get("max_spacing_minutes", "40"))),
+        )
+
+    @property
+    def connect_spacing_minutes(self) -> tuple[int, int]:
+        """Spacing between AUTO-CONNECT invites (minutes) -- SEPARATE from the
+        poster's spacing_minutes. LinkedIn throttles connection invites far harder
+        than comments: a 422 errors/cannot_resend_yet hit after ~3 invites in an
+        hour on the testing account (2026-09-09). So invites need HOURS between
+        them, without slowing posting. Defaults 120-240 min (2-4h)."""
+        return (
+            int(float(self.raw.get("connect_min_spacing_minutes", "120"))),
+            int(float(self.raw.get("connect_max_spacing_minutes", "240"))),
         )
 
     @property

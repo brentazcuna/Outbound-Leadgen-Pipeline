@@ -8,20 +8,19 @@ name: Auto-connect LIVE (T3 step 4 - SENDS invites)
 # (start at 1 = the vertical slice), then raise to 5. Manual dispatch only.
 on:
   schedule:
-    # Offset-minute cron, 2x/hour during ET business hours (13-22 UTC ~= 9am-6pm
-    # ET). GitHub drops most high-density crons (~10% fire) -- that, PLUS the
-    # spacing gate (<=1 invite/account per 20-40 min) and the 5/account/ET-day
-    # cap, keeps auto-send slow and safe. Still gated by autosend_connect +
-    # ALLOWED_LIVE_ACCOUNTS, and bounded by how many notes /connect-prep has
-    # stamped `ready`. For reliable cadence later, drive this from the Cloudflare
-    # dispatcher like poster.yml (a dashboard step -- wrangler won't install here).
-    - cron: "13,43 13-22 * * *"
+    # Once/hour, offset, ET business hours (13-22 UTC ~= 9am-6pm ET). The spacing
+    # gate is now HOURS between invites (connect_spacing_minutes 120-240) after
+    # LinkedIn 422'd at ~3/hour (2026-09-09), so hourly wakes are plenty -- most
+    # skip on the not-before gate. GitHub drops most crons (~10%) too. Bounded by
+    # the 3/account/ET-day cap + how many notes /connect-prep stamped `ready`,
+    # and gated by autosend_connect + ALLOWED_LIVE_ACCOUNTS.
+    - cron: "27 13-22 * * *"
   workflow_dispatch:
     inputs:
       daily_cap:
         description: "Max invites per account per ET day"
         required: false
-        default: "5"
+        default: "3"
 concurrency:
   group: auto-connect-live
   cancel-in-progress: false
@@ -45,6 +44,6 @@ jobs:
           UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
           UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Scheduled runs supply no input -> default to 5; manual dispatch uses
-          # the input (also defaulting to 5).
-          AUTOSEND_CAP: ${{ inputs.daily_cap || '5' }}
+          # Scheduled runs supply no input -> default to 3; manual dispatch uses
+          # the input (also defaulting to 3).
+          AUTOSEND_CAP: ${{ inputs.daily_cap || '3' }}

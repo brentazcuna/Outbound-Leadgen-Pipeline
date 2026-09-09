@@ -1,0 +1,39 @@
+name: Auto-reply LIVE (T2 - POSTS replies)
+# POSTS real threaded replies from the ready pool. Gated fail-closed by the
+# autosend_reply Config flag (default FALSE) + ALLOWED_LIVE_ACCOUNTS + the reply
+# spacing (<=1/account/wake + next_reply_not_before, 20-40 min). No-op until the
+# flag is set. MANUAL DISPATCH ONLY for now -- add a schedule after one verified
+# live send, the same careful rollout the connector used. daily_cap from input
+# (default 5). Replies are comments, a DIFFERENT LinkedIn limit than invites, so
+# they are not affected by the invite 422; still spaced to be safe.
+on:
+  workflow_dispatch:
+    inputs:
+      daily_cap:
+        description: "Max replies per account per ET day"
+        required: false
+        default: "5"
+concurrency:
+  group: auto-reply-live
+  cancel-in-progress: false
+permissions:
+  contents: read
+  issues: write        # run_log.alert on per-send errors / top-level abort
+jobs:
+  auto-reply-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Auto-reply LIVE (posts replies; gated on autosend_reply flag + allowlist)
+        run: python -m src.main auto-reply-live
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
+          UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AUTOSEND_REPLY_CAP: ${{ inputs.daily_cap || '5' }}
