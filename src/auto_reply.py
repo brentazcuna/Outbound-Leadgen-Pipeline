@@ -54,30 +54,45 @@ def is_reply_ready(row: dict) -> bool:
     return bool(str(row.get("Reply_Draft", "")).strip())
 
 
-def already_replied(thread_replies, author_provider_id: str) -> bool:
-    """PURE. True when we must NOT auto-post a reply because the thread under our
-    comment already has a reply from someone OTHER than the post author -- i.e.
-    we (or Derek/Brent) already replied by hand, or a third party jumped in.
-    Prevents a duplicate reply on top of a manual one, without any manual checking.
+def _profile_slug(profile_url: str) -> str:
+    """PURE. The /in/<slug> vanity id from a LinkedIn profile_url, lowercased, or
+    '' -- the last non-empty path segment of the URL."""
+    url = (profile_url or "").strip().lower().rstrip("/")
+    return url.rsplit("/", 1)[-1] if url else ""
 
-    Fail-CLOSED: any reply whose author is not clearly the post author
-    (`author_provider_id`), any reply with a missing/odd author id, and a blank
-    `author_provider_id` (we cannot tell who the author is) all return True ->
-    skip. Only when EVERY thread reply is clearly the post author's (or there are
-    none) does it return False = safe to auto-post. Uses only what we already
-    hold: the thread (list_comment_replies, live-verified shape #160) and the
-    row's Author_Provider_ID -- no need to resolve our own account identity."""
-    apid = (author_provider_id or "").strip()
-    if not apid:
-        return True
+
+def we_replied(thread_replies, our_public_ids) -> bool:
+    """PURE. True iff a reply in the thread is from ONE OF OUR accounts (Brent or
+    Derek) -- matched by the /in/<slug> in the reply author's profile_url against
+    `our_public_ids` (the set of our accounts' publicIdentifiers). This is the
+    CORRECT already-replied signal: a manual reply by us skips the auto-reply,
+    but the post author's own reply and a THIRD PARTY jumping in do NOT
+    (Brent 2026-09-09: over-skipping on a third party makes no sense -- we only
+    skip when WE actually replied). Empty `our_public_ids` (identities
+    unresolved) -> False, i.e. post rather than over-skip. Uses the reply's
+    profile_url (live-verified present, #160) + get_account's publicIdentifier
+    (already used in production by account-health)."""
+    ours = {s for s in (our_public_ids or set()) if s}
+    if not ours:
+        return False
     for reply in thread_replies or []:
         if not isinstance(reply, dict):
-            return True
+            continue
         details = reply.get("author_details")
-        rid = details.get("id") if isinstance(details, dict) else None
-        if rid is None or str(rid).strip() != apid:
+        purl = details.get("profile_url") if isinstance(details, dict) else ""
+        if _profile_slug(purl) in ours:
             return True
     return False
+
+
+def _account_public_id(client) -> str:
+    """Our account's LinkedIn publicIdentifier (the /in/<slug>), lowercased, from
+    get_account -> connection_params.im.publicIdentifier (the same field
+    check_account_health reads). '' when unavailable."""
+    resp = client.get_account()
+    body = resp.body if isinstance(getattr(resp, "body", None), dict) else {}
+    im = (body.get("connection_params") or {}).get("im") or {}
+    return str(im.get("publicIdentifier", "")).strip().lower()
 
 
 def next_reply_key(account_id: str) -> str:
@@ -168,6 +183,21 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = REPLY_DAILY_CAP) -> 
 
     min_min, max_min = cfg.spacing_minutes if cfg is not None else (20, 40)
     raw = getattr(cfg, "raw", {}) or {}
+
+    # Resolve OUR accounts' public identifiers ONCE, so the already-replied guard
+    # recognizes a reply from Brent or Derek (and ONLY them -- a third party or
+    # the post author does not count). An identity we cannot resolve just cannot
+    # be matched (we post rather than over-skip).
+    our_public_ids: set = set()
+    for _acct in REPLY_ALLOWED_ACCOUNTS:
+        try:
+            pid = _account_public_id(UnipileClient(_acct))
+            if pid:
+                our_public_ids.add(pid)
+        except Exception:  # noqa: BLE001 - unresolved identity is unmatched, not fatal
+            pass
+    print(f"our public ids (for already-replied guard): {sorted(our_public_ids)}")
+
     sent_accounts: set = set()
     for p in to_send:
         acct = str(p.get("Posted_By_Account", "")).strip()
@@ -193,13 +223,13 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = REPLY_DAILY_CAP) -> 
             # reply from anyone but the post author (a manual reply by us, or a
             # third party), skip -- never post a duplicate on top of a hand reply.
             thread = client.list_comment_replies(social_id, parent)
-            if already_replied(thread, str(p.get("Author_Provider_ID", "")).strip()):
+            if we_replied(thread, our_public_ids):
                 summary["skipped_already_replied"] += 1
                 sheets.verify_engagement_schema_fresh(eng_schema)
                 sheets.update_values(eng_schema.cell("Reply_Status", p["_sheet_row"]),
-                                     [["already replied (thread active)"]])
+                                     [["already replied (Brent/Derek)"]])
                 print(f"ALREADY REPLIED row {p['_sheet_row']} {p.get('Author_Name','')!r}: "
-                      f"thread has a non-author reply -> skipping (no duplicate)")
+                      f"our account already replied in this thread -> skipping (no duplicate)")
                 continue
             client.send_reply(social_id, text, parent)
             sheets.verify_engagement_schema_fresh(eng_schema)
