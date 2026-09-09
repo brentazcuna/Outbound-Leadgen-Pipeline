@@ -29,7 +29,8 @@ ticket T3):
 """
 from __future__ import annotations
 
-from datetime import date, datetime
+import random
+from datetime import date, datetime, timedelta
 
 from .core import ET
 
@@ -219,6 +220,44 @@ def live_allowed(picks: list[dict], allowed_accounts: set[str]) -> tuple[list[di
     return to_send, skipped
 
 
+# ---- Spacing (mirror the poster's next_post_not_before pacing) ----
+# The daily cap bounds the DAY; spacing bounds the RATE. The live path sends at
+# most ONE invite per account per wake, and only once the account's
+# next_connect_not_before has passed, then advances that stamp by a random
+# min..max_spacing_minutes draw. So even at daily_cap=5 a single wake never
+# bursts -- 5 invites can only go out across 5 spaced wakes. Separate Config key
+# from the poster's next_post_not_before so connecting and posting pace
+# independently.
+def next_connect_key(account_id: str) -> str:
+    """PURE. The Config key holding an account's next-invite-not-before stamp.
+    Always suffixed by account (no bare-key fallback -- the auto-connector is new,
+    so there is no legacy cell to preserve, unlike the poster's npnb)."""
+    return f"next_connect_not_before:{account_id}"
+
+
+def parse_not_before(raw: str) -> datetime | None:
+    """PURE. Parse a next_connect_not_before stamp to a tz-aware datetime, or
+    None when blank/unparseable. A naive stamp is assumed ET (this pipeline's one
+    timezone); an unparseable one returns None, which `is_spaced_out` treats as
+    'no gate' -- fail-open, matching the poster, because the stamp is only ever
+    written by this code as an ET isoformat, so a miss means a hand-edit."""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=ET)
+
+
+def is_spaced_out(nnb: datetime | None, now: datetime) -> bool:
+    """PURE. True when it is OK to send now: either no not-before stamp, or `now`
+    has reached it. `now >= nnb` (inclusive), same boundary the poster's spacing
+    gate uses."""
+    return nnb is None or now >= nnb
+
+
 def run(cfg=None, *, dry_run: bool = True, daily_cap: int = DAILY_INVITE_CAP) -> dict:
     """I/O orchestrator. Reads the Engagement Log, runs `select`, and either
     LOGS the picks (dry_run, the default) or SENDS them (dry_run=False).
@@ -243,7 +282,8 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = DAILY_INVITE_CAP) ->
     for i, r in enumerate(rows):
         r["_sheet_row"] = i + 2
 
-    sel = select(rows, now_et().date(), daily_cap=daily_cap)
+    now = now_et()
+    sel = select(rows, now.date(), daily_cap=daily_cap)
     picks = sel["picks"]
 
     if dry_run:
@@ -273,23 +313,48 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = DAILY_INVITE_CAP) ->
 
     to_send, held = live_allowed(picks, ALLOWED_LIVE_ACCOUNTS)
     summary["skipped_account"] = len(held)
+    summary["skipped_spacing"] = 0
     for p in held:
         print(f"HELD (account not in live allowlist) row {p['_sheet_row']} "
               f"acct={p.get('Posted_By_Account','')} {p.get('Author_Name','')!r}")
 
+    from . import config as _config_mod
     from .unipile import UnipileClient
+    min_min, max_min = cfg.spacing_minutes if cfg is not None else (20, 40)
+    raw = getattr(cfg, "raw", {}) or {}
+    sent_accounts: set[str] = set()  # SPACING gate A: at most ONE invite/account/wake
     for p in to_send:
         acct = str(p.get("Posted_By_Account", "")).strip()
+        if acct in sent_accounts:
+            summary["skipped_spacing"] += 1
+            print(f"SPACED (already sent 1 this wake) row {p['_sheet_row']} acct={acct}")
+            continue
+        # SPACING gate B: this account's next-invite-not-before must have passed.
+        nnb = parse_not_before(raw.get(next_connect_key(acct), ""))
+        if not is_spaced_out(nnb, now):
+            summary["skipped_spacing"] += 1
+            print(f"SPACED (not before {nnb}) row {p['_sheet_row']} acct={acct}")
+            continue
         provider = str(p.get("Author_Provider_ID", "")).strip()
         note = str(p.get("Connection_Draft", "")).strip() or None
         try:
             UnipileClient(acct).send_invite(provider, message=note)
             sheets.verify_engagement_schema_fresh(eng_schema)
-            stamp = now_et().isoformat(timespec="seconds")
+            stamp = now.isoformat(timespec="seconds")
             sheets.update_values(eng_schema.cell("Connection_Request_Sent_Date", p["_sheet_row"]), [[stamp]])
             sheets.update_values(eng_schema.cell("Connection_Status", p["_sheet_row"]), [["Request sent (auto)"]])
+            # Advance the spacing stamp: next invite from THIS account not before
+            # now + a random min..max_spacing_minutes draw (reuses the poster's
+            # min/max_spacing_minutes Config keys).
+            nxt = now + timedelta(minutes=random.uniform(min_min, max_min))
+            _config_mod.set_value(
+                next_connect_key(acct), nxt.isoformat(timespec="seconds"),
+                note="Auto-connect spacing: next invite not before (orchestrator-managed).",
+            )
+            sent_accounts.add(acct)
             summary["sent"] += 1
-            print(f"SENT row {p['_sheet_row']} {p.get('Author_Name','')!r} acct={acct} at {stamp}")
+            print(f"SENT row {p['_sheet_row']} {p.get('Author_Name','')!r} acct={acct} at {stamp}; "
+                  f"next not before {nxt.isoformat(timespec='seconds')}")
         except Exception as exc:  # noqa: BLE001 - fail-soft per pick, must never halt the batch
             summary["errors"].append((p["_sheet_row"], f"{type(exc).__name__}: {exc}"))
             print(f"ERROR row {p['_sheet_row']}: {exc}")
