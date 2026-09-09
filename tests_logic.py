@@ -18668,6 +18668,13 @@ check("Config.autosend_reply: missing key defaults OFF (fail-closed)",
 check("Config.autosend_reply: TRUE is ON", _Cfg(raw={"autosend_reply": "TRUE"}).autosend_reply is True, True)
 check("Config.connect_spacing_minutes: defaults 120-240 (wider than posting's 20-40)",
       _Cfg(raw={}).connect_spacing_minutes == (120, 240), _Cfg(raw={}).connect_spacing_minutes)
+# Allowlist split (Brent 2026-09-09): Derek CAN reply but NOT connect yet.
+from src.auto_reply import REPLY_ALLOWED_ACCOUNTS as _RAA
+from src.auto_connect import ALLOWED_LIVE_ACCOUNTS as _CAA
+_DEREK_ACCT = "eKQKCexvSMGP3V5ss9GbQQ"
+check("allowlist split: Derek's account CAN reply (in reply allowlist)", _DEREK_ACCT in _RAA, _RAA)
+check("allowlist split: Derek's account CANNOT connect (held out of connect allowlist)",
+      _DEREK_ACCT not in _CAA, _CAA)
 
 # Config.autosend_connect: fail-closed -- missing key and "FALSE" are OFF; only "TRUE" is on.
 from src.config import Config as _Cfg
