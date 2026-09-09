@@ -1,0 +1,51 @@
+---
+description: T2 plan-prep — verify V2 reply drafts and stamp Reply_Status="ready" so the auto-reply sender posts them. Writes status (and re-draft if needed), never sends.
+---
+
+# /reply-prep — make reply drafts send-ready
+
+The auto-reply sender (`auto-reply-live.yml`) posts **only** replies stamped
+`Reply_Status="ready"`. This plan-usage pass is the ONLY thing that stamps ready:
+it verifies each `Reply_Draft` is a current **V2** reply, then stamps it. Old
+billed reply drafts are never stamped -> never auto-posted. (Same safeguard as
+`/connect-prep` does for connection notes.)
+
+## Non-negotiables
+
+- **Never sends.** Writes only `Reply_Status` (and `Reply_Draft`, if a draft
+  needs fixing), by live header (#201/#205).
+- **Never stamp a draft you did not verify THIS run.** Incremental: prep the top
+  batch about to be posted (default ~10/account), not all ~102. Idempotent: skip
+  rows already `ready`, already sent (`Reply_Sent_Date` set), or with no captured
+  author reply (`Author_Reply_ID` blank).
+- **Testing account** caveat applies.
+
+## Step 1 — Candidates
+
+Engagement Log (`1B7V9o1SWgZBNl8TsVLvcRPP4qlGW1WJ7auxOtsgT5Rg`): rows where
+`Reply_Draft` non-blank, `Reply_Sent_Date` blank, `Reply_Status` not `ready`, and
+`Author_Reply_ID` non-blank (there is an author reply to reply to). No per-person
+dedup -- a reply is per THREAD, so one author on two posts is two replies.
+
+## Step 2 — Per candidate: verify -> (re-draft) -> stamp
+
+Governor: **`docs/linkedin_comment_reply_v2_rules.md`** (V2). Verify the draft is
+a current V2 reply: responds to their actual reply, names a real HuddleUp
+problem, frames the experiment, ends on a discovery question, and shares **at
+most ONE** one-pager link **only when earned** (A/B/C classification, rule 13).
+**Unlike the connection note, a reply MAY carry a link and may be long** -- no
+char cap. Mechanical: **no em/en dash, no markdown** (LinkedIn renders literally);
+voice per `Posted_By` (Derek HoS <=20-30%; Brent org-observer, never first-person
+school leadership). If the draft is old/off, **re-draft it per V2** before
+stamping. Then stamp `Reply_Status = "ready"` (exact, lowercase).
+
+## Step 3 — Report
+
+Per account: how many stamped ready, how many re-drafted, how many skipped
+(already ready / sent / no captured reply). Then note: the sender's next dry-run
+(`auto-reply.yml`) should show these in "would send".
+
+## After
+
+Run `auto-reply.yml` (DRY-RUN) to see what the sender would post. Live send is
+`auto-reply-live.yml`, gated by the `autosend_reply` Config flag (default off).

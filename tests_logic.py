@@ -18638,6 +18638,37 @@ check("auto_connect.is_spaced_out: now BEFORE not-before -> False (hold the send
 check("auto_connect.is_spaced_out: now AT/AFTER not-before -> True",
       _iso(_dt3(2026, 9, 8, 19, 30, 0, tzinfo=_ET3), _nowsp) is True, "blocked wrongly")
 
+# === T2 auto_reply + connect recalibration ===
+from src.auto_reply import (
+    is_reply_ready as _irr, next_reply_key as _nrk,
+    sent_reply_today_by_account as _srt, select as _rsel,
+)
+_rr = {"Reply_Status": "ready", "Reply_Draft": "hi", "Reply_Sent_Date": ""}
+check("auto_reply.is_reply_ready: ready + draft + not-sent -> True", _irr(_rr) is True, _irr(_rr))
+check("auto_reply.is_reply_ready: no ready stamp -> False (old-draft guard)",
+      _irr({**_rr, "Reply_Status": ""}) is False, "sent unstamped")
+check("auto_reply.is_reply_ready: already sent -> False",
+      _irr({**_rr, "Reply_Sent_Date": "2026-09-08T10:00:00-04:00"}) is False, "sent twice")
+check("auto_reply.is_reply_ready: blank draft -> False", _irr({**_rr, "Reply_Draft": ""}) is False, "sent blank")
+check("auto_reply.next_reply_key: per-account suffixed key", _nrk("A") == "next_reply_not_before:A", _nrk("A"))
+_rst = _srt([
+    {"Reply_Sent_Date": "2026-09-08T10:00:00-04:00", "Posted_By_Account": "A"},
+    {"Reply_Sent_Date": "2026-09-07T10:00:00-04:00", "Posted_By_Account": "A"},
+], _d3(2026, 9, 8))
+check("auto_reply.sent_reply_today_by_account: counts only today's ET stamps", _rst == {"A": 1}, _rst)
+def _rrow(r, status, sent, acct="A"):
+    return {"_sheet_row": r, "Reply_Status": status, "Reply_Draft": "d", "Reply_Sent_Date": sent,
+            "Posted_By_Account": acct, "Author_Provider_ID": "SAME"}
+_rp = _rsel([_rrow(2, "ready", ""), _rrow(3, "ready", ""), _rrow(4, "", "")], _d3(2026, 9, 9), daily_cap=5)
+check("auto_reply.select: ready rows, NO person-dedup (same provider both kept), excludes non-ready",
+      [p["_sheet_row"] for p in _rp["picks"]] == [2, 3], [p["_sheet_row"] for p in _rp["picks"]])
+from src.config import Config as _Cfg  # real Config -- module-level _Cfg is shadowed by a fake class earlier
+check("Config.autosend_reply: missing key defaults OFF (fail-closed)",
+      _Cfg(raw={}).autosend_reply is False, _Cfg(raw={}).autosend_reply)
+check("Config.autosend_reply: TRUE is ON", _Cfg(raw={"autosend_reply": "TRUE"}).autosend_reply is True, True)
+check("Config.connect_spacing_minutes: defaults 120-240 (wider than posting's 20-40)",
+      _Cfg(raw={}).connect_spacing_minutes == (120, 240), _Cfg(raw={}).connect_spacing_minutes)
+
 # Config.autosend_connect: fail-closed -- missing key and "FALSE" are OFF; only "TRUE" is on.
 from src.config import Config as _Cfg
 check("Config.autosend_connect: missing key defaults OFF (fail-closed)",

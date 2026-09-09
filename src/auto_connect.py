@@ -36,7 +36,10 @@ from .core import ET
 
 FREE_NOTE_CAP = 200
 PREMIUM_NOTE_CAP = 300
-DAILY_INVITE_CAP = 5
+# Lowered 5 -> 3 after LinkedIn threw a 422 cannot_resend_yet at ~3 invites/hour
+# on the testing account (2026-09-09). Paired with connect_spacing_minutes
+# (2-4h), this keeps the invite rate well under LinkedIn's throttle.
+DAILY_INVITE_CAP = 3
 READY_STATUS = "ready"
 
 # Live send is restricted to these Unipile accounts until each is explicitly
@@ -320,7 +323,7 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = DAILY_INVITE_CAP) ->
 
     from . import config as _config_mod
     from .unipile import UnipileClient
-    min_min, max_min = cfg.spacing_minutes if cfg is not None else (20, 40)
+    min_min, max_min = cfg.connect_spacing_minutes if cfg is not None else (120, 240)
     raw = getattr(cfg, "raw", {}) or {}
     sent_accounts: set[str] = set()  # SPACING gate A: at most ONE invite/account/wake
     for p in to_send:
