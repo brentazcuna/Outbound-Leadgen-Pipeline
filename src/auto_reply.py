@@ -21,7 +21,6 @@ import random
 from datetime import timedelta
 
 from .auto_connect import (
-    ALLOWED_LIVE_ACCOUNTS,
     _et_date_of,
     is_spaced_out,
     live_allowed,
@@ -32,6 +31,14 @@ from .auto_connect import (
 
 REPLY_READY_STATUS = "ready"
 REPLY_DAILY_CAP = 5
+
+# Reply live-send allowlist -- SEPARATE from auto_connect.ALLOWED_LIVE_ACCOUNTS.
+# Brent's testing account AND Derek's real account (eKQKCexvSMGP3V5ss9GbQQ):
+# Brent 2026-09-09 "Derek can send [replies], just not the connection yet" -- so
+# REPLIES post from both accounts, but connections stay Brent-only (Derek held in
+# auto_connect). A reply is lower-stakes than an invite (a public comment vs a
+# network request), which is why Derek opens on replies first.
+REPLY_ALLOWED_ACCOUNTS = {"rQIliTedRbOpg93c7373TA", "eKQKCexvSMGP3V5ss9GbQQ"}
 
 
 def is_reply_ready(row: dict) -> bool:
@@ -116,7 +123,7 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = REPLY_DAILY_CAP) -> 
         print("LIVE reply REFUSED: autosend_reply Config flag is OFF. Nothing sent.")
         return summary
 
-    to_send, held = live_allowed(picks, ALLOWED_LIVE_ACCOUNTS)
+    to_send, held = live_allowed(picks, REPLY_ALLOWED_ACCOUNTS)
     summary["skipped_account"] = len(held)
 
     # Parent comment id per post: our Posted_Comment_ID, joined from the queue.
