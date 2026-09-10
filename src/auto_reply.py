@@ -33,12 +33,19 @@ REPLY_READY_STATUS = "ready"
 REPLY_DAILY_CAP = 5
 
 # Reply live-send allowlist -- SEPARATE from auto_connect.ALLOWED_LIVE_ACCOUNTS.
-# Brent's testing account AND Derek's real account (eKQKCexvSMGP3V5ss9GbQQ):
-# Brent 2026-09-09 "Derek can send [replies], just not the connection yet" -- so
-# REPLIES post from both accounts, but connections stay Brent-only (Derek held in
-# auto_connect). A reply is lower-stakes than an invite (a public comment vs a
-# network request), which is why Derek opens on replies first.
-REPLY_ALLOWED_ACCOUNTS = {"rQIliTedRbOpg93c7373TA", "eKQKCexvSMGP3V5ss9GbQQ"}
+# Brent's testing account, Derek's real account (eKQKCexvSMGP3V5ss9GbQQ), and, as of
+# 2026-09-11 (Brent), Adam Spencer's real FREE account (jdyHpu_eTqeQbQWoQoaUaA,
+# publicIdentifier adam-spencer-5221b6285, identity confirmed via account-health).
+# Derek opened on replies first (2026-09-09, "Derek can send replies, just not the
+# connection yet"); Adam was added as a third participant across all three surfaces
+# at once. A reply is lower-stakes than an invite (a public comment vs a network
+# request). Fail-closed: this allowlist only PERMITS; nothing sends until
+# autosend_reply is TRUE and a reply is stamped ready.
+REPLY_ALLOWED_ACCOUNTS = {
+    "rQIliTedRbOpg93c7373TA",
+    "eKQKCexvSMGP3V5ss9GbQQ",
+    "jdyHpu_eTqeQbQWoQoaUaA",
+}
 
 
 def is_reply_ready(row: dict) -> bool:

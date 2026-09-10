@@ -18683,6 +18683,22 @@ check("allowlist: Brent's testing account still in connect allowlist",
 check("account_note_cap: Derek's account id -> premium 300 (by id, name blank)",
       _anc2("", _DEREK_ACCT) == 300, _anc2("", _DEREK_ACCT))
 check("PREMIUM_ACCOUNT_IDS contains Derek's account", _DEREK_ACCT in _PAI, _PAI)
+# Adam Spencer's real FREE account added to all three surfaces 2026-09-11 (Brent);
+# identity confirmed via account-health (publicIdentifier adam-spencer-5221b6285).
+_ADAM_ACCT = "jdyHpu_eTqeQbQWoQoaUaA"
+check("allowlist: Adam Spencer's account CAN reply (in reply allowlist)",
+      _ADAM_ACCT in _RAA, _RAA)
+check("allowlist: Adam Spencer's account CAN connect (in connect allowlist)",
+      _ADAM_ACCT in _CAA, _CAA)
+check("allowlist: Adam Spencer is NOT premium -- free tier, stricter 200 note cap",
+      _ADAM_ACCT not in _PAI, _PAI)
+check("account_note_cap: Adam's account id -> free 200 (not premium)",
+      _anc2("", _ADAM_ACCT) == 200, _anc2("", _ADAM_ACCT))
+# Regression: adding Adam must not drop Brent or Derek from either allowlist.
+check("allowlist: Brent+Derek+Adam all reply-allowed (none dropped)",
+      {"rQIliTedRbOpg93c7373TA", _DEREK_ACCT, _ADAM_ACCT} <= _RAA, _RAA)
+check("allowlist: Brent+Derek+Adam all connect-allowed (none dropped)",
+      {"rQIliTedRbOpg93c7373TA", _DEREK_ACCT, _ADAM_ACCT} <= _CAA, _CAA)
 # Already-replied guard: skip ONLY when OUR account (Brent/Derek) replied -- NOT
 # the post author, NOT a third party (Brent 2026-09-09: over-skipping on a third
 # party makes no sense).

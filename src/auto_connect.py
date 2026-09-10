@@ -43,14 +43,19 @@ DAILY_INVITE_CAP = 3
 READY_STATUS = "ready"
 
 # Live send is restricted to these Unipile accounts until each is explicitly
-# cleared for auto-send. Brent's TESTING account (rQIliTedRbOpg93c7373TA) and, as
-# of 2026-09-10 (Brent), Derek's real account (eKQKCexvSMGP3V5ss9GbQQ) are both
-# cleared for connection requests -- this reverses the earlier "Derek: replies
-# yes, connections not yet" hold. A pick on any other account is skipped, never
-# sent -- a second, independent gate on top of the autosend_connect Config flag
-# (still FALSE / fail-closed: this allowlist only PERMITS; nothing sends until
-# autosend_connect is flipped TRUE and notes are stamped ready).
-ALLOWED_LIVE_ACCOUNTS = {"rQIliTedRbOpg93c7373TA", "eKQKCexvSMGP3V5ss9GbQQ"}
+# cleared for auto-send. Brent's TESTING account (rQIliTedRbOpg93c7373TA), Derek's
+# real account (eKQKCexvSMGP3V5ss9GbQQ, cleared 2026-09-10), and Adam Spencer's
+# real FREE account (jdyHpu_eTqeQbQWoQoaUaA, publicIdentifier adam-spencer-5221b6285,
+# added 2026-09-11 (Brent), identity confirmed via account-health) are cleared for
+# connection requests. A pick on any other account is skipped, never sent -- a
+# second, independent gate on top of the autosend_connect Config flag (fail-closed:
+# this allowlist only PERMITS; nothing sends until autosend_connect is flipped TRUE
+# and notes are stamped ready).
+ALLOWED_LIVE_ACCOUNTS = {
+    "rQIliTedRbOpg93c7373TA",
+    "eKQKCexvSMGP3V5ss9GbQQ",
+    "jdyHpu_eTqeQbQWoQoaUaA",
+}
 
 # Premium accounts get LinkedIn's 300-char note limit; free accounts get <200
 # (T1-verified 2026-09-09). Derek (Premium) is now a live sender, so his account
@@ -61,6 +66,9 @@ ALLOWED_LIVE_ACCOUNTS = {"rQIliTedRbOpg93c7373TA", "eKQKCexvSMGP3V5ss9GbQQ"}
 # premium as free only over-tightens, never over-sends. (This account id was
 # already public in the connector's dry-run logs; it is NOT the poster's
 # unipile_account_id, which stays Brent's testing account per CLAUDE.md.)
+# Adam Spencer (jdyHpu_eTqeQbQWoQoaUaA) is a FREE account and is deliberately NOT
+# listed here, so his connection notes fall to the stricter <200 free cap. Do not
+# add him unless his account is upgraded to Premium.
 PREMIUM_POSTED_BY = {"derek luebbe"}
 PREMIUM_ACCOUNT_IDS: set[str] = {"eKQKCexvSMGP3V5ss9GbQQ"}
 
