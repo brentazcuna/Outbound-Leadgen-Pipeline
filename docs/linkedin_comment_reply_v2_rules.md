@@ -1,8 +1,9 @@
 # LinkedIn Comments-to-Comments: Version 2 Rules
 
 **Rules version: v2.1** (see Patch Log at the end). v2.1 = the know-it-all-tone
-fix (Patch 1). ⚠️ **PROPOSED, NOT DEPLOYED — pending Derek's eyeball** (it is his
-voice). Do not re-draft the live replies under v2.1 until Derek confirms.
+fix (Patch 1). ✅ **APPROVED / DEPLOYED — Derek signed off on the v2.1 voice
+(confirmed by Brent 2026-09-11).** v2.1 now governs all reply drafting; the live
+pool may be re-drafted and stamped `ready` under it.
 
 **Status (2026-09-08):** This is now the GOVERNING methodology for drafting replies
 to LinkedIn comments/replies, per Derek + Brent ("new standard for all"). It
@@ -292,11 +293,15 @@ construction and keep phrases as examples.
 **Verified blast radius:** Changes what would post — every existing draft must be
 re-generated under v2.1. **No live impact:** all 150 are on the testing account and
 none are stamped `ready`, so nothing has sent. Re-draft via `/process-replies` is the
-follow-up, gated on Derek's approval of v2.1.
+follow-up, gated on Derek's approval of v2.1. **(Gate cleared 2026-09-11: Derek
+approved; see the Deployed line below.)**
 
 **Location:** header version line; rules 1, 9, 10, 13; Final Quality Check. Cross-surface
 paraphrases of the old skeleton updated in `/draft-inbound`, `/process-replies`,
 `/reply-prep` (see Step 5 sync).
 
-**Deployed:** Documentation only — NOT deployed. Pending Derek's eyeball (his voice),
-then re-draft the live pool under v2.1.
+**Deployed:** Approved and live as of 2026-09-11. Derek signed off on the v2.1
+voice (confirmed by Brent). First live batch under v2.1: 16 newly-captured replies
++ 15 connection notes drafted and stamped `ready` via `/process-replies` that day
+(Engagement Log rows 493-529). Remaining v2 pool may be re-drafted under v2.1 on
+the next `/process-replies` passes.
