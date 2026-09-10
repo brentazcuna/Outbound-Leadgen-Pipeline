@@ -62,10 +62,15 @@ thinking about some of the same challenges."
 
 ## Routing (which template for a row)
 
-- `Posted_By` is Brent AND the person is in Derek's network (a warm-via-Derek
-  row) -> template **3**.
+- `Posted_By` is Brent AND the row carries a reliable **Derek's-network** signal
+  (a warm-via-Derek row) -> template **3**.
 - Otherwise (Brent or Derek sending to their own prospect) -> the **prospect
   note (1/2)** -- same text either way.
+
+**Fallback:** network distance in the sheet is relative to the SENDING account,
+not Derek's, so "in Derek's network" is not knowable from distance alone. Absent
+an explicit Derek's-network signal on the row, **default to the prospect note
+(1/2)** -- never guess membership to reach for template 3.
 
 ## Wiring note
 
