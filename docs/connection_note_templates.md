@@ -1,11 +1,17 @@
 # Connection-note templates (static, Derek-approved 2026-09-10)
 
-Static connection notes for the auto-connect lane, one per sender/recipient
-combo. **Fully static:** the only fill is `{first_name}`. The wording is
-**Derek's own** (supplied 2026-09-10) -- notes 1 and 2 are verbatim; note 3 is
-his text trimmed only to fit Brent's free-account cap (see Caps). We are never
-cold at the connect step -- we were already exchanging comments -- so the notes
-lead with that.
+Static connection notes for the auto-connect lane. **Fully static:** the only
+fill is `{first_name}`. The wording is **Derek's own** (supplied 2026-09-10).
+Note 3 is his text trimmed only to fit Brent's free-account cap (see Caps). We
+are never cold at the connect step -- we were already exchanging comments -- so
+the notes lead with that.
+
+**No sign-off.** Derek's `— Brent` / `— Derek` at the end of each message was
+just his label to tell Brent which version was which (2026-09-10); it is NOT
+part of the note and is not included. With the sign-off gone, the prospect note
+is the SAME text whether Brent or Derek sends it (the sign-off was the only
+difference), so there is one prospect note (1/2) plus the Brent->Derek's-network
+note (3).
 
 ## Two-tier rule (which note to use)
 
@@ -19,19 +25,20 @@ lead with that.
 
 - Brent = **free** account -> note must be **<200 chars**.
 - Derek = **Premium** -> **<300 chars**.
-- Notes 1 (162) and 2 (162) fit as written. Note 3 as Derek first wrote it was
+- The prospect note (1/2) is 159 as written. Note 3 as Derek first wrote it was
   **214** -> over the 200 cap -> a live 422 (the T1 failure mode), so it is
-  trimmed to ~189 with headroom for long first names. Beyond that `/connect-prep`
+  trimmed to ~186 with headroom for long first names. Beyond that `/connect-prep`
   trims under cap, never mid-sentence.
 
 ## Em dashes are ALLOWED here (deliberate exception)
 
 Our outbound `no-ai-tells` habit strips em/en dashes (`core.BANNED_DASH_RE`)
-because AI overuses them. **These notes keep them on purpose**: Derek, a human
-and the account owner, wrote them that way, and the auto-connect send path
-applies no dash guard, so they go out as written. `/connect-prep` must NOT strip
-the em dashes from these three approved templates. (This exception is scoped to
-this file only; the comment surface's rule 5 is unchanged.)
+because AI overuses them. **These notes keep the ONE greeting em dash on
+purpose** (`Hi {first_name} — ...`): Derek, a human and the account owner, wrote
+it that way, and the auto-connect send path applies no dash guard, so it goes
+out as written. `/connect-prep` must NOT strip that em dash from these approved
+templates. (Scoped to this file only; the comment surface's rule 5 is
+unchanged.)
 
 ## Mechanical (all three)
 
@@ -40,29 +47,25 @@ named**. Em dashes allowed (above). Wording is Derek's; do not "improve" it.
 
 ## The templates ({first_name} is the only fill)
 
-### 1. Brent -> prospect  (free, <200)  [verbatim]
+### 1 / 2. Prospect note -- Brent OR Derek sending  (free <200 / Premium <300)  [verbatim, same text either sender]
 
-> Hi {first_name} — we were exchanging comments, and I thought I'd reach out here and connect since it seems like we're trying to solve some of the same problems. — Brent
-
-### 2. Derek -> prospect  (Premium, <300)  [verbatim]
-
-> Hi {first_name} — we were exchanging comments, and I thought I'd reach out here and connect since it seems like we're trying to solve some of the same problems. — Derek
+> Hi {first_name} — we were exchanging comments, and I thought I'd reach out here and connect since it seems like we're trying to solve some of the same problems.
 
 ### 3. Brent -> a connection of Derek's  (free, <200)  [trimmed to fit cap]
 
-> Hi {first_name} — I saw your exchange with Derek Luebbe in the comments and thought I'd connect. I work with Derek, and it seems like we're all thinking about some of the same challenges. — Brent
+> Hi {first_name} — I saw your exchange with Derek Luebbe in the comments and thought I'd connect. I work with Derek, and it seems like we're all thinking about some of the same challenges.
 
-_Derek's original (214 chars, over cap) for reference:_ "Hi {first_name} — I saw
-the exchange you were having with Derek Luebbe in the comments and thought I'd
-reach out and connect. I work with Derek. It seems like we're all thinking about
-some of the same challenges. — Brent"
+_Derek's original note 3 (214 chars, over cap) for reference:_ "Hi {first_name}
+— I saw the exchange you were having with Derek Luebbe in the comments and
+thought I'd reach out and connect. I work with Derek. It seems like we're all
+thinking about some of the same challenges."
 
 ## Routing (which template for a row)
 
-- `Posted_By` is Derek -> template **2**.
 - `Posted_By` is Brent AND the person is in Derek's network (a warm-via-Derek
   row) -> template **3**.
-- `Posted_By` is Brent otherwise -> template **1**.
+- Otherwise (Brent or Derek sending to their own prospect) -> the **prospect
+  note (1/2)** -- same text either way.
 
 ## Wiring note
 
