@@ -18695,6 +18695,47 @@ check("auto_reply.we_replied: a THIRD PARTY reply (not us) -> False (we still po
 check("auto_reply.we_replied: unresolved identities (empty set) -> False (post, no over-skip)",
       _wr([_us_reply], set()) is False, "over-skipped with no identities resolved")
 
+# END-TO-END: the full guard loop against a KNOWN manual reply, matching the real
+# Unipile shapes -- get_account -> publicIdentifier -> we_replied on a
+# list_comment_replies thread. This is the loop memory flagged to verify: that
+# get_account's publicIdentifier actually equals the /in/<slug> in a reply's
+# profile_url. If those two ever diverge, THIS test fails (not a live run).
+from src.auto_reply import _account_public_id as _apid
+class _FakeGetAcctResp:
+    def __init__(self, public_id):
+        # Exactly the shape check_account_health reads: connection_params.im.publicIdentifier
+        self.body = {"connection_params": {"im": {"publicIdentifier": public_id}}}
+class _FakeAcctClient:
+    def __init__(self, public_id):
+        self._pid = public_id
+    def get_account(self):
+        return _FakeGetAcctResp(self._pid)
+# 1) Resolve OUR identity the way run() does -- through get_account.
+_resolved = _apid(_FakeAcctClient("Brent-Azcuna"))  # LinkedIn returns it mixed-case
+check("auto_reply._account_public_id: publicIdentifier lowercased from connection_params.im",
+      _resolved == "brent-azcuna", _resolved)
+# 2) A realistic thread as list_comment_replies returns it: the author replied,
+#    then WE manually replied (profile_url carries our /in/<slug>).
+_known_manual_thread = [
+    {"id": "c-100", "author": "Some Author",
+     "author_details": {"profile_url": "https://www.linkedin.com/in/some-author",
+                        "network_distance": "DISTANCE_1"}},
+    {"id": "c-101", "author": "Brent Azcuna",  # our own hand reply
+     "author_details": {"profile_url": "https://www.linkedin.com/in/Brent-Azcuna/"}},
+]
+# 3) Full loop: resolved identity catches our known manual reply -> skip.
+check("auto_reply GUARD e2e: resolved identity catches a KNOWN manual reply -> skip",
+      _wr(_known_manual_thread, {_resolved}) is True,
+      "guard did NOT catch our own manual reply through the full get_account loop")
+# And the same thread WITHOUT our reply (author + third party only) still posts.
+_no_us_thread = [
+    {"id": "c-100", "author_details": {"profile_url": "https://www.linkedin.com/in/some-author"}},
+    {"id": "c-102", "author_details": {"profile_url": "https://www.linkedin.com/in/random-person"}},
+]
+check("auto_reply GUARD e2e: same thread w/o our reply (author + third party) -> post",
+      _wr(_no_us_thread, {_resolved}) is False,
+      "guard over-skipped when only the author and a third party replied")
+
 # Config.autosend_connect: fail-closed -- missing key and "FALSE" are OFF; only "TRUE" is on.
 from src.config import Config as _Cfg
 check("Config.autosend_connect: missing key defaults OFF (fail-closed)",
