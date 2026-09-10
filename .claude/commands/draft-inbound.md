@@ -31,17 +31,23 @@ pull the **live Drive KB**, neither of which the billed path had.
   THE REPLY.** It supersedes KB 14.1: the public reply now names a HuddleUp
   problem, frames the experiment, shares at most ONE one-pager, and ends on a
   discovery question. Classify each reply **A/B/C** per its rule 13.
-- Connection note: **KB 14.5 meeting-chain bridge** + `prompts/inbound_reply_system.md`
-  (`connection_draft` rules). **NOT V2** — V2 governs the reply only. The note is
-  a short bridge that references the specific exchange, **under the account's
-  invite-note cap (free tier <200 chars, Premium <300 chars — LinkedIn-enforced,
-  T1-verified 2026-09-09: a 275-char note got a live 400 too_many_characters on
-  the free account), NO pitch, NO link, HuddleUp never named**, voice per
-  account. Posting is on Brent's FREE testing account, so **<200 applies now**.
-  It may borrow V2's habit of
-  anchoring on the exact idea they raised, but never V2's pitch/link. Drafted
-  ONLY when the reply is substantive; defaults closed (empty when not substantive
-  or unclear).
+- Connection note: **two-tier, per `docs/connection_note_templates.md`** (Derek's
+  approved wording). **NOT V2** — V2 governs the reply only.
+  - **Default = the approved STATIC template.** Fill `{first_name}` only; route by
+    `Posted_By_Account` (Brent sending into Derek's network → template 3; else the
+    prospect note 1/2, same text either sender). This is Derek's own wording —
+    **do not rewrite it.** These templates keep their ONE greeting em dash (the
+    doc's scoped exception).
+  - **Optional richer path = KB 14.5 personalized bridge** (`prompts/inbound_reply_system.md`
+    `connection_draft` rules): only when the exchange is strong enough to earn a
+    note that references the specific exchange. A personalized note has **no
+    em/en dash** (only the static templates keep theirs).
+  - **Both:** under the account's invite-note cap (free <200 chars, Premium <300 —
+    LinkedIn-enforced, T1-verified 2026-09-09: a 275-char note got a live 400
+    too_many_characters on the free account; Brent's FREE testing account → **<200
+    now**), NO pitch, NO link, HuddleUp never named. Drafted ONLY when there is a
+    real basis (substantive reply); defaults closed (empty when not substantive or
+    unclear).
 - DM: `prompts/inbound_dm_system.md` — **soft**: deepen the exchange, one real
   question, **no pitch, no HuddleUp mention, no meeting ask**; at most one
   conditional layer, only on an explicit signal in their reply.
@@ -99,6 +105,10 @@ escalation state / voice cautions) for the human reviewer.
 
 - **No em/en dashes** (`—` / `–`). Use periods, commas, or split into a
   question. (The V2 examples use `—` for readability only — strip them.)
+  **ONE scoped exception:** the approved static connection templates
+  (`docs/connection_note_templates.md`) keep their single greeting em dash
+  (`Hi {first_name} — …`) verbatim — that is Derek's wording. This exception is
+  the templates ONLY; strip em dashes from every reply, DM, and personalized note.
 - **No markdown** — LinkedIn renders `**bold**` / `*italic*` as literal
   asterisks. Spell out `→` and `+`.
 - **Voice follows `Posted_By_Account`:**

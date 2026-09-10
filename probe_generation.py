@@ -453,12 +453,12 @@ def tentative_marker_count(text: str) -> tuple[int, list[str]]:
 # problem), and the P105 perspective-comment-as-default flip. See
 # rubrics/comment_rubric_v1_33.md's changelog rows for the full text each
 # phrase below compresses.
-ACTIVE_RULE_LABELS_ASOF = "2026-09-07"
+ACTIVE_RULE_LABELS_ASOF = "2026-09-09"
 # [#359] The rubric version this snapshot was last verified against. Pinned to
 # src.core.RUBRIC_VERSION by surface_preflight.check_active_rule_labels(): a
 # rubric bump that does not refresh this stamp (and the labels + ASOF above)
 # fails the suite. MUST move in lockstep with the list above.
-ACTIVE_RULE_LABELS_RUBRIC_VERSION = "v1.41"
+ACTIVE_RULE_LABELS_RUBRIC_VERSION = "v1.42"
 ACTIVE_RULE_LABELS = [
     ("P62", "four verifier tests promoted"),
     ("P63", "Derek's family purposes"),
@@ -494,6 +494,7 @@ ACTIVE_RULE_LABELS = [
     ("P109", "PERSON-FIRST OPENER (sharpens Rule 19 / §3f(2); amended P113): first sentence's subject is the author (you/your -- NOT by first name, P113) or their point, with a specific reaction -- not an analytic verdict on a post fragment; bans the 'The [X] is the part I keep coming back to' opener monoculture as a CONSTRUCTION; you-first only (name-first retired P113 -- the auto-@mention #402 already names the author, so a name opener doubles it); describable, not code-enforced; Derek-gated draft 2026-09-06"),
     ("P110", "P52 Hormozi test REGISTER-SCOPED + milestone SHORT MODE: full five-part test applies to Standard/analytical posts only; a Personal/Milestone (win/announcement) post is EXEMPT from the test -- a short genuine congratulations is a complete comment; do NOT manufacture a problem, tension, or an argument on a win (collided with the no-projected-problem/follow-the-energy rules; bloated Marrero congrats into a lecture). Milestone SHORT MODE = a short genuine congratulations (~45 words or fewer), specific touch welcome but NOT required, no closing question, no stacked mechanism paragraph, no need to argue. P30->P53 content-free guard DROPPED for this register per Brent 2026-09-04 (bare congrats compliant); Derek live-batch read is the gate. Verifier scope DEFERRED (spend-gated). Derek-gated draft 2026-09-04 (#210)"),
     ("P114", "P52 Hormozi test STANCE-RECALIBRATED to affirm-then-extend (finishes P98/P104 for §2e): item 1 start from the author's own strongest point as true (not a rival 'real problem' they missed); item 2 add exactly one genuine layer as an EXTENSION, never a correction / insufficiency verdict / gap-probe (P104.2/P108); item 3 help them think further, close on their own words/goal (P104.1); item 5 open forward, on a win with no problem build on the celebration and default value_prop 0, never import a decline (P104.3); closing line reversed -- affirming the author is REQUIRED not a failure, the failure is adding nothing on top. Test stays five-part; P110 register scope (Standard-only) untouched; subordinate to Hard Rule 19. Removed the gen:14-vs-gen:15 contradiction. Verifier carries a pointer only (no bump). Derek-gated draft 2026-09-07, grounded in Engagement Log L-0195-0202 (#366 evidence)"),
+    ("P115", "profession-inclusive 'we/our' is WANTED (only COMPANY-we banned) -- puts the commenter INSIDE the shared problem, the biggest anti-know-it-all lever the Derek/Brent ideals use and the pipeline drops; + closer WHOSE-KNOWLEDGE cut extending P108 (prefer a question drawing on the author's own experience/vision over one asking them to satisfy a criterion the comment introduced). Removes the know-it-all register the ideals lack (Engagement Log L-0195-0202); describable/generator-owned, no code gate; Brent-authorized 2026-09-09"),
 ]
 
 
