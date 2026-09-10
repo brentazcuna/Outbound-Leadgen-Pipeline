@@ -1,15 +1,11 @@
-# Connection-note templates (semi-static, topic slot)
+# Connection-note templates (static, Derek-approved 2026-09-10)
 
-Static fallback connection notes for the auto-connect lane, one per
-sender/recipient combo. **Semi-static:** the only fill is `{First}` and
-`{topic}` (a short noun phrase from the person's post, ~3-6 words). We are never
-cold at the connect step -- we already commented on their post -- so these nod to
-that real touchpoint instead of pretending we found them fresh.
-
-Derek asked for these on 2026-09-10. **The wording (esp. #2, Derek's own voice)
-is a taste call that is Derek's, not the pipeline's -- do not stamp these `ready`
-or auto-send until Derek has eyeballed them.** (Same gate as every other
-first-live voice batch.)
+Static connection notes for the auto-connect lane, one per sender/recipient
+combo. **Fully static:** the only fill is `{first_name}`. The wording is
+**Derek's own** (supplied 2026-09-10) -- notes 1 and 2 are verbatim; note 3 is
+his text trimmed only to fit Brent's free-account cap (see Caps). We are never
+cold at the connect step -- we were already exchanging comments -- so the notes
+lead with that.
 
 ## Two-tier rule (which note to use)
 
@@ -17,49 +13,49 @@ first-live voice batch.)
    (`prompts/inbound_reply_system.md`). We have the exchange; use it. Do NOT drop
    to a template here -- that wastes the strongest context we have.
 2. **They did NOT reply** (proactive `/icp-worklist` lane) -> use the matching
-   semi-static template below. Thin context, but our comment on their post is
-   still a real, recent touchpoint.
+   static template below.
 
 ## Caps (LinkedIn-enforced, T1-verified)
 
 - Brent = **free** account -> note must be **<200 chars**.
 - Derek = **Premium** -> **<300 chars**.
-- The templates hold under cap even with a long `{topic}` (~37 chars). Beyond
-  that, `/connect-prep` trims under cap (trim the `{topic}` fill first, never
-  mid-sentence). Keep `{topic}` a short noun phrase.
+- Notes 1 (162) and 2 (162) fit as written. Note 3 as Derek first wrote it was
+  **214** -> over the 200 cap -> a live 422 (the T1 failure mode), so it is
+  trimmed to ~189 with headroom for long first names. Beyond that `/connect-prep`
+  trims under cap, never mid-sentence.
+
+## Em dashes are ALLOWED here (deliberate exception)
+
+Our outbound `no-ai-tells` habit strips em/en dashes (`core.BANNED_DASH_RE`)
+because AI overuses them. **These notes keep them on purpose**: Derek, a human
+and the account owner, wrote them that way, and the auto-connect send path
+applies no dash guard, so they go out as written. `/connect-prep` must NOT strip
+the em dashes from these three approved templates. (This exception is scoped to
+this file only; the comment surface's rule 5 is unchanged.)
 
 ## Mechanical (all three)
 
-No em/en dash, no markdown (LinkedIn renders literally), no pitch, no link,
-**HuddleUp never named**. Brent = org-observer (never first-person school
-leadership); Derek = **retired head of school** -- past-tense leadership, still
-engaged. NEVER present-tense "I run a school / my day to day" (he is retired,
-2026-09-10).
+No markdown (LinkedIn renders literally), no pitch, no link, **HuddleUp never
+named**. Em dashes allowed (above). Wording is Derek's; do not "improve" it.
 
-## Must not feel AI (`no-ai-tells`)
+## The templates ({first_name} is the only fill)
 
-These read like a person typed them fast: contractions (`it'd`, `I'd`, `we've`),
-a casual anchor (`the other day`, `dropped a comment`), and a dropped subject
-(`saw your post...`). **Banned bot phrasing** -- do not reintroduce when editing:
-"keep learning from what you share", "your perspective stood out", "was a good
-read", "crossed paths", "reaching out", "resonated", "excited to", "passionate
-about", or the stiff subject-dropped "Would like to connect". No generic
-flattery; the specificity comes from `{topic}` + the fact that we actually
-commented, not from praise.
+### 1. Brent -> prospect  (free, <200)  [verbatim]
 
-## The templates
+> Hi {first_name} — we were exchanging comments, and I thought I'd reach out here and connect since it seems like we're trying to solve some of the same problems. — Brent
 
-### 1. Brent -> prospect  (free, <200)
+### 2. Derek -> prospect  (Premium, <300)  [verbatim]
 
-> Hi {First}, I dropped a comment on your post about {topic} the other day. I keep an eye on the K-12 space and figured it'd be good to connect.
+> Hi {first_name} — we were exchanging comments, and I thought I'd reach out here and connect since it seems like we're trying to solve some of the same problems. — Derek
 
-### 2. Derek -> prospect  (Premium, <300)
+### 3. Brent -> a connection of Derek's  (free, <200)  [trimmed to fit cap]
 
-> Hi {First}, your post on {topic} hit on something I dealt with for years. I ran a school for a long time and still spend a lot of time on how we support teachers and students. Left a comment, but figured I'd reach out and connect.
+> Hi {first_name} — I saw your exchange with Derek Luebbe in the comments and thought I'd connect. I work with Derek, and it seems like we're all thinking about some of the same challenges. — Brent
 
-### 3. Brent -> a connection of Derek's  (free, <200)
-
-> Hi {First}, saw your post on {topic} and left a comment. I work with Derek Luebbe and noticed we've got a few mutual connections, so I thought I'd connect.
+_Derek's original (214 chars, over cap) for reference:_ "Hi {first_name} — I saw
+the exchange you were having with Derek Luebbe in the comments and thought I'd
+reach out and connect. I work with Derek. It seems like we're all thinking about
+some of the same challenges. — Brent"
 
 ## Routing (which template for a row)
 
@@ -67,3 +63,9 @@ commented, not from praise.
 - `Posted_By` is Brent AND the person is in Derek's network (a warm-via-Derek
   row) -> template **3**.
 - `Posted_By` is Brent otherwise -> template **1**.
+
+## Wiring note
+
+`{first_name}` is the only fill key -- align it to whatever `/connect-prep` /
+`/draft-inbound` actually substitute (the fill key, not the display) at wiring
+time.
