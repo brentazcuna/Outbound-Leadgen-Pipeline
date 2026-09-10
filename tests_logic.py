@@ -18609,7 +18609,9 @@ _sel1 = _ac_select([_srow(2, "ready", "", "P1"), _srow(3, "ready", "", "P2")], _
 check("auto_connect.select: daily_cap=1 limits to one per account",
       [p["_sheet_row"] for p in _sel1["picks"]] == [2], [p["_sheet_row"] for p in _sel1["picks"]])
 
-# live_allowed: splits picks by the live-account allowlist (Derek held back).
+# live_allowed: splits picks by whatever allowlist is passed. Here an EXPLICIT
+# Brent-only allowlist is passed (not the module constant), so the second account
+# is held -- this tests the pure split, independent of who is in ALLOWED_LIVE_ACCOUNTS.
 from src.auto_connect import live_allowed as _la
 _send, _held = _la(
     [{"Posted_By_Account": "rQIliTedRbOpg93c7373TA", "tag": "brent"},
@@ -18668,13 +18670,19 @@ check("Config.autosend_reply: missing key defaults OFF (fail-closed)",
 check("Config.autosend_reply: TRUE is ON", _Cfg(raw={"autosend_reply": "TRUE"}).autosend_reply is True, True)
 check("Config.connect_spacing_minutes: defaults 120-240 (wider than posting's 20-40)",
       _Cfg(raw={}).connect_spacing_minutes == (120, 240), _Cfg(raw={}).connect_spacing_minutes)
-# Allowlist split (Brent 2026-09-09): Derek CAN reply but NOT connect yet.
+# Allowlist (Brent 2026-09-10): Derek is now cleared for BOTH reply AND connect.
 from src.auto_reply import REPLY_ALLOWED_ACCOUNTS as _RAA
-from src.auto_connect import ALLOWED_LIVE_ACCOUNTS as _CAA
+from src.auto_connect import ALLOWED_LIVE_ACCOUNTS as _CAA, PREMIUM_ACCOUNT_IDS as _PAI, account_note_cap as _anc2
 _DEREK_ACCT = "eKQKCexvSMGP3V5ss9GbQQ"
-check("allowlist split: Derek's account CAN reply (in reply allowlist)", _DEREK_ACCT in _RAA, _RAA)
-check("allowlist split: Derek's account CANNOT connect (held out of connect allowlist)",
-      _DEREK_ACCT not in _CAA, _CAA)
+check("allowlist: Derek's account CAN reply (in reply allowlist)", _DEREK_ACCT in _RAA, _RAA)
+check("allowlist: Derek's account CAN connect (added to connect allowlist 2026-09-10)",
+      _DEREK_ACCT in _CAA, _CAA)
+check("allowlist: Brent's testing account still in connect allowlist",
+      "rQIliTedRbOpg93c7373TA" in _CAA, _CAA)
+# Derek's account now resolves premium (300) BY ACCOUNT ID, not just by name.
+check("account_note_cap: Derek's account id -> premium 300 (by id, name blank)",
+      _anc2("", _DEREK_ACCT) == 300, _anc2("", _DEREK_ACCT))
+check("PREMIUM_ACCOUNT_IDS contains Derek's account", _DEREK_ACCT in _PAI, _PAI)
 # Already-replied guard: skip ONLY when OUR account (Brent/Derek) replied -- NOT
 # the post author, NOT a third party (Brent 2026-09-09: over-skipping on a third
 # party makes no sense).

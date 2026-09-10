@@ -43,23 +43,26 @@ DAILY_INVITE_CAP = 3
 READY_STATUS = "ready"
 
 # Live send is restricted to these Unipile accounts until each is explicitly
-# cleared for auto-send. Brent's TESTING account only for now; Derek's real
-# account (eKQKCexvSMGP3V5ss9GbQQ, seen in the 2026-09-09 dry-run) is HIGHER
-# STAKES and stays DRY-RUN-ONLY until Brent/Derek decide (spec T3 step 4). A pick
-# on any other account is skipped, never sent -- a second, independent gate on
-# top of the autosend_connect Config flag.
-ALLOWED_LIVE_ACCOUNTS = {"rQIliTedRbOpg93c7373TA"}
+# cleared for auto-send. Brent's TESTING account (rQIliTedRbOpg93c7373TA) and, as
+# of 2026-09-10 (Brent), Derek's real account (eKQKCexvSMGP3V5ss9GbQQ) are both
+# cleared for connection requests -- this reverses the earlier "Derek: replies
+# yes, connections not yet" hold. A pick on any other account is skipped, never
+# sent -- a second, independent gate on top of the autosend_connect Config flag
+# (still FALSE / fail-closed: this allowlist only PERMITS; nothing sends until
+# autosend_connect is flipped TRUE and notes are stamped ready).
+ALLOWED_LIVE_ACCOUNTS = {"rQIliTedRbOpg93c7373TA", "eKQKCexvSMGP3V5ss9GbQQ"}
 
 # Premium accounts get LinkedIn's 300-char note limit; free accounts get <200
-# (T1-verified 2026-09-09). We do NOT hold Derek's Unipile account_id in-repo
-# (CLAUDE.md), so tier is keyed on Posted_By as a PROXY: known-premium display
-# names below, everything else FREE. STATED AS A PROXY: a display name is editable
-# free text; when Derek's account_id is known, add it to PREMIUM_ACCOUNT_IDS and
-# prefer it. Fail-closed to the STRICTER free cap when unknown -- a note under 200
-# is valid on both tiers, so misclassifying premium as free only over-tightens,
-# never over-sends.
+# (T1-verified 2026-09-09). Derek (Premium) is now a live sender, so his account
+# id is added to PREMIUM_ACCOUNT_IDS below -- tier resolves by account id first
+# (robust), with the Posted_By display name kept as a secondary PROXY. STATED AS
+# A PROXY: a display name is editable free text. Fail-closed to the STRICTER free
+# cap when unknown -- a note under 200 is valid on both tiers, so misclassifying
+# premium as free only over-tightens, never over-sends. (This account id was
+# already public in the connector's dry-run logs; it is NOT the poster's
+# unipile_account_id, which stays Brent's testing account per CLAUDE.md.)
 PREMIUM_POSTED_BY = {"derek luebbe"}
-PREMIUM_ACCOUNT_IDS: set[str] = set()
+PREMIUM_ACCOUNT_IDS: set[str] = {"eKQKCexvSMGP3V5ss9GbQQ"}
 
 
 def account_note_cap(posted_by: str, posted_by_account: str) -> int:
@@ -271,8 +274,8 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = DAILY_INVITE_CAP) ->
 
     LIVE (dry_run=False): TWO independent gates, both fail-closed --
       1. `cfg.autosend_connect` must be TRUE (Config flag, defaults FALSE); and
-      2. each pick's account must be in ALLOWED_LIVE_ACCOUNTS (Brent testing
-         only for now; Derek's account is held back).
+      2. each pick's account must be in ALLOWED_LIVE_ACCOUNTS (Brent testing +
+         Derek, both cleared for connection requests as of 2026-09-10).
     A pick that clears both is sent via `send_invite` and its
     Connection_Request_Sent_Date + Connection_Status logged. Fail-soft per pick
     (one bad invite is caught, recorded, alerted; the loop continues), same
