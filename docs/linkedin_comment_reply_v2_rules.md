@@ -1,5 +1,9 @@
 # LinkedIn Comments-to-Comments: Version 2 Rules
 
+**Rules version: v2.1** (see Patch Log at the end). v2.1 = the know-it-all-tone
+fix (Patch 1). ⚠️ **PROPOSED, NOT DEPLOYED — pending Derek's eyeball** (it is his
+voice). Do not re-draft the live replies under v2.1 until Derek confirms.
+
 **Status (2026-09-08):** This is now the GOVERNING methodology for drafting replies
 to LinkedIn comments/replies, per Derek + Brent ("new standard for all"). It
 **supersedes the KB 14.1 public-reply rule** ("credit the idea + one question, NO
@@ -55,7 +59,19 @@ The first 1-2 sentences should respond specifically to something meaningful in t
 Do not use generic openings such as: "Great point!", "Absolutely!", "Couldn't agree
 more.", "Thanks for sharing."
 
-Instead, identify the particular idea that connects to the problem we're exploring.
+**And do not GRADE their insight (v2.1, Patch 1).** Opening by rating the quality of
+what they said is a know-it-all move — it casts us as the judge of their expertise,
+which is the opposite of practitioner-to-practitioner. This is the single most common
+tell in the drafts Derek flagged. It is a *construction* to avoid, not a phrase list:
+any opener whose job is to assess how good/precise/sharp/clean/rare their point is.
+
+- Banned construction (illustrative, not exhaustive): "That's a really precise way to
+  explain...", "one of the cleanest distinctions I've seen", "that's the sharp one",
+  "the honest version most conversations skip", "one of the most important in this
+  whole conversation."
+- Instead: respond to the *content* of their idea — engage what it means or where it
+  leads — never to its quality. If you would not say it to a peer you consider an
+  equal, cut it.
 
 ## 2. Name the Problem More Directly
 
@@ -147,17 +163,38 @@ company." Use only ONE resource per reply.
 Never write "Here's a resource: [link]". Explain WHY this particular resource connects
 to their idea, then follow with a discovery question.
 
-## 9. Don't Overdo the Huddle Up Explanation
+## 9. The Skeleton Is Earned, Not Mandatory (v2.1, Patch 1)
 
-Usually: their idea -> problem -> experiment -> optional resource -> discovery
-question. Do not explain the entire value proposition. Create enough curiosity for
-another turn.
+The sequence *their idea -> problem -> experiment -> optional resource -> discovery
+question* is a MENU, not a template to run every time. Running the full skeleton on
+every reply is what produces the sameness and the know-it-all tone Derek flagged.
 
-## 10. Tone
+- **Default (most replies, Class A per rule 13):** respond to their point, add **at
+  most one** genuinely additive or curious thought, stop. No problem-naming, no
+  thesis, no forced question.
+- The problem statement (rule 2), the experiment/hypothesis (rules 3-4), the resource
+  (rules 7-8), and the discovery question (rule 6) are **earned by real overlap
+  (Class B/C)** — default closed. When in doubt, leave them out.
+
+**Do not follow an affirmation with a correction.** The pattern "you're right, but the
+piece that's still hard is X" / "the part that still goes dark is X" / "the one place
+we'd push is X" re-teaches a practitioner their own domain — a core know-it-all move.
+Add a layer only when it is genuinely additive, and frame it as **our own experience
+or a real question**, never as the thing they missed. Never explain the whole value
+proposition; create just enough curiosity for another turn.
+
+## 10. Tone and Length
 
 Practitioner-to-practitioner; curious; thoughtful; confident enough to have a point of
 view; exploratory not promotional; conversational not corporate. Draw on Derek's
 former-school-leader experience only when genuinely relevant AND on the Derek account.
+
+**Match their length (v2.1, Patch 1).** A reply should be roughly the length of the
+comment it answers, and never more than ~1.5x it. A reply 3x longer than their comment
+reads as a lecture, not a conversation — this was pervasive in the flagged drafts. If
+the draft is long, cut to the single most useful thing and drop the rest. (The draft
+path is plan-usage, so this is not code-enforced — the drafter and the Final Quality
+Check are the only guards; hold the line.)
 
 ## 11. Avoid Empty Agreement
 
@@ -172,8 +209,12 @@ improvement, continue the conversation normally. Do not force HuddleUp in.
 
 ## 13. Classify the Reply Before Drafting
 
+**Default to A (v2.1, Patch 1).** Most replies are A. B and C are earned by explicit
+problem/use-case overlap in THEIR words; when the class is ambiguous, treat it as A
+(default closed — do not reach for the HuddleUp thesis or a resource on a maybe).
+
 - **A. Conversation only** — interesting but no strong overlap yet -> respond
-  thoughtfully, ask another question, NO resource.
+  thoughtfully; optionally ask ONE question; NO problem-naming, NO thesis, NO resource.
 - **B. Problem overlap** — they described a problem that clearly overlaps -> name the
   problem, briefly introduce the experiment; resource optional.
 - **C. Strong use-case overlap** — actual use case / client problem / initiative that
@@ -198,5 +239,64 @@ us? Do not jump to the last question prematurely; let the conversation earn the 
 7. Did I ask about their actual work/schools/districts/clients when appropriate?
 8. Does this invite another conversation rather than close one?
 9. Would the response still be interesting if the recipient never bought anything from us?
+10. **(v2.1)** Did I grade or rate their insight anywhere? If yes, rewrite to respond to
+    the content, not its quality.
+11. **(v2.1)** Is my reply more than ~1.5x the length of their comment? If yes, cut.
+12. **(v2.1)** Did I force the problem / thesis / resource / discovery question onto what
+    is really just a Class A conversation? If yes, drop them.
+13. **(v2.1)** Did I affirm-then-correct ("you're right, but the hard part is...")? If
+    yes, either make the added layer genuinely additive/curious or cut it.
 
-If #9 is no, rewrite it.
+If #9 is no, rewrite it. If any of #10-#13 fire, rewrite before writing the cell.
+
+---
+
+## Patch Log
+
+### Patch 1 — Fix the systemic know-it-all tone (v2 -> v2.1)
+
+**Gap identified:** Derek flagged that the drafted replies sound know-it-all. Confirmed
+systemic across 150 live reply drafts (Engagement Log, Brent testing account, none
+sent / none stamped ready). Four recurring moves, all produced by the rules as written:
+1. **Grading the author's insight.** Rule 1 banned only *generic* openers ("Great
+   point!"), so the model instead opened by *rating* the point: row 35 (Breanna
+   Williams) "is a really precise way to explain why training so often does not survive
+   the moment"; row 42 (Readonna Howell) "is one of the cleanest distinctions I have
+   seen"; row 48 (Kelly Maxwell) "is the sharp one".
+2. **Affirm-then-correct.** A mandatory "the hard part / the piece still hard is X"
+   pivot re-taught practitioners their own domain: row 42 "The one place we would push
+   is on the components you listed..."; row 48 "The piece I still turn over is the layer
+   past that."; row 56 (Rob Mitchell) "the hard part is the informed observation piece".
+3. **One skeleton every time.** Rules 2/4/6 + rule 9's "usually: their idea -> problem
+   -> experiment -> ... -> discovery question" made grade -> pivot -> HuddleUp
+   visibility-thesis -> question feel mandatory on all 150.
+4. **Length.** No cap anywhere -> replies ran ~3x the comment (row 35 ~160 words vs her
+   ~70), reading as lectures. Counter-case that works: row 58 (Dr. Joyce Debrah) — short,
+   warm, no grading, no forced thesis; that is the target.
+
+**Resolution:** (a) Rule 1 now bans the *grading construction* (respond to content, not
+quality), with illustrative examples subordinate to the principle. (b) Rule 9 recast:
+the skeleton is a MENU; default (Class A) is respond + at most one additive/curious
+layer; problem/thesis/resource/question are earned by B/C overlap, default closed; and
+affirm-then-correct is explicitly banned. (c) Rule 10 adds a length cap (~1.5x their
+comment). (d) Rule 13 now defaults to Class A when class is ambiguous. (e) Final Quality
+Check gains #10-#13 enforcing the above.
+
+**Rejected alternatives:** (i) *Just cap length* — rejected: shorter lectures are still
+know-it-all; grading and the corrective pivot are the tone, not the word count. (ii)
+*Ban the HuddleUp thesis outright* — rejected: Derek wants it available on genuine B/C
+overlap; the fix makes it earned, not absent. (iii) *A banned-phrase list only* —
+rejected per the house pattern (P34): a phrase list is evaded by paraphrase; ban the
+construction and keep phrases as examples.
+
+**Verified blast radius:** Changes what would post — every existing draft must be
+re-generated under v2.1. **No live impact:** all 150 are on the testing account and
+none are stamped `ready`, so nothing has sent. Re-draft via `/process-replies` is the
+follow-up, gated on Derek's approval of v2.1.
+
+**Location:** header version line; rules 1, 9, 10, 13; Final Quality Check. Cross-surface
+paraphrases of the old skeleton updated in `/draft-inbound`, `/process-replies`,
+`/reply-prep` (see Step 5 sync).
+
+**Deployed:** Documentation only — NOT deployed. Pending Derek's eyeball (his voice),
+then re-draft the live pool under v2.1.

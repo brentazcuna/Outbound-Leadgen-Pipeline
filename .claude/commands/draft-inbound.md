@@ -27,10 +27,14 @@ pull the **live Drive KB**, neither of which the billed path had.
 
 ## Step 1 — Load the governors (read these fresh each run)
 
-- Reply methodology: `docs/linkedin_comment_reply_v2_rules.md` — **V2 GOVERNS
-  THE REPLY.** It supersedes KB 14.1: the public reply now names a HuddleUp
-  problem, frames the experiment, shares at most ONE one-pager, and ends on a
-  discovery question. Classify each reply **A/B/C** per its rule 13.
+- Reply methodology: `docs/linkedin_comment_reply_v2_rules.md` — **V2.1 GOVERNS
+  THE REPLY** (the know-it-all-tone fix). Respond to the CONTENT of their reply,
+  **never grade their insight** (rule 1). Classify A/B/C (rule 13) and **default to
+  A**: most replies are respond + at most one additive/curious layer. The HuddleUp
+  problem, the experiment, the ONE one-pager, and the discovery question are
+  **earned by real B/C overlap, not forced on every reply** (rule 9). No
+  affirm-then-correct. **Keep the reply ~= the length of their comment, never
+  >~1.5x** (rule 10).
 - Connection note: **two-tier, per `docs/connection_note_templates.md`** (Derek's
   approved wording). **NOT V2** — V2 governs the reply only.
   - **Default = the approved STATIC template.** Fill `{first_name}` only; route by

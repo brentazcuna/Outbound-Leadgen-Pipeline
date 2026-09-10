@@ -34,9 +34,12 @@ blank (not yet drafted). These are the new captures the sweep hasn't reached.
 
 ## Step 3 — Draft (per row)
 
-1. **Reply_Draft** — V2: respond to their actual reply, name a real HuddleUp
-   problem, frame the experiment, end on a discovery question, share ONE one-pager
-   only when earned (A/B/C, rule 13). Link OK, no length cap.
+1. **Reply_Draft** — **V2.1** (know-it-all-tone fix): respond to the CONTENT of
+   their reply, never grade their insight (rule 1). Default is Class A — respond +
+   at most one additive/curious layer; the HuddleUp problem, experiment, one-pager,
+   and discovery question are earned by real B/C overlap, not forced on every reply
+   (rules 9/13). No affirm-then-correct. **Length ~= their comment, never >~1.5x**
+   (rule 10). One link allowed only when earned.
 2. **Connection_Draft** — KB 14.5 bridge, ONLY when the reply is substantive:
    references the exchange, under the account cap (free <200 / Premium <300), NO
    pitch / NO link / HuddleUp never named. Dedup per person (one per provider).

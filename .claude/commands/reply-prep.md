@@ -29,15 +29,23 @@ dedup -- a reply is per THREAD, so one author on two posts is two replies.
 
 ## Step 2 — Per candidate: verify -> (re-draft) -> stamp
 
-Governor: **`docs/linkedin_comment_reply_v2_rules.md`** (V2). Verify the draft is
-a current V2 reply: responds to their actual reply, names a real HuddleUp
-problem, frames the experiment, ends on a discovery question, and shares **at
-most ONE** one-pager link **only when earned** (A/B/C classification, rule 13).
-**Unlike the connection note, a reply MAY carry a link and may be long** -- no
-char cap. Mechanical: **no em/en dash, no markdown** (LinkedIn renders literally);
-voice per `Posted_By` (Derek HoS <=20-30%; Brent org-observer, never first-person
-school leadership). If the draft is old/off, **re-draft it per V2** before
-stamping. Then stamp `Reply_Status = "ready"` (exact, lowercase).
+Governor: **`docs/linkedin_comment_reply_v2_rules.md`** (**V2.1** — the
+know-it-all-tone fix). Verify the draft is a current V2.1 reply:
+- Responds to the **content** of their reply, and does **NOT grade their insight**
+  (no "that's a precise/sharp/clean way to put it") — rule 1. This is the #1 thing
+  to catch; a grading opener is an automatic re-draft.
+- **Earned, not forced (rule 9/13):** most replies are Class A — respond + at most
+  one additive/curious layer. The HuddleUp problem, the experiment, the one-pager
+  link, and the discovery question are earned by real B/C overlap, not on every
+  reply. No affirm-then-correct ("the hard part is...").
+- **Length (rule 10):** roughly the size of their comment, never >~1.5x. A reply 3x
+  their comment is a re-draft.
+- A link is allowed (at most ONE, only when earned).
+Mechanical: **no em/en dash, no markdown** (LinkedIn renders literally); voice per
+`Posted_By` (Derek HoS <=20-30%; Brent org-observer, never first-person school
+leadership). If the draft is old/off (pre-v2.1 tone, grading, over-long, forced
+skeleton), **re-draft it per V2.1** before stamping. Then stamp
+`Reply_Status = "ready"` (exact, lowercase).
 
 ## Step 3 — Report
 
