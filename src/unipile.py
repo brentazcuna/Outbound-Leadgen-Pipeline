@@ -312,6 +312,48 @@ class UnipileClient:
             )
         return resp.body if isinstance(resp.body, dict) else {}
 
+    def list_invitations_sent(self, *, limit: int = 250) -> list[dict]:
+        """GET /api/v1/users/invite/sent -- every PENDING connection invitation
+        this account has SENT (LinkedIn returns only the still-pending ones).
+        Read-only. Follows the response `cursor` until it is exhausted and
+        returns the flat list of InvitationSent items -- each carries
+        `invited_user_id` (the ACo... provider id), `invited_user_public_id`, and
+        the invite `date`. Returns [] when nothing is pending.
+
+        A non-2xx raises RuntimeError with the raw text (same idiom as
+        `get_user`/`resolve_post` -- a RuntimeError, never requests.HTTPError, so
+        this logic layer stays free of a `requests` import). The cursor walk is
+        capped at `_MAX_PAGES` as a belt-and-suspenders guard: LinkedIn's pending
+        count is small (hundreds at most, and 250/page), so a cursor that never
+        clears is a provider bug, not a real page, and must not spin forever."""
+        _MAX_PAGES = 40
+        items: list[dict] = []
+        cursor: str | None = None
+        for _ in range(_MAX_PAGES):
+            params = {"account_id": self.account_id, "limit": limit}
+            if cursor:
+                params["cursor"] = cursor
+            resp = self._transport.request(
+                "GET",
+                f"{self._resolved_base()}/api/v1/users/invite/sent",
+                headers=self._headers(),
+                params=params,
+                timeout=60,
+            )
+            if not (200 <= resp.status < 300):
+                raise RuntimeError(
+                    f"Unipile returned {resp.status} listing sent invitations "
+                    f"on account {self.account_id}: {resp.text[:300]}"
+                )
+            body = resp.body if isinstance(resp.body, dict) else {}
+            page = body.get("items")
+            if isinstance(page, list):
+                items.extend(x for x in page if isinstance(x, dict))
+            cursor = body.get("cursor") or None
+            if not cursor:
+                break
+        return items
+
     def post_comment(
         self, social_id: str, text: str, mentions: list[dict] | None = None
     ) -> str:
