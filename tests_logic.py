@@ -10217,6 +10217,13 @@ KNOWN_A1_LITERALS = frozenset({
     "measure_frames.py::'{RESULTS_TAB}'!A1:P200::1",      # analysis tab, no Schema
     "sheet_maintenance.py::'{tab}'!A1:Z200::1",  # generic per-tab probe read, `tab`
                                                   # is a loop variable over several tabs
+    # -- connection_queue_log.py: writes ONLY its own `Connection Queue` report
+    # tab (a columnless report tab it owns outright via sheets.ensure_tab, like
+    # measure_frames' RESULTS_TAB / refresh_health's HEALTH_TAB), not a Schema
+    # instance. The full-rewrite pair -- clear the data region, write the fresh
+    # grid at the anchor -- is legitimately positional.
+    "connection_queue_log.py::'{TAB}'!A2:::1",   # clear_values(): the data region A2:<lastcol>
+    "connection_queue_log.py::'{TAB}'!A2::1",    # batch_update_values(): grid anchor
 })
 
 _a1_actual = _scan_a1_literals(_A1_SCAN_PATHS)
@@ -18771,6 +18778,125 @@ check("Config.autosend_connect: explicit FALSE is OFF",
       _Cfg(raw={"autosend_connect": "FALSE"}).autosend_connect is False, True)
 check("Config.autosend_connect: TRUE (any case) is ON",
       _Cfg(raw={"autosend_connect": " true "}).autosend_connect is True, True)
+
+# ============================================================================
+# connection_queue: PURE reconciliation core behind the Connection Queue log.
+# The log's whole value is catching drift between what the sheet RECORDS and
+# what LinkedIn actually has PENDING -- so these pin the #442 zombie case
+# (LinkedIn-pending, sheet-unrecorded) and the onboarding-drift flag by name.
+# ============================================================================
+from src import connection_queue as _cq
+
+# is_connection_intent: status OR sent-date puts a row in the lane; a bare draft
+# does NOT (old billed drafts that never send would otherwise flood the tab).
+check("cq intent: status alone counts",
+      _cq.is_connection_intent({"Connection_Status": "ready"}) is True)
+check("cq intent: sent-date alone counts",
+      _cq.is_connection_intent({"Connection_Request_Sent_Date": "2026-09-11T10:00:00"}) is True)
+check("cq intent: bare draft is EXCLUDED",
+      _cq.is_connection_intent({"Connection_Draft": "Hi Jane ..."}) is False)
+check("cq intent: empty row is excluded", _cq.is_connection_intent({}) is False)
+
+# _sheet_sent: a stamped date or 'Request sent (auto)' is a send record; a
+# 'Skipped:' status is NOT (that is the SKIPPED state, not a send).
+check("cq _sheet_sent: sent date -> True",
+      _cq._sheet_sent({"Connection_Request_Sent_Date": "2026-09-11T10:00:00"}) is True)
+check("cq _sheet_sent: 'Request sent (auto)' -> True",
+      _cq._sheet_sent({"Connection_Status": "Request sent (auto)"}) is True)
+check("cq _sheet_sent: 'Skipped: ...' is NOT a send",
+      _cq._sheet_sent({"Connection_Status": "Skipped: already invited"}) is False)
+check("cq _sheet_sent: 'ready' is NOT a send",
+      _cq._sheet_sent({"Connection_Status": "ready"}) is False)
+
+# classify: every branch, incl. the two drift states and skipped-precedence.
+check("cq classify: pending + sheet-sent -> SENT-pending",
+      _cq.classify(li_known=True, li_pending=True, sheet_sent=True, accepted=False, status_lower="request sent (auto)") == _cq.SENT_PENDING)
+check("cq classify: pending + NOT sheet-sent -> DRIFT-zombie (#442)",
+      _cq.classify(li_known=True, li_pending=True, sheet_sent=False, accepted=False, status_lower="ready") == _cq.DRIFT_ZOMBIE)
+check("cq classify: not pending + sent + accepted -> ACCEPTED",
+      _cq.classify(li_known=True, li_pending=False, sheet_sent=True, accepted=True, status_lower="request sent (auto)") == _cq.ACCEPTED)
+check("cq classify: not pending + sent + NOT accepted -> DRIFT-vanished",
+      _cq.classify(li_known=True, li_pending=False, sheet_sent=True, accepted=False, status_lower="request sent (auto)") == _cq.DRIFT_VANISHED)
+check("cq classify: not pending + ready -> QUEUED",
+      _cq.classify(li_known=True, li_pending=False, sheet_sent=False, accepted=False, status_lower="ready") == _cq.QUEUED)
+check("cq classify: not pending + other status -> DRAFT",
+      _cq.classify(li_known=True, li_pending=False, sheet_sent=False, accepted=False, status_lower="held") == _cq.DRAFT)
+check("cq classify: 'Skipped:' wins even when LinkedIn is pending (no drift noise)",
+      _cq.classify(li_known=True, li_pending=True, sheet_sent=False, accepted=False, status_lower="skipped: already invited") == _cq.SKIPPED)
+check("cq classify: LinkedIn unknown + sheet-sent -> SENT-unverified",
+      _cq.classify(li_known=False, li_pending=False, sheet_sent=True, accepted=False, status_lower="request sent (auto)") == _cq.SENT_UNVERIFIED)
+check("cq classify: LinkedIn unknown + ready -> QUEUED (no LinkedIn needed to queue)",
+      _cq.classify(li_known=False, li_pending=False, sheet_sent=False, accepted=False, status_lower="ready") == _cq.QUEUED)
+
+def _cqrow(sheet_row, acct, name, author, pid, status="", sent="", accepted=""):
+    return {"_sheet_row": sheet_row, "Posted_By_Account": acct, "Posted_By": name,
+            "Author_Name": author, "Author_Provider_ID": pid,
+            "Connection_Status": status, "Connection_Request_Sent_Date": sent,
+            "Connection_Accepted_Date": accepted}
+
+_CQ_BRENT = "rQIliTedRbOpg93c7373TA"
+_CQ_DEREK = "eKQKCexvSMGP3V5ss9GbQQ"
+_CQ_NEW = "AdamSpencerAcct000000"  # a not-yet-cleared onboarding account
+_cq_allow = {_CQ_BRENT, _CQ_DEREK}
+_cq_rows = [
+    _cqrow(10, _CQ_BRENT, "Brent Azcuna", "Zombie Zoe", "PID_ZOMBIE", status="ready"),
+    _cqrow(11, _CQ_BRENT, "Brent Azcuna", "Healthy Hank", "PID_SENT", status="Request sent (auto)", sent="2026-09-10T12:00:00"),
+    _cqrow(12, _CQ_DEREK, "Derek Luebbe", "Vanished Val", "PID_VANISH", status="Request sent (auto)", sent="2026-09-01T12:00:00"),
+    _cqrow(13, _CQ_DEREK, "Derek Luebbe", "Accepted Ann", "PID_ACC", status="Request sent (auto)", sent="2026-08-01T12:00:00", accepted="2026-08-03"),
+    _cqrow(14, _CQ_NEW, "Adam Spencer", "Queued Quinn", "PID_Q", status="ready"),
+    _cqrow(15, _CQ_BRENT, "Brent Azcuna", "Comment Only", "PID_X"),
+]
+# LinkedIn pending: Brent has Zoe + Hank; Derek has nothing; Adam's account was
+# NOT queried (absent from the map -> unknown, never conflated with empty).
+_cq_pending = {_CQ_BRENT: {"PID_ZOMBIE": "2026-09-05", "PID_SENT": "2026-09-10"}, _CQ_DEREK: {}}
+_cq_rec = _cq.reconcile(_cq_rows, _cq_pending, _cq_allow)
+_cq_byrow = {e["sheet_row"]: e for e in _cq_rec["entries"]}
+
+check("cq reconcile: comment-only row is excluded",
+      15 not in _cq_byrow and len(_cq_rec["entries"]) == 5)
+check("cq reconcile: zombie row (LI-pending, sheet-unrecorded) -> DRIFT-zombie",
+      _cq_byrow[10]["state"] == _cq.DRIFT_ZOMBIE and _cq_byrow[10]["li_pending"] == "yes")
+check("cq reconcile: healthy sent+pending -> SENT-pending",
+      _cq_byrow[11]["state"] == _cq.SENT_PENDING)
+check("cq reconcile: sent, not pending, not accepted -> DRIFT-vanished",
+      _cq_byrow[12]["state"] == _cq.DRIFT_VANISHED and _cq_byrow[12]["li_pending"] == "no")
+check("cq reconcile: accepted -> ACCEPTED", _cq_byrow[13]["state"] == _cq.ACCEPTED)
+check("cq reconcile: new-account queued row -> QUEUED + onboarding flag on the row",
+      _cq_byrow[14]["state"] == _cq.QUEUED and _cq_byrow[14]["onboarding_flag"] is True)
+check("cq reconcile: cleared account never carries the onboarding flag",
+      _cq_byrow[10]["onboarding_flag"] is False)
+check("cq reconcile: account absent from pending map -> li_pending 'unknown'",
+      _cq_byrow[14]["li_pending"] == "unknown")
+check("cq reconcile: entries sorted DRIFT-first",
+      _cq_rec["entries"][0]["state"] in (_cq.DRIFT_ZOMBIE, _cq.DRIFT_VANISHED))
+check("cq summary: onboarding drift flagged for the not-cleared account with staged work",
+      _cq_rec["summary"][_CQ_NEW]["onboarding_drift"] is True and _cq_rec["summary"][_CQ_NEW]["in_send_allowlist"] is False)
+check("cq summary: cleared account is not onboarding drift",
+      _cq_rec["summary"][_CQ_BRENT]["onboarding_drift"] is False and _cq_rec["summary"][_CQ_BRENT]["in_send_allowlist"] is True)
+check("cq summary: an unqueried account is li_known False, a queried one True",
+      _cq_rec["summary"][_CQ_NEW]["li_known"] is False and _cq_rec["summary"][_CQ_BRENT]["li_known"] is True)
+
+# UnipileClient.list_invitations_sent: cursor pagination + non-2xx raise, all
+# off FakeTransport (no network -- stays in the offline suite).
+from src.unipile import UnipileClient as _UC, Response as _UResp, FakeTransport as _UFake
+_cqft = _UFake()
+_cqft.queue(_UResp(status=200, body={"object": "InvitationList", "items": [{"invited_user_id": "PID_A", "date": "2026-09-01"}], "cursor": "CUR1"}, text=""))
+_cqft.queue(_UResp(status=200, body={"object": "InvitationList", "items": [{"invited_user_id": "PID_B", "date": "2026-09-02"}], "cursor": None}, text=""))
+_cq_inv = _UC("acct123", base="https://x", api_key="k", transport=_cqft).list_invitations_sent()
+check("unipile list_invitations_sent: follows cursor across pages -> flat items",
+      [i["invited_user_id"] for i in _cq_inv] == ["PID_A", "PID_B"])
+check("unipile list_invitations_sent: page 1 no cursor, page 2 carries the returned cursor",
+      _cqft.calls[0]["params"].get("cursor") is None and _cqft.calls[1]["params"].get("cursor") == "CUR1")
+check("unipile list_invitations_sent: sends account_id + hits /users/invite/sent",
+      _cqft.calls[0]["params"]["account_id"] == "acct123" and _cqft.calls[0]["url"].endswith("/api/v1/users/invite/sent"))
+_cqft_err = _UFake()
+_cqft_err.queue(_UResp(status=401, body=None, text="Invalid credentials"))
+try:
+    _UC("acct123", base="https://x", api_key="k", transport=_cqft_err).list_invitations_sent()
+    _cq_raised = False
+except RuntimeError as _cqe:
+    _cq_raised = "401" in str(_cqe)
+check("unipile list_invitations_sent: non-2xx raises RuntimeError with the status", _cq_raised is True)
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

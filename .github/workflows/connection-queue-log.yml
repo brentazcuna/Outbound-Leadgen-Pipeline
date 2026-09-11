@@ -1,0 +1,35 @@
+name: Connection queue log (read-only reconcile -> Connection Queue tab)
+# Reconciles the Engagement Log's connection-request state against what LinkedIn
+# actually has pending (Unipile GET /users/invite/sent, per discovered account)
+# and rewrites the `Connection Queue` tab. Surfaces the #442 drift (a pending
+# invite on LinkedIn the sheet never recorded -> the auto-connector 422s forever)
+# and onboarding drift (an account with staged work not cleared to auto-send).
+#
+# READ-ONLY except its OWN report tab. connection_queue_log.py never posts, never
+# invites, never touches a pipeline-stage tab -- it writes only `Connection
+# Queue` (via sheets.ensure_tab). ANTHROPIC_API_KEY and APIFY_TOKEN are
+# deliberately absent from the env, so a billed model call and a scrape are
+# impossible by construction. The side effects are: this one tab, and a billed
+# Unipile READ per discovered account.
+#
+# Accounts are discovered from the sheet, so a newly onboarded sender shows up
+# with no change here. On-demand for now (workflow_dispatch); add a schedule
+# later if the tab proves worth keeping fresh automatically.
+on:
+  workflow_dispatch:
+jobs:
+  connection-queue-log:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Reconcile connection queue (read-only Unipile GETs; writes only the Connection Queue tab)
+        run: python connection_queue_log.py
+        env:
+          UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
+          UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
