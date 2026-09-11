@@ -11,7 +11,10 @@
   Attempt ladder [P56]: generate -> mechanical REPAIR (minimal edit of the
   failing draft) -> full regen, bounded at cfg.regen_max_cycles total retries.
   Drafts that still fail are dropped (rows stay Not_Queued for tomorrow);
-  >50% dropped trips B4 in run(), AFTER the survivors are queued.
+  >50% dropped flags B4 in run()'s summary (b4_tripped), AFTER the survivors
+  are queued. B4 is REPORT-ONLY [#433]: run() no longer raises on it, so a
+  diversity/supply-exhausted batch still hands its clean survivors to Stage
+  4/5 -- main.daily alerts and records the breaker but does not abort.
 """
 from __future__ import annotations
 
@@ -1219,15 +1222,29 @@ def run(cfg: Config, limit: int | None = None) -> dict:
     # B4 AFTER the queue write, deliberately [P56]: the survivors passed the
     # same deterministic checks the failures flunked, so discarding them
     # protected nothing and re-billed them the next cycle (the 2026-07-22 run
-    # burned 9 paid survivors this way). Queue what passed, THEN halt. The
-    # raise still fails the cycle loudly; the histogram in the message lands
-    # in Run_Log notes via main.py's crash path.
-    if workable and len(dropped) / len(workable) > 0.5:
-        raise RuntimeError(
-            f"B4: regeneration exhaustion dropped {len(dropped)} of {len(workable)} "
-            f"comments after queueing {written} survivors; rule split: "
-            f"{_failure_histogram(dropped)}"
-        )
+    # burned 9 paid survivors this way). Queue what passed, THEN report.
+    #
+    # [#433, 2026-09-11] B4 is REPORT-ONLY: it used to `raise RuntimeError` here.
+    # That aborted the cycle before Stage 4 (verifier) and Stage 5 (sync) ran in
+    # main.daily, so the clean survivors this line just queued never became
+    # postable and posting halted WITH the failed cycle (ET 2026-09-09..10: three
+    # cycles running daily_post_cap=45 against ~11-30 distinct posts dropped >50%
+    # on P57 scaffold/#371 vp_anchor rejections, stranding 49 verified-never
+    # survivors). A >50% drop is a diversity/supply-exhaustion signal -- lossy,
+    # not dangerous: nothing bad posts, the survivors are clean. So it now takes
+    # the SAME disposition the scrape-volume floor and B7 already use for
+    # lossy-not-dangerous conditions: run() returns b4_tripped/b4_detail,
+    # main.daily alerts and records "B4" in Run_Log, and the cycle proceeds --
+    # the survivors verify, sync and post. The spend cap is unchanged (the ladder
+    # is still bounded by max_cycles); only the blast radius shrinks from "whole
+    # cycle + posting outage" to "one alert". The histogram is preserved verbatim
+    # in b4_detail so nothing is lost from the Run_Log note.
+    b4_tripped = bool(workable) and len(dropped) / len(workable) > 0.5
+    b4_detail = (
+        f"B4: regeneration exhaustion dropped {len(dropped)} of {len(workable)} "
+        f"comments after queueing {written} survivors; rule split: "
+        f"{_failure_histogram(dropped)}"
+    ) if b4_tripped else ""
     return {
         "candidates": funnel["candidates"],
         "expired_skipped": funnel["expired_skipped"],
@@ -1241,6 +1258,13 @@ def run(cfg: Config, limit: int | None = None) -> dict:
         "generated": len(entries),
         "dropped": dropped,
         "queued": written,
+        # [#433] B4 regeneration-exhaustion signal, report-only. b4_tripped is
+        # True when >50% of the batch dropped; b4_detail carries the same
+        # "dropped N of M ... rule split: <histogram>" string the old raise
+        # used, or "" when clean. main.daily reads these to alert + record the
+        # breaker without aborting the cycle.
+        "b4_tripped": b4_tripped,
+        "b4_detail": b4_detail,
         "mirror_exceptions": mirror_log,
         "p36_note": p36_note,
         "family_note": family_note,
