@@ -1,0 +1,49 @@
+name: Recover verify+sync (manual, one-off)
+# Stage 4 (verifier) -> Stage 5 (sync) ONLY, against rows already in the queue,
+# with NO Stage 3 (generation). This is the recovery path for when generation
+# is tripping B4 and stranding already-generated survivors unverified -- see
+# recover_verify_sync.py's docstring. run-stage3-5.yml cannot be used for this:
+# it regenerates first and would re-trip B4.
+#
+# Two modes, each scoped to only the secrets its code path needs (same
+# blast-radius discipline as run-stage3-5.yml):
+#   list -> verifier.read_pending() only. Prints the pending rows. Needs
+#           GOOGLE_SERVICE_ACCOUNT_JSON only; never touches ANTHROPIC_API_KEY.
+#   live -> verifier.run() -> queue_sync.run(). Spends money (verifier is a
+#           live billed call) and writes to the sheet. Needs both secrets.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: >-
+          list = pending rows only, no Anthropic key touched. live = actually
+          run verifier -> sync -- spends money, writes to the sheet.
+        required: true
+        type: choice
+        options:
+          - list
+          - live
+        default: list
+jobs:
+  recover-verify-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+
+      - name: List pending rows (Sheets read only, no Anthropic key)
+        if: ${{ inputs.mode == 'list' }}
+        run: python recover_verify_sync.py
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+
+      - name: LIVE run (verifier -> sync -- spends money, writes the sheet)
+        if: ${{ inputs.mode == 'live' }}
+        run: python recover_verify_sync.py --live
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
