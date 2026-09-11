@@ -17,6 +17,16 @@ name: Connection queue log (read-only reconcile -> Connection Queue tab)
 # later if the tab proves worth keeping fresh automatically.
 on:
   workflow_dispatch:
+  schedule:
+    # Daily refresh at 08:17 ET (12:17 UTC during EDT; 07:17 ET under EST --
+    # cron is UTC year-round, so the ET clock time shifts an hour across DST;
+    # fine for a report). Runs BEFORE the sender's daytime window (auto-reply /
+    # auto-connect cluster ~noon-8PM ET) so drift is visible before slots get
+    # spent. Offset minute (:17, not :00) on purpose -- GitHub drops scheduled
+    # runs more aggressively at the top of the hour (same mitigation as poster's
+    # offset cron); a dropped daily run just means the tab is a day stale and
+    # workflow_dispatch is always available on demand.
+    - cron: "17 12 * * *"
 jobs:
   connection-queue-log:
     runs-on: ubuntu-latest
