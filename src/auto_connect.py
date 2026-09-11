@@ -42,6 +42,24 @@ PREMIUM_NOTE_CAP = 300
 DAILY_INVITE_CAP = 3
 READY_STATUS = "ready"
 
+# Terminal status written to a row when LinkedIn refuses the invite with
+# cannot_resend_yet (already invited, still in cooldown). See
+# is_already_invited_error + run()'s send loop (#446).
+ALREADY_INVITED_STATUS = "Skipped: already invited (cannot_resend_yet)"
+
+
+def is_already_invited_error(message: str) -> bool:
+    """PURE. True when a send_invite failure is LinkedIn's `cannot_resend_yet`
+    cooldown -- the person was invited recently and cannot be re-invited yet.
+    This must be treated as TERMINAL for the row (mark it skipped, LinkedIn as
+    truth), NOT as a transient error to retry every wake: leaving the row `ready`
+    is the #442 loop -- the sender re-picks it, 422s again, alerts every run, and
+    burns a daily invite slot forever (issues #442/#446). Matched on the
+    provider's stable error-type token, never on prose that could be reworded.
+    cannot_resend_yet is a COOLDOWN, not proof of a currently-pending invite, so
+    the row is marked skipped (no send date fabricated)."""
+    return "cannot_resend_yet" in (message or "")
+
 # Live send is restricted to these Unipile accounts until each is explicitly
 # cleared for auto-send. Brent's TESTING account (rQIliTedRbOpg93c7373TA), Derek's
 # real account (eKQKCexvSMGP3V5ss9GbQQ, cleared 2026-09-10), and Adam Spencer's
@@ -370,6 +388,25 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = DAILY_INVITE_CAP) ->
             print(f"SENT row {p['_sheet_row']} {p.get('Author_Name','')!r} acct={acct} at {stamp}; "
                   f"next not before {nxt.isoformat(timespec='seconds')}")
         except Exception as exc:  # noqa: BLE001 - fail-soft per pick, must never halt the batch
+            # LinkedIn as truth (#446): a cannot_resend_yet is TERMINAL, not an
+            # error to retry. Mark the row skipped so is_send_ready drops it --
+            # otherwise it stays `ready`, is re-picked every wake, 422s forever,
+            # alerts every run, and burns this account's daily slot (#442). No
+            # send date is written (cannot_resend_yet is a cooldown, not proof of
+            # a currently-pending invite). If the mark-skipped write itself fails,
+            # fall through to the normal error path so nothing is lost silently.
+            if is_already_invited_error(str(exc)):
+                try:
+                    sheets.verify_engagement_schema_fresh(eng_schema)
+                    sheets.update_values(
+                        eng_schema.cell("Connection_Status", p["_sheet_row"]),
+                        [[ALREADY_INVITED_STATUS]])
+                    summary["skipped_already_invited"] = summary.get("skipped_already_invited", 0) + 1
+                    print(f"SKIPPED (cannot_resend_yet, terminal) row {p['_sheet_row']} "
+                          f"{p.get('Author_Name','')!r} acct={acct}")
+                    continue
+                except Exception as exc2:  # noqa: BLE001 - the mark failed; report both, never lose it
+                    exc = RuntimeError(f"cannot_resend_yet, and failed to mark row skipped: {exc2}")
             summary["errors"].append((p["_sheet_row"], f"{type(exc).__name__}: {exc}"))
             print(f"ERROR row {p['_sheet_row']}: {exc}")
 

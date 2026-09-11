@@ -18550,6 +18550,18 @@ check("auto_connect.is_send_ready: a 205-char note IS ok on Derek (premium <300)
 check("auto_connect.is_send_ready: blank draft -> False",
       _isr({**_ready_row, "Connection_Draft": ""}) is False, "sent blank")
 
+# is_already_invited_error + ALREADY_INVITED_STATUS (#446): a cannot_resend_yet
+# 422 is terminal (mark skipped), not a retry-forever error (#442). LinkedIn truth.
+from src.auto_connect import is_already_invited_error as _iaie, ALREADY_INVITED_STATUS as _AIS
+check("auto_connect.is_already_invited_error: a cannot_resend_yet message -> True",
+      _iaie('Unipile returned 422 inviting X: {"type":"errors/cannot_resend_yet","title":"Cannot resend yet"}') is True)
+check("auto_connect.is_already_invited_error: an unrelated error -> False (still alerts)",
+      _iaie("Unipile returned 500 errors/provider_error") is False)
+check("auto_connect.is_already_invited_error: empty/None -> False",
+      _iaie("") is False and _iaie(None) is False)
+check("auto_connect: the already-invited terminal status is NOT ready, so is_send_ready drops it",
+      _AIS.strip().lower() != "ready" and _isr({**_ready_row, "Connection_Status": _AIS}) is False)
+
 # dedup_by_provider: drop already-invited providers, within-list dups (first wins), blank provider.
 _ddp_out = _ddp([
     {"Author_Provider_ID": "P1", "tag": "a"},
@@ -18821,8 +18833,14 @@ check("cq classify: not pending + ready -> QUEUED",
       _cq.classify(li_known=True, li_pending=False, sheet_sent=False, accepted=False, status_lower="ready") == _cq.QUEUED)
 check("cq classify: not pending + other status -> DRAFT",
       _cq.classify(li_known=True, li_pending=False, sheet_sent=False, accepted=False, status_lower="held") == _cq.DRAFT)
-check("cq classify: 'Skipped:' wins even when LinkedIn is pending (no drift noise)",
-      _cq.classify(li_known=True, li_pending=True, sheet_sent=False, accepted=False, status_lower="skipped: already invited") == _cq.SKIPPED)
+check("cq classify: LinkedIn-pending OVERRIDES a Skipped status (LinkedIn is truth)",
+      _cq.classify(li_known=True, li_pending=True, sheet_sent=False, accepted=False, status_lower="skipped: already invited") == _cq.DRIFT_ZOMBIE)
+check("cq classify: LinkedIn-pending OVERRIDES a stale accepted date -> SENT-pending",
+      _cq.classify(li_known=True, li_pending=True, sheet_sent=True, accepted=True, status_lower="request sent (auto)") == _cq.SENT_PENDING)
+check("cq classify: a Skipped row STANDS once LinkedIn confirms not-pending",
+      _cq.classify(li_known=True, li_pending=False, sheet_sent=False, accepted=False, status_lower="skipped: already invited") == _cq.SKIPPED)
+check("cq classify: a Skipped row STANDS when LinkedIn is unreachable (unknown)",
+      _cq.classify(li_known=False, li_pending=False, sheet_sent=False, accepted=False, status_lower="skipped: already invited") == _cq.SKIPPED)
 check("cq classify: LinkedIn unknown + sheet-sent -> SENT-unverified",
       _cq.classify(li_known=False, li_pending=False, sheet_sent=True, accepted=False, status_lower="request sent (auto)") == _cq.SENT_UNVERIFIED)
 check("cq classify: LinkedIn unknown + ready -> QUEUED (no LinkedIn needed to queue)",
