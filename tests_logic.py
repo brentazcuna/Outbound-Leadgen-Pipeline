@@ -18889,6 +18889,14 @@ check("unipile list_invitations_sent: page 1 no cursor, page 2 carries the retur
       _cqft.calls[0]["params"].get("cursor") is None and _cqft.calls[1]["params"].get("cursor") == "CUR1")
 check("unipile list_invitations_sent: sends account_id + hits /users/invite/sent",
       _cqft.calls[0]["params"]["account_id"] == "acct123" and _cqft.calls[0]["url"].endswith("/api/v1/users/invite/sent"))
+check("unipile list_invitations_sent: default limit is the live-legal 100 (spec says 250, provider 400s)",
+      _cqft.calls[0]["params"]["limit"] == 100)
+# A spec-legal-but-provider-illegal 250 is clamped to 100 so it cannot re-400.
+_cqft_clamp = _UFake()
+_cqft_clamp.queue(_UResp(status=200, body={"items": [], "cursor": None}, text=""))
+_UC("acct123", base="https://x", api_key="k", transport=_cqft_clamp).list_invitations_sent(limit=250)
+check("unipile list_invitations_sent: clamps an over-cap limit (250) down to 100",
+      _cqft_clamp.calls[0]["params"]["limit"] == 100)
 _cqft_err = _UFake()
 _cqft_err.queue(_UResp(status=401, body=None, text="Invalid credentials"))
 try:
