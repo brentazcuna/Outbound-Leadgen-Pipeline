@@ -1913,7 +1913,7 @@ SUITES = [
                               # below reads 905 -> 914 (author_profile wired)
                               # -> 926 (stratify quota fix + candidate-key
                               # guard) -> 937 (this).
-    ("tests_main_integration.py", 110),  # 109 -> 110: +1 for #433 (gate-ON asserts generation.run is paced with limit=cfg.daily_post_cap); prior 106 -> 109: +3 for #354 Scenario G2 (profile-lane off-target filter through a whole cycle); prior: 103 -> 106: +3 for #282 Scenario R --
+    ("tests_main_integration.py", 116),  # 110 -> 116: +6 for #433 Scenario N2 (B4 regeneration exhaustion is a NON-LATCHING ALERT, not a raise: cycle does not crash, Stage 4 still runs, alert fires, B4 stays OUT of the Breakers column, exit 0). Mutation-verified: re-raise in generation.run() -> no-crash + Stage-4 checks fail; append B4 to breakers -> breakers-clean + exit-0 checks fail. 109 -> 110: +1 for #433 (gate-ON asserts generation.run is paced with limit=cfg.daily_post_cap); prior 106 -> 109: +3 for #354 Scenario G2 (profile-lane off-target filter through a whole cycle); prior: 103 -> 106: +3 for #282 Scenario R --
                               # drives REAL main.daily() with a partial
                               # cost_per_post and a >2000-char diagnostic note,
                               # proving the partial marker is PINNED into the

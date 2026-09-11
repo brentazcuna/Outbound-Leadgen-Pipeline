@@ -361,6 +361,22 @@ def daily() -> None:
                 # Reported, never enforced [P36 decision 2026-07-22]: clustering
                 # evidence for the P55 trial review, visible the cycle it happens.
                 notes.append(f"P36 length clustering: {gen_summary['p36_note']}")
+            if gen_summary.get("b4_tripped"):
+                # [#433] B4 regeneration exhaustion (>50% of the batch dropped) is
+                # now a NON-LATCHING ALERT, not a halt -- the same disposition as
+                # the scrape-volume floor and the sheets near-miss below, and the
+                # precedent generation.run()'s own comment cites. Deliberately NOT
+                # appended to `breakers`: that list drives the end-of-cycle
+                # SystemExit and its "posting stays halted until breaker_tripped is
+                # cleared" message, and NEITHER is true here -- B4 never latched
+                # the Config cell, and the whole point of #433 is that a
+                # supply/diversity signal must not take posting down. The
+                # survivors are queued and Stage 4/5 below still verify + sync them
+                # so they post; the signal rides the Run_Log note + a GitHub alert
+                # issue. Raising (or latching) here is exactly what stranded 49
+                # clean survivors and halted posting on ET 2026-09-09..10.
+                notes.append(gen_summary["b4_detail"])
+                run_log.alert("B4 regeneration exhaustion", gen_summary["b4_detail"])
 
         # Stage 4.
         #

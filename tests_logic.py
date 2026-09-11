@@ -2257,21 +2257,20 @@ try:
           _lim_seen["expired"] == 1, str(_lim_seen.get("expired")))
 
     # MUTANT: compute B4 over the FULL workable instead of the limited set. With
-    # limit=4 and all 4 dropped, the true rate is 100% and must trip; against the
-    # unlimited 10 it reads as 40% and stays silent -- a breaker that cannot fire.
-    # dropped is a list of "Author: rule1; rule2" NOTE STRINGS, not rows --
-    # _failure_histogram partitions on ": ". Passing rows here would crash the
-    # histogram instead of exercising B4, which is a test that proves nothing.
+    # limit=4 and all 4 dropped, the true rate is 100% and must trip (b4_tripped
+    # True, "of 4" in b4_detail); against the unlimited 10 it reads as 40% and
+    # stays silent -- a breaker that cannot fire. [#433] B4 is report-only now, so
+    # this asserts the summary flag/detail rather than a raise; the "of 4"
+    # denominator is the discriminator either way. dropped is a list of "Author:
+    # rule1; rule2" NOTE STRINGS, not rows -- _failure_histogram partitions on
+    # ": ". Passing rows here would crash the histogram instead of exercising B4.
     _gen.generate_comments = lambda workable, cfg, pc, pt: (
         [], [f"A{i}: P35.2 sentence over 20 words" for i in range(len(workable))],
         [], "", "", "")
-    try:
-        _gen.run(_LimCfg(), limit=4)
-        check("limit: B4 ratio uses the LIMITED batch as its denominator", False,
-              "no B4 raised on a 4-of-4 drop")
-    except RuntimeError as _exc:
-        check("limit: B4 ratio uses the LIMITED batch as its denominator",
-              "B4" in str(_exc) and "of 4" in str(_exc), str(_exc)[:90])
+    _r_b4 = _gen.run(_LimCfg(), limit=4)
+    check("limit: B4 ratio uses the LIMITED batch as its denominator",
+          _r_b4.get("b4_tripped") is True and "of 4" in _r_b4.get("b4_detail", ""),
+          str(_r_b4.get("b4_detail"))[:90])
 finally:
     (_gen.eligible_funnel, _gen.mark_expired, _gen.read_prior_closers,
      _gen.generate_comments, _gen.write_queue, sheets.verify_schemas) = _o_lim
@@ -3201,24 +3200,28 @@ try:
          "C: P35 banned vocabulary: leverage"],
         [], "", "", "")
     _gen.write_queue = lambda entries, cfg: (_b4_events.append("write"), 1)[1]
-    try:
-        _gen.run(None)
-        check("P56 B4: >50% dropped still halts the cycle", False)
-    except RuntimeError as exc:
-        check("P56 B4: survivors were queued BEFORE the raise",
-              _b4_events == ["write"], str(_b4_events))
-        check("P56 B4: message reports survivors and the rule histogram",
-              "after queueing 1 survivors" in str(exc)
-              and "P35.2 sentence over 20 words x2" in str(exc)
-              and "P35 banned vocabulary: leverage x1" in str(exc), str(exc))
+    # [#433] B4 is now REPORT-ONLY: run() no longer raises on a >50% drop. It
+    # queues the survivors and returns b4_tripped=True with the histogram in
+    # b4_detail; main.daily (proven in tests_main_integration) alerts and lets
+    # Stage 4/5 proceed instead of aborting. This section proves the no-raise +
+    # flag contract; a mutant that re-adds the raise dies on the first check.
+    _sum_b4 = _gen.run(None)
+    check("P56/#433 B4: >50% dropped does NOT raise; survivors were queued",
+          _b4_events == ["write"] and _sum_b4.get("b4_tripped") is True, str(_b4_events))
+    check("P56/#433 B4: b4_detail reports survivors and the rule histogram",
+          "after queueing 1 survivors" in _sum_b4.get("b4_detail", "")
+          and "P35.2 sentence over 20 words x2" in _sum_b4["b4_detail"]
+          and "P35 banned vocabulary: leverage x1" in _sum_b4["b4_detail"], str(_sum_b4.get("b4_detail")))
 
-    # Below the threshold: no raise, summary flows through unchanged.
+    # Below the threshold: not tripped, summary flows through unchanged.
     _gen.generate_comments = lambda rows, cfg, prior=None, ptexts=None: (
         [{"row": r, "comment": "x", "mirrored": []} for r in rows[:3]],
         ["A: P35.2 sentence over 20 words"], [], "", "", "")
     _sum_b4 = _gen.run(None)
-    check("P56 B4: below 50% does not raise; dropped still reported",
-          _sum_b4["dropped"] == ["A: P35.2 sentence over 20 words"], str(_sum_b4["dropped"]))
+    check("P56 B4: below 50% is not tripped; dropped still reported",
+          _sum_b4["dropped"] == ["A: P35.2 sentence over 20 words"]
+          and _sum_b4.get("b4_tripped") is False and _sum_b4.get("b4_detail") == "",
+          str(_sum_b4["dropped"]))
 finally:
     (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
      _gen.write_queue, sheets.batch_update_values, sheets.verify_schemas) = _o_b4

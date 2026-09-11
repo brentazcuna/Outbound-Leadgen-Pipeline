@@ -264,7 +264,10 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
             inject_generation()
         summary = {"generated": 7, "dropped": [], "gist_flagged": 0,
                    "inflight_skipped": [], "mirror_exceptions": [],
-                   "expired_marked": 3}
+                   "expired_marked": 3,
+                   # [#433] real run() always returns these; default clean so the
+                   # B4 branch stays dormant unless a scenario opts in via gen_summary.
+                   "b4_tripped": False, "b4_detail": ""}
         if gen_summary:
             summary.update(gen_summary)
         return summary
@@ -756,6 +759,34 @@ check("N stage-3 notes: P59 closer histogram rendered",
 check("N stage-3 notes: P36 length clustering rendered",
       "P36 length clustering: len cluster 2" in _n, _n)
 check("N stage-3 notes: the cycle still exits 0 (these are observability, not faults)",
+      exit_code is None, str(exit_code))
+
+# --- Scenario N2 (#433): B4 regeneration exhaustion is now a NON-LATCHING ALERT.
+#     A >50% drop used to raise from generation.run() and abort the cycle before
+#     Stage 4/5, stranding the clean survivors unverified and halting posting with
+#     it (ET 2026-09-09..10). Now main.daily reads b4_tripped, alerts + notes, and
+#     lets the verifier/sync run. Load-bearing: the cycle does NOT crash, Stage 4
+#     STILL RAN (so survivors reach verify/sync and become postable), the alert
+#     fired, and B4 is NOT in the Breakers column -- appending it there would trip
+#     the end-of-cycle SystemExit and read as a latch that halts the poster, the
+#     exact outcome #433 removes. A mutant that re-raises in generation.run() fails
+#     the no-crash + Stage-4 checks; one that appends B4 to breakers fails the last
+#     two (breakers-clean + exit-0). ---
+_b4gs = {"b4_tripped": True,
+         "b4_detail": "B4: regeneration exhaustion dropped 13 of 25 comments "
+                      "after queueing 12 survivors; rule split: P57 x9"}
+appended, alerts, exit_code = run_daily_capturing(inject=None, gen_summary=_b4gs)
+check("N2 B4: cycle did NOT crash (generation.run no longer raises on >50% drop)",
+      appended.get("_crash") is None, str(appended.get("_crash")))
+check("N2 B4: Stage 4 STILL RAN (survivors reach verify/sync, not stranded)",
+      appended.get("_ver_calls") == 1, str(appended.get("_ver_calls")))
+check("N2 B4: the B4 alert fired",
+      any(s == "B4 regeneration exhaustion" for s, _ in alerts), str(alerts))
+check("N2 B4: the histogram detail is recorded in Run_Log notes",
+      "dropped 13 of 25" in appended.get("notes", ""), appended.get("notes", ""))
+check("N2 B4: B4 is NOT in the Breakers column (non-latching -- must not halt the poster)",
+      "B4" not in (appended.get("breakers") or ""), str(appended.get("breakers")))
+check("N2 B4: cycle exits 0 (alert, not a halt)",
       exit_code is None, str(exit_code))
 
 # --- Scenario O: the apify-retries note. The sheets-retry note is exercised to
