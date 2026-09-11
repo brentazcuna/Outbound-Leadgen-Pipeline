@@ -312,7 +312,7 @@ class UnipileClient:
             )
         return resp.body if isinstance(resp.body, dict) else {}
 
-    def list_invitations_sent(self, *, limit: int = 250) -> list[dict]:
+    def list_invitations_sent(self, *, limit: int = 100) -> list[dict]:
         """GET /api/v1/users/invite/sent -- every PENDING connection invitation
         this account has SENT (LinkedIn returns only the still-pending ones).
         Read-only. Follows the response `cursor` until it is exhausted and
@@ -326,6 +326,13 @@ class UnipileClient:
         capped at `_MAX_PAGES` as a belt-and-suspenders guard: LinkedIn's pending
         count is small (hundreds at most, and 250/page), so a cursor that never
         clears is a provider bug, not a real page, and must not spin forever."""
+        # LIVE CAP 100, NOT the spec's 250: `limit=250` returned a 400
+        # errors/invalid_parameters ("maximum":100) on both accounts the first
+        # time this ran live (2026-09-11), even though the OpenAPI spec advertises
+        # a 250 max -- the same spec-vs-provider disagreement §1a/§1b warn about.
+        # Clamp to 100 so a caller passing a spec-legal-but-provider-illegal value
+        # can never re-trigger the 400.
+        limit = min(limit, 100)
         _MAX_PAGES = 40
         items: list[dict] = []
         cursor: str | None = None
