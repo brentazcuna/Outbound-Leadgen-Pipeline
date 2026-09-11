@@ -80,26 +80,36 @@ def classify(*, li_known: bool, li_pending: bool, sheet_sent: bool,
       accepted    -- is Connection_Accepted_Date stamped?
       status_lower-- Connection_Status, lowercased.
 
-    A hand/code `Skipped:` wins outright -- it is a deliberate removal from the
-    queue (e.g. the #442 `already invited` reconciliation), and re-flagging it as
-    drift every run is the noise the log exists to reduce."""
-    if status_lower.startswith("skipped"):
-        return SKIPPED
+    LINKEDIN IS TRUTH: when LinkedIn's pending list is known, its pending state
+    is decided FIRST, before any sheet status. A currently-pending invite is
+    SENT-pending (or DRIFT-zombie if the sheet has no send record) even when the
+    row is hand-marked `Skipped:` or carries a stale accepted date -- the sheet
+    does not get to hide what LinkedIn actually has outstanding. Only once
+    LinkedIn confirms the invite is NOT pending does the sheet decide the rest
+    (a deliberate `Skipped:` then stands, so a reconciled row is not re-flagged
+    as drift every run). When LinkedIn is unreachable for the account there is
+    nothing to be truth about, so the sheet's own state is reported as-is."""
     ready = status_lower == "ready"
-    if not li_known:
+    skipped = status_lower.startswith("skipped")
+    if li_known:
+        if li_pending:
+            return SENT_PENDING if sheet_sent else DRIFT_ZOMBIE
+        if skipped:
+            return SKIPPED
         if sheet_sent:
-            return SENT_UNVERIFIED
+            return ACCEPTED if accepted else DRIFT_VANISHED
         return QUEUED if ready else DRAFT
-    if li_pending:
-        return SENT_PENDING if sheet_sent else DRIFT_ZOMBIE
+    if skipped:
+        return SKIPPED
     if sheet_sent:
-        return ACCEPTED if accepted else DRIFT_VANISHED
+        return SENT_UNVERIFIED
     return QUEUED if ready else DRAFT
 
 
 _NOTES = {
     DRIFT_ZOMBIE: "LinkedIn has a pending invite but the sheet has no send record "
-                  "-- the #442 pattern; the sender will re-pick and 422 until reconciled.",
+                  "-- the #442 drift class; if the row is still 'ready' the sender "
+                  "re-picks and 422s until reconciled.",
     DRIFT_VANISHED: "Sheet says sent but LinkedIn shows no pending invite and no "
                     "acceptance -- likely withdrawn, expired, or declined.",
     SENT_UNVERIFIED: "Sheet says sent; LinkedIn could not be reached for this "
