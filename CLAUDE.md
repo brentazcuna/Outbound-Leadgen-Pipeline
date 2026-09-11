@@ -51,10 +51,14 @@ the Config tab every session.** As of the 2026-08-25/26 handoffs the pipeline is
   `sheet_maintenance.py` refuses them in both modes. Do NOT flip
   `generation_enabled` / `verifier_enabled` or raise `daily_post_cap` without
   being asked.
-- **`daily_post_cap` and `unipile_account_id` are A PAIR.** The cap (25) is safe
-  only because posting lands on **Brent's TESTING account**. If the account ever
-  moves to Derek, the cap stops being safe and must be re-decided in the same
-  breath. `unipile_account_id` is the single highest-consequence cell in the
+- **`daily_post_cap` and `unipile_account_id` are A PAIR.** The cap (live **45**
+  as of 2026-09-11 — re-read the tab, it has been 25 and 45 at different times)
+  is safe only because posting lands on **Brent's TESTING account**. If the
+  account ever moves to Derek, the cap stops being safe and must be re-decided in
+  the same breath. NOTE the cap sits far above eligible supply (~11–30/day), so a
+  full daily batch cannot be made diverse and B4 fires routinely — see the B4
+  entry below; the cap-vs-supply size is Derek's open voice call (#433, noted in
+  issue #319), not a bug to patch by loosening rules. `unipile_account_id` is the single highest-consequence cell in the
   sheet. Staying on the testing account is Brent's decision (2026-08-03), asked
   and confirmed — NOT an unfinished migration; do not "finish" it. Measure the
   identity via `account-health.yml`, do not infer it; Derek's account ID is not
@@ -120,6 +124,19 @@ been wrong in both directions from carried-forward derivations).
 - **Post 422 failures are external and permanent** (author deleted / privated /
   restricted the post); the row is correctly never retried, and a success after
   one keeps B2's consecutive-failure count at 0.
+- **B4 (regeneration exhaustion, >50% of a batch dropped) is a NON-LATCHING
+  ALERT, not a halt** (#433, PR #444, 2026-09-11). It NEVER latched
+  `breaker_tripped`; before the fix it `raise`d inside `generation.run()`, which
+  aborted the cycle BEFORE Stage 4/5 ran, so the clean survivors never became
+  postable and posting halted with the red cycle (ET 2026-09-09..10: 49 survivors
+  stranded, posting to zero; recovered via `recover-verify-sync.yml` / PR #443).
+  Now `generation.run()` returns `b4_tripped`/`b4_detail`, `main.daily` alerts +
+  notes and lets verify/sync/post proceed, cycle stays green — same "alert, don't
+  halt" disposition as the scrape-volume floor. Do NOT re-add the raise or append
+  B4 to `breakers` (that trips the end-of-cycle SystemExit and reads as a latch).
+  A >50% drop is diversity/supply exhaustion, not danger: the survivors are
+  clean. B4 will now fire routinely at cap 45 ≫ supply — expected, not an
+  incident. See memory `b4-nonfatal-posting-halt-2026-09-11`.
 
 ### Throughput, wakes, dispatcher
 
