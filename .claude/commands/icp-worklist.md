@@ -1,5 +1,5 @@
 ---
-description: Proactive ICP pass — for authors we commented on who HAVEN'T replied, drafts a KB 14.5 connection note + ICP rank into the Engagement Log, feeding the auto-connect queue. Writes drafts, never sends.
+description: Proactive ICP pass — for authors we commented on who HAVEN'T replied, drafts a static-template connection note + ICP rank into the Engagement Log, feeding the auto-connect queue. Writes drafts, never sends.
 ---
 
 # /icp-worklist — proactive ICP connect candidates
@@ -57,14 +57,15 @@ leaders and their advisers are core; vendors pitching their own product are NO.
 
 ## Step 4 — Draft the connection note (STRONG or POSSIBLE only)
 
-Governor: **KB 14.5 bridge** (same as `/draft-inbound`'s connection note, **NOT
-V2**). Since there is no reply, anchor on **our comment + their post** rather than
-an exchange: reference the specific idea, **under the account's invite-note cap
-(free tier <200 chars, Premium <300 chars — LinkedIn-enforced, T1-verified
-2026-09-09; posting is on Brent's FREE account, so <200 now), NO pitch, NO link,
-HuddleUp never named**, voice per `Posted_By` (Derek HoS ≤20-30%; Brent/non-Derek
-= org-observer, never first-person school leadership), no em/en dash, no markdown.
-NO-ICP rows: no draft.
+Governor: **the approved STATIC template** (`docs/connection_note_templates.md`,
+same as `/draft-inbound`'s connection note, **NOT V2**). **Static for ALL, Derek
+2026-09-11** — do NOT personalize from our comment or their post. Fill
+`{first_name}` only; route by `Posted_By` (Brent-in-Derek's-network → template 3;
+else the prospect note 1/2). Greeting takes a comma, NO em dash (`Hi
+{first_name}, …`, Brent 2026-09-12); no markdown.
+**Under the account's invite-note cap** (free <200 chars, Premium <300 —
+LinkedIn-enforced, T1-verified 2026-09-09; posting is on Brent's FREE account, so
+<200 now), NO pitch, NO link, HuddleUp never named. NO-ICP rows: no draft.
 
 > **Light complimentary replies (Derek's "reply to a few") are DEFERRED, not
 > automated.** Auto-replying to someone who never engaged = commenting twice on

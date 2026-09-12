@@ -6,8 +6,8 @@ description: T3 plan-prep — verify, trim to <cap, and stamp a batch of connect
 
 The auto-connector (`auto-connect.yml`) sends **only** notes stamped
 `Connection_Status="ready"`. This plan-usage pass is the ONLY thing that stamps
-ready — it verifies each note is an **approved connection note** (an approved
-static template OR a current KB-14.5 bridge — see
+ready — it verifies each note is an **approved connection note** (the approved
+static template — static for ALL connection requests per Derek 2026-09-11, see
 `docs/connection_note_templates.md`), trims it under the account cap, and stamps
 it. **Old billed drafts are never stamped**, so they can never be auto-sent.
 `/draft-inbound` and `/icp-worklist` just *write* connection drafts (unstamped);
@@ -33,17 +33,16 @@ never double-invites). Prefer the strongest/most-recent row per person.
 ## Step 2 — Per candidate: verify → trim → (rank) → stamp
 
 1. **Verify it's an APPROVED connection note** (`docs/connection_note_templates.md`),
-   not an old billed draft. Two accepted shapes:
-   - **Approved static template** (non-replier lane, the default): matches one of
-     the three templates in the doc with only `{first_name}` filled, routed
-     correctly by `Posted_By` (Brent-in-Derek's-network → template 3; else the
-     prospect note). **KEEP its single greeting em dash** (`Hi {first_name} — …`)
-     — the doc's scoped exception; do NOT strip it.
-   - **KB-14.5 personalized bridge** (replier lane, strong exchange): references
-     the specific exchange, voice per `Posted_By`, **no em/en dash**, no markdown.
-   - **Both:** NO pitch, NO link, HuddleUp never named. If it fails (old/off),
-     **re-draft it** — prefer the approved static template for a non-replier, KB
-     14.5 for a strong exchange — before stamping.
+   not an old billed draft. **One accepted shape (Derek 2026-09-11): the approved
+   STATIC template — replier or not.** It must match one of the templates in the
+   doc with only `{first_name}` filled, routed correctly by `Posted_By`
+   (Brent-in-Derek's-network → template 3; else the prospect note 1/2). **KEEP its
+   greeting comma** (`Hi {first_name}, …`) — **no em dash** (Brent 2026-09-12);
+   if a draft still has the old em-dash greeting, fix it to the comma. NO pitch,
+   NO link, HuddleUp never named. If it fails (old billed
+   draft, a personalized/off-template note, or wrong routing), **re-draft it to the
+   correct static template** before stamping. (The former KB-14.5 personalized
+   replier bridge is RETIRED.)
 2. **Trim under the account cap:** free tier **<200 chars**, Premium (Derek)
    **<300** (LinkedIn-enforced, T1-verified). Posting is on Brent's FREE account,
    so <200 for those. Preserve the anchor; never truncate mid-sentence. (Template 3

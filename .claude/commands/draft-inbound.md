@@ -35,18 +35,16 @@ pull the **live Drive KB**, neither of which the billed path had.
   **earned by real B/C overlap, not forced on every reply** (rule 9). No
   affirm-then-correct. **Keep the reply ~= the length of their comment, never
   >~1.5x** (rule 10).
-- Connection note: **two-tier, per `docs/connection_note_templates.md`** (Derek's
-  approved wording). **NOT V2** — V2 governs the reply only.
-  - **Default = the approved STATIC template.** Fill `{first_name}` only; route by
-    `Posted_By_Account` (Brent sending into Derek's network → template 3; else the
-    prospect note 1/2, same text either sender). This is Derek's own wording —
-    **do not rewrite it.** These templates keep their ONE greeting em dash (the
-    doc's scoped exception).
-  - **Optional richer path = KB 14.5 personalized bridge** (`prompts/inbound_reply_system.md`
-    `connection_draft` rules): only when the exchange is strong enough to earn a
-    note that references the specific exchange. A personalized note has **no
-    em/en dash** (only the static templates keep theirs).
-  - **Both:** under the account's invite-note cap (free <200 chars, Premium <300 —
+- Connection note: **the approved STATIC template, per `docs/connection_note_templates.md`**
+  (Derek's approved wording). **NOT V2** — V2 governs the reply only. **Static for
+  ALL connection requests, replier or not (Derek 2026-09-11)** — the earlier
+  two-tier rule and the KB-14.5 personalized bridge are RETIRED.
+  - Fill `{first_name}` only; route by `Posted_By_Account` (Brent sending into
+    Derek's network → template 3; else the prospect note 1/2, same text either
+    sender). This is Derek's own wording — **do not rewrite it and do not
+    personalize from the exchange.** The greeting takes a **comma, no em dash**
+    (`Hi {first_name}, …`) — Brent's call 2026-09-12.
+  - Under the account's invite-note cap (free <200 chars, Premium <300 —
     LinkedIn-enforced, T1-verified 2026-09-09: a 275-char note got a live 400
     too_many_characters on the free account; Brent's FREE testing account → **<200
     now**), NO pitch, NO link, HuddleUp never named. Drafted ONLY when there is a
@@ -108,11 +106,11 @@ escalation state / voice cautions) for the human reviewer.
 ### Mechanical caveats — apply to every posted-text draft before writing
 
 - **No em/en dashes** (`—` / `–`). Use periods, commas, or split into a
-  question. (The V2 examples use `—` for readability only — strip them.)
-  **ONE scoped exception:** the approved static connection templates
-  (`docs/connection_note_templates.md`) keep their single greeting em dash
-  (`Hi {first_name} — …`) verbatim — that is Derek's wording. This exception is
-  the templates ONLY; strip em dashes from every reply, DM, and personalized note.
+  question. (The V2 examples use `—` for readability only — strip them.) This
+  applies to the connection templates too: the greeting is `Hi {first_name}, …`
+  (comma, no em dash) per Brent 2026-09-12 — the former em-dash exception is
+  retired. Strip em dashes from every reply, DM, personalized note, and the
+  connection note.
 - **No markdown** — LinkedIn renders `**bold**` / `*italic*` as literal
   asterisks. Spell out `→` and `+`.
 - **Voice follows `Posted_By_Account`:**
