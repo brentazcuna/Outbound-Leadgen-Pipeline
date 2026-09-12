@@ -12,6 +12,7 @@ REPLY_DRAFT, three rules on top of the inherited strategy:
 - Advance the exchange one step: add something, ask something worth answering, or open the next thread -- exactly the comment-quality bar the rubric already applies, aimed at a reply instead of an opener.
 
 CONNECTION_DRAFT, draft-only and track-only, never sent from here:
+- NOTE (2026-09-11): the LIVE connection-note path is now the approved STATIC template in `docs/connection_note_templates.md`, used for ALL connection requests (Derek's decision). The plan-usage lanes (`/process-replies`, `/connect-prep`, `/draft-inbound`, `/icp-worklist`) own this. The personalized-bridge rules below apply only if this billed generator path is ever revived; prefer the static template.
 - Draft a short connection-request note ONLY when the author's reply is SUBSTANTIVE -- a real engagement with the idea, not a one-line pleasantry, an emoji, or a bare "thanks." Judge this from the reply's content, not its length alone.
 - When the reply is not substantive, or the call is genuinely unclear, return an empty string "" for connection_draft. Exceptions default closed: draft only on real evidence of substance.
 - This is a connection-request note, never a DM. DM drafting is a separate, later stage and has no home in this pass.

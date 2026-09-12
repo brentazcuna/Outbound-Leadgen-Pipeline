@@ -1,5 +1,5 @@
 ---
-description: One-pass processing of newly-captured author replies — draft (V2 reply + KB-14.5 connection + Strategy_Note), verify, and stamp ready so the schedulers send them. Plan-usage, never sends.
+description: One-pass processing of newly-captured author replies — draft (V2 reply + static-template connection + Strategy_Note), verify, and stamp ready so the schedulers send them. Plan-usage, never sends.
 ---
 
 # /process-replies — draft + ready-stamp new author replies (one trigger)
@@ -27,7 +27,8 @@ blank (not yet drafted). These are the new captures the sweep hasn't reached.
 ## Step 2 — Load governors + context
 
 - Reply: `docs/linkedin_comment_reply_v2_rules.md` (**V2**).
-- Connection note: **KB 14.5 bridge** (`prompts/inbound_reply_system.md`), NOT V2.
+- Connection note: **approved STATIC template** (`docs/connection_note_templates.md`),
+  NOT V2 and NOT personalized — Derek 2026-09-11 wants the static wording for all.
 - Live Drive **GTM KB** (folder 12 first) if the Drive MCP is available.
 - Per row, join **Scored Posts** (`Post_URL` → `Post_Text`, `Author_Headline`)
   and the queue (`Post_URL` → `Generated_Comment` = our posted comment).
@@ -40,14 +41,19 @@ blank (not yet drafted). These are the new captures the sweep hasn't reached.
    and discovery question are earned by real B/C overlap, not forced on every reply
    (rules 9/13). No affirm-then-correct. **Length ~= their comment, never >~1.5x**
    (rule 10). One link allowed only when earned.
-2. **Connection_Draft** — KB 14.5 bridge, ONLY when the reply is substantive:
-   references the exchange, under the account cap (free <200 / Premium <300), NO
-   pitch / NO link / HuddleUp never named. Dedup per person (one per provider).
+2. **Connection_Draft** — the approved STATIC template
+   (`docs/connection_note_templates.md`), ONLY when the reply is substantive. Fill
+   `{first_name}` only; route by `Posted_By` (Brent-in-Derek's-network → template 3;
+   else prospect note 1/2). Do NOT personalize from the exchange. Under the account
+   cap (free <200 / Premium <300), NO pitch / NO link / HuddleUp never named. Dedup
+   per person (one per provider).
 3. **Strategy_Note** — the four-part reviewer note (ICP+problem / signal /
    escalation / voice cautions).
-4. **Mechanical (both drafts):** no em/en dash, no markdown; voice per `Posted_By`
-   (Derek HoS ≤20-30%; Brent/non-Derek org-observer, never first-person school
-   leadership).
+4. **Mechanical:** no markdown. **Reply_Draft:** no em/en dash; voice per
+   `Posted_By` (Derek HoS ≤20-30%; Brent/non-Derek org-observer, never first-person
+   school leadership). **Connection_Draft:** the static template verbatim —
+   greeting takes a comma, NO em dash (`Hi {first_name}, …`, Brent 2026-09-12), no
+   voice work (the wording is Derek's).
 
 ## Step 4 — Verify + stamp ready
 
