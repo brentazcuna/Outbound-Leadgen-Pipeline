@@ -30,7 +30,12 @@ from .auto_connect import (
 )
 
 REPLY_READY_STATUS = "ready"
-REPLY_DAILY_CAP = 5
+# 20/account/ET-day (raised 5 -> 20, 2026-09-12). Replies are COMMENTS, a higher
+# LinkedIn limit than the invite lane's cannot_resend_yet cooldown (Benjamin +
+# Eduardo sent clean, no throttle, 2026-09-09), and the per-wake spacing gate
+# (<=1/account/wake + next_reply_not_before, 20-40 min) still bounds the RATE --
+# 20 bounds the DAY only, to drain the /reply-prep-stamped backlog faster.
+REPLY_DAILY_CAP = 20
 
 # Reply live-send allowlist -- SEPARATE from auto_connect.ALLOWED_LIVE_ACCOUNTS.
 # Brent's testing account, Derek's real account (eKQKCexvSMGP3V5ss9GbQQ), and, as of

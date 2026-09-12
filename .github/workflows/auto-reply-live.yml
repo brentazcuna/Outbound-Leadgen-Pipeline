@@ -4,14 +4,14 @@ name: Auto-reply LIVE (T2 - POSTS replies)
 # spacing (<=1/account/wake + next_reply_not_before, 20-40 min). No-op until the
 # flag is set. MANUAL DISPATCH ONLY for now -- add a schedule after one verified
 # live send, the same careful rollout the connector used. daily_cap from input
-# (default 5). Replies are comments, a DIFFERENT LinkedIn limit than invites, so
+# (default 20). Replies are comments, a DIFFERENT LinkedIn limit than invites, so
 # they are not affected by the invite 422; still spaced to be safe.
 on:
   schedule:
     # Offset :09/:39, ET business hours (13-22 UTC ~= 9am-6pm ET), 2x/hour.
     # Replies are COMMENTS -- a higher LinkedIn limit than invites (Benjamin +
     # Eduardo sent clean, no throttle, 2026-09-09), so 2x/hr wakes + the reply
-    # spacing gate (<=1/account/wake, 20-40 min) + 5/account/day cap stay safe.
+    # spacing gate (<=1/account/wake, 20-40 min) + 20/account/day cap stay safe.
     # Minute offset from the connector's :27 cron. Gated by autosend_reply +
     # ALLOWED_LIVE_ACCOUNTS, bounded by how many replies /reply-prep stamped ready.
     - cron: "9,39 13-22 * * *"
@@ -20,7 +20,7 @@ on:
       daily_cap:
         description: "Max replies per account per ET day"
         required: false
-        default: "5"
+        default: "20"
 concurrency:
   group: auto-reply-live
   cancel-in-progress: false
@@ -44,4 +44,4 @@ jobs:
           UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
           UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          AUTOSEND_REPLY_CAP: ${{ inputs.daily_cap || '5' }}
+          AUTOSEND_REPLY_CAP: ${{ inputs.daily_cap || '20' }}
