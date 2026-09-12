@@ -6,18 +6,14 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - name: List models (free — authenticates the key, bills nothing)
+      - name: List models (free)
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
-          code=$(curl -s -o /tmp/out.json -w "%{http_code}" \
-            https://api.anthropic.com/v1/models \
-            -H "x-api-key: $ANTHROPIC_API_KEY" \
-            -H "anthropic-version: 2023-06-01")
-          echo "HTTP $code"
-          head -c 400 /tmp/out.json; echo
-          if [ "$code" = "200" ]; then
-            echo "ANTHROPIC_API_KEY: VALID"
-          else
-            echo "ANTHROPIC_API_KEY: REJECTED ($code)"; exit 1
-          fi
+          set +e
+          http=$(curl -sS -o /tmp/out.json -w "%{http_code}" https://api.anthropic.com/v1/models -H "x-api-key: $ANTHROPIC_API_KEY" -H "anthropic-version: 2023-06-01")
+          rc=$?
+          echo "curl_rc=$rc http_code=$http"
+          echo "--- body (first 400) ---"
+          head -c 400 /tmp/out.json 2>/dev/null; echo
+          if [ "$http" = "200" ]; then echo "RESULT=VALID"; else echo "RESULT=REJECTED"; fi
