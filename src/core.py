@@ -475,6 +475,12 @@ ACCOUNTS_COLUMNS = [
     "Account_ID", "Display_Name", "Public_Identifier", "Enabled",
     "Daily_Cap", "Weekend_Cap", "Notes",
     "Priority", "Hourly_Cap", "Max_Per_Wake", "Ramp_Start_Date",
+    # Connect_Daily_Cap (col L, added 2026-09-12): per-account CONNECTION-invite
+    # cap read by auto_connect, separate from Daily_Cap (which is the POSTING cap
+    # read by the poster). Blank -> fall back to the connector's global default
+    # (DAILY_INVITE_CAP / AUTOSEND_CAP). Appended at the END so existing positional
+    # reads (the poster's) do not shift; nothing verify_header's this tab.
+    "Connect_Daily_Cap",
 ]
 
 SCORED     = Schema(SCORED_POSTS_TAB, tuple(SCORED_POSTS_COLUMNS))

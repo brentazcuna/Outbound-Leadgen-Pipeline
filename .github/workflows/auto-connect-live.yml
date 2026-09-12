@@ -18,9 +18,9 @@ on:
   workflow_dispatch:
     inputs:
       daily_cap:
-        description: "Max invites per account per ET day"
+        description: "Global-default invites/account/ET-day (per-account override = Accounts tab Connect_Daily_Cap)"
         required: false
-        default: "9"
+        default: "3"
 concurrency:
   group: auto-connect-live
   cancel-in-progress: false
@@ -44,7 +44,9 @@ jobs:
           UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
           UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Scheduled runs supply no input -> default to 9; manual dispatch uses
-          # the input (also defaulting to 9). 9 == the wake ceiling (9 in-window
-          # piggyback wakes/day x <=1/wake); supply + 60-90 spacing govern below it.
-          AUTOSEND_CAP: ${{ inputs.daily_cap || '9' }}
+          # AUTOSEND_CAP is the GLOBAL DEFAULT (3) for an account with no
+          # per-account override; per-account invite ceilings live on the Accounts
+          # tab (Connect_Daily_Cap: Brent 9, Derek 3, Adam 5) and are resolved in
+          # auto_connect.run. Scheduled runs supply no input -> 3; manual dispatch
+          # uses the input (also 3).
+          AUTOSEND_CAP: ${{ inputs.daily_cap || '3' }}

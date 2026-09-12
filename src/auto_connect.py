@@ -36,19 +36,17 @@ from .core import ET
 
 FREE_NOTE_CAP = 200
 PREMIUM_NOTE_CAP = 300
-# Raised 3 -> 9 (2026-09-12), set equal to the WAKE ceiling: the Cloudflare
-# piggyback lands 9 in-window wakes/day and <=1/account/wake means at most 9
-# invites/day can ever go out, so 9 is the true ceiling and a higher number
-# (e.g. 20) would be dead headroom. The 2026-09-09 cut to 3 was a misdiagnosis:
-# the 422 was cannot_resend_yet (a per-person RESEND cooldown from sheet<->LinkedIn
-# drift, fixed by the connection-queue reconciler + terminal skip, PRs #451/#446),
-# NOT a volume throttle. Realized rate is still bounded below 9 by supply and by
-# connect_spacing_minutes (60-90 as of 2026-09-12, < the 2h wake gap so each wake
-# passes); ~9/day (~63/week) is the max this setup can reach. Testing account;
-# free-account weekly-ceiling behaviour is being probed empirically -- Brent's
-# call. To go past 9/day, ADD wake hours (dispatcher/) first -- raising this
-# number alone does nothing.
-DAILY_INVITE_CAP = 9
+# GLOBAL DEFAULT invite cap -- the fallback for an account with a blank
+# Connect_Daily_Cap on the Accounts tab. Per-account caps are set THERE (col L),
+# read via posting_account.load_roster() in run() and passed as caps_by_account;
+# Brent=9, Derek=3, Adam=5 as of 2026-09-12. This constant only governs an
+# account with no override. Kept conservative at 3 (the 2026-09-09 value): the
+# cut to 3 was itself a misdiagnosis -- the 422 was cannot_resend_yet, a
+# per-person RESEND cooldown from sheet<->LinkedIn drift (fixed by PRs #451/#446),
+# NOT a volume throttle -- but 3 is a fine floor for an un-tuned new account.
+# Realized rate is bounded below the cap by supply, connect_spacing_minutes
+# (60-90), and <=1/account/wake x 9 piggyback wakes/day.
+DAILY_INVITE_CAP = 3
 READY_STATUS = "ready"
 
 # Terminal status written to a row when LinkedIn refuses the invite with
@@ -205,25 +203,35 @@ def order_candidates(candidates: list[dict]) -> list[dict]:
 
 
 def pick_batch(ordered_candidates: list[dict], sent_today: dict[str, int],
-               daily_cap: int = DAILY_INVITE_CAP) -> list[dict]:
+               daily_cap: int = DAILY_INVITE_CAP,
+               caps_by_account: dict[str, int] | None = None) -> list[dict]:
     """PURE. From `ordered_candidates` (already best-first AND deduped), take up
-    to `daily_cap` invites PER ACCOUNT this ET day, subtracting each account's
-    `sent_today` count. Returns the rows to invite this run, in order. A candidate
-    whose account is already at cap is SKIPPED, not a stop -- a lower-ranked
-    candidate on a different account still gets its slot."""
+    to the PER-ACCOUNT cap this ET day, subtracting each account's `sent_today`
+    count. Returns the rows to invite this run, in order. A candidate whose
+    account is already at cap is SKIPPED, not a stop -- a lower-ranked candidate
+    on a different account still gets its slot.
+
+    The cap for an account is `caps_by_account[acct]` when present (its Accounts-
+    tab Connect_Daily_Cap override), else `daily_cap` (the global default). This
+    is what makes per-account ceilings -- Brent 9, Derek 3, Adam 5 -- work off one
+    selection pass; an account absent from `caps_by_account` falls to the global
+    default, so the mechanism is fail-open to the default, never to zero."""
+    caps = caps_by_account or {}
     remaining: dict[str, int] = {}
     picks: list[dict] = []
     for row in ordered_candidates:
         acct = str(row.get("Posted_By_Account", "")).strip()
         if acct not in remaining:
-            remaining[acct] = max(0, daily_cap - sent_today.get(acct, 0))
+            cap = caps.get(acct, daily_cap)
+            remaining[acct] = max(0, cap - sent_today.get(acct, 0))
         if remaining[acct] > 0:
             picks.append(row)
             remaining[acct] -= 1
     return picks
 
 
-def select(rows: list[dict], today: date, daily_cap: int = DAILY_INVITE_CAP) -> dict:
+def select(rows: list[dict], today: date, daily_cap: int = DAILY_INVITE_CAP,
+           caps_by_account: dict[str, int] | None = None) -> dict:
     """PURE. The whole selection, composed: from every Engagement Log row (each
     carrying `_sheet_row`), compute the invites to send this run. Returns a dict
     with the picks and the intermediate counts, so both the dry-run log and the
@@ -239,7 +247,8 @@ def select(rows: list[dict], today: date, daily_cap: int = DAILY_INVITE_CAP) -> 
     candidates = [r for r in rows if is_send_ready(r)]
     deduped = dedup_by_provider(order_candidates(candidates), invited_providers)
     sent_today = sent_today_by_account(rows, today)
-    picks = pick_batch(deduped, sent_today, daily_cap=daily_cap)
+    picks = pick_batch(deduped, sent_today, daily_cap=daily_cap,
+                       caps_by_account=caps_by_account)
     return {
         "ready_candidates": len(candidates),
         "after_dedup": len(deduped),
@@ -315,7 +324,7 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = DAILY_INVITE_CAP) ->
     Connection_Request_Sent_Date + Connection_Status logged. Fail-soft per pick
     (one bad invite is caught, recorded, alerted; the loop continues), same
     contract as detection.run. `daily_cap` starts the live slice at 1."""
-    from . import run_log, sheets
+    from . import posting_account, run_log, sheets
     from .core import now_et, rows_to_dicts
 
     eng_schema = sheets.load_engagement_schema()
@@ -323,8 +332,23 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = DAILY_INVITE_CAP) ->
     for i, r in enumerate(rows):
         r["_sheet_row"] = i + 2
 
+    # Per-account invite ceilings from the Accounts tab's Connect_Daily_Cap (col
+    # L). An account with a blank cell is simply absent here, so pick_batch falls
+    # to the global `daily_cap` for it (fail-open to the default, never to zero).
+    # A roster read failure is non-fatal: caps_by_account stays empty and every
+    # account uses the global default -- the connector must not be halted by an
+    # Accounts-tab hiccup, same fail-open spirit as the poster's load_roster.
+    caps_by_account: dict[str, int] = {}
+    try:
+        for acct in posting_account.load_roster():
+            if acct.connect_daily_cap is not None:
+                caps_by_account[acct.account_id] = acct.connect_daily_cap
+    except Exception as exc:  # noqa: BLE001 - Accounts-tab read must not halt the connector
+        print(f"WARN: could not read Connect_Daily_Cap from Accounts tab ({exc}); "
+              f"using global default {daily_cap} for all accounts.")
+
     now = now_et()
-    sel = select(rows, now.date(), daily_cap=daily_cap)
+    sel = select(rows, now.date(), daily_cap=daily_cap, caps_by_account=caps_by_account)
     picks = sel["picks"]
 
     if dry_run:
