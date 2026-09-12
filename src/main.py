@@ -676,12 +676,12 @@ def auto_reply_live() -> None:
     """Auto-reply LIVE wake (T2): POSTS the ready replies, gated by
     auto_reply.run's two fail-closed checks (autosend_reply Config flag +
     ALLOWED_LIVE_ACCOUNTS) and the reply spacing. daily_cap from AUTOSEND_REPLY_CAP
-    (default 5). No-op until the flag is set. Fail-soft per send inside run()."""
+    (default 20). No-op until the flag is set. Fail-soft per send inside run()."""
     cfg = config_mod.load()
     try:
-        cap = int(os.environ.get("AUTOSEND_REPLY_CAP", "5") or "5")
+        cap = int(os.environ.get("AUTOSEND_REPLY_CAP", "20") or "20")
     except ValueError:
-        cap = 5
+        cap = 20
     try:
         summary = auto_reply.run(cfg, dry_run=False, daily_cap=cap)
     except Exception as exc:  # noqa: BLE001 - alert, then fail the run loudly
