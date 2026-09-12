@@ -234,6 +234,35 @@ export default {
       ? env.DAILY_WORKFLOW
       : env.POSTER_WORKFLOW;
     ctx.waitUntil(dispatch(env, token, workflow));
+
+    // CONNECTOR PIGGYBACK (auto-connect-live). NO 6th cron: this Worker is at
+    // Cloudflare's 5-cron-trigger ceiling (wrangler.toml [triggers].crons), so
+    // the connector RIDES the poster's in-window fire (`0 12-23,0-4`, the else
+    // branch above) rather than getting its own schedule. It dispatches a
+    // SEPARATE waitUntil, so a connector failure never affects the poster
+    // dispatch and vice-versa, and it reuses dispatch()'s 401/403/404/422
+    // alerting keyed on the workflow name.
+    //
+    // GATED TO EVEN UTC HOURS -> ~9 landing wakes/day (half the poster's 16),
+    // enough that the connector's OWN governors (autosend_connect flag, 2-4h
+    // next_connect_not_before spacing, <=1/account/wake, DAILY_INVITE_CAP)
+    // become the real rate limit, while bounding the extra GitHub Actions
+    // minutes: every dispatch bills a ~1-min minimum EVEN for a spacing-blocked
+    // no-op wake, and on this PRIVATE repo an Actions-minute overage silently
+    // halts ALL workflows with no alert (memory actions-minutes-overage-silent-
+    // halt). Do NOT mirror the poster's full 16x/day here.
+    //
+    // FAIL-CLOSED on a bad clock: an absent/garbage event.scheduledTime makes
+    // getUTCHours() NaN, Number.isInteger(NaN) is false, so we DO NOT dispatch
+    // -- the safer direction (fewer invites, never a surprise burst). Guarded
+    // on CONNECT_WORKFLOW being set, so a deploy that has not added that var is
+    // a clean no-op, never a 404 alert.
+    if (workflow === env.POSTER_WORKFLOW && env.CONNECT_WORKFLOW) {
+      const hour = new Date(event.scheduledTime).getUTCHours();
+      if (Number.isInteger(hour) && hour % 2 === 0) {
+        ctx.waitUntil(dispatch(env, token, env.CONNECT_WORKFLOW));
+      }
+    }
   },
 
   /**
@@ -249,6 +278,7 @@ export default {
         repo: env.GH_REPO,
         ref: env.GH_REF,
         token_configured: Boolean(env.GH_TOKEN),
+        connect_piggyback_configured: Boolean(env.CONNECT_WORKFLOW),
       }),
       { headers: { "Content-Type": "application/json" } },
     );
