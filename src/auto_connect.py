@@ -36,10 +36,17 @@ from .core import ET
 
 FREE_NOTE_CAP = 200
 PREMIUM_NOTE_CAP = 300
-# Lowered 5 -> 3 after LinkedIn threw a 422 cannot_resend_yet at ~3 invites/hour
-# on the testing account (2026-09-09). Paired with connect_spacing_minutes
-# (2-4h), this keeps the invite rate well under LinkedIn's throttle.
-DAILY_INVITE_CAP = 3
+# CEILING, not a target (raised 3 -> 20, 2026-09-12). The 2026-09-09 cut to 3
+# was a misdiagnosis: the 422 was cannot_resend_yet (a per-person RESEND cooldown
+# from sheet<->LinkedIn drift, fixed by the connection-queue reconciler + terminal
+# skip, PRs #451/#446), NOT a volume throttle. So the daily cap is deliberately a
+# non-binding headroom ceiling now -- the REAL governors are supply, the 2-4h
+# connect_spacing_minutes, and <=1/account/wake, which hold the realized rate at
+# ~4-5/day at current spacing/wakes regardless of this number. Raising the ceiling
+# alone causes no burst; it just stops the cap being the limiter on a high-supply
+# day. (Testing account; weekly-ceiling behaviour on a free account is being
+# probed empirically -- Brent's call.)
+DAILY_INVITE_CAP = 20
 READY_STATUS = "ready"
 
 # Terminal status written to a row when LinkedIn refuses the invite with
