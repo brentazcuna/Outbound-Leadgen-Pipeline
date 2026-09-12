@@ -103,3 +103,8 @@ CANARY_WORKFLOW = "poster-canary.yml"
 DETECT_WORKFLOW = "detect_replies.yml"
 MONITOR_WORKFLOW = "account-monitor.yml"
 DAILY_WORKFLOW = "daily_cycle.yml"
+# CONNECT_WORKFLOW rides the POSTER cron (no 6th trigger -- we are at
+# Cloudflare's 5-cron ceiling); worker.js dispatches it on EVEN UTC hours only
+# (~9/day) so the connector's own spacing/cap govern the rate and the extra
+# Actions minutes stay bounded. Unset -> the piggyback is a clean no-op.
+CONNECT_WORKFLOW = "auto-connect-live.yml"
