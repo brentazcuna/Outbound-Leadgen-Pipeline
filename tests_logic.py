@@ -14401,12 +14401,12 @@ check("rescore_sample.extended_refusal: does NOT refuse when extra_keys is "
 # call load_roster() or touch a sheet. ----
 
 check("ACCOUNTS schema: tab name is 'Accounts'", ACCOUNTS_TAB == "Accounts")
-check("ACCOUNTS schema: 11 columns in the documented order (stage 7b, "
-      "2026-08-14: widened 7 -> 11)",
+check("ACCOUNTS schema: 12 columns in the documented order (stage 7b "
+      "2026-08-14 widened 7 -> 11; Connect_Daily_Cap appended 2026-09-12 -> 12)",
       ACCOUNTS_COLUMNS == ["Account_ID", "Display_Name", "Public_Identifier",
                             "Enabled", "Daily_Cap", "Weekend_Cap", "Notes",
                             "Priority", "Hourly_Cap", "Max_Per_Wake",
-                            "Ramp_Start_Date"],
+                            "Ramp_Start_Date", "Connect_Daily_Cap"],
       str(ACCOUNTS_COLUMNS))
 check("ACCOUNTS schema: Schema instance built from ACCOUNTS_COLUMNS",
       ACCOUNTS.columns == tuple(ACCOUNTS_COLUMNS))
@@ -14538,6 +14538,16 @@ check("parse_roster: blank Priority/Hourly_Cap/Max_Per_Wake/Ramp_Start_Date "
       and _pa_blank_new[0].max_per_wake is None
       and _pa_blank_new[0].ramp_start_date is None,
       str(_pa_blank_new[0]))
+# parse_roster: Connect_Daily_Cap (col L, 2026-09-12) -- read when present, None
+# when blank (the row above omits col L, so it must pad to None), never 0.
+check("parse_roster: blank Connect_Daily_Cap -> None (padded, not 0)",
+      _pa_blank_new[0].connect_daily_cap is None, str(_pa_blank_new[0]))
+_pa_connect = parse_roster([
+    ["acct-9", "Adam Spencer", "adam", "TRUE", "5", "5", "n", "3", "", "", "", "9"],
+])
+check("parse_roster: Connect_Daily_Cap='9' parses to int 9, distinct from Daily_Cap=5",
+      _pa_connect[0].connect_daily_cap == 9 and _pa_connect[0].daily_cap == 5,
+      str(_pa_connect[0]))
 
 # parse_roster: a short row (only 7 cells, matching the OLD width) still
 # pads correctly and leaves the four new fields None -- backward
@@ -18608,6 +18618,24 @@ check("auto_connect.pick_batch: honors per-account remaining slots; different ac
 check("auto_connect.pick_batch: caps a single account at daily_cap",
       len(_pb([{"Posted_By_Account": "A", "tag": f"a{i}"} for i in range(8)], {}, daily_cap=5)) == 5,
       "single-account cap not enforced")
+# Per-account caps_by_account (Accounts-tab Connect_Daily_Cap) override the global
+# default; an account ABSENT from the map falls to the default (fail-open, not 0).
+_cba_rows = [{"Posted_By_Account": "A", "tag": f"a{i}"} for i in range(6)] + \
+            [{"Posted_By_Account": "B", "tag": f"b{i}"} for i in range(6)] + \
+            [{"Posted_By_Account": "C", "tag": f"c{i}"} for i in range(6)]
+_cba = _pb(_cba_rows, {}, daily_cap=3, caps_by_account={"A": 9, "B": 5})
+check("auto_connect.pick_batch: per-account cap A=9 (override) takes up to its own cap",
+      sum(1 for r in _cba if r["Posted_By_Account"] == "A") == 6, str(len(_cba)))  # only 6 A rows exist
+check("auto_connect.pick_batch: per-account cap B=5 (override) caps B at 5",
+      sum(1 for r in _cba if r["Posted_By_Account"] == "B") == 5,
+      str(sum(1 for r in _cba if r["Posted_By_Account"] == "B")))
+check("auto_connect.pick_batch: account C absent from caps_by_account -> global default 3",
+      sum(1 for r in _cba if r["Posted_By_Account"] == "C") == 3,
+      str(sum(1 for r in _cba if r["Posted_By_Account"] == "C")))
+check("auto_connect.pick_batch: caps_by_account still nets off sent_today",
+      len(_pb([{"Posted_By_Account": "A", "tag": f"a{i}"} for i in range(9)],
+              {"A": 7}, daily_cap=3, caps_by_account={"A": 9})) == 2,
+      "override cap did not subtract sent_today")
 
 # select: composes ready-gate + dedup + cap over a small Engagement Log.
 from src.auto_connect import select as _ac_select

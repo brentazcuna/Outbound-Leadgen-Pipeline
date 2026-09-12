@@ -643,14 +643,16 @@ def auto_connect_live() -> None:
     requests -- but only through auto_connect.run's two fail-closed gates (the
     autosend_connect Config flag AND the ALLOWED_LIVE_ACCOUNTS allowlist). Both
     default OFF, so this is a no-op until deliberately enabled. `daily_cap` comes
-    from AUTOSEND_CAP (default 1, the vertical slice). Fail-soft per send inside
-    run(); a top-level failure (schema drift / Sheets outage) alerts and re-raises
-    loud, same as detect()."""
+    from AUTOSEND_CAP -- the GLOBAL DEFAULT (3) for accounts with no per-account
+    override; per-account invite ceilings live on the Accounts tab's
+    Connect_Daily_Cap (Brent 9, Derek 3, Adam 5) and are resolved inside run().
+    Fail-soft per send inside run(); a top-level failure (schema drift / Sheets
+    outage) alerts and re-raises loud, same as detect()."""
     cfg = config_mod.load()
     try:
-        cap = int(os.environ.get("AUTOSEND_CAP", "1") or "1")
+        cap = int(os.environ.get("AUTOSEND_CAP", "3") or "3")
     except ValueError:
-        cap = 1
+        cap = 3
     try:
         summary = auto_connect.run(cfg, dry_run=False, daily_cap=cap)
     except Exception as exc:  # noqa: BLE001 - alert, then fail the run loudly
