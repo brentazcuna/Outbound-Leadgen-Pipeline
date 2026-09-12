@@ -36,17 +36,19 @@ from .core import ET
 
 FREE_NOTE_CAP = 200
 PREMIUM_NOTE_CAP = 300
-# CEILING, not a target (raised 3 -> 20, 2026-09-12). The 2026-09-09 cut to 3
-# was a misdiagnosis: the 422 was cannot_resend_yet (a per-person RESEND cooldown
-# from sheet<->LinkedIn drift, fixed by the connection-queue reconciler + terminal
-# skip, PRs #451/#446), NOT a volume throttle. So the daily cap is deliberately a
-# non-binding headroom ceiling now -- the REAL governors are supply, the 2-4h
-# connect_spacing_minutes, and <=1/account/wake, which hold the realized rate at
-# ~4-5/day at current spacing/wakes regardless of this number. Raising the ceiling
-# alone causes no burst; it just stops the cap being the limiter on a high-supply
-# day. (Testing account; weekly-ceiling behaviour on a free account is being
-# probed empirically -- Brent's call.)
-DAILY_INVITE_CAP = 20
+# Raised 3 -> 9 (2026-09-12), set equal to the WAKE ceiling: the Cloudflare
+# piggyback lands 9 in-window wakes/day and <=1/account/wake means at most 9
+# invites/day can ever go out, so 9 is the true ceiling and a higher number
+# (e.g. 20) would be dead headroom. The 2026-09-09 cut to 3 was a misdiagnosis:
+# the 422 was cannot_resend_yet (a per-person RESEND cooldown from sheet<->LinkedIn
+# drift, fixed by the connection-queue reconciler + terminal skip, PRs #451/#446),
+# NOT a volume throttle. Realized rate is still bounded below 9 by supply and by
+# connect_spacing_minutes (60-90 as of 2026-09-12, < the 2h wake gap so each wake
+# passes); ~9/day (~63/week) is the max this setup can reach. Testing account;
+# free-account weekly-ceiling behaviour is being probed empirically -- Brent's
+# call. To go past 9/day, ADD wake hours (dispatcher/) first -- raising this
+# number alone does nothing.
+DAILY_INVITE_CAP = 9
 READY_STATUS = "ready"
 
 # Terminal status written to a row when LinkedIn refuses the invite with

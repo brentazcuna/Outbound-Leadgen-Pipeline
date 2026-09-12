@@ -20,7 +20,7 @@ on:
       daily_cap:
         description: "Max invites per account per ET day"
         required: false
-        default: "20"
+        default: "9"
 concurrency:
   group: auto-connect-live
   cancel-in-progress: false
@@ -44,7 +44,7 @@ jobs:
           UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
           UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Scheduled runs supply no input -> default to 20; manual dispatch uses
-          # the input (also defaulting to 20). The cap is a non-binding CEILING;
-          # supply + 2-4h spacing + <=1/wake are the real governors.
-          AUTOSEND_CAP: ${{ inputs.daily_cap || '20' }}
+          # Scheduled runs supply no input -> default to 9; manual dispatch uses
+          # the input (also defaulting to 9). 9 == the wake ceiling (9 in-window
+          # piggyback wakes/day x <=1/wake); supply + 60-90 spacing govern below it.
+          AUTOSEND_CAP: ${{ inputs.daily_cap || '9' }}
