@@ -1,0 +1,23 @@
+name: anthropic-keycheck (free auth probe, no tokens billed)
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: List models (free — authenticates the key, bills nothing)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          code=$(curl -s -o /tmp/out.json -w "%{http_code}" \
+            https://api.anthropic.com/v1/models \
+            -H "x-api-key: $ANTHROPIC_API_KEY" \
+            -H "anthropic-version: 2023-06-01")
+          echo "HTTP $code"
+          head -c 400 /tmp/out.json; echo
+          if [ "$code" = "200" ]; then
+            echo "ANTHROPIC_API_KEY: VALID"
+          else
+            echo "ANTHROPIC_API_KEY: REJECTED ($code)"; exit 1
+          fi
