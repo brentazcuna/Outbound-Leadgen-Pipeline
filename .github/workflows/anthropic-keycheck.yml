@@ -12,9 +12,6 @@ jobs:
         run: |
           set +e
           echo "raw_len=${#ANTHROPIC_API_KEY}"
-          KEY=$(printf %s "$ANTHROPIC_API_KEY" | tr -d "[:space:]")
-          echo "stripped_len=${#KEY}"
-          http=$(curl -sS -o /tmp/out.json -w "%{http_code}" https://api.anthropic.com/v1/models -H "x-api-key: $KEY" -H "anthropic-version: 2023-06-01")
+          echo "prefix=${ANTHROPIC_API_KEY:0:14}"
+          http=$(curl -sS -o /tmp/out.json -w "%{http_code}" https://api.anthropic.com/v1/models -H "x-api-key: $ANTHROPIC_API_KEY" -H "anthropic-version: 2023-06-01")
           echo "curl_rc=$? http_code=$http"
-          head -c 300 /tmp/out.json 2>/dev/null; echo
-          if [ "$http" = "200" ]; then echo "RESULT=VALID"; else echo "RESULT=REJECTED"; fi
