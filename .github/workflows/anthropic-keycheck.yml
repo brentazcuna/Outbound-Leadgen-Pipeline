@@ -6,12 +6,12 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - name: List models (free)
+      - name: Apify token check (free /users/me)
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
         run: |
           set +e
-          echo "raw_len=${#ANTHROPIC_API_KEY}"
-          echo "prefix=${ANTHROPIC_API_KEY:0:14}"
-          http=$(curl -sS -o /tmp/out.json -w "%{http_code}" https://api.anthropic.com/v1/models -H "x-api-key: $ANTHROPIC_API_KEY" -H "anthropic-version: 2023-06-01")
-          echo "curl_rc=$? http_code=$http"
+          echo "apify_len=${#APIFY_TOKEN}"
+          http=$(curl -sS -o /tmp/a.json -w "%{http_code}" "https://api.apify.com/v2/users/me?token=$APIFY_TOKEN")
+          echo "apify_http=$http"
+          head -c 160 /tmp/a.json 2>/dev/null; echo
