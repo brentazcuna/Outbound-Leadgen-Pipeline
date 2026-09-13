@@ -68,6 +68,12 @@ class PostingAccount:
     # fall back to the connector's global default (DAILY_INVITE_CAP)". Never
     # collapsed to 0 (see _parse_cap): 0 would be a real "no invites" setting.
     connect_daily_cap: int | None = None
+    # Per-account REPLY cap (Accounts tab col M, 2026-09-13), consumed by
+    # auto_reply -- NOT the poster, NOT the connector. `None` == blank cell ==
+    # "no override, fall back to the reply lane's global default
+    # (REPLY_DAILY_CAP)". Never collapsed to 0 (see _parse_cap): 0 would be a
+    # real "no replies today" setting.
+    reply_daily_cap: int | None = None
 
 
 def _parse_enabled(raw: str) -> bool:
@@ -191,6 +197,7 @@ def parse_roster(values: list[list[str]]) -> list[PostingAccount]:
             max_per_wake=_parse_cap(record["Max_Per_Wake"]),
             ramp_start_date=_parse_date(record["Ramp_Start_Date"]),
             connect_daily_cap=_parse_cap(record["Connect_Daily_Cap"]),
+            reply_daily_cap=_parse_cap(record["Reply_Daily_Cap"]),
         ))
     return accounts
 

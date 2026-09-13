@@ -14413,12 +14413,14 @@ check("rescore_sample.extended_refusal: does NOT refuse when extra_keys is "
 # call load_roster() or touch a sheet. ----
 
 check("ACCOUNTS schema: tab name is 'Accounts'", ACCOUNTS_TAB == "Accounts")
-check("ACCOUNTS schema: 12 columns in the documented order (stage 7b "
-      "2026-08-14 widened 7 -> 11; Connect_Daily_Cap appended 2026-09-12 -> 12)",
+check("ACCOUNTS schema: 13 columns in the documented order (stage 7b "
+      "2026-08-14 widened 7 -> 11; Connect_Daily_Cap appended 2026-09-12 -> 12; "
+      "Reply_Daily_Cap appended 2026-09-13 -> 13)",
       ACCOUNTS_COLUMNS == ["Account_ID", "Display_Name", "Public_Identifier",
                             "Enabled", "Daily_Cap", "Weekend_Cap", "Notes",
                             "Priority", "Hourly_Cap", "Max_Per_Wake",
-                            "Ramp_Start_Date", "Connect_Daily_Cap"],
+                            "Ramp_Start_Date", "Connect_Daily_Cap",
+                            "Reply_Daily_Cap"],
       str(ACCOUNTS_COLUMNS))
 check("ACCOUNTS schema: Schema instance built from ACCOUNTS_COLUMNS",
       ACCOUNTS.columns == tuple(ACCOUNTS_COLUMNS))
@@ -14560,6 +14562,23 @@ _pa_connect = parse_roster([
 check("parse_roster: Connect_Daily_Cap='9' parses to int 9, distinct from Daily_Cap=5",
       _pa_connect[0].connect_daily_cap == 9 and _pa_connect[0].daily_cap == 5,
       str(_pa_connect[0]))
+# parse_roster: Reply_Daily_Cap (col M, 2026-09-13) -- read when present, None
+# when blank/omitted (padded, never 0), independent of Daily_Cap and
+# Connect_Daily_Cap so all three lane caps are distinct on one row.
+check("parse_roster: blank/omitted Reply_Daily_Cap -> None (padded, not 0)",
+      _pa_blank_new[0].reply_daily_cap is None and _pa_connect[0].reply_daily_cap is None,
+      (str(_pa_blank_new[0]), str(_pa_connect[0])))
+_pa_reply = parse_roster([
+    ["acct-9", "Adam Spencer", "adam", "TRUE", "5", "5", "n", "3", "", "", "", "9", "15"],
+])
+check("parse_roster: Reply_Daily_Cap='15' parses to int 15, distinct from "
+      "Daily_Cap=5 and Connect_Daily_Cap=9",
+      _pa_reply[0].reply_daily_cap == 15 and _pa_reply[0].connect_daily_cap == 9
+      and _pa_reply[0].daily_cap == 5, str(_pa_reply[0]))
+check("parse_roster: Reply_Daily_Cap='0' -> 0, NOT None (a real 'no replies "
+      "today' override, distinct from unset)",
+      parse_roster([["a", "", "", "TRUE", "", "", "", "", "", "", "", "", "0"]])[0].reply_daily_cap == 0,
+      "0 collapsed to None")
 
 # parse_roster: a short row (only 7 cells, matching the OLD width) still
 # pads correctly and leaves the four new fields None -- backward
@@ -18774,6 +18793,16 @@ def _rrow(r, status, sent, acct="A"):
 _rp = _rsel([_rrow(2, "ready", ""), _rrow(3, "ready", ""), _rrow(4, "", "")], _d3(2026, 9, 9), daily_cap=5)
 check("auto_reply.select: ready rows, NO person-dedup (same provider both kept), excludes non-ready",
       [p["_sheet_row"] for p in _rp["picks"]] == [2, 3], [p["_sheet_row"] for p in _rp["picks"]])
+# select: per-account Reply_Daily_Cap (Accounts tab col M) overrides the global
+# daily_cap; an account absent from the map falls to the default (fail-open).
+# Here account B is capped at 1 while A (absent) uses the global default of 5.
+_rp_caps = _rsel(
+    [_rrow(2, "ready", "", acct="A"), _rrow(3, "ready", "", acct="A"),
+     _rrow(4, "ready", "", acct="B"), _rrow(5, "ready", "", acct="B")],
+    _d3(2026, 9, 9), daily_cap=5, caps_by_account={"B": 1})
+check("auto_reply.select: caps_by_account caps B at 1, A (absent) uses global default",
+      [p["_sheet_row"] for p in _rp_caps["picks"]] == [2, 3, 4],
+      [p["_sheet_row"] for p in _rp_caps["picks"]])
 from src.config import Config as _Cfg  # real Config -- module-level _Cfg is shadowed by a fake class earlier
 check("Config.autosend_reply: missing key defaults OFF (fail-closed)",
       _Cfg(raw={}).autosend_reply is False, _Cfg(raw={}).autosend_reply)

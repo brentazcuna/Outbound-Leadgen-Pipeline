@@ -35,6 +35,12 @@ REPLY_READY_STATUS = "ready"
 # Eduardo sent clean, no throttle, 2026-09-09), and the per-wake spacing gate
 # (<=1/account/wake + next_reply_not_before, 20-40 min) still bounds the RATE --
 # 20 bounds the DAY only, to drain the /reply-prep-stamped backlog faster.
+#
+# This is the GLOBAL DEFAULT / fallback. Per-account ceilings live in the Accounts
+# tab's Reply_Daily_Cap column (col M, 2026-09-13): run() reads them via
+# posting_account.load_roster() and passes caps_by_account to select(), so an
+# account with a filled cell uses THAT number and one with a blank cell falls
+# back here. Live as of 2026-09-13 (Brent): Brent 20, Derek 15, Adam 5.
 REPLY_DAILY_CAP = 20
 
 # Reply live-send allowlist -- SEPARATE from auto_connect.ALLOWED_LIVE_ACCOUNTS.
@@ -127,13 +133,20 @@ def sent_reply_today_by_account(rows, today) -> dict:
     return counts
 
 
-def select(rows, today, daily_cap: int = REPLY_DAILY_CAP) -> dict:
+def select(rows, today, daily_cap: int = REPLY_DAILY_CAP,
+           caps_by_account: dict | None = None) -> dict:
     """PURE. The reply selection: ready rows -> ordered -> per-account daily cap.
-    No dedup (replies are per-thread). `today` is the current ET date."""
+    No dedup (replies are per-thread). `today` is the current ET date.
+
+    An account present in `caps_by_account` (its Accounts-tab Reply_Daily_Cap)
+    uses that ceiling; one absent falls to the global `daily_cap` -- fail-open to
+    the default, never to zero, exactly as auto_connect does with
+    Connect_Daily_Cap."""
     candidates = [r for r in rows if is_reply_ready(r)]
     ordered = order_candidates(candidates)  # input order until a rank exists
     sent_today = sent_reply_today_by_account(rows, today)
-    picks = pick_batch(ordered, sent_today, daily_cap=daily_cap)
+    picks = pick_batch(ordered, sent_today, daily_cap=daily_cap,
+                       caps_by_account=caps_by_account)
     return {"ready_candidates": len(candidates), "sent_today": sent_today, "picks": picks}
 
 
@@ -142,7 +155,7 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = REPLY_DAILY_CAP) -> 
     posts, gated by TWO fail-closed checks -- `cfg.autosend_reply` (default FALSE)
     and the ALLOWED_LIVE_ACCOUNTS allowlist -- with the reply's own spacing
     (<=1/account/wake + next_reply_not_before). Fail-soft per pick."""
-    from . import config as _config_mod, run_log, sheets
+    from . import config as _config_mod, posting_account, run_log, sheets
     from .core import QUEUE, normalize_url, now_et, rows_to_dicts
     from .unipile import UnipileClient
 
@@ -151,8 +164,23 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = REPLY_DAILY_CAP) -> 
     for i, r in enumerate(rows):
         r["_sheet_row"] = i + 2
 
+    # Per-account reply ceilings from the Accounts tab's Reply_Daily_Cap (col M).
+    # An account with a blank cell is simply absent here, so pick_batch falls to
+    # the global `daily_cap` for it (fail-open to the default, never to zero). A
+    # roster read failure is non-fatal: caps_by_account stays empty and every
+    # account uses the global default -- the reply sender must not be halted by an
+    # Accounts-tab hiccup, mirroring auto_connect's Connect_Daily_Cap read.
+    caps_by_account: dict[str, int] = {}
+    try:
+        for acct in posting_account.load_roster():
+            if acct.reply_daily_cap is not None:
+                caps_by_account[acct.account_id] = acct.reply_daily_cap
+    except Exception as exc:  # noqa: BLE001 - Accounts-tab read must not halt the reply sender
+        print(f"WARN: could not read Reply_Daily_Cap from Accounts tab ({exc}); "
+              f"using global default {daily_cap} for all accounts.")
+
     now = now_et()
-    sel = select(rows, now.date(), daily_cap=daily_cap)
+    sel = select(rows, now.date(), daily_cap=daily_cap, caps_by_account=caps_by_account)
     picks = sel["picks"]
 
     if dry_run:

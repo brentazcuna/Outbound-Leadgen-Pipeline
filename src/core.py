@@ -481,6 +481,12 @@ ACCOUNTS_COLUMNS = [
     # (DAILY_INVITE_CAP / AUTOSEND_CAP). Appended at the END so existing positional
     # reads (the poster's) do not shift; nothing verify_header's this tab.
     "Connect_Daily_Cap",
+    # Reply_Daily_Cap (col M, added 2026-09-13): per-account REPLY cap read by
+    # auto_reply, separate again from Daily_Cap (posting) and Connect_Daily_Cap
+    # (invites) so all three lanes pace independently. Blank -> fall back to the
+    # reply lane's global default (REPLY_DAILY_CAP). Appended at the END, same
+    # fail-open-to-default rationale as Connect_Daily_Cap above.
+    "Reply_Daily_Cap",
 ]
 
 SCORED     = Schema(SCORED_POSTS_TAB, tuple(SCORED_POSTS_COLUMNS))
