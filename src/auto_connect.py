@@ -49,23 +49,37 @@ PREMIUM_NOTE_CAP = 300
 DAILY_INVITE_CAP = 3
 READY_STATUS = "ready"
 
-# Terminal status written to a row when LinkedIn refuses the invite with
-# cannot_resend_yet (already invited, still in cooldown). See
-# is_already_invited_error + run()'s send loop (#446).
-ALREADY_INVITED_STATUS = "Skipped: already invited (cannot_resend_yet)"
+# Terminal status written to a row when LinkedIn refuses the invite as
+# already-invited (either 422 subtype -- see is_already_invited_error). The
+# label is subtype-agnostic on purpose: BOTH subtypes mean "already invited,
+# do not resend", and the specific token stays in the Run_Log / alert detail.
+# See is_already_invited_error + run()'s send loop (#446, extended 2026-09-13).
+ALREADY_INVITED_STATUS = "Skipped: already invited"
+
+# LinkedIn/Unipile 422 error-type tokens that mean "an invite to this recipient
+# already exists / was sent recently -- do not resend". Matched as stable
+# provider tokens, never on prose that could be reworded:
+#   - cannot_resend_yet          -- cooldown after a recent invite (#446)
+#   - already_invited_recently   -- "Should delay new invitation to this
+#                                    recipient" (added 2026-09-13; live 422 on
+#                                    Engagement Log row 208, Derek's account,
+#                                    run 34731985736 -- it was looping unmatched)
+_ALREADY_INVITED_TOKENS = ("cannot_resend_yet", "already_invited_recently")
 
 
 def is_already_invited_error(message: str) -> bool:
-    """PURE. True when a send_invite failure is LinkedIn's `cannot_resend_yet`
-    cooldown -- the person was invited recently and cannot be re-invited yet.
+    """PURE. True when a send_invite failure is LinkedIn refusing because the
+    recipient was ALREADY INVITED (either 422 subtype in _ALREADY_INVITED_TOKENS
+    -- a `cannot_resend_yet` cooldown or an `already_invited_recently` throttle).
     This must be treated as TERMINAL for the row (mark it skipped, LinkedIn as
     truth), NOT as a transient error to retry every wake: leaving the row `ready`
     is the #442 loop -- the sender re-picks it, 422s again, alerts every run, and
     burns a daily invite slot forever (issues #442/#446). Matched on the
-    provider's stable error-type token, never on prose that could be reworded.
-    cannot_resend_yet is a COOLDOWN, not proof of a currently-pending invite, so
-    the row is marked skipped (no send date fabricated)."""
-    return "cannot_resend_yet" in (message or "")
+    provider's stable error-type tokens, never on prose that could be reworded.
+    Neither token proves a currently-pending invite, so the row is marked skipped
+    (no send date fabricated)."""
+    msg = message or ""
+    return any(token in msg for token in _ALREADY_INVITED_TOKENS)
 
 # Live send is restricted to these Unipile accounts until each is explicitly
 # cleared for auto-send. Brent's TESTING account (rQIliTedRbOpg93c7373TA), Derek's

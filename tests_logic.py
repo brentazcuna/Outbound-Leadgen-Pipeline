@@ -18607,6 +18607,8 @@ check("auto_connect.is_send_ready: blank draft -> False",
 from src.auto_connect import is_already_invited_error as _iaie, ALREADY_INVITED_STATUS as _AIS
 check("auto_connect.is_already_invited_error: a cannot_resend_yet message -> True",
       _iaie('Unipile returned 422 inviting X: {"type":"errors/cannot_resend_yet","title":"Cannot resend yet"}') is True)
+check("auto_connect.is_already_invited_error: an already_invited_recently message -> True (#442 loop fix, live 422 row 208 2026-09-13)",
+      _iaie('Unipile returned 422 inviting X: {"status":422,"type":"errors/already_invited_recently","title":"Should delay new invitation to this recipient"}') is True)
 check("auto_connect.is_already_invited_error: an unrelated error -> False (still alerts)",
       _iaie("Unipile returned 500 errors/provider_error") is False)
 check("auto_connect.is_already_invited_error: empty/None -> False",
