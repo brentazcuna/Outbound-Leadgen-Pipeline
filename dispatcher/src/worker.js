@@ -207,8 +207,9 @@ export default {
     // hour span). Poster is the else branch, so its exact string never gates
     // routing; the four MATCHED prefixes -- canary `20 5`, detection `0 */8`,
     // account-monitor `13 */12`, daily-cycle `5 8` -- are distinct from each
-    // other and from the poster cron (`0 12-...`, thinned from `*/30` on
-    // 2026-08-26), so this dispatch cannot be ambiguous between them. Daily's
+    // other and from the poster cron (`30 0-23`: hourly all 24h for the 24h
+    // wrap-around posting window, 2026-09-13; minute :30 keeps it off every
+    // matched tick), so this dispatch cannot be ambiguous between them. Daily's
     // `5 8` (08:05) is deliberately off detection's `0 */8` (08:00) by the :05
     // minute, so the two 08:00-ish ticks route unambiguously.
     //
@@ -238,7 +239,7 @@ export default {
 
     // CONNECTOR PIGGYBACK (auto-connect-live). NO 6th cron: this Worker is at
     // Cloudflare's 5-cron-trigger ceiling (wrangler.toml [triggers].crons), so
-    // the connector RIDES the poster's in-window fire (`0 12-23,0-4`, the else
+    // the connector RIDES the poster's in-window fire (`30 0-23`, the else
     // branch above) rather than getting its own schedule. It dispatches a
     // SEPARATE waitUntil, so a connector failure never affects the poster
     // dispatch and vice-versa, and it reuses dispatch()'s 401/403/404/422

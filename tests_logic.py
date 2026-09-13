@@ -14361,13 +14361,25 @@ check("config default posting_window reaches ~midnight ET (>= 950 min) after "
       "the 2026-08-04 extension",
       _pwd_default_min >= 950, (_pwd_default, _pwd_default_min))
 
-# Pins the limitation the 23:59 default exists to dodge. This documents current
-# behaviour, it does not endorse it: if _inside_window is ever made wrap-aware,
-# this check SHOULD fail and be deleted in the same commit.
-check("_inside_window has NO midnight wrap: end 00:00 yields an empty window "
-      "for the entire day (this is why config.py uses 23:59, not 00:00)",
-      _pwd_minutes_inside(("08:00", "00:00")) == 0,
+# _inside_window is WRAP-AWARE as of 2026-09-13 (it replaced the no-midnight-wrap
+# behaviour these checks used to pin). A window whose end is at/earlier than its
+# start crosses midnight and covers the overnight hours a same-day comparison
+# excluded. Mutation-verified: dropping the wrap branch (return the bare
+# start<=now<=end) drives the 24h and the 08:00->00:00 counts to their non-wrap
+# values (1170 and 0), failing both checks below; the normal-window check stays
+# green (it never exercises the wrap branch).
+check("_inside_window wrap: 04:30->04:29 is a FULL 24h window (anchored at 04:30 ET)",
+      _pwd_minutes_inside(("04:30", "04:29")) == 1440,
+      _pwd_minutes_inside(("04:30", "04:29")))
+check("_inside_window wrap: an overnight instant (02:00) is INSIDE the 04:30->04:29 window",
+      _poster._inside_window(_PwdCfg(("04:30", "04:29")),
+                             _PW_NOW.replace(hour=2, minute=0, second=0, microsecond=0)) is True)
+check("_inside_window wrap: 08:00->00:00 wraps to a non-empty window (no longer the empty one 23:59 dodged)",
+      _pwd_minutes_inside(("08:00", "00:00")) == 961,
       _pwd_minutes_inside(("08:00", "00:00")))
+check("_inside_window normal (start < end) is unchanged: 08:00->20:00 = 721 min, no wrap",
+      _pwd_minutes_inside(("08:00", "20:00")) == 721,
+      _pwd_minutes_inside(("08:00", "20:00")))
 # --- rescore_sample.extended_refusal: extended mode refuses loudly instead ---
 # --- of silently no-opping now that extended_only_keys() is empty -----------
 check("rescore_sample.extended_refusal: extended=False never refuses, "
@@ -15186,11 +15198,15 @@ _canary_yml = open(".github/workflows/poster-canary.yml", encoding="utf-8").read
 # the canary silently never fires and every tick dispatches the poster.
 check("worker.js canary cron prefix '20 5 ' matches a cron in wrangler.toml",
       '"20 5 * * *"' in _wrangler and 'event.cron.startsWith("20 5 ")' in _workerjs)
-# The UTC hour span must cover the ET posting window in BOTH EDT and EST. Since
+# The poster cron must cover the ET posting window in BOTH EDT and EST. Since
 # poster.yml's GitHub schedule was stripped (Cloudflare-only, 2026-09-13), the
-# window lives ONLY in wrangler.toml's poster cron -- assert it there.
-check("wrangler.toml poster cron spans the ET window in EDT+EST",
-      "12-23,0-4" in _wrangler)
+# window lives ONLY in wrangler.toml's poster cron -- assert it there. The window
+# is now 24h (wrap-aware, 04:30->04:29 ET, 2026-09-13), so the poster must wake
+# every hour of the UTC day; the :30 minute keeps the tick off daily-cycle (08:05)
+# and detection (08:00) and lands the 04:30-ET anchor wake cleanly in both DST
+# offsets (08:30 UTC EDT / 09:30 UTC EST).
+check("wrangler.toml poster cron wakes hourly across all 24h (24h posting window)",
+      "30 0-23 * * *" in _wrangler)
 # GitHub rejects API calls with no User-Agent, as a 403 that reads like a
 # permissions failure. Workers set no default UA.
 check("worker.js sends a User-Agent header",

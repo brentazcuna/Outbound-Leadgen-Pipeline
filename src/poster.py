@@ -76,16 +76,36 @@ from .pacing import MAX_POSTS_PER_WAKE, MAX_POSTS_PER_HOUR, MIN_GAP_HARD_FLOOR_M
 
 def _window_start(cfg: Config, now: datetime) -> datetime:
     """Today's date (from `now`, already ET) combined with posting_window_start.
-    Shared by _inside_window and the catch-up anchor clamp in run()."""
+    Shared by _inside_window and the catch-up anchor clamp in run().
+
+    Deliberately always TODAY's date, even for a wrapping window (end <= start):
+    its only other caller is run()'s burst-limiter clamp (`_acct_npnb >=
+    window_start ? npnb : now`), whose safe direction is `now`. Overnight (now
+    before today's start) a wrapping window's "open" was actually YESTERDAY's
+    start, so this returns a future instant and the clamp falls to `now` -- i.e.
+    normal spacing from now, never a catch-up burst. That is the safe, intended
+    degrade, so this is NOT made wrap-aware; only _inside_window is."""
     start_s, _end_s = cfg.posting_window
     return now.replace(hour=int(start_s[:2]), minute=int(start_s[3:5]), second=0, microsecond=0)
 
 
 def _inside_window(cfg: Config, now: datetime) -> bool:
-    _start_s, end_s = cfg.posting_window
+    """True when `now` (ET) is inside the posting window. WRAP-AWARE: a window
+    whose end is at/earlier than its start (e.g. 04:30 -> 04:29) is read as
+    CROSSING MIDNIGHT -- open from `start` this evening through `end` early the
+    next morning -- so it covers the overnight hours a same-day comparison would
+    exclude. A normal window (start < end, e.g. 08:00 -> 23:59) is unchanged:
+    start <= now <= end. See config.posting_window for why an end of exactly
+    00:00 is still avoided (it makes start==end-adjacent degenerate); 04:29 is
+    the wrap end that yields a full 24h window anchored at 04:30."""
+    start_s, end_s = cfg.posting_window
     start = _window_start(cfg, now)
     end = now.replace(hour=int(end_s[:2]), minute=int(end_s[3:5]), second=0, microsecond=0)
-    return start <= now <= end
+    if start <= end:
+        return start <= now <= end
+    # Wrapping window: in-window at/after this evening's start OR at/before
+    # tomorrow morning's end.
+    return now >= start or now <= end
 
 
 def _todays_cap(cfg: Config, now: datetime, account: PostingAccount) -> int:

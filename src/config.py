@@ -172,15 +172,18 @@ class Config:
         # under 25 from spacing draws alone. Capacity now exceeds the cap and
         # the cap does the trimming.
         #
-        # 23:59 AND NOT 00:00. _inside_window (poster.py) builds `end` from
-        # TODAY's date and tests `start <= now <= end`. "00:00" makes end
-        # today-at-midnight, i.e. EARLIER than start, so the comparison is
-        # unsatisfiable at every instant of every day -- the poster would exit
-        # every wake as out-of-window and post nothing, silently and with a
-        # green check, because an out-of-window exit is a normal exit that
-        # raises nothing and alerts nothing. There is no midnight-wrap
-        # handling in that function. Do not "tidy" this to 00:00 without
-        # first making _inside_window wrap-aware.
+        # This DEFAULT stays a conservative same-day window (08:00 -> 23:59).
+        # _inside_window is now WRAP-AWARE (2026-09-13): an end <= start reads as
+        # crossing midnight, so the live sheet runs a 24h window (04:30 -> 04:29,
+        # anchored at 04:30 ET -- Brent's ask to post around the clock from the
+        # morning cycle). The default is left as a daytime window on purpose: it
+        # is the fail-open fallback if the sheet ever goes unreadable, and a
+        # same-day window is the safer thing to fall back to than 24h posting.
+        #
+        # Still NOT exactly 00:00 as an end: with start 08:00 that wraps to a
+        # near-24h window rather than the empty one the old non-wrap code gave,
+        # but 23:59 keeps the default's intent (a daytime window) unambiguous.
+        # For a wrap window use an end strictly less than start (e.g. 04:29).
         #
         # This default is INERT while the Config tab defines the key (it did,
         # at 20:00, measured 2026-08-04). The sheet wins. The real change is

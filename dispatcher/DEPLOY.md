@@ -63,8 +63,9 @@ Workers & Pages → **huddleup-poster-dispatcher**.
    The `GH_TOKEN` **secret** is already set — **do not touch it.**
 3. **Cron triggers** (Settings → *Triggers* → *Cron Triggers*). All **five** must
    be present — match `wrangler.toml` `[triggers].crons` exactly:
-   - `0 12-23,0-4 * * *`  (poster — hourly across the ET window; thinned from
-     `*/30` on 2026-08-26 to cut Actions-minute burn)
+   - `30 0-23 * * *`      (poster — hourly, all 24h, for the 24h wrap-around
+     posting window anchored at 04:30 ET; set 2026-09-13, minute :30 keeps the
+     tick off every other cron and lands the 04:30-ET anchor in both EDT/EST)
    - `20 5 * * *`         (canary)
    - `0 */8 * * *`        (detection)
    - `13 */12 * * *`      (account-safety monitor)
