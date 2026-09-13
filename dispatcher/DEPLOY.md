@@ -12,7 +12,7 @@ in the repo but **never deployed**: `detect_replies.yml` runs were 100%
 `event=schedule`, zero `workflow_dispatch`.
 
 **Drift #2 (2026-09-05).** The opposite failure — the deployed Worker had *lost*
-cron triggers. After the daily-cycle schedule was added (`5 10`, 2026-09-04),
+cron triggers. After the daily-cycle schedule was added (`5 8`, 2026-09-04),
 only **poster + canary** were registered in Cloudflare's Cron Triggers tab;
 **detect, monitor, AND daily were all missing** (detect/monitor dispatches had
 stopped after ~08-30). The `worker.js` code and the `[vars]` were correct — only
@@ -31,7 +31,7 @@ The deployed `worker.js` must be the **five-schedule** version whose routing is:
 const workflow = event.cron.startsWith("20 5 ")  ? env.CANARY_WORKFLOW
                : event.cron.startsWith("0 */8 ") ? env.DETECT_WORKFLOW
                : event.cron.startsWith("13 ")    ? env.MONITOR_WORKFLOW
-               : event.cron.startsWith("5 10 ")  ? env.DAILY_WORKFLOW
+               : event.cron.startsWith("5 8 ")  ? env.DAILY_WORKFLOW
                :                                    env.POSTER_WORKFLOW;
 ```
 
@@ -68,7 +68,7 @@ Workers & Pages → **huddleup-poster-dispatcher**.
    - `20 5 * * *`         (canary)
    - `0 */8 * * *`        (detection)
    - `13 */12 * * *`      (account-safety monitor)
-   - `5 10 * * *`         (daily-cycle)
+   - `5 8 * * *`         (daily-cycle)
 4. **Save.** Then re-open the Cron Triggers tab and **count the rows — there must
    be five.** (Drift #2 was three missing triggers that "saved" without error.)
 
