@@ -17,12 +17,15 @@ compatibility_date = "2026-08-07"
 # dispatch fired by hand this session ran. So this Worker drives the poster
 # through workflow_dispatch on Cloudflare's cron instead.
 #
-# THE GITHUB CRON IN poster.yml STAYS. It is not replaced, it is backstopped.
-# If this Worker dies, throughput falls back to ~10% of 68 slots rather than to
-# zero, and poster-canary.yml is what tells you it happened. Double-driving is
-# safe: poster.yml has `concurrency: poster-wake, cancel-in-progress: false`,
-# and pacing.decide() re-gates spacing and the rolling-hour cap on every post,
-# so an extra wake no-ops rather than double-posting.
+# CLOUDFLARE IS THE SOLE SCHEDULER [2026-09-13]. The GitHub `schedule:` crons on
+# poster.yml (and every other Worker-driven workflow) were STRIPPED -- GitHub's
+# scheduled runs were unreliable (the daily slot fired up to ~5h late). The ONE
+# GitHub cron kept is poster-canary.yml's: it is the dead-man's-switch that
+# alerts if this Worker stops dispatching (it cannot detect its own death). So if
+# this Worker dies now, posting stops and the canary alerts -- it does NOT fall
+# back to ~10% GitHub-cron throughput anymore. Concurrency + pacing.decide()
+# still make any double-drive a safe no-op (concurrency: poster-wake, and every
+# post re-gates spacing + the rolling-hour cap).
 # ---------------------------------------------------------------------------
 
 [triggers]
@@ -96,7 +99,7 @@ crons = [
 # which stores it encrypted at Cloudflare and never writes it to disk here.
 # See dispatcher/README.md for the exact token scope.
 [vars]
-GH_REPO = "brentazcuna/huddleup-pipeline"
+GH_REPO = "Jetlag-Learning/huddle-up-leadgen"
 GH_REF = "master"
 POSTER_WORKFLOW = "poster.yml"
 CANARY_WORKFLOW = "poster-canary.yml"
@@ -108,3 +111,16 @@ DAILY_WORKFLOW = "daily_cycle.yml"
 # (~9/day) so the connector's own spacing/cap govern the rate and the extra
 # Actions minutes stay bounded. Unset -> the piggyback is a clean no-op.
 CONNECT_WORKFLOW = "auto-connect-live.yml"
+
+# FAN-OUT vars [2026-09-13]. These workflows lost their GitHub `schedule:` crons
+# (Cloudflare is now the sole scheduler) and are dispatched by worker.js on a
+# mapped existing tick -- NOT a new cron trigger, so the 5-trigger count is
+# unchanged. Each is var-gated: unset -> that dispatch is a clean no-op. Tick map
+# and cadence guards live in worker.js + dispatcher/README.md.
+GENREPLIES_WORKFLOW    = "generate_replies.yml"     # rides DETECT tick (0/8/16 UTC)
+REPLY_WORKFLOW         = "auto-reply-live.yml"       # poster ticks, hours 13-22
+CONNQUEUE_WORKFLOW     = "connection-queue-log.yml"  # poster tick, hour 12
+V2CENSUS_WORKFLOW      = "v2-census.yml"             # poster tick, hour 12 (after daily)
+REFRESHHEALTH_WORKFLOW = "refresh-health.yml"        # poster tick, hour 15
+QUOTECENSUS_WORKFLOW   = "quote-census.yml"          # poster tick, Mon hour 13
+THESISCENSUS_WORKFLOW  = "thesis-census.yml"         # poster tick, Mon hour 13

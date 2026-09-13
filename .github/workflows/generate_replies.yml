@@ -9,16 +9,6 @@ name: generate-replies
 # `generate-replies` command existed in src/main.py, but no workflow invoked
 # it, so detection captured replies and no draft was ever produced.
 on:
-  schedule:
-    # GitHub-cron BACKSTOP, ~3/day, offset +30 min from detect_replies.yml's
-    # "0 */8" so a wake here lands shortly AFTER detection has captured the
-    # latest replies into the Engagement Log. Same dispatcher-primary /
-    # cron-backstop pattern as poster.yml and detect_replies.yml: if the
-    # Cloudflare Worker drives this too, this cron is what keeps it running
-    # at all if the Worker dies. Generation is idempotent per row (it only
-    # drafts rows whose reply is captured and whose draft cell is still
-    # blank), so the exact minute it fires does not matter.
-    - cron: "30 */8 * * *"
   workflow_dispatch: {}
 concurrency:
   # Queue the next wake behind this one rather than cancel it mid-write, same

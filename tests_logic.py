@@ -15186,11 +15186,11 @@ _canary_yml = open(".github/workflows/poster-canary.yml", encoding="utf-8").read
 # the canary silently never fires and every tick dispatches the poster.
 check("worker.js canary cron prefix '20 5 ' matches a cron in wrangler.toml",
       '"20 5 * * *"' in _wrangler and 'event.cron.startsWith("20 5 ")' in _workerjs)
-# The UTC hour span must cover the ET posting window in BOTH EDT and EST.
-# poster.yml already got this right; the Worker has to agree or it dispatches
-# into hours the poster will exit as out-of-window.
-check("wrangler.toml poster cron spans the same UTC hours as poster.yml",
-      "12-23,0-4" in _wrangler and "12-23,0-4" in _poster_yml)
+# The UTC hour span must cover the ET posting window in BOTH EDT and EST. Since
+# poster.yml's GitHub schedule was stripped (Cloudflare-only, 2026-09-13), the
+# window lives ONLY in wrangler.toml's poster cron -- assert it there.
+check("wrangler.toml poster cron spans the ET window in EDT+EST",
+      "12-23,0-4" in _wrangler)
 # GitHub rejects API calls with no User-Agent, as a 403 that reads like a
 # permissions failure. Workers set no default UA.
 check("worker.js sends a User-Agent header",
@@ -15224,6 +15224,48 @@ check("poster-canary.yml grants actions: read and issues: write",
 # The 15-minute timeout killed two runs that never got a runner (2026-08-06).
 check("poster.yml timeout-minutes is 30, not the 15 that killed queuing runs",
       "timeout-minutes: 30" in _poster_yml and "timeout-minutes: 15" not in _poster_yml)
+
+# ---- Cloudflare-only scheduling / fan-out [2026-09-13] ---------------------
+# GitHub `schedule:` crons were stripped from every Worker-driven workflow --
+# GitHub's scheduled runs fired late/dropped (the daily slot up to ~5h late).
+# Cloudflare's Worker is now the SOLE scheduler; poster-canary keeps its one cron
+# as the dead-man's-switch. Each stripped workflow must keep workflow_dispatch
+# (so the Worker can still trigger it) and carry no cron. Mutation: re-add a cron
+# to any of these -> its named check fails.
+_FANOUT_STRIPPED = ["poster", "daily_cycle", "detect_replies", "account-monitor",
+    "auto-reply-live", "generate_replies", "connection-queue-log", "v2-census",
+    "refresh-health", "quote-census", "thesis-census", "auto-connect-live"]
+for _wf in _FANOUT_STRIPPED:
+    _wf_txt = open(f".github/workflows/{_wf}.yml", encoding="utf-8").read()
+    check(f"{_wf}.yml: GitHub schedule cron stripped (Cloudflare is sole scheduler)",
+          "cron:" not in _wf_txt and "schedule:" not in _wf_txt)
+    check(f"{_wf}.yml: workflow_dispatch kept so the Worker can still trigger it",
+          "workflow_dispatch:" in _wf_txt)
+# The watchdog is the ONE cron that stays -- it is the only thing that catches a
+# dead Worker (the Worker cannot detect its own death). A future strip fails here.
+check("poster-canary.yml KEEPS its GitHub cron (the sole watchdog)",
+      "cron:" in _canary_yml)
+# Each fan-out workflow: a wrangler var names its file AND worker.js dispatches
+# that var. Mutation: drop a var, or its dispatch line, -> the pair fails by name.
+_FANOUT_VARS = {
+    "GENREPLIES_WORKFLOW": "generate_replies.yml",
+    "REPLY_WORKFLOW": "auto-reply-live.yml",
+    "CONNQUEUE_WORKFLOW": "connection-queue-log.yml",
+    "V2CENSUS_WORKFLOW": "v2-census.yml",
+    "REFRESHHEALTH_WORKFLOW": "refresh-health.yml",
+    "QUOTECENSUS_WORKFLOW": "quote-census.yml",
+    "THESISCENSUS_WORKFLOW": "thesis-census.yml",
+}
+for _fo_var, _fo_file in _FANOUT_VARS.items():
+    check(f"wrangler.toml declares {_fo_var} = {_fo_file}",
+          _fo_var in _wrangler and f'"{_fo_file}"' in _wrangler)
+    check(f"worker.js dispatches env.{_fo_var}",
+          f"env.{_fo_var}" in _workerjs)
+# The fan-out cadence guards are clock-derived and fail-closed like the connector:
+# a garbage event.scheduledTime -> getUTCHours()/getUTCDay() NaN -> every guard
+# false -> skip (never a surprise dispatch).
+check("worker.js fan-out derives hour+weekday from event.scheduledTime",
+      "getUTCHours()" in _workerjs and "getUTCDay()" in _workerjs)
 
 # ---- P78 anti-drift: docs/scoring_mechanism_map.md's "Author weekly cap" ----
 # guards-table row must name the function, not a line number that WILL drift.

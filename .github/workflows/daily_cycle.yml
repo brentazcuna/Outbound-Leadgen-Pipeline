@@ -1,10 +1,5 @@
 name: daily-cycle
 on:
-  schedule:
-    # 06:00 ET. Cron is UTC and does not track DST: 10:00 UTC = 06:00 EDT
-    # (summer). In winter this fires at 05:00 EST, which is acceptable for a
-    # pre-window stage; tighten to 11:00 UTC in November if it matters.
-    - cron: "0 10 * * *"
   workflow_dispatch:
     inputs:
       force:

@@ -22,8 +22,6 @@ on:
   # until 15:30 rather than assuming punctuality. If it runs before the cycle,
   # it simply re-publishes yesterday's numbers -- wrong-looking, not harmful,
   # and fixed by dispatching it again.
-  schedule:
-    - cron: "30 15 * * *"
 jobs:
   refresh:
     runs-on: ubuntu-latest

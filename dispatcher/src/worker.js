@@ -263,6 +263,45 @@ export default {
         ctx.waitUntil(dispatch(env, token, env.CONNECT_WORKFLOW));
       }
     }
+
+    // FAN-OUT [2026-09-13]. Cloudflare is now the SOLE scheduler: the GitHub
+    // `schedule:` crons on all of these were stripped (unreliable -- daily fired
+    // up to ~5h late). Each rides an existing tick as a SEPARATE waitUntil (a
+    // failure never touches the poster) and is var-gated (a deploy missing the
+    // var is a clean no-op, never a 404 alert). Cadence guards derive from
+    // event.scheduledTime; a garbage clock -> getUTCHours() NaN -> every guard
+    // false -> skip, the same fail-closed direction as the connector above.
+    // NOTE this adds DISPATCHES per tick, not cron TRIGGERS -- still 5 triggers,
+    // so the per-Worker cron ceiling never binds. Tick map: dispatcher/README.md.
+    //
+    // generate_replies rides the DETECTION tick (0/8/16 UTC = its old `30 */8`).
+    if (workflow === env.DETECT_WORKFLOW && env.GENREPLIES_WORKFLOW) {
+      ctx.waitUntil(dispatch(env, token, env.GENREPLIES_WORKFLOW));
+    }
+    // The rest ride poster ticks on their mapped UTC hour / weekday.
+    if (workflow === env.POSTER_WORKFLOW) {
+      const now = new Date(event.scheduledTime);
+      const h = now.getUTCHours();
+      const day = now.getUTCDay(); // 0=Sun..1=Mon; NaN -> all comparisons false
+      if (env.REPLY_WORKFLOW && h >= 13 && h <= 22) {
+        ctx.waitUntil(dispatch(env, token, env.REPLY_WORKFLOW)); // was 9,39 13-22
+      }
+      if (env.CONNQUEUE_WORKFLOW && h === 12) {
+        ctx.waitUntil(dispatch(env, token, env.CONNQUEUE_WORKFLOW)); // was 17 12
+      }
+      if (env.V2CENSUS_WORKFLOW && h === 12) {
+        ctx.waitUntil(dispatch(env, token, env.V2CENSUS_WORKFLOW)); // was 0 11, now after daily
+      }
+      if (env.REFRESHHEALTH_WORKFLOW && h === 15) {
+        ctx.waitUntil(dispatch(env, token, env.REFRESHHEALTH_WORKFLOW)); // was 30 15
+      }
+      if (env.QUOTECENSUS_WORKFLOW && h === 13 && day === 1) {
+        ctx.waitUntil(dispatch(env, token, env.QUOTECENSUS_WORKFLOW)); // was 0 13 Mon
+      }
+      if (env.THESISCENSUS_WORKFLOW && h === 13 && day === 1) {
+        ctx.waitUntil(dispatch(env, token, env.THESISCENSUS_WORKFLOW)); // was 0 13 Mon
+      }
+    }
   },
 
   /**
