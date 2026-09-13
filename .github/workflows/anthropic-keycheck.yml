@@ -1,0 +1,18 @@
+name: anthropic-keycheck (temp probe)
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: List models (free)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          set +e
+          echo "raw_len=${#ANTHROPIC_API_KEY}"
+          echo "prefix=${ANTHROPIC_API_KEY:0:14}"
+          http=$(curl -sS -o /tmp/out.json -w "%{http_code}" https://api.anthropic.com/v1/models -H "x-api-key: $ANTHROPIC_API_KEY" -H "anthropic-version: 2023-06-01")
+          echo "curl_rc=$? http_code=$http"
+          head -c 250 /tmp/out.json 2>/dev/null; echo
