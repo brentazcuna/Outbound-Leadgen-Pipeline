@@ -1,0 +1,39 @@
+name: Deploy dispatcher (Cloudflare Worker)
+
+# Auto-deploy the Cloudflare Worker whenever dispatcher/ changes on master, so
+# the deployed Worker ALWAYS matches the repo -- code AND [vars]. This ends the
+# manual dashboard-paste + var-drift cycle (a stale hand-paste is exactly how a
+# fan-out shipped to the repo but not to Cloudflare, 2026-09-13).
+#
+# `wrangler deploy` installs fine on GitHub's Ubuntu runners (the >20 MiB TLS
+# failure is only the local dev box). It applies dispatcher/wrangler.toml's
+# [vars] on every deploy; the GH_TOKEN SECRET is set out-of-band
+# (`wrangler secret put` / dashboard) and is NOT touched by a deploy, so it
+# persists. Never put GH_TOKEN in wrangler.toml -- it is a secret, not a var.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "dispatcher/**"
+  workflow_dispatch: {}   # manual re-deploy (used to push the first fan-out live)
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-dispatcher
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: wrangler deploy
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: dispatcher
+          command: deploy
