@@ -12906,6 +12906,52 @@ _sv_with_column([])
 check("recent_scraped_counts: empty tab -> []",
       _rl.recent_scraped_counts(10) == [], _rl.recent_scraped_counts(10))
 
+# --- B (#319): generation pacing -- recent_generated_counts + limit_from_survivors
+# Reader: OK-cycle survivor counts (Comments_Generated, column O / index 14),
+# oldest-first, non-OK / blank / non-numeric rows skipped. Offline: sheets.get_values
+# stubbed and restored. limit_from_survivors is PURE (no I/O).
+from src.generation import limit_from_survivors as _lfs, _median as _med
+
+def _gen_rows(pairs):
+    """Stand in for sheets.get_values answering recent_generated_counts' A2:O
+    read: (cycle_status, generated) pairs -> a full-width row with status at
+    index 1 and generated at index 14, matching append()'s column order."""
+    def _row(status, gen):
+        r = ["2026-09-10", status, "lanes"] + [""] * 12
+        r[14] = gen
+        return r
+    sheets.get_values = lambda rng: [_row(s, g) for s, g in pairs]
+
+_gen_saved_gv = sheets.get_values
+try:
+    _gen_rows([("OK", "20"), ("FAILED", "3"), ("OK", ""), ("OK", "13"),
+               ("TRIAGE", "x"), ("OK", "11")])
+    check("recent_generated_counts: OK-cycle numeric survivors only, oldest-first",
+          _rl.recent_generated_counts(10) == [20, 13, 11], _rl.recent_generated_counts(10))
+    _gen_rows([("OK", "30"), ("OK", "25"), ("OK", "20"), ("OK", "13"), ("OK", "11")])
+    check("recent_generated_counts: caps at `limit`, keeping the MOST RECENT ones",
+          _rl.recent_generated_counts(3) == [20, 13, 11], _rl.recent_generated_counts(3))
+    _gen_rows([])
+    check("recent_generated_counts: empty tab -> []",
+          _rl.recent_generated_counts(10) == [], _rl.recent_generated_counts(10))
+finally:
+    sheets.get_values = _gen_saved_gv
+
+# limit_from_survivors (PURE): cold-start -> cap; else clamp(round(margin*median), floor, cap).
+check("B: cold start (< min_history usable cycles) feeds the full cap",
+      _lfs([11, 13], cap=45, min_history=3) == 45)
+check("B: typical diversity-bound survivors pace WELL below the cap",
+      _lfs([20, 17, 13, 11, 13, 11, 11], cap=45) == 20,   # median 13 -> round(16.9)=17 -> floor 20
+      _lfs([20, 17, 13, 11, 13, 11, 11], cap=45))
+check("B: a healthy-diversity run loosens the limit back toward the cap",
+      _lfs([30, 34, 32, 30, 33], cap=45) == 42,            # median 32 -> round(41.6)=42
+      _lfs([30, 34, 32, 30, 33], cap=45))
+check("B: the limit never exceeds the cap", _lfs([50, 60, 55], cap=45) == 45)
+check("B: the floor guards against a throttle spiral (low median still feeds >= floor)",
+      _lfs([5, 6, 7], cap=45) == 20)
+check("B: _median handles even and odd lengths",
+      _med([1, 3]) == 2.0 and _med([1, 2, 3]) == 2.0 and _med([]) == 0.0)
+
 # --- the SCRAPE_REGIME_START cutoff ----------------------------------------
 # The 2026-08-11 incident this exists for: pre-08-05 cycles ran postedLimit=
 # month at ~384 records, post-08-05 run 24h at ~53-97. Mixing them put the

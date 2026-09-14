@@ -45,6 +45,25 @@ NOTES_CAP = 2000
 _SCRAPED_RANGE = "A2:D"
 _RUN_DATE_IDX, _SCRAPED_IDX = 0, 3
 
+# [B, #319] Generation pacing reads Comments_Generated (column O, index 14 of
+# append()'s row -- the per-cycle SURVIVOR count) over recent OK cycles, to size
+# the generation limit to what the batch's diversity actually survives instead
+# of the whole daily cap (see generation.recommended_limit). B (cycle_status) is
+# read too so a FAILED/TRIAGE row -- whose generated cell is blank or partial and
+# does not represent a real diversity ceiling -- is excluded. Index 14 is
+# hardcoded with this note exactly as _SCRAPED_IDX=3 is; append()'s row order is
+# the single source and a reorder there moves both.
+_GENERATED_RANGE = "A2:O"
+_STATUS_IDX, _GENERATED_IDX = 1, 14
+
+# Trailing OK cycles the survivor median is taken over, and the minimum usable
+# history before pacing engages at all. Same fail-open convention as the scrape
+# volume floor (SCRAPE_VOLUME_MIN_HISTORY): below MIN_HISTORY, a thin Run_Log and
+# a genuinely low survivor rate are indistinguishable, so recommended_limit falls
+# back to the full cap rather than throttling a pipeline it cannot yet measure.
+GEN_LIMIT_WINDOW = 7
+GEN_LIMIT_MIN_HISTORY = 3
+
 # #281 cost_per_post: the trailing window, in ET days, over which spend is
 # divided by posted comments. The read must reach column A (run_date) AND the
 # derived cost_total cell (#280). Both bounds are DERIVED from
@@ -258,6 +277,37 @@ def recent_scraped_counts(limit: int = SCRAPE_VOLUME_WINDOW) -> list[int]:
                 continue
         try:
             values.append(int(str(row[_SCRAPED_IDX]).strip()))
+        except (ValueError, TypeError):
+            continue
+    return values[-limit:] if limit > 0 else []
+
+
+def recent_generated_counts(limit: int = GEN_LIMIT_WINDOW) -> list[int]:
+    """READ-ONLY [B, #319]: up to `limit` trailing PARSEABLE Comments_Generated
+    (survivor) values from OK cycles, oldest first / most recent last. Reads
+    sheets.get_values only -- never writes, never touches any other tab.
+
+    OK-cycle only: a FAILED or TRIAGE row carries a blank or partial generated
+    cell (the cycle did not complete Stage 3 normally), which is not a diversity
+    ceiling and would bias the median. NO regime filter, unlike
+    recent_scraped_counts: survivor counts are bounded by closer-diversity, not
+    by postedLimit, so an old row is still comparable.
+
+    Same fail-open posture as recent_scraped_counts: blanks and non-numeric junk
+    are skipped, a short or empty tab returns fewer than `limit` values (or []),
+    and it never raises on malformed CONTENT. A transport/API failure from
+    sheets.get_values propagates; recommended_limit swallows it so a Sheets blip
+    never aborts the cycle over a pacing metric."""
+    rows = sheets.get_values(f"{RUN_LOG_TAB}!{_GENERATED_RANGE}")
+    values: list[int] = []
+    for row in rows:
+        if not row or len(row) <= _GENERATED_IDX:
+            continue
+        status = str(row[_STATUS_IDX]).strip().upper() if len(row) > _STATUS_IDX else ""
+        if status != "OK":
+            continue
+        try:
+            values.append(int(str(row[_GENERATED_IDX]).strip()))
         except (ValueError, TypeError):
             continue
     return values[-limit:] if limit > 0 else []

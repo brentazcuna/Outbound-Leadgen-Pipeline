@@ -273,6 +273,13 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
         return summary
 
     main.generation.run = fake_generation_run
+    # [B, #319] main.daily() now paces the batch with generation.recommended_limit(
+    # cfg) (reads recent survivor counts from Run_Log) instead of cfg.daily_post_cap
+    # directly. Stub it to a DISTINCTIVE value (13, != daily_post_cap 17, != the
+    # mock's generated 7) so the wiring assertion proves main.daily pipes
+    # recommended_limit's RESULT into generation.run, not the cap or a hardcode.
+    # The real pacing math (limit_from_survivors) is unit-tested in tests_logic.py.
+    main.generation.recommended_limit = lambda cfg: 13
 
     # Counted for the same reason as generation: main.daily() writes Run_Log from
     # a `finally`, so a bug that abandons the cycle after Stage 3 still produces
@@ -569,12 +576,13 @@ check("I gate OFF: Stage-3 notes are absent (no bookkeeping is claimed)",
 appended, alerts, exit_code = run_daily_capturing(inject=None, gen_enabled=True)
 check("I gate ON: generation.run IS called",
       appended["_gen_calls"] == 1, f"gen_calls={appended['_gen_calls']}")
-# [#433] Generation is paced to the daily post cap, not the whole eligible
-# backlog. _FakeCfg.daily_post_cap is 17 (deliberately not 25), so this fails
-# for a mutant that drops the limit (None), hardcodes a number, or reads the
-# wrong Config key.
-check("I gate ON: generation.run is paced with limit=cfg.daily_post_cap (#433)",
-      appended["_gen_limit"] == 17, f"gen_limit={appended['_gen_limit']}")
+# [B, #319] Generation is paced with generation.recommended_limit(cfg), NOT the
+# raw daily cap. recommended_limit is stubbed to 13 (see the harness), distinct
+# from daily_post_cap 17 and the mock's generated 7, so this fails for a mutant
+# that drops the limit (None), hardcodes a number, or reverts to passing the cap
+# directly. The pacing math itself is unit-tested in tests_logic.py.
+check("I gate ON: generation.run is paced with generation.recommended_limit(cfg) (#319)",
+      appended["_gen_limit"] == 13, f"gen_limit={appended['_gen_limit']}")
 check("I gate ON: the real generated count reaches Run_Log",
       appended.get("counts", {}).get("generated") == 7, str(appended.get("counts")))
 check("I gate ON: no skip note is written",

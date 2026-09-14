@@ -313,26 +313,34 @@ def daily() -> None:
                          "not a breaker). Scrape and scoring ran normally.")
         else:
             _snap = claude_api.snapshot_cache_stats()
-            # [#433] Pace generation to the daily post cap instead of draining
-            # the whole eligible backlog in one batch. B4 (generation.run) trips
-            # at dropped/workable > 0.5, and the diversity guards it counts are
-            # CUMULATIVE across the batch: closer_counts is seeded from the last
-            # 100 approved and then incremented in-batch (generation.py, "updated
-            # in-batch"), so each accepted comment pushes its scaffold toward the
-            # P57 reuse cap and every later candidate on that scaffold fails. The
-            # drop RATE therefore rises with batch size. Run 34362453861
-            # (2026-09-09) attempted all 56 eligible rows, queued 25 survivors (a
-            # full day's cap), and still failed the cycle on 31/56 = 55% dropped,
-            # ~29 of them P57 scaffold-reuse. Nothing beyond the cap can post that
-            # day anyway, and the surplus is not lost: rows past the ceiling come
-            # back as held_back and are re-attempted next cycle (a low-supply day
-            # draws on the prior day's held-back pool -- automatic burst
-            # smoothing). The cap is the natural ceiling because it is exactly
-            # what one ET day can put out; a margin was considered and rejected
-            # as pure queue bloat (real posting throughput is already below the
-            # cap). The P57/P73/P59 cap CONSTANTS are deliberately untouched --
-            # loosening those is a separate Derek voice call (see #433).
-            gen_summary = generation.run(cfg, limit=cfg.daily_post_cap)
+            # [B, #319] Pace generation to what the batch's diversity actually
+            # SURVIVES, not the full daily cap. [#433] first paced to the cap
+            # (limit=cfg.daily_post_cap) on the reasoning that the cap is "what one
+            # ET day can put out." Run_Log disproved that: survivors are
+            # closer-DIVERSITY-bound (the P57 ceiling, ~11-20/day through Sep 2026)
+            # far below the cap (45), so feeding the full cap generates ~25-34 rows
+            # that CANNOT survive -- each is generated, fails P57, and is dropped,
+            # paying its whole regen budget for nothing, and its Scored Posts row
+            # stays Not_Queued so the next cycle re-reads and re-pays it. That is
+            # the wasted spend behind the 2026-09 B4 ratchet (~90% of drops P57).
+            #
+            # recommended_limit reads the recent survivor median from Run_Log and
+            # feeds ~30% more than that (see generation.GEN_LIMIT_MARGIN/_FLOOR).
+            # This changes NO posting throughput -- survivors are diversity-bound
+            # below the limit, so the same ~11-20 post either way -- it only
+            # converts the doomed-but-paid surplus into never-attempted held_back
+            # rows that carry forward at $0 (the same carry-forward the cap already
+            # relied on). It SELF-SCALES: as A1 (#319) or better scraping raises
+            # the survival rate, the median rises and the limit loosens back toward
+            # the cap, so a future 50-100/day supply is not throttled. Cold start /
+            # Sheets error -> the full cap (pre-B behaviour). The P57/P73/P59 cap
+            # CONSTANTS are still untouched -- loosening those is a Derek voice call
+            # (see #319).
+            gen_limit = generation.recommended_limit(cfg)
+            gen_summary = generation.run(cfg, limit=gen_limit)
+            if gen_limit < cfg.daily_post_cap:
+                notes.append(f"generation paced to {gen_limit} "
+                             f"(recent-survivor median; cap {cfg.daily_post_cap})")
             cost_generation = _stage_cost(_snap)
             counts["generated"] = gen_summary["generated"]
             if gen_summary.get("expired_marked"):

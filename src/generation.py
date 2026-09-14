@@ -25,6 +25,7 @@ import anthropic
 
 from . import action_tier
 from . import config as config_mod
+from . import run_log
 from . import sheets
 from .claude_api import complete_json
 from .config import Config
@@ -1207,6 +1208,76 @@ def eligible_funnel(*, catch_fm1: bool = False) -> tuple[list[dict], dict]:
         "fm1_halted": fm1_halted,
         "fm1_detail": fm1_detail,
     }
+
+
+# [B, #319] Generation pacing. margin and floor are JUDGMENT MARGINS, not
+# measurements -- same status as run_log.SCRAPE_VOLUME_TRIP_FRACTION and
+# apify_client.B7_HEADROOM. The mechanism they serve: survivors are
+# closer-DIVERSITY-bound (feeding 39 rows vs 15 both yield ~11 survivors -- the
+# P57 ceiling caps them regardless of batch size), so any row fed past that
+# ceiling cannot survive; it is generated, fails P57, and is DROPPED, paying its
+# full regen budget for nothing (and its Scored Posts row stays Not_Queued, so
+# next cycle re-reads and re-pays it). Feeding only slightly more than recently
+# survived converts those doomed-but-paid rows into never-attempted held_back
+# rows: same rows carry forward, $0 spent this cycle. This does NOT change how
+# many post (survivors are diversity-bound below the limit) -- only the waste.
+#
+# margin 1.3: feed 30% more than the recent median survivor count, so the
+# score-sorted top rows have headroom and a mild upswing (or A1 raising the
+# survival rate) is not throttled. floor 20: a spiral guard -- the limit must
+# stay above the observed survivor ceiling (~11-20) so survivors are never
+# LIMIT-bound (which would feed the median down into a throttle spiral), and it
+# is also >= realistic posting throughput so the poster is never starved.
+# Re-tune both once post-A1 survival rates have accumulated in Run_Log; they are
+# starting guesses, not calibrated.
+GEN_LIMIT_MARGIN = 1.3
+GEN_LIMIT_FLOOR = 20
+
+
+def _median(xs: list[int]) -> float:
+    """PURE: median of a non-empty list; 0.0 for an empty one."""
+    s = sorted(xs)
+    n = len(s)
+    if n == 0:
+        return 0.0
+    mid = n // 2
+    return float(s[mid]) if n % 2 else (s[mid - 1] + s[mid]) / 2
+
+
+def limit_from_survivors(recent: list[int], cap: int,
+                         margin: float = GEN_LIMIT_MARGIN,
+                         floor: int = GEN_LIMIT_FLOOR,
+                         min_history: int = run_log.GEN_LIMIT_MIN_HISTORY) -> int:
+    """PURE [B, #319]: how many top-scored rows to feed generation this cycle,
+    given `recent` survivor counts (oldest-first) and the daily post `cap`.
+
+    COLD START: fewer than min_history usable cycles -> return `cap` unchanged.
+    A thin Run_Log and a genuinely low survivor rate are indistinguishable, so
+    fail OPEN to the pre-B behaviour (feed the full cap) rather than throttle a
+    pipeline we cannot yet measure -- the same fail-open default the scrape
+    volume floor takes below its own MIN_HISTORY.
+
+    Otherwise: round(margin * median(recent)), clamped to [floor, cap]. Always
+    <= cap (never generates more than one ET day can post) and always >= floor
+    (the spiral guard). See the module constants above for why margin and floor
+    are what they are."""
+    if len([x for x in recent]) < min_history:
+        return cap
+    target = round(margin * _median(recent))
+    return max(floor, min(cap, target)) if floor <= cap else cap
+
+
+def recommended_limit(cfg: Config) -> int:
+    """[B, #319] The paced generation limit for THIS cycle: read recent survivor
+    counts from Run_Log and size the batch to them (limit_from_survivors). Reads
+    only; fail-open on a Sheets error -- a pacing metric must never abort the
+    cycle, so any transport failure falls back to the full daily cap (pre-B
+    behaviour), exactly the cold-start default."""
+    try:
+        recent = run_log.recent_generated_counts()
+    except Exception:  # noqa: BLE001 -- pacing is best-effort; never lose the cycle
+        return cfg.daily_post_cap
+    return limit_from_survivors(recent, cfg.daily_post_cap)
 
 
 def run(cfg: Config, limit: int | None = None) -> dict:
