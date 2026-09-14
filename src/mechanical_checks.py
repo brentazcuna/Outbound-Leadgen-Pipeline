@@ -584,6 +584,32 @@ def check_closer_novelty(text: str, prior_counts: dict[str, int],
     return CheckResult(ok=True)
 
 
+def saturated_closers(prior_counts: dict[str, int],
+                      max_reuse: int = CLOSER_MAX_REUSE) -> list[str]:
+    """PURE [A1, #319]: the closer opening-bigrams that have ALREADY hit the
+    reuse cap in the current census -- exactly the set check_closer_novelty
+    would reject. Any comment whose closer opens with one of these is a
+    guaranteed P57 drop.
+
+    This is the prevention counterpart to the gate, and it exists to break the
+    P57 ratchet's spend+drop cost, not to change what the gate does. Today the
+    generator writes every first attempt BLIND to the census: it learns a stem
+    is dead only from the regen feedback AFTER a failed, paid attempt, and with
+    a small stem vocabulary it rediscovers the same handful of dead openings day
+    after day (the 2026-09 survivor slide 30->11, ~90% of drops P57). Handing
+    the generator this list up front lets it dodge the dead openings on attempt
+    0 instead of burning a regeneration on each -- the gate still enforces,
+    unchanged, so a stem that slips through is caught exactly as before.
+
+    Sorted by descending count then bigram: deterministic for the prompt, and a
+    caller that caps the list shows the WORST offenders first. Returns the bare
+    bigrams ('what have', 'curious what'); the generation surface is where they
+    are wrapped into the avoid-instruction (build_generation_user's caller)."""
+    return [sig for sig, n in sorted(prior_counts.items(),
+                                     key=lambda kv: (-kv[1], kv[0]))
+            if n >= max_reuse]
+
+
 # --- P59: closer-family concentration (the primary repetition guard) --------
 # Derek, 2026-07-26: "What have you seen work?" / "What approaches have you
 # found successful?" / "Which strategies seem to stick?" look different to a

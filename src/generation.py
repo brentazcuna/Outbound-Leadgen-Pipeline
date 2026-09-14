@@ -41,7 +41,8 @@ from .mechanical_checks import (COMMENT_SOFT_MAX_WORDS, check_closer_families,
                                 check_vp_why_not,
                                 closer_signature, family_allowance,
                                 family_share_report, over_soft_length,
-                                rule5_flags, slop_flags, uses_thesis_vocabulary)
+                                rule5_flags, saturated_closers, slop_flags,
+                                uses_thesis_vocabulary)
 
 RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_43.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
@@ -802,10 +803,32 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             )
         else:
             call_system = system
-            # [#358] The first-attempt message is the shared contract; the regen-
-            # feedback suffix is production-only and appended on top (the harnesses
-            # never retry, so they use build_generation_user's output unchanged).
-            user = build_generation_user(row) + (
+            # [A1, #319] Hand the generator the closer openings that are ALREADY
+            # saturated in the census, so it avoids a guaranteed P57 drop on
+            # attempt 0 instead of discovering each dead stem via a paid regen
+            # (the ratchet's spend+drop cost). Production-only, exactly like the
+            # regen-feedback suffix: appended here in _generate_one, NOT in the
+            # shared build_generation_user contract, so the offline harnesses
+            # (#358) still measure the prompt unchanged. The gate
+            # (check_closer_novelty) is untouched -- this only lets generation
+            # dodge it up front; a stem that slips through still fails exactly as
+            # before. Capped so a pathological census cannot bloat the prompt;
+            # saturated_closers sorts worst-first, so the cap keeps the most
+            # over-used openings. P61-safe: a NEGATIVE (avoid) list, not an
+            # example to copy.
+            avoid = saturated_closers(closer_counts or {})[:15]
+            avoid_clause = (
+                "\n\nAVOID opening your closing sentence with any of these -- they "
+                "are over-used in recent comments, so a closer that opens with one "
+                "is regenerated [P57]: "
+                + ", ".join(f'"{s}..."' for s in avoid)
+                + ". Open your close a different way."
+            ) if avoid else ""
+            # [#358] The first-attempt message is the shared contract; the avoid
+            # clause and the regen-feedback suffix are production-only and appended
+            # on top (the harnesses never retry, so they use build_generation_user's
+            # output unchanged).
+            user = build_generation_user(row) + avoid_clause + (
                 f"\n\nPrior draft failed mechanical checks: {feedback}. Fix those specifically."
                 if feedback else ""
             )

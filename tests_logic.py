@@ -4620,6 +4620,47 @@ try:
 finally:
     _gen217.complete_json = _o_slopwire
 
+# --- A1 (#319): saturated-closer avoid-list fed to the generator up front -----
+# The prevention counterpart to check_closer_novelty: hand the generator the
+# closer openings already at the P57 reuse cap so it dodges a guaranteed drop on
+# attempt 0 instead of burning a regen rediscovering each dead stem. The gate is
+# unchanged -- these checks pin that the RIGHT set is computed and that it
+# actually reaches the prompt (census-driven, not always-on).
+from src.mechanical_checks import saturated_closers as _sat
+from src import generation as _genA1
+
+check("A1: saturated_closers returns only bigrams at/over the cap, worst-first",
+      _sat({"what have": 2, "curious what": 1, "when you": 3}) == ["when you", "what have"])
+check("A1: a bigram below the cap is not saturated", _sat({"a b": 1}) == [])
+check("A1: an empty census yields no saturated openings", _sat({}) == [])
+check("A1: the cap is honoured (max_reuse=3 spares a 2-use bigram)",
+      _sat({"what have": 2, "when you": 3}, max_reuse=3) == ["when you"])
+# Wiring, BEHAVIOURALLY: capture the user message _generate_one sends and assert
+# the avoid clause (naming the dead bigram) is PRESENT for a saturated census and
+# ABSENT for a clean one. Same mocked-seam technique as the rule5/P56 blocks;
+# delete the avoid_clause and the positive check flips red, make it unconditional
+# and the negative check flips red.
+_o_a1 = _genA1.complete_json
+try:
+    _a1_cfg = _NS2(regen_max_cycles=2)
+    _a1_rows = [_srow("https://x/a1-1")]
+    _a1_good = _p59_base + " The part I keep circling is what holds once the coaches leave."
+    _a1_cap = {}
+    def _a1_mock(s, u, max_tokens=2000):
+        _a1_cap["user"] = u
+        return {"comment": _a1_good}
+    _genA1.complete_json = _a1_mock
+    _genA1.generate_comments(_a1_rows, _a1_cfg, prior_closers={"what have": 2})
+    check("A1: wiring -- a saturated census puts the avoid-list (with the dead bigram) in the prompt",
+          "AVOID opening your closing sentence" in _a1_cap.get("user", "")
+          and '"what have..."' in _a1_cap.get("user", ""), _a1_cap.get("user", "")[-160:])
+    _a1_cap.clear()
+    _genA1.generate_comments(_a1_rows, _a1_cfg, prior_closers={})
+    check("A1: wiring -- a clean census adds NO avoid-list (clause is census-driven, not always-on)",
+          "AVOID opening your closing sentence" not in _a1_cap.get("user", ""), _a1_cap.get("user", "")[-160:])
+finally:
+    _genA1.complete_json = _o_a1
+
 # --- #221, from #220: non-fatal SOFT word cap (95) ---------------------------
 # Pure seam first: over_soft_length is a plain word-count predicate and the
 # hard 20-150 bound in check_comment is UNCHANGED by this ticket -- both
