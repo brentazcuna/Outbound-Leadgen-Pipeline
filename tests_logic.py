@@ -4570,6 +4570,56 @@ try:
 finally:
     _gen217.complete_json = _o_r5wire
 
+# --- stop-slop: report-only intensifier-adverb flags (slop_flags) ------------
+# REPORT-ONLY, same contract as rule5_flags: these never gate, so the paired
+# assertion is that check_comment() still PASSES the same text. Each positive
+# case is the red-green pair for one detection path; the negative cases pin the
+# proxy's deliberate scope (adverbs only; "genuinely" owned by rule5).
+from src.mechanical_checks import slop_flags as _slop
+
+check("slop: clean text produces no flags",
+      _slop("The rollout is real and most districts stop at the training day.") == [])
+check("slop: 'actually' is flagged",
+      _slop("The follow-through is where it actually slips away.") == ["adverb: actually"])
+check("slop: 'just' is flagged",
+      _slop("It is just about what holds after the coaches leave.") == ["adverb: just"])
+check("slop: distinct adverbs each flag once, in order of appearance",
+      _slop("It really is just the same problem.") == ["adverb: really", "adverb: just"])
+check("slop: a repeated adverb is reported once, not per-occurrence",
+      _slop("just this, just that, just the other thing") == ["adverb: just"])
+check("slop: 'genuinely' is NOT a slop flag (rule5 owns it; one tell one home)",
+      _slop("This is a genuinely hard problem.") == [])
+check("slop: report-only -- check_comment still PASSES text a slop flag fires on (never a gate)",
+      check_comment(_p59_base + " The follow-through is where it actually slips over time.").ok,
+      str(check_comment(_p59_base + " The follow-through is where it actually slips over time.").failures))
+# Wiring, BEHAVIOURALLY: same mocked-seam technique as the rule5 block above --
+# assert the report-only SLOP FLAGS segment appears on family_note when an
+# accepted comment carries an intensifier adverb, and does NOT when the batch is
+# clean. Delete the slop block from generate_comments and the positive case
+# flips red; make the segment unconditional and the negative case flips red.
+_o_slopwire = _gen217.complete_json
+try:
+    _sl_cfg = _NS2(regen_max_cycles=2)
+    _sl_rows = [_srow("https://x/sl-1"), _srow("https://x/sl-2")]
+    _sl_clean = (_p59_base + " The part I keep circling is what holds once the "
+                 "coaches leave the building for good.")
+    _sl_adverb = (_p59_base + " The follow-through is where it actually slips away "
+                  "once the outside support winds down for the year.")
+    _sl_pos = [{"comment": _sl_clean}, {"comment": _sl_adverb}]
+    _gen217.complete_json = lambda s, u, max_tokens=2000: _sl_pos.pop(0)
+    _e6, _d6, _m6, _p6, _fam6, _v6 = _gen217.generate_comments(_sl_rows, _sl_cfg)
+    check("slop: wiring -- an accepted comment with an intensifier adverb surfaces the SLOP FLAGS segment",
+          len(_e6) == 2 and "SLOP FLAGS (report-only)" in _fam6 and "adverb: actually" in _fam6, _fam6)
+    _sl_clean2 = (_p59_base + " Curious what your strongest sites do differently when "
+                  "the calendar gets tight in the messy middle stretch.")
+    _sl_neg = [{"comment": _sl_clean}, {"comment": _sl_clean2}]
+    _gen217.complete_json = lambda s, u, max_tokens=2000: _sl_neg.pop(0)
+    _e6, _d6, _m6, _p6, _fam6, _v6 = _gen217.generate_comments(_sl_rows, _sl_cfg)
+    check("slop: wiring -- a clean batch produces NO SLOP FLAGS segment (flag-driven, not unconditional)",
+          len(_e6) == 2 and "SLOP FLAGS" not in _fam6, _fam6)
+finally:
+    _gen217.complete_json = _o_slopwire
+
 # --- #221, from #220: non-fatal SOFT word cap (95) ---------------------------
 # Pure seam first: over_soft_length is a plain word-count predicate and the
 # hard 20-150 bound in check_comment is UNCHANGED by this ticket -- both

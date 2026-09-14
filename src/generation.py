@@ -41,7 +41,7 @@ from .mechanical_checks import (COMMENT_SOFT_MAX_WORDS, check_closer_families,
                                 check_vp_why_not,
                                 closer_signature, family_allowance,
                                 family_share_report, over_soft_length,
-                                rule5_flags, uses_thesis_vocabulary)
+                                rule5_flags, slop_flags, uses_thesis_vocabulary)
 
 RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_43.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
@@ -584,6 +584,24 @@ def generate_comments(rows: list[dict], cfg: Config,
         family_note += (
             f" | RULE5 FLAGS (report-only) {len(rule5_hits)}: "
             + "; ".join(f"{name} [{', '.join(flags)}]" for name, flags in rule5_hits[:6])
+        )
+
+    # [stop-slop] Intensifier-adverb tells (slop_flags), REPORT-ONLY -- same
+    # optional-segment convention and same posture as the RULE5 block above:
+    # appended only when at least one accepted comment carries an intensifier
+    # adverb, never gates a comment, and the prompt's plain-register note is the
+    # place these are actually reduced. Surfaced so Derek's live review sees the
+    # adverb rate per batch rather than reading every comment by hand, and so a
+    # drift up (or the prompt guidance NOT taking) is visible in Run_Log.
+    slop_hits = [
+        (e["row"]["Author_Name"], flags)
+        for e in entries
+        if (flags := slop_flags(e["comment"]))
+    ]
+    if slop_hits:
+        family_note += (
+            f" | SLOP FLAGS (report-only) {len(slop_hits)}: "
+            + "; ".join(f"{name} [{', '.join(flags)}]" for name, flags in slop_hits[:6])
         )
 
     # P67: value-proposition spread, REPORTED ONLY -- never a gate. Rubric 2f
