@@ -22,12 +22,16 @@ from . import ledger, sheets
 from .core import (RUN_LOG_TAB, RUBRIC_VERSION, SCORING_RUBRIC_VERSION,
                     RUN_LOG_COST_COLUMNS, col_letter)
 
-# 26 original columns + the six cost columns (#278, 2026-08-21) -- DERIVED
-# from RUN_LOG_COST_COLUMNS, not a second literal, so the width and the
-# column list cannot drift apart the way PR #54 let a pacing default and
-# the sheet's own value drift. Value tickets #279-281 fill these in; this
-# prefactor only reserves the positions and writes them blank.
-RUN_LOG_WIDTH = 26 + len(RUN_LOG_COST_COLUMNS)
+# 26 original columns + the six cost columns (#278, 2026-08-21) + one
+# trailing Regen_Dropped column (#319, 2026-09-15) -- the width is DERIVED
+# (not a second literal) so it and the column list cannot drift apart the
+# way PR #54 let a pacing default and the sheet's own value drift. Value
+# tickets #279-281 filled the cost cells in; this prefactor only reserves the
+# positions and writes them blank. Regen_Dropped goes LAST, after the cost
+# block (sheet column AG, 0-based 32), so no hardcoded index in this file
+# (_SCRAPED_IDX=3, _GENERATED_IDX=14, _COST_TOTAL_IDX=31) and no historical
+# row alignment shifts -- append-never-insert.
+RUN_LOG_WIDTH = 26 + len(RUN_LOG_COST_COLUMNS) + 1
 
 ALERT_TITLE_PREFIX = "[HuddleUp pipeline]"
 ALERT_TIMEOUT = 30
@@ -215,6 +219,14 @@ def append(run_date: str, cycle_status: str, lanes: str, counts: dict,
     if cost_per_post is not None:
         costs["cost_per_post"] = str(round(cost_per_post, 6))
     row.extend(costs[col] for col in RUN_LOG_COST_COLUMNS)
+    # Regen_Dropped (#319, 2026-09-15): the per-cycle count of rows dropped
+    # after regeneration exhaustion (len(gen_summary["dropped"])), so Dashboard
+    # v2 can read it from its own column instead of parsing the NOTES_CAP-
+    # truncated notes cell. LAST cell, after the cost block. Blank when the
+    # caller omits "dropped" (older callers, gated cycles set it explicitly to
+    # 0) and 0 when the cycle genuinely dropped nothing -- do NOT coerce, the
+    # two states are distinct: blank == "not reported", 0 == "reported zero".
+    row.append(counts.get("dropped", ""))
     sheets.append_rows(RUN_LOG_TAB, [row], expected_width=RUN_LOG_WIDTH)
 
 

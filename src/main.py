@@ -309,6 +309,10 @@ def daily() -> None:
         # week from now needs to know.
         if not cfg.generation_enabled:
             counts["generated"] = 0
+            # Regen_Dropped (#319): 0, not blank -- nothing was generated, so
+            # nothing could be dropped, and "reported zero" is the honest value
+            # for a gated cycle (matches counts["generated"] = 0 just above).
+            counts["dropped"] = 0
             notes.append("Stage 3 SKIPPED: generation_enabled=FALSE (operator pause, "
                          "not a breaker). Scrape and scoring ran normally.")
         else:
@@ -343,6 +347,11 @@ def daily() -> None:
                              f"(recent-survivor median; cap {cfg.daily_post_cap})")
             cost_generation = _stage_cost(_snap)
             counts["generated"] = gen_summary["generated"]
+            # Regen_Dropped (#319): the per-cycle regeneration-drop count, into
+            # its own Run_Log column so Dashboard v2 reads it directly instead of
+            # parsing the truncated notes cell (the "dropped after regen" note
+            # below still carries the row detail).
+            counts["dropped"] = len(gen_summary["dropped"])
             if gen_summary.get("expired_marked"):
                 # Routine bookkeeping (#2B), noted for the audit trail: these rows
                 # went terminal and will not appear in future candidate counts.

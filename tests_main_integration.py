@@ -563,6 +563,11 @@ check("I gate OFF: Stage 4 (verifier) still ran -- the cycle was not truncated",
 check("I gate OFF: Run_Log still records generated, as 0",
       appended.get("counts", {}).get("generated") == 0,
       str(appended.get("counts")))
+# Regen_Dropped (#319): a gated cycle reports 0, not blank/absent -- nothing was
+# generated, so nothing could be dropped, and 0 is the honest reported value.
+check("I gate OFF: Run_Log records dropped as 0 (#319)",
+      appended.get("counts", {}).get("dropped") == 0,
+      str(appended.get("counts")))
 check("I gate OFF: the skip is stated in notes, not silent",
       "Stage 3 SKIPPED" in appended.get("notes", ""), appended.get("notes", ""))
 # The Stage-3-only notes must vanish with the stage. Leaving "expired marked
@@ -585,6 +590,11 @@ check("I gate ON: generation.run is paced with generation.recommended_limit(cfg)
       appended["_gen_limit"] == 13, f"gen_limit={appended['_gen_limit']}")
 check("I gate ON: the real generated count reaches Run_Log",
       appended.get("counts", {}).get("generated") == 7, str(appended.get("counts")))
+# Regen_Dropped (#319): main.daily pipes len(gen_summary["dropped"]) into counts.
+# The mock returns dropped=[] (empty), so this cycle reports 0 -- proves the wire
+# exists and computes the LENGTH, not that it forwards the list.
+check("I gate ON: len(gen_summary['dropped']) reaches Run_Log as counts['dropped'] (#319)",
+      appended.get("counts", {}).get("dropped") == 0, str(appended.get("counts")))
 check("I gate ON: no skip note is written",
       "Stage 3 SKIPPED" not in appended.get("notes", ""), appended.get("notes", ""))
 
@@ -756,6 +766,11 @@ appended, alerts, exit_code = run_daily_capturing(inject=None, gen_summary=_gs)
 _n = appended.get("notes", "")
 check("N stage-3 notes: dropped-after-regen rendered",
       "dropped after regen: ['QID 5']" in _n, _n)
+# Regen_Dropped (#319): the SAME gen_summary["dropped"] (one row) reaches
+# counts["dropped"] as its LENGTH (1), not the list -- the note keeps the row
+# detail, the column keeps the count. A mutant forwarding the list fails here.
+check("N Regen_Dropped: counts['dropped'] is len(dropped)==1, not the list (#319)",
+      appended.get("counts", {}).get("dropped") == 1, str(appended.get("counts")))
 check("N stage-3 notes: gist-flagged count rendered",
       "gist-flagged rows skipped: 2" in _n, _n)
 check("N stage-3 notes: regen-guard skip rendered (a lost write-back, not noise)",

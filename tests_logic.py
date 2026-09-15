@@ -12573,9 +12573,9 @@ check("RUN_LOG_COST_COLUMNS: exactly the six names, in the biller-first order "
       _RLCC == ("cost_apify", "cost_scoring", "cost_generation",
                 "cost_verifier", "cost_per_post", "cost_total"),
       _RLCC)
-check("RUN_LOG_WIDTH is 32 (26 original + the six cost columns), DERIVED not "
-      "a second literal that could drift from RUN_LOG_COST_COLUMNS",
-      _rl.RUN_LOG_WIDTH == 32 == 26 + len(_RLCC), _rl.RUN_LOG_WIDTH)
+check("RUN_LOG_WIDTH is 33 (26 original + the six cost columns + Regen_Dropped, "
+      "#319), DERIVED not a second literal that could drift from RUN_LOG_COST_COLUMNS",
+      _rl.RUN_LOG_WIDTH == 33 == 26 + len(_RLCC) + 1, _rl.RUN_LOG_WIDTH)
 
 _o_ar_rl = sheets.append_rows
 _rl_captured = {}
@@ -12596,11 +12596,11 @@ try:
         offenders="", notes="test notes",
     )
     _rl_row = _rl_captured["rows"][0]
-    check("run_log.append: writes to Run_Log with expected_width == RUN_LOG_WIDTH (32)",
-          _rl_captured["tab"] == "Run_Log" and _rl_captured["expected_width"] == 32,
+    check("run_log.append: writes to Run_Log with expected_width == RUN_LOG_WIDTH (33)",
+          _rl_captured["tab"] == "Run_Log" and _rl_captured["expected_width"] == 33,
           _rl_captured)
-    check("run_log.append: the row is exactly 32 cells wide",
-          len(_rl_row) == 32, len(_rl_row))
+    check("run_log.append: the row is exactly 33 cells wide",
+          len(_rl_row) == 33, len(_rl_row))
     # Regression: the ORIGINAL 26 cells, unchanged and in order.
     _rl_expected_head = [
         "2026-08-21", "OK", "A: test lane",
@@ -12617,12 +12617,46 @@ try:
     ]
     check("run_log.append: the original 26 cells are byte-for-byte unchanged by the widening",
           _rl_row[:26] == _rl_expected_head, _rl_row[:26])
-    check("run_log.append: the six trailing cells are blank placeholders, one per "
-          "RUN_LOG_COST_COLUMNS, in order",
+    check("run_log.append: the six trailing cost cells are blank placeholders, one "
+          "per RUN_LOG_COST_COLUMNS, in order",
           _rl_row[26:32] == [""] * 6 and len(_rl_row[26:32]) == len(_RLCC),
           _rl_row[26:32])
+    # Regen_Dropped (#319): the 33rd cell (0-based index 32). With no "dropped"
+    # key in counts, it is BLANK -- "not reported", distinct from a reported 0.
+    check("run_log.append: the 33rd cell (Regen_Dropped) is blank when counts "
+          "carries no 'dropped' key",
+          _rl_row[32] == "", _rl_row[32])
 finally:
     sheets.append_rows = _o_ar_rl
+
+# --- run_log.append: Regen_Dropped value cases (#319, 2026-09-15) -----------
+# The new trailing column must record len(gen_summary["dropped"]) verbatim:
+# a positive count and a reported 0 are BOTH written as the integer, and a
+# reported 0 stays 0 (never coerced to blank) so Dashboard v2 can tell "the
+# cycle dropped nothing" (0) from "an older/absent write" (blank).
+_o_ar_rl2 = sheets.append_rows
+try:
+    _rl_cap2 = {}
+    sheets.append_rows = lambda tab, rows, expected_width: (
+        _rl_cap2.update(rows=rows), 1)[1]
+    _rl_counts_drop = dict(
+        scraped=100, scored=90, generated=20, dropped=7,
+        actions={"Engage": 4, "Usually Engage": 5, "Monitor": 6, "Skip": 7},
+    )
+    _rl.append(run_date="2026-09-15", cycle_status="OK", lanes="A",
+               counts=_rl_counts_drop, breakers="none",
+               verifier_version="v8", offenders="", notes="")
+    check("run_log.append: Regen_Dropped cell holds the reported drop count",
+          _rl_cap2["rows"][0][32] == 7, _rl_cap2["rows"][0][32])
+
+    _rl_counts_zero = dict(_rl_counts_drop, dropped=0)
+    _rl.append(run_date="2026-09-15", cycle_status="OK", lanes="A",
+               counts=_rl_counts_zero, breakers="none",
+               verifier_version="v8", offenders="", notes="")
+    check("run_log.append: a reported drop count of 0 is written as 0, NOT blank",
+          _rl_cap2["rows"][0][32] == 0, _rl_cap2["rows"][0][32])
+finally:
+    sheets.append_rows = _o_ar_rl2
 
 # --- apify_client.total_usage_usd + run_log.append(apify_cost=...) (#279) --
 # #279 (Apify actual cost -> cost_apify): the summed ACTUAL vendor USD for a
@@ -12661,8 +12695,9 @@ try:
         apify_cost=_ap.total_usage_usd(_ac_runs),
     )
     _rl_row2 = _rl_captured2["rows"][0]
-    check("run_log.append(apify_cost=...): the row is still exactly 32 cells wide",
-          len(_rl_row2) == 32, len(_rl_row2))
+    check("run_log.append(apify_cost=...): the row is still exactly 33 cells wide "
+          "(#319 Regen_Dropped trailing cell, blank here)",
+          len(_rl_row2) == 33, len(_rl_row2))
     check("run_log.append(apify_cost=...): cost_apify cell (index derived from "
           "RUN_LOG_COST_COLUMNS, not hardcoded) holds the summed value",
           _rl_row2[_cost_apify_idx] == str(round(0.00525, 6)), _rl_row2[_cost_apify_idx])
