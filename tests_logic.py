@@ -3297,6 +3297,36 @@ try:
           _c == _P77_FRESH and len(_stance_calls) == 4
           and "stance-critique" in _stance_calls[3][0],
           f"{_note} calls={len(_stance_calls)} regen-stance-sys={_stance_calls[3][0][:30] if len(_stance_calls) > 3 else None!r}")
+
+    # (g) HARDENING (2026-09-15): the rewrite is fed the saturated-closer avoid
+    # list (same source A1 gives the generator), so it cannot swap a projected
+    # closer for a P57-saturated one -- otherwise the pass could CAUSE the P57
+    # drops it exists to prevent. Assert the stance call's user message carries
+    # the avoid clause naming a dead stem when the census is saturated, and NOT
+    # when it is clean. Draft _P56_GOOD's closer doesn't use the seeded stems, so
+    # it survives and the stance call is made.
+    _sat_counts = {"what have": 5, "curious what": 5}
+    _sat = _gen.saturated_closers(_sat_counts)
+    _stance_calls.clear()
+    _gen.complete_json = _stance_cj([
+        {"comment": _P56_GOOD, "closer_move": 3},
+        {"action": "unchanged", "comment": _P56_GOOD, "closer_move": 3}])
+    _gen._generate_one("GENSYS", row_st, 2, dict(_sat_counts), stance_critique=True)
+    _stance_user = next((u for s, u in _stance_calls if "stance-critique" in s), "")
+    check("#319 hardening: a saturated census feeds the rewrite an avoid-list naming a dead stem",
+          bool(_sat) and "over-used in recent comments" in _stance_user
+          and any(s in _stance_user for s in _sat),
+          f"sat={_sat} clause_present={'over-used in recent comments' in _stance_user}")
+
+    _stance_calls.clear()
+    _gen.complete_json = _stance_cj([
+        {"comment": _P56_GOOD, "closer_move": 3},
+        {"action": "unchanged", "comment": _P56_GOOD, "closer_move": 3}])
+    _gen._generate_one("GENSYS", row_st, 2, {}, stance_critique=True)
+    _stance_user_clean = next((u for s, u in _stance_calls if "stance-critique" in s), "")
+    check("#319 hardening: a clean census feeds the rewrite NO avoid clause",
+          "over-used in recent comments" not in _stance_user_clean,
+          _stance_user_clean[-80:])
 finally:
     _gen.complete_json = _o_stance
 
