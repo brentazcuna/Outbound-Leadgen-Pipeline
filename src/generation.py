@@ -48,6 +48,18 @@ from .mechanical_checks import (COMMENT_SOFT_MAX_WORDS, check_closer_families,
 RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_43.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
+# [#319] Stance-critique pass -- enforcement prompt for P104/#366 (no projected
+# problem/goal; no reflexive gap-probing closer). Like repair_system.md it
+# OPERATIONALIZES rules canonical in generation_system.md (spelling out the
+# detection cues -- the projection shapes, the P108 direction test, the P115
+# whose-knowledge test) rather than merely citing them, so -- as for
+# repair_system.md -- prose-content parity is NOT mechanically enforced and must
+# be kept faithful to the canonical wording by hand.
+# surface_preflight.check_stance_critique_surface pins ANCHOR parity only
+# (P104/#366, P108, P115 present on both sides + the canonical-home citation),
+# which catches a renamed/removed rule, not a reworded cue. Consumed only by
+# _stance_pass, gated by cfg.stance_critique_enabled (default OFF).
+STANCE_CRITIQUE_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "stance_critique_system.md"
 
 P46_WHITELIST = [
     "Post_Text", "Author_Name", "Author_Headline", "Post_Date", "Post_URL",
@@ -476,7 +488,7 @@ def generate_comments(rows: list[dict], cfg: Config,
         comment, fail_note, mirrored, closer_move, value_prop, retro_blocks, over_soft = _generate_one(
             system, row, cfg.regen_max_cycles, closer_counts,
             family_counts, allowance, recent_families, recent_value_props,
-            recent_thesis)
+            recent_thesis, stance_critique=cfg.stance_critique_enabled)
         retroactive_family_blocks += retro_blocks
         if comment is None:
             note = f"{row['Author_Name']}: {fail_note}"
@@ -694,13 +706,55 @@ def _parse_vp_why_not(result: dict) -> str:
     return raw.strip() if isinstance(raw, str) else ""
 
 
+def _stance_pass(comment: str, row: dict, closer_move: int | None,
+                 stance_system: str) -> tuple[str, int | None, bool]:
+    """[#319] Enforcement step for P104/#366. Given a draft comment and its post,
+    ask the model whether the closer PROJECTS a problem/goal the author never
+    raised, or is a reflexive gap-probing question; if so, rewrite ONLY the closing
+    move (anchored to the author's own words, or a plain statement close). Returns
+    (comment, closer_move, rewritten) -- the rewrite plus its possibly-changed
+    closing family and rewritten=True, or the inputs unchanged with False.
+
+    FAIL-OPEN, and this is load-bearing: any transport/parse failure, a non-dict
+    result, or a missing rewrite returns the ORIGINAL draft and move untouched,
+    rewritten=False. So the pass being ON can never DROP or degrade a comment
+    relative to it being OFF -- it can only rewrite a closer or leave the draft
+    alone. (Contrast the generate/repair call at the ladder's core, where an API
+    failure drops the post; here the draft in hand is already valid, so the safe
+    direction is to keep it.)
+
+    closer_move CAN change (a rewrite may switch the closing family), so it is
+    re-declared from the stance result. The value proposition and its anchor are
+    NOT re-declared here (the stance model is not asked to reason about the 12
+    VPs); instead the CALLER treats value_prop as unknown after a rewrite -- see
+    the `rewritten` handling in _generate_one and its provenance note."""
+    post_text = row.get("Post_Text") or ""
+    user = (
+        "POST:\n" + post_text + "\n\nDRAFT COMMENT:\n" + comment + "\n\n"
+        "Apply the stance-critique checks. Return the JSON object."
+    )
+    try:
+        result = complete_json(stance_system, user, max_tokens=1500)
+    except (anthropic.APIError, ValueError):
+        return comment, closer_move, False   # fail-open: never worse than pass-off
+    if not isinstance(result, dict):
+        return comment, closer_move, False
+    new_comment = (result.get("comment") or "").strip()
+    if result.get("action") == "rewritten" and new_comment:
+        new_move = _parse_closer_move(result)
+        print(f"  [#319] stance pass rewrote closer: {row.get('Author_Name', '?')}")
+        return new_comment, (new_move if new_move is not None else closer_move), True
+    return comment, closer_move, False
+
+
 def _generate_one(system: str, row: dict, max_cycles: int,
                   closer_counts: dict[str, int] | None = None,
                   family_counts: dict[int, int] | None = None,
                   allowance: int = 10 ** 6,
                   recent_families: list[int] | None = None,
                   recent_value_props: list[int] | None = None,
-                  recent_thesis: list[bool] | None = None
+                  recent_thesis: list[bool] | None = None,
+                  stance_critique: bool = False
                   ) -> tuple[str | None, str, list[str], int | None, int | None, int, bool]:
     """Returns (comment, fail_note, mirrored_terms, closer_move, value_prop,
     retroactive_block_count, over_soft_at_accept) [#223: the 7th element].
@@ -887,6 +941,40 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             feedback = "empty output"
             draft = ""               # nothing to repair
             continue
+        # [#319] Stance-critique pass: enforce P104/#366 on EVERY fresh generation
+        # (attempt 0 AND full regens), before any gate. `not repairing` is the
+        # condition: repair (attempt 1, a minimal edit) never changes the closer,
+        # so its output was already stance-checked as the pre-repair draft and
+        # needn't be re-checked; but a FULL REGEN produces a brand-new draft whose
+        # closer can re-project, so it gets its own pass -- this closes the
+        # attempt-0-only gap the 2026-09-15 review flagged (a regen could otherwise
+        # re-introduce the exact projection the pass exists to stop). Running before
+        # the gates means a projected/reflexive closer is fixed BEFORE it becomes a
+        # P57/anchor failure that burns the regen budget (the "dodge the drop up
+        # front" logic, one level up at the whole-closer stance). Cost: one extra
+        # call per fresh generation (so a row that regens twice pays two); bounded
+        # by the same max_cycles budget. A rewrite still flows through every gate
+        # below, so a bad rewrite fails exactly as a bad draft would. Fail-open in
+        # _stance_pass, so this is never worse than OFF.
+        if stance_critique and not repairing:
+            comment, closer_move, _rewritten = _stance_pass(
+                comment, row, closer_move,
+                STANCE_CRITIQUE_SYSTEM_PATH.read_text(encoding="utf-8"))
+            if _rewritten:
+                # PROVENANCE [#319, review 2026-09-15]: a closer rewrite may drop
+                # the language that carried the declared value proposition, so the
+                # draft's value_prop / vp_anchor / vp_why_not can no longer be
+                # trusted to describe the SHIPPED comment. Rather than persist a
+                # possibly-stale label (and feed it into recent_value_props
+                # diversity budgeting), mark the argument UNKNOWN -- exactly the
+                # _parse_value_prop philosophy that "an unknown argument cannot be
+                # budgeted." value_prop None makes check_vp_anchor/check_vp_why_not
+                # no-ops (they gate only 1-12) and keeps the comment out of the VP
+                # budget tail; the body grounding the original draft passed is kept
+                # by the prompt ("keep the opening and concrete specifics"), so no
+                # grounded VP is being smuggled through -- we simply stop asserting
+                # one we can no longer verify. closer_move IS re-declared (above).
+                value_prop, vp_anchor, vp_why_not = None, "", ""
         # [P70] post_text is REQUIRED here: a mirror declaration is honored
         # only where the post demonstrably uses the term. Dropping this
         # argument returns the whole mirror mechanism to trust-me and nothing

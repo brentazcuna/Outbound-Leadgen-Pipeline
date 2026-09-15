@@ -115,6 +115,31 @@ class Config:
         return self.raw.get("mention_author_enabled", "FALSE").strip().upper() == "TRUE"
 
     @property
+    def stance_critique_enabled(self) -> bool:
+        """#319 -- run the stance-critique pass (prompts/stance_critique_system.md)
+        on each attempt-0 draft before the mechanical gates. It enforces P104/#366
+        (no projected problem/goal; no reflexive gap-probing closer) as a distinct
+        step, because the rule is stated at full weight in generation_system.md and
+        the generator kept breaking it while nominally compliant (measured 2026-09-15:
+        0/19 substantive survivors fully clean; P57 closer reuse ~95% of a ~70% drop
+        rate).
+
+        Default FALSE, the pipeline_enabled/mention_author_enabled direction, NOT the
+        generation/verifier_enabled direction. The asymmetry is deliberate: this pass
+        REWRITES text that will be posted, so its silent failure mode ('we shipped a
+        pass that mangled closers on every comment before anyone reviewed a batch') is
+        outward-facing, exactly like the mention flag's. A missing/partial Config read
+        must therefore leave it OFF, never accidentally on. Absence means disabled;
+        enabling requires SAYING so -- after a before/after drop-rate read and a Brent
+        sign-off (voice authority; Derek gate dropped 2026-09-15).
+
+        Fail-open at the call site regardless: a stance-pass API/parse error returns
+        the original draft unchanged (generation._stance_pass), so this flag being on
+        can never DROP or degrade a comment relative to it being off -- it can only
+        rewrite a closer or leave the draft alone."""
+        return self.raw.get("stance_critique_enabled", "FALSE").strip().upper() == "TRUE"
+
+    @property
     def daily_post_cap(self) -> int:
         return int(float(self.raw.get("daily_post_cap", "0")))
 

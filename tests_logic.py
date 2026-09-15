@@ -3184,6 +3184,150 @@ try:
 finally:
     _gen.complete_json = _o_p77
 
+# --- [#319] Stance-critique pass: attempt-0 enforcement of P104/#366. Same
+# monkeypatch style as the P56/P77 blocks. The pass makes a SECOND complete_json
+# call (the stance call) at attempt 0, distinguishable from the generation call
+# because its system prompt is the real stance file ("stance-critique pass ..."),
+# not the "GENSYS" stub. Gated by _generate_one's stance_critique kwarg.
+_stance_calls = []
+def _stance_cj(script):
+    def f(system, user, max_tokens=2000):
+        _stance_calls.append((system, user))
+        return script.pop(0)
+    return f
+
+_o_stance = _gen.complete_json
+try:
+    row_st = _srow("https://x/stance", text="A win we are proud of. " + "x" * 400)
+
+    # (a) OFF by default: no stance call, one generation call only. Guards that
+    # the pass is truly gated -- absence of the kwarg must not invoke it.
+    _stance_calls.clear()
+    _gen.complete_json = _stance_cj([{"comment": _P56_GOOD, "closer_move": 3}])
+    _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one("GENSYS", row_st, 2)
+    check("#319 stance OFF: no stance call when flag absent (default behavior)",
+          _c == _P56_GOOD and len(_stance_calls) == 1
+          and "stance-critique" not in _stance_calls[0][0],
+          f"{_note} calls={len(_stance_calls)}")
+
+    # (b) ON, action=unchanged: draft flows through untouched, closer_move carried.
+    # Exactly 2 calls (generation + stance); the 2nd uses the real stance prompt.
+    _stance_calls.clear()
+    _gen.complete_json = _stance_cj([
+        {"comment": _P56_GOOD, "closer_move": 3},
+        {"action": "unchanged", "comment": _P56_GOOD, "closer_move": 3}])
+    _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one(
+        "GENSYS", row_st, 2, stance_critique=True)
+    check("#319 stance ON/unchanged: draft and closer_move pass through; stance call made",
+          _c == _P56_GOOD and _mv == 3 and len(_stance_calls) == 2
+          and "stance-critique" in _stance_calls[1][0]
+          and _P56_GOOD in _stance_calls[1][1],
+          f"{_note} mv={_mv} calls={len(_stance_calls)}")
+
+    # (c) ON, action=rewritten: the REWRITE (not the draft) is what reaches the
+    # gates, and the re-declared closer_move replaces the draft's. The draft here
+    # is itself CLEAN (_P56_GOOD, closer_move 3) -- so if the stance rewrite did
+    # NOT take effect, attempt 0 would accept the DRAFT and return _P56_GOOD, not
+    # _STANCE_ALT. Asserting the OUTPUT is the distinct rewrite (_STANCE_ALT, move
+    # 1) discriminates the stance pass from a draft that merely passed, and from
+    # the repair ladder (which never runs when attempt 0 is clean).
+    _STANCE_ALT = ("Schools often keep the same coaching cycle each term without "
+                   "checking whether the practice actually reaches the classroom "
+                   "later. Short one here.")
+    _stance_calls.clear()
+    _gen.complete_json = _stance_cj([
+        {"comment": _P56_GOOD, "closer_move": 3},
+        {"action": "rewritten", "comment": _STANCE_ALT, "closer_move": 1}])
+    _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one(
+        "GENSYS", row_st, 2, stance_critique=True)
+    check("#319 stance ON/rewritten: the REWRITE (not the clean draft) reaches the gates and re-declares closer_move",
+          _c == _STANCE_ALT and _mv == 1 and len(_stance_calls) == 2,
+          f"{_note} mv={_mv} calls={len(_stance_calls)} c={_c[:40]!r}")
+
+    # (d) FAIL-OPEN (load-bearing): a stance-call error returns the original draft
+    # UNCHANGED, never a drop or degrade. Stub raises ValueError on the stance
+    # call (system carries the stance prompt); generation call returns clean.
+    _stance_calls.clear()
+    def _stance_failopen(system, user, max_tokens=2000):
+        _stance_calls.append((system, user))
+        if "stance-critique" in system:
+            raise ValueError("simulated stance-pass transport/parse failure")
+        return {"comment": _P56_GOOD, "closer_move": 3}
+    _gen.complete_json = _stance_failopen
+    _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one(
+        "GENSYS", row_st, 2, stance_critique=True)
+    check("#319 stance fail-open: a stance-call error leaves the draft (and move) unchanged, no drop",
+          _c == _P56_GOOD and _mv == 3 and len(_stance_calls) == 2,
+          f"{_note} mv={_mv} calls={len(_stance_calls)}")
+
+    # (e) PROVENANCE close (review 2026-09-15): after a rewrite, value_prop is
+    # reset to UNKNOWN (None) -- a closer rewrite may drop the VP's language, so
+    # the draft's declaration can no longer be trusted to describe the shipped
+    # text. The gen draft declares a GROUNDED value_prop 5 (anchor is a verbatim
+    # span of row_st's post; why_not non-empty), so WITHOUT the reset it would
+    # sail through with value_prop 5 -- asserting _vp is None discriminates the
+    # reset specifically. _STANCE_ALT is defined in (c) above.
+    _stance_calls.clear()
+    _gen.complete_json = _stance_cj([
+        {"comment": _P56_GOOD, "closer_move": 3, "value_prop": 5,
+         "vp_anchor": "A win we are proud of",
+         "vp_why_not": "the other value propositions need a stated problem this post does not raise"},
+        {"action": "rewritten", "comment": _STANCE_ALT, "closer_move": 1}])
+    _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one(
+        "GENSYS", row_st, 2, stance_critique=True)
+    check("#319 stance rewrite resets value_prop to UNKNOWN (provenance: a rewritten closer may drop the VP language)",
+          _c == _STANCE_ALT and _vp is None and _mv == 1,
+          f"{_note} vp={_vp} mv={_mv}")
+
+    # (f) FULL-REGEN coverage close (review 2026-09-15): the pass runs on every
+    # FRESH generation, not just attempt 0. Attempt 0's draft fails P57 novelty
+    # (seeded counts) -> draft_needs_new_closer -> attempt 1 is a full regen (NOT
+    # a repair), which must ALSO get a stance pass. Fixtures reused from the P77
+    # block (module-level names). Expect 4 calls: gen0, stance0, gen1(regen),
+    # stance1 -- and the stance system present on the regen's stance call (idx 3).
+    _stance_calls.clear()
+    _gen.complete_json = _stance_cj([
+        {"comment": _P77_NOVEL_DRAFT},
+        {"action": "unchanged", "comment": _P77_NOVEL_DRAFT},
+        {"comment": _P77_FRESH},
+        {"action": "unchanged", "comment": _P77_FRESH}])
+    _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one(
+        "GENSYS", row77, 2, dict(_seeded_novelty_counts), stance_critique=True)
+    check("#319 stance runs on the FULL REGEN too, not only attempt 0 (closes the attempt-0-only gap)",
+          _c == _P77_FRESH and len(_stance_calls) == 4
+          and "stance-critique" in _stance_calls[3][0],
+          f"{_note} calls={len(_stance_calls)} regen-stance-sys={_stance_calls[3][0][:30] if len(_stance_calls) > 3 else None!r}")
+finally:
+    _gen.complete_json = _o_stance
+
+# [#319] Surface parity: the stance prompt OPERATIONALIZES P104/#366 (like
+# repair_system.md), so check_stance_critique_surface pins ANCHOR parity for every
+# rule it leans on -- P104/#366, P108, P115 -- present on BOTH sides, plus the
+# canonical-home citation. It does NOT close reworded-cue drift (a hand obligation,
+# same as repair_system.md); the anchors catch a renamed/removed rule. Every leg is
+# mutation-verified inline via the injectable params (no file edit needed).
+from src import surface_preflight as _spf
+_st_real = open("prompts/stance_critique_system.md", encoding="utf-8").read()
+_gen_real = open("prompts/generation_system.md", encoding="utf-8").read()
+check("#319 stance surface: clean when both surfaces carry all anchors + citation",
+      _spf.check_stance_critique_surface(_st_real, _gen_real) == [],
+      _spf.check_stance_critique_surface(_st_real, _gen_real))
+check("#319 stance surface: fires when the stance prompt drops the P104/#366 anchor",
+      bool(_spf.check_stance_critique_surface(_st_real.replace("P104/#366", "P999"), _gen_real)),
+      "mutation (stance anchor removed) did not fire")
+check("#319 stance surface: fires when generation_system.md drops the anchor (rule moved)",
+      bool(_spf.check_stance_critique_surface(_st_real, _gen_real.replace("P104/#366", "P999"))),
+      "mutation (gen anchor removed) did not fire")
+check("#319 stance surface: fires when the stance prompt stops naming its canonical home",
+      bool(_spf.check_stance_critique_surface(_st_real.replace("generation_system.md", "X.md"), _gen_real)),
+      "mutation (canonical citation removed) did not fire")
+check("#319 stance surface: fires when the P108 anchor is dropped from generation_system.md (rule moved)",
+      bool(_spf.check_stance_critique_surface(_st_real, _gen_real.replace("P108", "P999"))),
+      "mutation (gen P108 anchor removed) did not fire")
+check("#319 stance surface: fires when the P115 anchor is dropped from the stance prompt (unmoored cue)",
+      bool(_spf.check_stance_critique_surface(_st_real.replace("P115", "P999"), _gen_real)),
+      "mutation (stance P115 anchor removed) did not fire")
+
 # 6. B4 fires in run() AFTER write_queue: survivors queued, histogram in message.
 _o_b4 = (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
          _gen.write_queue, sheets.batch_update_values, sheets.verify_schemas)
@@ -3725,7 +3869,7 @@ _P36_LONG = ("Districts keep buying training and hoping it sticks without any "
 
 _o_p36 = _gen.complete_json
 try:
-    _p36_cfg = _NS2(regen_max_cycles=2)
+    _p36_cfg = _NS2(regen_max_cycles=2, stance_critique_enabled=False)
     _p36_rows = [_srow(f"https://x/p36-{i}") for i in range(4)]
 
     # 1. Four same-LENGTH comments with DISTINCT closers -> clustering note
@@ -4549,7 +4693,7 @@ check("rule5: report-only -- check_comment still PASSES text a rule-5 flag fires
 # segment unconditional and the negative case flips red.
 _o_r5wire = _gen217.complete_json
 try:
-    _r5_cfg = _NS2(regen_max_cycles=2)
+    _r5_cfg = _NS2(regen_max_cycles=2, stance_critique_enabled=False)
     _r5_rows = [_srow("https://x/r5-1"), _srow("https://x/r5-2")]
     # An accepted comment that PASSES check_comment yet trips rule 5 (proven by
     # the report-only case just above): em dash + 'genuinely' + antithesis. The
@@ -4599,7 +4743,7 @@ check("slop: report-only -- check_comment still PASSES text a slop flag fires on
 # flips red; make the segment unconditional and the negative case flips red.
 _o_slopwire = _gen217.complete_json
 try:
-    _sl_cfg = _NS2(regen_max_cycles=2)
+    _sl_cfg = _NS2(regen_max_cycles=2, stance_critique_enabled=False)
     _sl_rows = [_srow("https://x/sl-1"), _srow("https://x/sl-2")]
     _sl_clean = (_p59_base + " The part I keep circling is what holds once the "
                  "coaches leave the building for good.")
@@ -4642,7 +4786,7 @@ check("A1: the cap is honoured (max_reuse=3 spares a 2-use bigram)",
 # and the negative check flips red.
 _o_a1 = _genA1.complete_json
 try:
-    _a1_cfg = _NS2(regen_max_cycles=2)
+    _a1_cfg = _NS2(regen_max_cycles=2, stance_critique_enabled=False)
     _a1_rows = [_srow("https://x/a1-1")]
     _a1_good = _p59_base + " The part I keep circling is what holds once the coaches leave."
     _a1_cap = {}
@@ -4713,7 +4857,7 @@ check("soft-cap fixture: _hard_fail genuinely fails a hard check (P27)",
 
 _o_soft = _gen217.complete_json
 try:
-    _soft_cfg = _NS2(regen_max_cycles=2)
+    _soft_cfg = _NS2(regen_max_cycles=2, stance_critique_enabled=False)
 
     # 1. long -> short on repair: attempt 0 returns the over-soft hard-clean
     #    draft (routed to repair, not accepted, not dropped); attempt 1 (the
@@ -4856,7 +5000,7 @@ try:
           and len({s for s in _p101_sigs}) == 4,
           [(check_comment(c).failures, _csig(c)) for c in _p101_batch])
 
-    _p101_cfg = _NS2(regen_max_cycles=2)
+    _p101_cfg = _NS2(regen_max_cycles=2, stance_critique_enabled=False)
     _p101_calls.clear()
     _gen.complete_json = _p101_cj(
         [{"comment": c, "closer_move": 3} for c in _p101_batch])

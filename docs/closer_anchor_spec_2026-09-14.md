@@ -1,9 +1,18 @@
 # Spec: `closer_anchor` — make the closing move hook THIS post (#319 follow-on)
 
-**Status:** DRAFT — Derek-gated voice call. Do NOT implement before (a) A1 (#178)
-and B (#179) have run ~2–3 daily cycles so we measure against the post-A1
-baseline, and (b) Derek signs off on the rule. Implementation goes through the
-`rubric-patcher` skill.
+**Status:** DRAFT — Derek-gated, and **DEMOTED 2026-09-15**. The ideal-vs-draft
+reconciliation (`docs/judge_reconciliation_2026-09-15.md`) showed the defect that
+actually separates the operators' ideals from the pipeline drafts is **P104 —
+projecting a problem or goal the author never raised** (e.g. Kristen: the draft
+argued a goal she explicitly disclaimed). `closer_anchor` would NOT catch that:
+it anchors to the author's real words and can still project. So this spec is
+**one component, not the fix** — the priority lever is P104 stance enforcement,
+upstream of the closer. Build `closer_anchor` only AFTER (a) a P104 pass, (b) A1
+(#178)/B (#179) have run ~2–3 cycles for a post-A1 baseline, and (c) Derek signs
+off. Note also: the judge track this spec leaned on for measurement was DROPPED
+(the `quality_judge` did not discriminate ideals from drafts) — there is no
+automated quality metric yet, so "measure closer_anchor's effect" currently means
+a human read. Implementation goes through the `rubric-patcher` skill.
 
 **Author:** session 2026-09-14. Evidence: Engagement Log rows L-0195…L-0201
 (pipeline `Comment_Final` col H vs MCP+KB ideal cols L/N, with the operator's own
