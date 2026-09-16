@@ -1,0 +1,61 @@
+name: oldest-invites-probe
+# READ-ONLY diagnostic (#319): list an account's PENDING sent invitations
+# (Unipile GET /users/invite/sent) sorted oldest-first, with a by-month
+# histogram, to confirm whether a large pending backlog is aging out. Makes
+# only read GETs; writes nothing (no sheet, no send, no withdraw). Same
+# credential shape as the other read-only probes.
+on:
+  workflow_dispatch:
+    inputs:
+      account_id:
+        description: "Unipile account_id to inspect (default: Derek)"
+        required: false
+        default: "eKQKCexvSMGP3V5ss9GbQQ"
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - env:
+          UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
+          UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
+          ACCT: ${{ github.event.inputs.account_id }}
+        run: |
+          python - <<'PY'
+          import os
+          from collections import Counter
+          from src.unipile import UnipileClient
+
+          acct = os.environ["ACCT"]
+          items = UnipileClient(acct).list_invitations_sent()
+          print(f"account {acct}: {len(items)} pending sent invitation(s)")
+
+          def when(it):
+              return str(it.get("parsed_datetime") or it.get("date") or "")
+
+          rows = [(when(it),
+                   str(it.get("invited_user_public_id") or it.get("invited_user_id") or "?"),
+                   str(it.get("invited_user_description") or "")) for it in items]
+          # parsed_datetime is ISO; blanks sort last so they don't masquerade as oldest.
+          rows.sort(key=lambda t: (t[0] == "", t[0]))
+
+          print("\n=== OLDEST 20 (parsed_datetime | public_id | headline) ===")
+          for d, pid, desc in rows[:20]:
+              print(f"{d or '(no date)'}  {pid}  {desc[:70]}")
+
+          print("\n=== NEWEST 3 ===")
+          for d, pid, desc in rows[-3:]:
+              print(f"{d or '(no date)'}  {pid}  {desc[:70]}")
+
+          print("\n=== PENDING BY MONTH (YYYY-MM) ===")
+          hist = Counter((d[:7] if d else "(no date)") for d, _, _ in rows)
+          for m in sorted(hist):
+              print(f"{m}: {hist[m]}")
+          PY
