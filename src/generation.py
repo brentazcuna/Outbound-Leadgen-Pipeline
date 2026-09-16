@@ -1377,7 +1377,16 @@ def recommended_limit(cfg: Config) -> int:
     counts from Run_Log and size the batch to them (limit_from_survivors). Reads
     only; fail-open on a Sheets error -- a pacing metric must never abort the
     cycle, so any transport failure falls back to the full daily cap (pre-B
-    behaviour), exactly the cold-start default."""
+    behaviour), exactly the cold-start default.
+
+    [Option 2, #319] When cfg.pacing_enabled is False (an operator set the Config
+    cell to FALSE), pacing is OFF: feed the full daily_post_cap every cycle and
+    do not even read the survivor history. This drains the standing candidate
+    pool faster at the cost of the higher regen-drop spend the pacing was there
+    to save -- a deliberate operator choice. Checked BEFORE the reader so pacing
+    OFF is a true no-op with no Sheets read to fail on."""
+    if not cfg.pacing_enabled:
+        return cfg.daily_post_cap
     try:
         recent = run_log.recent_generated_counts()
     except Exception:  # noqa: BLE001 -- pacing is best-effort; never lose the cycle

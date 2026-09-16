@@ -6533,6 +6533,32 @@ check("verifier gate: independent of generation_enabled",
 check("verifier gate: does not perturb generation_enabled's own default",
       _Cfg(raw={"verifier_enabled": "FALSE"}).generation_enabled is True)
 
+# ---- pacing_enabled: the generation-pacing on/off switch [Option 2, #319] ----
+# Default TRUE (fail-open toward the spend-SAVING paced behaviour), parsed the
+# SAME way as generation_enabled/verifier_enabled -- only the exact word FALSE
+# turns pacing off, so a blank/typo/partial read leaves it ON rather than
+# silently feeding the full cap and burning regen budget. Asserted from the same
+# angles as those two gates.
+check("pacing gate: MISSING key means ENABLED (fail-open, pacing stays ON)",
+      _Cfg(raw={}).pacing_enabled is True)
+check("pacing gate: blank cell means ENABLED (a cleared cell is not an OFF)",
+      _Cfg(raw={"pacing_enabled": ""}).pacing_enabled is True)
+check("pacing gate: whitespace-only cell means ENABLED",
+      _Cfg(raw={"pacing_enabled": "   "}).pacing_enabled is True)
+check("pacing gate: 'FALSE' disables pacing (feed the full cap)",
+      _Cfg(raw={"pacing_enabled": "FALSE"}).pacing_enabled is False)
+check("pacing gate: lowercase 'false' disables (operators type by hand)",
+      _Cfg(raw={"pacing_enabled": "false"}).pacing_enabled is False)
+check("pacing gate: ' False ' with padding disables (Sheets pads)",
+      _Cfg(raw={"pacing_enabled": " False "}).pacing_enabled is False)
+check("pacing gate: 'TRUE' enables",
+      _Cfg(raw={"pacing_enabled": "TRUE"}).pacing_enabled is True)
+# A typo must not silently switch to feeding the full cap; only exact FALSE does.
+check("pacing gate: a typo ('off') does NOT disable -- only FALSE does",
+      _Cfg(raw={"pacing_enabled": "off"}).pacing_enabled is True)
+check("pacing gate: '0' does NOT disable",
+      _Cfg(raw={"pacing_enabled": "0"}).pacing_enabled is True)
+
 # ---- verifier_enabled gate, tested against the REAL verifier.run() ----
 # Deliberately NOT going through tests_main_integration.py's mocked daily()
 # harness: that harness replaces verifier.run() wholesale with a fake, so it
@@ -13160,6 +13186,36 @@ check("B: the floor guards against a throttle spiral (low median still feeds >= 
       _lfs([5, 6, 7], cap=45) == 20)
 check("B: _median handles even and odd lengths",
       _med([1, 3]) == 2.0 and _med([1, 2, 3]) == 2.0 and _med([]) == 0.0)
+
+# recommended_limit: pacing_enabled OFF short-circuits to the full cap BEFORE
+# the survivor reader [Option 2, #319]. The stub reader returns low survivors
+# ([5,6,7] -> limit_from_survivors would floor to 20, distinct from the cap 45)
+# AND counts its calls, so the OFF case discriminates a real short-circuit from
+# the fail-open except clause (which ALSO returns the cap): OFF must return the
+# cap WITHOUT reading, while ON must read and pace to the floor.
+from src.generation import recommended_limit as _recl
+_recl_saved_reader = _gen.run_log.recent_generated_counts
+_recl_calls = {"n": 0}
+def _recl_reader():
+    _recl_calls["n"] += 1
+    return [5, 6, 7]   # low survivors -> ON path paces to floor 20, != cap 45
+try:
+    _gen.run_log.recent_generated_counts = _recl_reader
+    _recl_calls["n"] = 0
+    _recl_off = _recl(_NS2(pacing_enabled=False, daily_post_cap=45))
+    check("B: pacing OFF -> recommended_limit returns the full daily_post_cap",
+          _recl_off == 45, _recl_off)
+    check("B: pacing OFF -> the survivor reader is NOT called (short-circuit "
+          "precedes the read, so it is a true no-op)",
+          _recl_calls["n"] == 0, _recl_calls["n"])
+    _recl_calls["n"] = 0
+    _recl_on = _recl(_NS2(pacing_enabled=True, daily_post_cap=45))
+    check("B: pacing ON -> recommended_limit reads survivors and paces below "
+          "the cap (control: the OFF path is a genuine short-circuit, not a "
+          "no-op that pacing would reach anyway)",
+          _recl_on == 20 and _recl_calls["n"] == 1, (_recl_on, _recl_calls["n"]))
+finally:
+    _gen.run_log.recent_generated_counts = _recl_saved_reader
 
 # --- the SCRAPE_REGIME_START cutoff ----------------------------------------
 # The 2026-08-11 incident this exists for: pre-08-05 cycles ran postedLimit=

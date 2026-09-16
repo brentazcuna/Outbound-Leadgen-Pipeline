@@ -251,6 +251,35 @@ class Config:
         return int(float(self.raw.get("regen_max_cycles", "2")))
 
     @property
+    def pacing_enabled(self) -> bool:
+        """Generation pacing on/off [Option 2, #319]. When ON (the default),
+        generation.recommended_limit sizes the batch to ~1.3x the recent
+        survivor count so rows fed past the P57 closer-diversity ceiling are not
+        generated-then-dropped (wasted regen spend). When OFF, generation feeds
+        the full daily_post_cap every cycle -- draining the standing candidate
+        pool faster, accepting the higher regen-drop spend.
+
+        Default TRUE, the generation_enabled/verifier_enabled direction, NOT the
+        pipeline_enabled one. The asymmetry is deliberate: pacing is the
+        spend-SAVING designed behaviour, so a missing/partial Config read must
+        leave it ON (fail-open toward saving money), never silently switch to
+        feeding the full cap. Disabling pacing costs real regen spend and is a
+        deliberate operator choice, so it requires SAYING so -- exactly one word,
+        FALSE, in the Config cell; anything else a human might type leaves pacing
+        ON, the loud-and-cheap direction.
+
+        This code default is INERT the moment the Config tab defines the key: the
+        sheet wins, and no test can see the sheet. Turning pacing OFF is the
+        Config cell edit (pacing_enabled = FALSE), not a change here.
+
+        Supersedes the earlier GEN_LIMIT_FLOOR=45 hack, which pinned the floor to
+        the literal cap: daily_post_cap is a VOLATILE sheet value (25 and 45 at
+        different times), so floor==cap was a numeric coincidence that would
+        break silently if the cap moved. A named on/off flag has no such coupling.
+        """
+        return self.raw.get("pacing_enabled", "TRUE").strip().upper() != "FALSE"
+
+    @property
     def urgency_days(self) -> int:
         """The tier boundary `poster._select_fresh_target` uses to split fresh
         candidates into an urgent tier (most-urgent-first, absolute
