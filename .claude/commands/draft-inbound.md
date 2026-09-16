@@ -47,9 +47,10 @@ pull the **live Drive KB**, neither of which the billed path had.
   - Under the account's invite-note cap (free <200 chars, Premium <300 —
     LinkedIn-enforced, T1-verified 2026-09-09: a 275-char note got a live 400
     too_many_characters on the free account; Brent's FREE testing account → **<200
-    now**), NO pitch, NO link, HuddleUp never named. Drafted ONLY when there is a
-    real basis (substantive reply); defaults closed (empty when not substantive or
-    unclear).
+    now**), NO pitch, NO link, HuddleUp never named. **Qualification is
+    account-conditional (Derek 2026-09-16):** `Posted_By` Brent/Adam → draft on
+    ANY reply; `Posted_By` Derek → only on a **substantive** reply, defaults closed
+    (empty when not substantive or unclear). See `docs/connection_note_templates.md`.
 - DM: `prompts/inbound_dm_system.md` — **soft**: deepen the exchange, one real
   question, **no pitch, no HuddleUp mention, no meeting ask**; at most one
   conditional layer, only on an explicit signal in their reply.
@@ -85,8 +86,11 @@ For every row with a non-blank `Lead_ID`:
 - **Reply draft** — needed when `Author_Reply_ID` is non-blank (detection caught
   their reply) AND `Reply_Draft` is blank.
 - **Connection draft** — draft alongside a reply (or when a reply already
-  exists) ONLY when the reply is **substantive** AND `Connection_Draft` is
-  blank. Not substantive / unclear → leave blank (defaults closed).
+  exists) when `Connection_Draft` is blank AND the row qualifies per the
+  **account-conditional** rule (Derek 2026-09-16): `Posted_By` **Brent/Adam** →
+  qualifies on ANY reply; `Posted_By` **Derek** → qualifies only on a
+  **substantive** reply (Derek non-substantive / unclear → leave blank, defaults
+  closed).
 - **DM draft** — needed when `Connection_Accepted_Date` is non-blank (they
   accepted) AND `DM_Draft` is blank.
 

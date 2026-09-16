@@ -19,7 +19,10 @@ this command *gates* them.
   `Connection_Draft` (trimmed) + `Connection_Status`, by live header (#201/#205).
 - **Incremental:** prep the top **batch** about to be sent (default ~10 per
   account), not all 78. Idempotent: skip rows already `ready`, already invited
-  (`Connection_Request_Sent_Date` set), or with no substantive-reply / ICP basis.
+  (`Connection_Request_Sent_Date` set), or with no qualifying basis. **Basis is
+  account-conditional (Derek 2026-09-16, see `docs/connection_note_templates.md`):**
+  Brent/Adam rows qualify on ANY reply; Derek rows need a SUBSTANTIVE reply; either
+  account also qualifies on an ICP (non-replier) basis.
 - **Testing account** caveat applies.
 
 ## Step 1 — Candidates
