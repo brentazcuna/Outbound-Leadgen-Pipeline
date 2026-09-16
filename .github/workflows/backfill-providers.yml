@@ -1,0 +1,28 @@
+name: backfill-providers
+# Resolve Author_Provider_ID for salvageable Brent/Adam connection candidates
+# that lack one (Unipile GET /users/{slug}, read-only), write the id back, and
+# report how many still resolve. Writes EXACTLY the Author_Provider_ID cell for
+# resolved rows and nothing else -- never a status/sent/draft cell, never sends
+# an invite. See backfill_providers.py for the scope filter (#319).
+on:
+  workflow_dispatch: {}
+concurrency:
+  group: backfill-providers
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python backfill_providers.py
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
+          UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
