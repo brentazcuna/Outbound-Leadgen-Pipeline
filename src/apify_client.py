@@ -874,6 +874,22 @@ PW_LANE = ("PW: profile watchlist ed-leaders",
            PW_AUTHOR_URLS,
            {"profileScraperMode": "main", "postedLimit": "24h", "maxPosts": 3})
 
+# PWC: profile watchlist -- CLUSTER (T5). The ed-org collaboration/implementation
+# leaders. Identical scrape mechanics to PW_LANE (authorUrls axis, main mode,
+# maxPosts 3); the only differences are the author list and the Discovery_Source
+# tag (LANE_DISCOVERY below -> "Watchlist Cluster"), which keeps the cohort's
+# yield measurable apart from the incumbent PW authors. The URL list is EMPTY
+# until T5-4 populates it from the Derek-verified
+# docs/pwc_cluster_authors_seed_DRAFT.md, at which point the PWC_LANE line is
+# uncommented in LANES (populate + uncomment = the T5-4 activation; kept out of
+# LANES while empty so no cycle ever starts a zero-URL profile scrape). The
+# scoring-rubric + Discovery bindings below are present now so activation is a
+# one-line LANES edit, never a two-place wiring change -- same idiom as PW.
+PWC_AUTHOR_URLS: list[str] = []
+PWC_LANE = ("PWC: profile watchlist cluster",
+            PWC_AUTHOR_URLS,
+            {"profileScraperMode": "main", "postedLimit": "24h", "maxPosts": 3})
+
 LANES = [
     ("A: code 67, literacy + mandate",
      TIER1_QUERIES + TIER2_QUERIES + MANDATE_QUERIES + CANDIDATE_QUERIES,
@@ -881,6 +897,7 @@ LANES = [
     V2P_LANE,  # <-- ACTIVE (#388). P1+P2 depth lane, codes 67+69, maxPosts 10. Re-comment to turn off.
     V2_LANE,   # <-- ACTIVE (#312). Now the Literacy+P3 remainder (#388). Re-comment to turn the V2 arm off.
     PW_LANE,   # <-- ACTIVE (#343 T6). Re-comment this line to turn the Profile Watchlist arm off.
+    # PWC_LANE,  # <-- T5-4 ACTIVATION: uncomment once PWC_AUTHOR_URLS is populated from the verified cluster list. Inert while empty.
 ]
 
 
@@ -913,6 +930,15 @@ RUBRIC_V2 = "v2"
 # slice the #291 measurement reads has one canonical spelling.
 DISCOVERY_TOPIC_DISCOVERY = "Topic Discovery"
 DISCOVERY_PROFILE_WATCHLIST = "Profile Watchlist"
+# Watchlist Cluster (T5-1) -- the distinct sourcing tag for the CLUSTER lane
+# (PWC_LANE below): the ed-org leaders added 2026-09. Functionally a watchlist
+# source exactly like Profile Watchlist (same scoring-rescue path, same
+# generation priority -- action_tier.V2_WATCHLIST_DISCOVERY_SOURCES covers both);
+# the SEPARATE string exists only so the cohort's yield is measured apart from
+# the incumbent PW authors (the T5 success gate slices on it). Pinned equal to
+# action_tier.V2_WATCHLIST_CLUSTER_DISCOVERY_SOURCE by a tests_logic.py parity
+# check, same as DISCOVERY_PROFILE_WATCHLIST.
+DISCOVERY_WATCHLIST_CLUSTER = "Watchlist Cluster"
 
 # FAIL-SAFE DEFAULT (#296 acceptance): an unmapped or unknown lane resolves to
 # the V1 rubric, never V2. A lane added without a LANE_RUBRICS entry scores as
@@ -931,6 +957,9 @@ LANE_RUBRICS: dict[str, str] = {
     "A": RUBRIC_V2,   # #385: repointed from RUBRIC_V1 (V1 literacy scorer retired)
     "V2": RUBRIC_V2,
     "V2P": RUBRIC_V2,  # #388: P1+P2 depth lane -- same V2 rubric as V2_LANE
+    "PWC": RUBRIC_V2,  # T5: cluster watchlist scores on V2, same as PW. Present
+                       # while PWC_LANE is commented out of LANES (harmless when
+                       # no record carries LANE "PWC"), so T5-4 stays one flip.
 
     # PW (#348): the Profile Watchlist arm scores on the SAME multi-topic V2
     # rubric as the keyword V2 lane -- the pilot's economic case is measured
@@ -965,6 +994,7 @@ def rubric_id_for_lane(lane_id: str) -> str:
 # DISCOVERY_SOURCE onto its records from this map.
 LANE_DISCOVERY: dict[str, str] = {
     "PW": DISCOVERY_PROFILE_WATCHLIST,
+    "PWC": DISCOVERY_WATCHLIST_CLUSTER,  # T5: cluster arm's distinct sourcing tag
 }
 
 

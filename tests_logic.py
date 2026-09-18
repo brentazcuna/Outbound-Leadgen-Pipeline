@@ -19530,6 +19530,56 @@ _dm_deny = _dm_elig(_dm_rows, denied=_dl_built)
 check("dnc dm_eligible drops denied already-connected author",
       len(_dm_deny) == 1 and _dm_deny[0]["Author_LI_URL"].endswith("keep-me"))
 
+# ---- T5: watchlist priority + cluster lane ----
+from src import apify_client as _ac
+from src import action_tier as _at
+from src.generation import order_eligible as _t5_order
+
+# T5-1 parity: the cluster Discovery_Source string is one value in two modules
+# (apify_client stamps it; action_tier arms on it). action_tier stays import-free,
+# so pin them equal here -- same guard the incumbent Profile Watchlist string has.
+check("t5 cluster discovery parity (action_tier == apify_client)",
+      _at.V2_WATCHLIST_CLUSTER_DISCOVERY_SOURCE == _ac.DISCOVERY_WATCHLIST_CLUSTER,
+      f"{_at.V2_WATCHLIST_CLUSTER_DISCOVERY_SOURCE!r} vs {_ac.DISCOVERY_WATCHLIST_CLUSTER!r}")
+check("t5 incumbent watchlist discovery parity still holds",
+      _at.V2_WATCHLIST_DISCOVERY_SOURCE == _ac.DISCOVERY_PROFILE_WATCHLIST)
+
+# T5-1 lane wiring: PWC bound to V2 scorer + the distinct tag; lane defined but
+# INERT (kept out of active LANES while its URL list is empty).
+check("t5 PWC scores on v2", _ac.LANE_RUBRICS.get("PWC") == "v2")
+check("t5 PWC discovery tag", _ac.LANE_DISCOVERY.get("PWC") == "Watchlist Cluster")
+check("t5 PWC lane id parses", _ac.lane_id_of(_ac.PWC_LANE[0]) == "PWC")
+check("t5 PWC url list empty until T5-4", _ac.PWC_AUTHOR_URLS == [])
+check("t5 PWC lane INERT (not in active LANES while empty)", _ac.PWC_LANE not in _ac.LANES)
+check("t5 PWC lane mirrors PW mechanics (main mode, maxPosts 3)",
+      _ac.PWC_LANE[2].get("profileScraperMode") == "main" and _ac.PWC_LANE[2].get("maxPosts") == 3)
+
+# T5-2 is_watchlist_source recognizes BOTH tags; default-closed otherwise.
+check("t5 is_watchlist_source: Watchlist Cluster -> True", _at.is_watchlist_source("Watchlist Cluster"))
+check("t5 is_watchlist_source: Profile Watchlist -> True", _at.is_watchlist_source("Profile Watchlist"))
+check("t5 is_watchlist_source: trims", _at.is_watchlist_source("  Watchlist Cluster  "))
+check("t5 is_watchlist_source: Topic Discovery -> False", not _at.is_watchlist_source("Topic Discovery"))
+check("t5 is_watchlist_source: blank -> False", not _at.is_watchlist_source("") and not _at.is_watchlist_source(None))
+
+# T5-3 order_eligible: WATCHLIST-FIRST, then Total_Score desc (within each group).
+_t5_rows = [
+    {"Discovery_Source": "Topic Discovery", "Total_Score": 90},    # keyword, high
+    {"Discovery_Source": "Watchlist Cluster", "Total_Score": 10},  # cluster, LOW
+    {"Discovery_Source": "Profile Watchlist", "Total_Score": 50},  # incumbent, mid
+    {"Discovery_Source": "Topic Discovery", "Total_Score": 95},    # keyword, highest
+]
+_t5_ordered = _t5_order(_t5_rows)
+check("t5 order: a LOW-score watchlist row beats a HIGH-score keyword row",
+      _at.is_watchlist_source(_t5_ordered[0]["Discovery_Source"])
+      and _at.is_watchlist_source(_t5_ordered[1]["Discovery_Source"])
+      and not _at.is_watchlist_source(_t5_ordered[2]["Discovery_Source"])
+      and not _at.is_watchlist_source(_t5_ordered[3]["Discovery_Source"]))
+check("t5 order: within watchlist, higher score first (PW 50 before Cluster 10)",
+      _t5_ordered[0]["Total_Score"] == 50 and _t5_ordered[1]["Total_Score"] == 10)
+check("t5 order: within keyword, higher score first (95 before 90)",
+      _t5_ordered[2]["Total_Score"] == 95 and _t5_ordered[3]["Total_Score"] == 90)
+check("t5 order: does not drop or duplicate rows", len(_t5_ordered) == 4)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

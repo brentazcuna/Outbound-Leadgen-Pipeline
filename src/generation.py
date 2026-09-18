@@ -129,6 +129,32 @@ def _rubric_for_model(text: str) -> tuple[str, str]:
                       f"({100 * saved // len(text)}%) not sent")
 
 
+def order_eligible(rows: list[dict]) -> list[dict]:
+    """PURE. The generation eligible-pool ordering: WATCHLIST-FIRST, then
+    Total_Score descending. A row whose Discovery_Source is a watchlist source
+    (action_tier.is_watchlist_source -- Profile Watchlist OR Watchlist Cluster)
+    sorts ahead of EVERY keyword-lane row, so under a binding generation `limit`
+    the watchlist rows are taken first (T5).
+
+    This is the DELIBERATE, Derek-approved override of the pipeline's "sourcing,
+    never priority" principle (see action_tier). The principle stays literally
+    true where it is stated -- qualification carries no sort consequence; the
+    priority lives ONLY here, in generation's ordering, a different locus. There
+    is NO cap: watchlist eligible supply is naturally tiny (~1-2/day), so
+    watchlist-first self-limits, and on a rare spike letting the watchlist take a
+    bigger share is the intended prioritization -- displaced keyword rows stay
+    Not_Queued and recover next run within the Engage_Before window. Spec:
+    docs/spec_t5_watchlist_priority.md.
+
+    Total_Score is NOT touched -- the secondary key is the exact raw-descending
+    sort read_eligible always used, applied WITHIN each group (its MIXED-SCALE
+    #292/#296 note still holds there)."""
+    return sorted(rows, key=lambda r: (
+        0 if action_tier.is_watchlist_source(r.get("Discovery_Source", "")) else 1,
+        -int(float(r.get("Total_Score") or 0)),
+    ))
+
+
 def read_eligible() -> list[dict]:
     values = sheets.get_values(SCORED.all())
     rows = rows_to_dicts(values, SCORED_POSTS_COLUMNS)
@@ -149,8 +175,10 @@ def read_eligible() -> list[dict]:
     # (Total_Score / max_for_version) before comparing. It is harmless during the
     # trial while the two arms are read/measured by Scoring_Rubric_Version rather
     # than raced against each other for a single posting slot.
-    eligible.sort(key=lambda r: -int(float(r["Total_Score"] or 0)))
-    return eligible
+    # WATCHLIST-FIRST ORDERING (T5) -- see order_eligible. The raw Total_Score
+    # descending sort read_eligible always used is now the SECONDARY key, applied
+    # within each of the two groups; the primary key puts watchlist rows first.
+    return order_eligible(eligible)
 
 
 FM1_MIN_FRESH = 4  # below this many fresh rows, the ratio is noise, not signal
