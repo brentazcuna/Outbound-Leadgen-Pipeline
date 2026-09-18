@@ -32,6 +32,7 @@ from __future__ import annotations
 import random
 from datetime import date, datetime, timedelta
 
+from . import denylist as denylist_mod
 from .core import ET
 
 FREE_NOTE_CAP = 200
@@ -245,7 +246,8 @@ def pick_batch(ordered_candidates: list[dict], sent_today: dict[str, int],
 
 
 def select(rows: list[dict], today: date, daily_cap: int = DAILY_INVITE_CAP,
-           caps_by_account: dict[str, int] | None = None) -> dict:
+           caps_by_account: dict[str, int] | None = None,
+           denied: "denylist_mod.Denylist | None" = None) -> dict:
     """PURE. The whole selection, composed: from every Engagement Log row (each
     carrying `_sheet_row`), compute the invites to send this run. Returns a dict
     with the picks and the intermediate counts, so both the dry-run log and the
@@ -258,7 +260,8 @@ def select(rows: list[dict], today: date, daily_cap: int = DAILY_INVITE_CAP,
         if str(r.get("Connection_Request_Sent_Date", "")).strip()
         and str(r.get("Author_Provider_ID", "")).strip()
     }
-    candidates = [r for r in rows if is_send_ready(r)]
+    candidates = [r for r in rows
+                  if is_send_ready(r) and not (denied and denied.row_denied(r))]
     deduped = dedup_by_provider(order_candidates(candidates), invited_providers)
     sent_today = sent_today_by_account(rows, today)
     picks = pick_batch(deduped, sent_today, daily_cap=daily_cap,
@@ -362,7 +365,12 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = DAILY_INVITE_CAP) ->
               f"using global default {daily_cap} for all accounts.")
 
     now = now_et()
-    sel = select(rows, now.date(), daily_cap=daily_cap, caps_by_account=caps_by_account)
+    # Do_Not_Comment denylist -- fail-open to EMPTY (deny nobody) if unreadable,
+    # so an unreachable tab never halts the connector. Applied via select so both
+    # the dry-run log and the live send drop denied authors identically.
+    denied = denylist_mod.load()
+    sel = select(rows, now.date(), daily_cap=daily_cap,
+                 caps_by_account=caps_by_account, denied=denied)
     picks = sel["picks"]
 
     if dry_run:

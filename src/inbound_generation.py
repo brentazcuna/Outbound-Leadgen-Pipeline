@@ -85,6 +85,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from . import denylist as denylist_mod
 from . import run_log
 from . import sheets
 from .claude_api import complete_json
@@ -370,12 +371,22 @@ def run(cfg) -> dict:
     return summary
 
 
-def dm_eligible_rows(eng_rows: list[dict]) -> list[dict]:
+def dm_eligible_rows(eng_rows: list[dict],
+                     denied: "denylist_mod.Denylist | None" = None) -> list[dict]:
     """PURE. Engagement Log rows Stage 6 should draft a DM for, each carrying
     its 1-based sheet row as `_sheet_row` (same convention as `eligible_rows`
     above and generation.read_eligible).
 
-    Three gates, all must hold:
+    `denied` is an optional denylist.Denylist (the Do_Not_Comment list). It is
+    the DM path's backstop for the one case the invite-gate cannot catch: a
+    person who was ALREADY connected to us before being denylisted still carries
+    a Connection_Accepted_Date, so without this check Stage 6 would draft (and
+    the sender could send) one DM to them. A denied author is dropped here so no
+    DM is ever drafted for them. Default None keeps this byte-identical for
+    every existing caller/test.
+
+    Gates, all must hold:
+      - not on the Do_Not_Comment denylist (when `denied` is supplied).
       - Lead_ID non-blank -- a real row, not a blank tail inside the read
         range (same guard `eligible_rows` and detection.run apply).
       - Connection_Accepted_Date non-blank -- #177's `run_acceptance_watch`
@@ -393,6 +404,8 @@ def dm_eligible_rows(eng_rows: list[dict]) -> list[dict]:
         sheet_row = i + 2
         if not str(row.get("Lead_ID", "")).strip():
             continue
+        if denied and denied.row_denied(row):
+            continue  # Do_Not_Comment denylist -- never DM this author
         if not str(row.get("Connection_Accepted_Date", "")).strip():
             continue
         if str(row.get("DM_Draft", "")).strip():
@@ -458,7 +471,10 @@ def run_dm(cfg) -> dict:
 
     eng_values = sheets.get_values(eng_schema.all())
     eng_rows = rows_to_dicts(eng_values, list(eng_schema.columns))
-    rows = dm_eligible_rows(eng_rows)
+    # Do_Not_Comment denylist -- fail-open to EMPTY (deny nobody) if unreadable,
+    # so an unreachable tab never halts DM drafting. Backstops the already-
+    # connected case the invite-gate cannot catch (see dm_eligible_rows).
+    rows = dm_eligible_rows(eng_rows, denied=denylist_mod.load())
 
     summary = {
         "eligible": len(rows), "generated": 0, "skipped_no_context": 0,

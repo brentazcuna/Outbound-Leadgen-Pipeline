@@ -19443,6 +19443,93 @@ except RuntimeError as _cqe:
     _cq_raised = "401" in str(_cqe)
 check("unipile list_invitations_sent: non-2xx raises RuntimeError with the status", _cq_raised is True)
 
+# ---- Do_Not_Comment denylist (T2) ----
+from src import denylist as _dl
+from src.core import CS_SUPPRESSED_DENYLIST as _CS_DNC
+from src.auto_reply import select as _ar_select
+from src.auto_connect import select as _ac_select
+from src.scoring import AUTHOR_LI_HANDLE_RE as _sc_handle_re
+
+# PARITY GUARD: denylist's handle regex must stay byte-identical to the one
+# scoring._author_key uses, or OUTBOUND denylist matching and the weekly cap
+# would key on different identities after a LinkedIn URL-shape change (the
+# duplicated-but-must-agree drift the standards review flagged). The docstring
+# ASSERTS the mirror; this pins it.
+check("dnc handle regex parity with scoring._author_key",
+      _dl._HANDLE_RE.pattern == _sc_handle_re.pattern,
+      f"{_dl._HANDLE_RE.pattern!r} vs {_sc_handle_re.pattern!r}")
+
+# normalize_handle: full URL, bare handle, query/fragment, uppercase, blank
+check("dnc normalize full url", _dl.normalize_handle("https://www.linkedin.com/in/Malia-Hollowell/") == "malia-hollowell")
+check("dnc normalize bare handle", _dl.normalize_handle("Malia-Hollowell") == "malia-hollowell")
+check("dnc normalize query/frag stripped", _dl.normalize_handle("https://linkedin.com/in/malia-hollowell?x=1") == "malia-hollowell")
+check("dnc normalize blank -> ''", _dl.normalize_handle("") == "" and _dl.normalize_handle(None) == "")
+
+# from_values: skips header, builds BOTH sets, drops blanks
+_dl_vals = [
+    ["Handle", "Provider_ID", "Name", "Reason", "Date_Added"],
+    ["https://www.linkedin.com/in/malia-hollowell/", "", "Malia Hollowell", "Derek", "2026-09-18"],
+    ["", "PID_XYZ", "No Handle Person", "", ""],
+    ["", "", "junk row", "", ""],
+]
+_dl_built = _dl.from_values(_dl_vals)
+check("dnc from_values handle set", _dl_built.handles == frozenset({"malia-hollowell"}))
+check("dnc from_values provider set", _dl_built.providers == frozenset({"PID_XYZ"}))
+check("dnc from_values drops blank-only row", ("" not in _dl_built.handles) and ("" not in _dl_built.providers))
+check("dnc EMPTY is falsy", not _dl.EMPTY)
+check("dnc built is truthy", bool(_dl_built))
+
+# row_denied: by handle, by provider, no-match, blank identity never matches
+check("dnc row_denied by handle", _dl_built.row_denied({"Author_LI_URL": "https://www.linkedin.com/in/malia-hollowell", "Author_Provider_ID": ""}))
+check("dnc row_denied by provider", _dl_built.row_denied({"Author_LI_URL": "", "Author_Provider_ID": "PID_XYZ"}))
+check("dnc row_denied no match", not _dl_built.row_denied({"Author_LI_URL": "https://www.linkedin.com/in/someone-else", "Author_Provider_ID": "PID_OTHER"}))
+check("dnc row_denied blank identity never matches", not _dl_built.row_denied({"Author_LI_URL": "", "Author_Provider_ID": ""}))
+check("dnc EMPTY denies nobody", not _dl.EMPTY.row_denied({"Author_LI_URL": "https://www.linkedin.com/in/malia-hollowell", "Author_Provider_ID": "PID_XYZ"}))
+
+# apply (OUTBOUND): denied rows -> Suppressed_Do_Not_Comment; count = only rows that were still live
+_dl_rows = [
+    {"Author_LI_URL": "https://www.linkedin.com/in/malia-hollowell", "Author_Provider_ID": "", "Comment_Status": CS_NOT_QUEUED, "Suppression_Reason": ""},
+    {"Author_LI_URL": "https://www.linkedin.com/in/keep-me", "Author_Provider_ID": "", "Comment_Status": CS_NOT_QUEUED, "Suppression_Reason": ""},
+    {"Author_LI_URL": "", "Author_Provider_ID": "PID_XYZ", "Comment_Status": _CS_SAC, "Suppression_Reason": "cap"},
+]
+_dl_n = _dl.apply(_dl_rows, _dl_built)
+check("dnc apply suppresses denied handle row", _dl_rows[0]["Comment_Status"] == _CS_DNC)
+check("dnc apply leaves non-denied untouched", _dl_rows[1]["Comment_Status"] == CS_NOT_QUEUED)
+check("dnc apply reclassifies an already-capped denied row too", _dl_rows[2]["Comment_Status"] == _CS_DNC)
+check("dnc apply counts only rows still live (1, not the already-capped one)", _dl_n == 1, str(_dl_n))
+check("dnc apply EMPTY is a no-op", _dl.apply([{"Author_LI_URL": "https://www.linkedin.com/in/malia-hollowell", "Comment_Status": CS_NOT_QUEUED}], _dl.EMPTY) == 0)
+
+# INBOUND: both selectors drop a denied author; default None is byte-identical
+_dnc_today = date(2026, 9, 18)
+_ar_rows = [
+    {"Reply_Status": "ready", "Reply_Draft": "hi", "Reply_Sent_Date": "", "Posted_By_Account": "acct1", "Author_LI_URL": "https://www.linkedin.com/in/malia-hollowell", "Author_Provider_ID": ""},
+    {"Reply_Status": "ready", "Reply_Draft": "hi", "Reply_Sent_Date": "", "Posted_By_Account": "acct1", "Author_LI_URL": "https://www.linkedin.com/in/keep-me", "Author_Provider_ID": ""},
+]
+check("dnc auto_reply.select default None keeps both", _ar_select(_ar_rows, _dnc_today, daily_cap=10)["ready_candidates"] == 2)
+_ar_deny = _ar_select(_ar_rows, _dnc_today, daily_cap=10, denied=_dl_built)
+check("dnc auto_reply.select drops denied author", _ar_deny["ready_candidates"] == 1)
+check("dnc auto_reply.select keeps only the non-denied pick",
+      len(_ar_deny["picks"]) == 1 and _ar_deny["picks"][0]["Author_LI_URL"].endswith("keep-me"))
+
+_ac_rows = [
+    {"Connection_Status": "ready", "Connection_Draft": "hi", "Connection_Request_Sent_Date": "", "Posted_By_Account": "acct1", "Posted_By": "", "Author_Provider_ID": "PID_MALIA", "Author_LI_URL": "https://www.linkedin.com/in/malia-hollowell"},
+    {"Connection_Status": "ready", "Connection_Draft": "hi", "Connection_Request_Sent_Date": "", "Posted_By_Account": "acct1", "Posted_By": "", "Author_Provider_ID": "PID_KEEP", "Author_LI_URL": "https://www.linkedin.com/in/keep-me"},
+]
+check("dnc auto_connect.select default None keeps both", _ac_select(_ac_rows, _dnc_today, daily_cap=10)["ready_candidates"] == 2)
+_ac_deny = _ac_select(_ac_rows, _dnc_today, daily_cap=10, denied=_dl_built)
+check("dnc auto_connect.select drops denied author (by handle)", _ac_deny["ready_candidates"] == 1)
+
+# INBOUND DM backstop: an already-connected denied author is dropped at draft time
+from src.inbound_generation import dm_eligible_rows as _dm_elig
+_dm_rows = [
+    {"Lead_ID": "L1", "Connection_Accepted_Date": "2026-09-17", "DM_Draft": "", "Author_LI_URL": "https://www.linkedin.com/in/malia-hollowell", "Author_Provider_ID": ""},
+    {"Lead_ID": "L2", "Connection_Accepted_Date": "2026-09-17", "DM_Draft": "", "Author_LI_URL": "https://www.linkedin.com/in/keep-me", "Author_Provider_ID": ""},
+]
+check("dnc dm_eligible default None keeps both", len(_dm_elig(_dm_rows)) == 2)
+_dm_deny = _dm_elig(_dm_rows, denied=_dl_built)
+check("dnc dm_eligible drops denied already-connected author",
+      len(_dm_deny) == 1 and _dm_deny[0]["Author_LI_URL"].endswith("keep-me"))
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

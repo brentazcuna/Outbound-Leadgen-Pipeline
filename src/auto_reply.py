@@ -20,6 +20,7 @@ from __future__ import annotations
 import random
 from datetime import timedelta
 
+from . import denylist as denylist_mod
 from .auto_connect import (
     _et_date_of,
     is_spaced_out,
@@ -134,15 +135,22 @@ def sent_reply_today_by_account(rows, today) -> dict:
 
 
 def select(rows, today, daily_cap: int = REPLY_DAILY_CAP,
-           caps_by_account: dict | None = None) -> dict:
+           caps_by_account: dict | None = None,
+           denied: "denylist_mod.Denylist | None" = None) -> dict:
     """PURE. The reply selection: ready rows -> ordered -> per-account daily cap.
     No dedup (replies are per-thread). `today` is the current ET date.
 
     An account present in `caps_by_account` (its Accounts-tab Reply_Daily_Cap)
     uses that ceiling; one absent falls to the global `daily_cap` -- fail-open to
     the default, never to zero, exactly as auto_connect does with
-    Connect_Daily_Cap."""
-    candidates = [r for r in rows if is_reply_ready(r)]
+    Connect_Daily_Cap.
+
+    `denied` is an optional denylist.Denylist (the Do_Not_Comment list): a row
+    whose author is on it is dropped from candidates, so a denied author is never
+    auto-replied. Default None keeps this byte-identical for every existing
+    caller/test (the same back-compat pattern as caps_by_account)."""
+    candidates = [r for r in rows
+                  if is_reply_ready(r) and not (denied and denied.row_denied(r))]
     ordered = order_candidates(candidates)  # input order until a rank exists
     sent_today = sent_reply_today_by_account(rows, today)
     picks = pick_batch(ordered, sent_today, daily_cap=daily_cap,
@@ -180,7 +188,12 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = REPLY_DAILY_CAP) -> 
               f"using global default {daily_cap} for all accounts.")
 
     now = now_et()
-    sel = select(rows, now.date(), daily_cap=daily_cap, caps_by_account=caps_by_account)
+    # Do_Not_Comment denylist -- fail-open to EMPTY (deny nobody) if unreadable,
+    # so an unreachable tab never halts the reply sender. Applied to select so
+    # BOTH the dry-run log and the live send drop denied authors identically.
+    denied = denylist_mod.load()
+    sel = select(rows, now.date(), daily_cap=daily_cap,
+                 caps_by_account=caps_by_account, denied=denied)
     picks = sel["picks"]
 
     if dry_run:

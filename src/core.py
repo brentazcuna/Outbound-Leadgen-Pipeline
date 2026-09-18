@@ -512,6 +512,13 @@ CS_SUPPRESSED_COMPETITOR = "Suppressed_Competitor"  # RETIRED 2026-07-22 (Derek'
                                       # Scored Posts rows retain the value, so
                                       # the constant stays for the state-machine
                                       # record; read_eligible never admits it.
+CS_SUPPRESSED_DENYLIST = "Suppressed_Do_Not_Comment"  # scoring, Do_Not_Comment
+                                      # denylist (src/denylist.py): the author is
+                                      # on the never-auto-engage list. Like the
+                                      # author cap, this is comment-eligibility
+                                      # suppression, not rescoring; read_eligible
+                                      # never admits it, so the row never reaches
+                                      # generation.
 CS_QUEUED = "Queued"                  # comment generation
 CS_APPROVED = "Approved"              # queue sync, on Approve
 CS_REJECTED = "Rejected"              # queue sync, on Reject. TERMINAL by design.
