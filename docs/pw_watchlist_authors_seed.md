@@ -1,5 +1,17 @@
 # Profile Watchlist — curated author allow-list (T5 / #262)
 
+> **T5-4 UPDATE (2026-09-18): LANE IS LIVE; list TRIMMED 20 → 12.** The lane
+> activated at #343 T6 (this header's "inert" framing predates that). At T5-4 the
+> **8 hard-zero non-producers** were REMOVED per the T6 yield readout (never
+> landed a comment + zero inbound over the lane's life): **Sean Elgut (#3),
+> Dr. Chris Hobbs (#7), Jonathan Schoenwald (#9), Krishna R. D. (#10), Craig Davis
+> (#11), Michel Lafrance (#13), Sarah (Wright) Sims (#15), Wade Hackl (#19)** in the
+> table below. The two proven inbound converters (Dr. Nick Angel #6, Jackie
+> Westerfield #12) and the rest of the producers stayed. The freed slots went to
+> the new **cluster lane** (`PWC_AUTHOR_URLS`, see `docs/pwc_cluster_authors_seed.md`),
+> so the ~20-author / 60-record footprint (and `theoretical_max_records`) is
+> unchanged. The live `PW_AUTHOR_URLS` is now the 12 non-struck rows below.
+
 **Status: REVIEW-READY DRAFT for the #348 PW lane (still wired inert).** This is
 the artifact `apify_client.PW_AUTHOR_URLS` is sourced from. The lane is commented
 out of the active `LANES` list, so nothing here is scraped yet — activation is the
