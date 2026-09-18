@@ -875,21 +875,15 @@ PW_LANE = ("PW: profile watchlist ed-leaders",
            {"profileScraperMode": "main", "postedLimit": "24h", "maxPosts": 3})
 
 # PWC: profile watchlist -- CLUSTER (T5). The ed-org collaboration/implementation
-# leaders. Identical scrape mechanics to PW_LANE (authorUrls axis, main mode,
-# maxPosts 3); the only differences are the author list and the Discovery_Source
-# tag (LANE_DISCOVERY below -> "Watchlist Cluster"), which keeps the cohort's
-# yield measurable apart from the incumbent PW authors. The URL list is EMPTY
-# until T5-4 populates it from the Derek-verified
-# docs/pwc_cluster_authors_seed_DRAFT.md, at which point the PWC_LANE line is
-# uncommented in LANES (populate + uncomment = the T5-4 activation; kept out of
-# LANES while empty so no cycle ever starts a zero-URL profile scrape). The
-# scoring-rubric + Discovery bindings below are present now so activation is a
-# one-line LANES edit, never a two-place wiring change -- same idiom as PW.
-# T5-4 (2026-09-18): the ed-org collaboration/implementation leaders, one per org.
-# 8 verified live (current role + slug confirmed against each org's own site,
-# 2026); provenance docs/pwc_cluster_authors_seed.md. HELD pending, NOT below:
-# Frederick Brown (Learning Forward -- person confirmed, LinkedIn slug unresolved,
-# refused to guess) and SETDA's permanent ED (deferred; incumbent is interim).
+# leaders, one per org. LIVE since T5-4 (2026-09-18): the 8 below are wired and
+# PWC_LANE is ACTIVE in LANES. Identical scrape mechanics to PW_LANE (authorUrls
+# axis, main mode, maxPosts 3); the only differences are this author list and the
+# Discovery_Source tag (LANE_DISCOVERY below -> "Watchlist Cluster"), which keeps
+# the cohort's yield measurable apart from the incumbent PW authors. Each of the 8
+# was verified for current role + slug against the org's own site (2026);
+# provenance docs/pwc_cluster_authors_seed.md. HELD pending, NOT below: Frederick
+# Brown (Learning Forward -- person confirmed, LinkedIn slug unresolved, refused to
+# guess) and SETDA's permanent ED (deferred; incumbent is interim).
 PWC_AUTHOR_URLS: list[str] = [
     "https://www.linkedin.com/in/rculatta",                      # Richard Culatta (ISTE+ASCD, CEO)
     "https://www.linkedin.com/in/jean-claude-brizard-0080a810",  # Jean-Claude Brizard (Digital Promise, Pres & CEO)
