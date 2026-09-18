@@ -5680,13 +5680,15 @@ finally:
 # query gone, maxPosts still 20), which should only ever change deliberately.
 _lane_label, _lane_q, _lane_ov = _ap.LANES[0]
 
-check("lane: four lanes ship -- A (literacy/mandate) + V2P (P1+P2 depth, #388) "
-      "+ V2 (Literacy+P3 remainder, #312/#388) + PW (profile watchlist, #343 T6)",
-      len(_ap.LANES) == 4
+check("lane: five lanes ship -- A (literacy/mandate) + V2P (P1+P2 depth, #388) "
+      "+ V2 (Literacy+P3 remainder, #312/#388) + PW (profile watchlist, #343 T6) "
+      "+ PWC (cluster ed-org leaders, T5-4)",
+      len(_ap.LANES) == 5
       and _ap.lane_id_of(_ap.LANES[0][0]) == "A"
       and _ap.lane_id_of(_ap.LANES[1][0]) == "V2P"
       and _ap.lane_id_of(_ap.LANES[2][0]) == "V2"
-      and _ap.lane_id_of(_ap.LANES[3][0]) == "PW",
+      and _ap.lane_id_of(_ap.LANES[3][0]) == "PW"
+      and _ap.lane_id_of(_ap.LANES[4][0]) == "PWC",
       str([l[0] for l in _ap.LANES]))
 check("lane: override pins code 67", _lane_ov == {"authorsIndustryId": ["67"]}, str(_lane_ov))
 check("lane: 31 queries (18 shipped + P86's 13 candidates on trial)",
@@ -5744,11 +5746,11 @@ check("B7: ceiling exceeds the theoretical max",
       _ap.b7_ceiling() > _ap.theoretical_max_records(),
       f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
 check("B7: theoretical max sums each lane's own cap -- lane A (31 x 20) + V2P "
-      "(28 x 10, #388) + V2 (43 x 3) + PW (20 x 3)",
+      "(28 x 10, #388) + V2 (43 x 3) + PW (12 x 3) + PWC (8 x 3, T5-4)",
       _ap.theoretical_max_records()
       == len(_lane_q) * _ap.BASE_INPUT["maxPosts"]
          + len(_ap.V2_P1P2_QUERIES) * 10 + len(_ap.V2_REMAINDER_QUERIES) * 3
-         + len(_ap.PW_AUTHOR_URLS) * 3,
+         + len(_ap.PW_AUTHOR_URLS) * 3 + len(_ap.PWC_AUTHOR_URLS) * 3,
       str(_ap.theoretical_max_records()))
 # A legitimately-large live cycle must sit under the ceiling -- otherwise B7
 # trips by design on a healthy run.
@@ -5866,9 +5868,9 @@ check("B7: shipped bound restored after the override cases -- lane A 620 + V2P 2
 
 # ACTIVE: the live config is lane A + V2P + V2 + PW (#388/#343 T6). If V2_LANE is
 # ever re-commented, theoretical_max/live_queries drop back and these fail loudly.
-check("V2 active: V2_LANE IS in the live LANES list (4 lanes: A + V2P + V2 + PW)",
-      _ap.V2_LANE in _ap.LANES and len(_ap.LANES) == 4, str(len(_ap.LANES)))
-check("V2 active: the live query count and B7 bound include the V2P + V2 + PW arms",
+check("V2 active: V2_LANE IS in the live LANES list (5 lanes: A + V2P + V2 + PW + PWC)",
+      _ap.V2_LANE in _ap.LANES and len(_ap.LANES) == 5, str(len(_ap.LANES)))
+check("V2 active: the live query count and B7 bound include the V2P + V2 + PW + PWC arms",
       _ap.theoretical_max_records() == 1089 and _ap.b7_ceiling() == 1470,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
@@ -6155,27 +6157,29 @@ check("V2 taxonomy: Other is the only Inactive lane",
 # (PW) = 1089, NOT (31+71)x20 = 2040. The remainder stays cost-fit at depth 3.
 check("V2 cost-fit: the V2 override carries maxPosts 3, applied lane-wide (#309/#312)",
       _ap.V2_LANE[2].get("maxPosts") == 3, str(_ap.V2_LANE[2]))
-check("V2 active: theoretical_max is 31x20 + 28x10 + 43x3 + 20x3 = 1089 (lane A at "
-      "BASE maxPosts 20, V2P at 10, V2 + PW cost-fit at maxPosts 3)",
-      _ap.theoretical_max_records() == 31 * 20 + 28 * 10 + 43 * 3 + 20 * 3
+check("V2 active: theoretical_max is 31x20 + 28x10 + 43x3 + 12x3 + 8x3 = 1089 (lane A "
+      "at BASE maxPosts 20, V2P at 10, V2 + PW + PWC cost-fit at maxPosts 3; PW 12 + "
+      "PWC 8 = the pre-T5-4 20-author footprint)",
+      _ap.theoretical_max_records() == 31 * 20 + 28 * 10 + 43 * 3 + 12 * 3 + 8 * 3
       and _ap.theoretical_max_records() == 1089,
       str(_ap.theoretical_max_records()))
 check("V2 active: B7 ceiling still clears the raised bound",
       _ap.b7_ceiling() > _ap.theoretical_max_records(),
       f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
 # DEACTIVATION: re-commenting V2_LANE (removing it from LANES) drops the bound
-# by V2's 129 (43 x 3), leaving lane A (620) + V2P (280) + PW (60) = 960 -- the
-# one-line revert path, proven then restored. (V2P is a separate #388 line.)
+# by V2's 129 (43 x 3), leaving lane A (620) + V2P (280) + PW (36) + PWC (24) = 960
+# -- the one-line revert path, proven then restored. (V2P is a separate #388 line;
+# PW+PWC = the 60-record watchlist footprint since T5-4 split it 12/8.)
 _o_lanes_v2 = list(_ap.LANES)
 try:
     _ap.LANES[:] = [_l for _l in _ap.LANES if _l is not _ap.V2_LANE]
-    check("V2 deactivation: removing V2_LANE drops its 129, leaving A + V2P + PW = 960",
-          len(_ap.LANES) == 3 and _ap.theoretical_max_records() == 960,
+    check("V2 deactivation: removing V2_LANE drops its 129, leaving A + V2P + PW + PWC = 960",
+          len(_ap.LANES) == 4 and _ap.theoretical_max_records() == 960,
           str((len(_ap.LANES), _ap.theoretical_max_records())))
 finally:
     _ap.LANES[:] = _o_lanes_v2
-check("V2 active: LANES restored to all four lanes after the deactivation probe",
-      len(_ap.LANES) == 4 and _ap.theoretical_max_records() == 1089,
+check("V2 active: LANES restored to all five lanes after the deactivation probe",
+      len(_ap.LANES) == 5 and _ap.theoretical_max_records() == 1089,
       str(len(_ap.LANES)))
 
 # --- V2P P1+P2 DEPTH LANE, ACTIVE [#388] ------------------------------------
@@ -9085,11 +9089,11 @@ try:
     _qc = _derived_counts()
     check("surface_preflight query_count_claims: the derived counts are COMPUTED "
           "from the real lists, not mirrored arithmetic -- live_queries is what "
-          "LANES actually holds (lane A's four sublists + the V2 arm + the PW arm's "
-          "author URLs, #343 T6)",
+          "LANES actually holds (lane A's four sublists + the V2 arm + the PW and "
+          "PWC arms' author URLs, #343 T6 / T5-4)",
           _qc["live_queries"] == _qc["tier1_queries"] + _qc["tier2_queries"]
           + _qc["mandate_queries"] + _qc["candidate_queries"] + _qc["v2_queries"]
-          + len(_qc_ap.PW_AUTHOR_URLS),
+          + len(_qc_ap.PW_AUTHOR_URLS) + len(_qc_ap.PWC_AUTHOR_URLS),
           str(_qc))
 
     _qc_ok = f"# count: live_queries = {_qc['live_queries']}\n"
@@ -19549,8 +19553,22 @@ check("t5 incumbent watchlist discovery parity still holds",
 check("t5 PWC scores on v2", _ac.LANE_RUBRICS.get("PWC") == "v2")
 check("t5 PWC discovery tag", _ac.LANE_DISCOVERY.get("PWC") == "Watchlist Cluster")
 check("t5 PWC lane id parses", _ac.lane_id_of(_ac.PWC_LANE[0]) == "PWC")
-check("t5 PWC url list empty until T5-4", _ac.PWC_AUTHOR_URLS == [])
-check("t5 PWC lane INERT (not in active LANES while empty)", _ac.PWC_LANE not in _ac.LANES)
+# T5-4: the cluster lane is now ACTIVE (8 verified leaders) and PW is trimmed.
+check("t5-4 PWC lane ACTIVE (in LANES)", _ac.PWC_LANE in _ac.LANES)
+check("t5-4 PWC has 8 cluster leaders", len(_ac.PWC_AUTHOR_URLS) == 8, str(len(_ac.PWC_AUTHOR_URLS)))
+check("t5-4 PW trimmed to 12 (8 hard-zeros dropped)", len(_ac.PW_AUTHOR_URLS) == 12, str(len(_ac.PW_AUTHOR_URLS)))
+check("t5-4 watchlist footprint unchanged (12 PW + 8 PWC = 20)",
+      len(_ac.PW_AUTHOR_URLS) + len(_ac.PWC_AUTHOR_URLS) == 20)
+check("t5-4 dropped hard-zeros gone from PW",
+      not any(("sean-elgut" in u or "dr-chris-hobbs" in u or "jonathan-schoenwald" in u
+               or "krishna-r-d" in u or "craig-davis" in u or "michel-lafrance" in u
+               or "sarah-wright-sims" in u or "wbhackl" in u) for u in _ac.PW_AUTHOR_URLS))
+check("t5-4 proven converters kept in PW (Angel, Westerfield)",
+      any("dr-nick-angel" in u for u in _ac.PW_AUTHOR_URLS)
+      and any("jackie-westerfield" in u for u in _ac.PW_AUTHOR_URLS))
+check("t5-4 Spraggins uses the correct VSTE slug, not the -087890130 same-name",
+      any("craig-spraggins-86b142256" in u for u in _ac.PWC_AUTHOR_URLS)
+      and not any("087890130" in u for u in _ac.PWC_AUTHOR_URLS))
 check("t5 PWC lane mirrors PW mechanics (main mode, maxPosts 3)",
       _ac.PWC_LANE[2].get("profileScraperMode") == "main" and _ac.PWC_LANE[2].get("maxPosts") == 3)
 
