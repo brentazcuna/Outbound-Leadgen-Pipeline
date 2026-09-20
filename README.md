@@ -95,7 +95,7 @@ unchecked fifth copy is how the pipeline drifts.
 
 | Surface | Reaches the model as |
 |---|---|
-| `rubrics/comment_rubric_v1_43.md` | embedded verbatim into the generation prompt |
+| `rubrics/comment_rubric_v1_44.md` | embedded verbatim into the generation prompt |
 | `prompts/generation_system.md` | the generator's system prompt |
 | `prompts/repair_system.md` | the mechanical-repair pass |
 | `prompts/verifier_system.md` | the verifier's system prompt |

@@ -30,22 +30,25 @@ from . import sheets
 from .claude_api import complete_json
 from .config import Config
 from .core import (
-    CS_EXPIRED, CS_NOT_QUEUED, CS_QUEUED, QUEUE, QUEUE_COLUMNS, QUEUE_TAB,
+    BANNED_DASH_RE, CS_EXPIRED, CS_NOT_QUEUED, CS_QUEUED, QUEUE, QUEUE_COLUMNS, QUEUE_TAB,
     RUBRIC_VERSION, SCORED, SCORED_POSTS_COLUMNS, extract_activity_id,
     normalize_url, now_et, parse_date, rows_to_dicts,
 )
 from .mechanical_checks import (COMMENT_SOFT_MAX_WORDS, check_closer_families,
                                 check_closer_novelty, check_comment,
-                                check_family_budget, check_run_lengths,
+                                check_family_budget, check_opener_novelty,
+                                check_run_lengths,
                                 check_semantic_novelty, check_thesis_budget,
                                 check_value_prop_budget, check_vp_anchor,
                                 check_vp_why_not,
                                 closer_signature, family_allowance,
-                                family_share_report, over_soft_length,
-                                rule5_flags, saturated_closers, slop_flags,
+                                family_share_report, opener_signature,
+                                over_soft_length,
+                                rule5_flags, saturated_closers,
+                                saturated_openers, slop_flags,
                                 uses_thesis_vocabulary)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_43.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_44.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 # [#319] Stance-critique pass -- enforcement prompt for P104/#366 (no projected
@@ -334,12 +337,27 @@ def _closer_texts(queue_rows: list[dict],
     return out
 
 
+def _opener_counts(queue_rows: list[dict],
+                   recent_n: int = CLOSER_CENSUS_RECENT_COMMENTS) -> dict[str, int]:
+    """PURE [B, #319]: how often each OPENER bigram (opener_signature, the first
+    sentence) appears among the most recent `recent_n` APPROVED comments -- the
+    opener-axis mirror of _closer_counts. Same window and same _recent_approved
+    corpus as the closer census on purpose: the opener census is derived from the
+    SAME one queue read (read_prior_closers), never a second read."""
+    counts: dict[str, int] = {}
+    for r in _recent_approved(queue_rows, recent_n):
+        for sig in opener_signature(r.get("Generated_Comment", "")):
+            counts[sig] = counts.get(sig, 0) + 1
+    return counts
+
+
 def read_prior_closers() -> tuple[dict[str, int], list[tuple[str, str]]]:
-    """ONE queue read -> both the windowed scaffold census [P57/P59] and the
-    windowed closer corpus the P60 template check compares against. Read once
-    and derived twice on purpose: two reads of the same range could observe
-    different states if a cycle overlapped, and the two guards disagreeing about
-    the corpus is precisely the class of bug this patch is cleaning up."""
+    """ONE queue read -> closer census and recent accepted comment corpus.
+
+    The two-value public contract is preserved for existing callers and tests.
+    Opener counts are derived from the returned corpus in run(), so all three
+    views still come from the same queue read.
+    """
     values = sheets.get_values(QUEUE.all())
     rows = rows_to_dicts(values, QUEUE_COLUMNS)
     return _closer_counts(rows), _closer_texts(rows)
@@ -446,6 +464,34 @@ def build_generation_user(row: dict) -> str:
     )
 
 
+STYLE_MEMORY_RECENT_COMMENTS = 8
+
+
+def build_recent_style_memory(comments: list[str],
+                              limit: int = STYLE_MEMORY_RECENT_COMMENTS) -> str:
+    """PURE [P117/issue #186]. Give generation a bounded cross-run view of
+    recent accepted wording so the prompt's no-fingerprint rule has evidence.
+
+    This is NEGATIVE memory, not a bank of positive examples: the canonical
+    rule lives in generation_system.md and the dynamic block only supplies the
+    recent texts it must avoid copying. A count-bound window scales with posting
+    throughput and cannot grow the prompt indefinitely. Blank comments are
+    ignored; the newest `limit` survive.
+    """
+    recent = [str(c).strip() for c in comments if str(c).strip()][-limit:]
+    if not recent:
+        return ""
+    rendered = "\n".join(f"RECENT {i + 1}: {comment}"
+                         for i, comment in enumerate(recent))
+    return (
+        "\n\nRECENT COMMENT STYLE MEMORY [P117]\n"
+        "Apply generation_system.md's CONVERSATIONAL PURPOSE AND VARIETY rule. "
+        "These comments are NEGATIVE memory only: do not copy their wording, "
+        "opening, ending, question form, or overall rhetorical sequence.\n"
+        + rendered
+    )
+
+
 def value_prop_report(value_props: list[int | None]) -> str:
     """PURE [P67]: the REPORTED (never enforced) value-proposition distribution
     line for Run_Log, modeled on family_share_report's posture -- see rubric 2f
@@ -472,7 +518,8 @@ def value_prop_report(value_props: list[int | None]) -> str:
 
 def generate_comments(rows: list[dict], cfg: Config,
                       prior_closers: dict[str, int] | None = None,
-                      prior_texts: list[tuple[str, str]] | None = None
+                      prior_texts: list[tuple[str, str]] | None = None,
+                      prior_openers: dict[str, int] | None = None
                       ) -> tuple[list[dict], list[str], list[str], str, str, str]:
     """Returns (queue_entries, dropped_reasons, mirror_log, p36_note,
     family_note, vp_note). Bounded regen on mechanical failures; the verifier
@@ -489,6 +536,14 @@ def generate_comments(rows: list[dict], cfg: Config,
     # P57: cross-run closer census, updated in-batch so later comments also
     # avoid scaffolds used earlier in THIS run.
     closer_counts = dict(prior_closers or {})
+    # [B, #319] The OPENER census, same cross-run + in-batch discipline as the
+    # closer census beside it: updated per accepted comment so later comments in
+    # this run also dodge an opening bigram this run already leaned on.
+    opener_counts = dict(prior_openers or {})
+    # [B, #319] REPORT-ONLY opener-novelty flags, folded into family_note below
+    # exactly like template_flags -- surfaced for Derek's live review, never a
+    # gate (not in _generate_one's hard_ok), so it can never regenerate a comment.
+    opener_flags: list[str] = []
     # P59 closer-FAMILY budget, allowance corrected at P60. It is recomputed
     # every row against the PROJECTED final batch size (accepted so far plus
     # rows still to come) rather than the planned row count. With the planned
@@ -513,10 +568,19 @@ def generate_comments(rows: list[dict], cfg: Config,
     retroactive_family_blocks = 0
     for i, row in enumerate(rows):
         allowance = family_allowance(len(entries) + (len(rows) - i))
+        generation_kwargs = {
+            "stance_critique": cfg.stance_critique_enabled,
+            "recent_style_comments": [text for _, text in corpus],
+        }
+        # Existing offline harnesses monkeypatch _generate_one with the older
+        # signature. Thread opener history when the active callable supports it,
+        # while preserving that test/extension seam.
+        if "opener_counts" in _generate_one.__code__.co_varnames:
+            generation_kwargs["opener_counts"] = opener_counts
         comment, fail_note, mirrored, closer_move, value_prop, retro_blocks, over_soft = _generate_one(
             system, row, cfg.regen_max_cycles, closer_counts,
             family_counts, allowance, recent_families, recent_value_props,
-            recent_thesis, stance_critique=cfg.stance_critique_enabled)
+            recent_thesis, **generation_kwargs)
         retroactive_family_blocks += retro_blocks
         if comment is None:
             note = f"{row['Author_Name']}: {fail_note}"
@@ -530,6 +594,15 @@ def generate_comments(rows: list[dict], cfg: Config,
             mirror_log.append(f"{row['Author_Name']}: {', '.join(mirrored)}")
         for sig in closer_signature(comment):
             closer_counts[sig] = closer_counts.get(sig, 0) + 1
+        # [B, #319] REPORT-ONLY opener novelty: measure against the census as it
+        # stands (prior + earlier in-batch), THEN fold this comment's opener into
+        # the running census -- mirror of the closer_counts update just above and
+        # of the template check below. A hit is flagged, never regenerated.
+        onov = check_opener_novelty(comment, opener_counts)
+        if not onov.ok:
+            opener_flags.append(f"{row['Author_Name']}: {onov.failures[0]}")
+        for sig in opener_signature(comment):
+            opener_counts[sig] = opener_counts.get(sig, 0) + 1
         if closer_move is not None:
             family_counts[closer_move] = family_counts.get(closer_move, 0) + 1
             recent_families.append(closer_move)
@@ -599,6 +672,14 @@ def generate_comments(rows: list[dict], cfg: Config,
     if template_flags:
         family_note += (f" | P60 TEMPLATE FLAGS (report-only) {len(template_flags)}: "
                         + "; ".join(template_flags[:6]))
+    # [B, #319] Opener-novelty flags, REPORT-ONLY -- same optional-segment
+    # convention and posture as the TEMPLATE/RULE5/SLOP blocks: appended only
+    # when at least one accepted comment reused an opening bigram already at the
+    # cap, never gates a comment. This is the hit-rate signal that decides whether
+    # check_opener_novelty is promoted from report-only to a hard gate.
+    if opener_flags:
+        family_note += (f" | OPENER NOVELTY FLAGS (report-only) {len(opener_flags)}: "
+                        + "; ".join(opener_flags[:6]))
     # [P77] Retroactive family-block diagnostic, REPORT-ONLY -- never gates.
     # Same optional-segment convention as UNPREVENTED/TEMPLATE FLAGS above:
     # appended only when it has something to say. Counts attempts where
@@ -798,7 +879,9 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                   recent_families: list[int] | None = None,
                   recent_value_props: list[int] | None = None,
                   recent_thesis: list[bool] | None = None,
-                  stance_critique: bool = False
+                  stance_critique: bool = False,
+                  recent_style_comments: list[str] | None = None,
+                  opener_counts: dict[str, int] | None = None
                   ) -> tuple[str | None, str, list[str], int | None, int | None, int, bool]:
     """Returns (comment, fail_note, mirrored_terms, closer_move, value_prop,
     retroactive_block_count, over_soft_at_accept) [#223: the 7th element].
@@ -862,6 +945,12 @@ def _generate_one(system: str, row: dict, max_cycles: int,
     # it as a hard failure or a drop candidate -- see the `hard_ok` branch
     # below and the terminal fallback after the loop.
     soft_fallback: tuple[str, list[str], int | None, int | None] | None = None
+    # [C1, #319] over_soft_at_accept must report the SOFT CAP alone. soft_fallback
+    # is now also set for a banned-dash draft (C1 routes it through the same
+    # never-drop repair path), so `soft_fallback is not None` would over-count the
+    # soft-cap telemetry with dash-only comments. This flag is set ONLY when the
+    # soft cap actually engaged, and is what the 7th return value carries.
+    over_soft_seen: bool = False
     for attempt in range(max_cycles + 1):
         # [P77] D1: repair is contradiction-bound on a closer-type failure.
         # prompts/repair_system.md tells the repair pass to preserve the
@@ -923,13 +1012,27 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                 + ", ".join(f'"{s}..."' for s in avoid)
                 + ". Open your close a different way."
             ) if avoid else ""
-            # [#358] The first-attempt message is the shared contract; the avoid
-            # clause and the regen-feedback suffix are production-only and appended
-            # on top (the harnesses never retry, so they use build_generation_user's
-            # output unchanged).
-            user = build_generation_user(row) + avoid_clause + (
-                f"\n\nPrior draft failed mechanical checks: {feedback}. Fix those specifically."
-                if feedback else ""
+            # [B, #319] Report-only opener telemetry also supplies a negative
+            # avoid-list. It prevents a known saturated opener without turning
+            # the heuristic into a regeneration/drop gate.
+            opener_avoid = saturated_openers(opener_counts or {})[:15]
+            opener_avoid_clause = (
+                "\n\nAVOID opening the COMMENT with any of these over-used "
+                "recent opening bigrams [B, #319]: "
+                + ", ".join(f'"{stem}..."' for stem in opener_avoid)
+                + ". Choose a post-fitting opening mode instead."
+            ) if opener_avoid else ""
+            # [#358] The first-attempt message is the shared contract; dynamic
+            # negative memory, avoid clauses, and regen feedback are production-only.
+            user = (
+                build_generation_user(row)
+                + build_recent_style_memory(recent_style_comments or [])
+                + avoid_clause
+                + opener_avoid_clause
+                + (
+                    f"\n\nPrior draft failed mechanical checks: {feedback}. Fix those specifically."
+                    if feedback else ""
+                )
             )
         try:
             result = complete_json(call_system, user, max_tokens=2000)
@@ -941,8 +1044,14 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             # for most of the batch, >50% dropped trips B4 after survivors
             # are queued: the systemic case stays loud with no new machinery.
             return (None, f"API failure: {type(exc).__name__}: {str(exc)[:120]}",
-                    [], None, None, retroactive_block_count, soft_fallback is not None)
+                    [], None, None, retroactive_block_count, over_soft_seen)
         comment = (result or {}).get("comment", "").strip() if isinstance(result, dict) else ""
+        # [C1/#319] Normalize em/en dashes deterministically before checks.
+        # This closes the measured dash leak without spending an extra model call
+        # or changing the regeneration/drop budget. The later dash gate remains a
+        # defensive fallback if another dash-like path is introduced.
+        if BANNED_DASH_RE.search(comment):
+            comment = BANNED_DASH_RE.sub("-", comment)
         mirrored = result.get("mirrored_terms", []) if isinstance(result, dict) else []
         mirrored = [m for m in mirrored if isinstance(m, str)]
         closer_move = _parse_closer_move(result if isinstance(result, dict) else {})
@@ -1102,22 +1211,38 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         hard_ok = (check.ok and novelty.ok and vp_budget.ok and thesis.ok
                    and anchor.ok and whynot.ok)
         soft = over_soft_length(comment)
-        if hard_ok and soft is None:
-            # short enough AND hard-clean -- accept fast path. [#223]
-            # soft_fallback is not None here iff an earlier attempt was
-            # over-soft and this attempt shortened it, which is exactly the
-            # over_soft_at_accept signal (a comment shortened by repair).
+        # [C1, #319] The em/en-dash rule-5 flag now GATES via the repair pass.
+        # It was report-only (rule5_flags), so dashes leaked to the live account
+        # (11.3% of the 2026-09-19 census). A dash is a trivially repairable
+        # cosmetic AI-tell (repair_system.md permits replacing it with a period,
+        # comma, or parentheses), so it routes a hard-clean draft through the SAME
+        # never-drop fallback path the soft cap uses -- NOT into hard_ok, NOT into
+        # the drop set. A dash that repair cannot strip is QUEUED with the dash,
+        # never dropped, so this adds no new B4 exposure at cap 45 >> supply.
+        has_dash = bool(BANNED_DASH_RE.search(comment))
+        if hard_ok and soft is None and not has_dash:
+            # short enough, hard-clean, AND dash-free -- accept fast path. [#223]
+            # over_soft_seen is True here iff an earlier attempt was over the SOFT
+            # cap (the dash-only fallback does NOT set it -- [C1, #319]), which is
+            # exactly the over_soft_at_accept signal (a comment shortened by repair).
             return (comment, "", mirrored, closer_move, value_prop,
-                    retroactive_block_count, soft_fallback is not None)
+                    retroactive_block_count, over_soft_seen)
         if hard_ok:
-            # [#221, from #220] Over the SOFT cap but every HARD check passed.
-            # Do NOT accept yet and do NOT drop: record this hard-clean draft
-            # as a queueable fallback and route it through the ladder to try
-            # to shorten. A named shorten target drives the repair pass
-            # (#222). draft_needs_new_closer is False here (novelty/budget
-            # passed), so attempt 1 repairs.
+            # [#221, from #220 | C1, #319] Every HARD check passed but the draft
+            # is over the SOFT cap and/or carries a banned dash. Do NOT accept yet
+            # and do NOT drop: record this hard-clean draft as a queueable
+            # fallback and route it through the ladder to fix it minimally. A
+            # named target drives the repair pass (#222); draft_needs_new_closer
+            # is False here (novelty/budget passed), so attempt 1 repairs.
             soft_fallback = (comment, mirrored, closer_move, value_prop)
-            feedback = f"shorten to at most {COMMENT_SOFT_MAX_WORDS} words (currently {soft})"
+            fixes = []
+            if soft is not None:
+                over_soft_seen = True   # [C1] soft-cap telemetry: soft ONLY, not dash
+                fixes.append(f"shorten to at most {COMMENT_SOFT_MAX_WORDS} words (currently {soft})")
+            if has_dash:
+                fixes.append("replace the em dash or en dash with a period, comma, "
+                             "or parentheses (rule 5 -- no em/en dashes)")
+            feedback = "; ".join(fixes)
             draft, draft_mirrored, draft_move, draft_vp = comment, mirrored, closer_move, value_prop
             draft_vp_anchor = vp_anchor
             draft_vp_why_not = vp_why_not
@@ -1150,7 +1275,7 @@ def _generate_one(system: str, row: dict, max_cycles: int,
     # (no fallback) drops.
     if soft_fallback is not None:
         c, m, mv, vp = soft_fallback
-        return c, "", m, mv, vp, retroactive_block_count, True
+        return c, "", m, mv, vp, retroactive_block_count, over_soft_seen
     return None, feedback, [], None, None, retroactive_block_count, False
 
 
@@ -1470,8 +1595,15 @@ def run(cfg: Config, limit: int | None = None) -> dict:
         held_back = len(workable) - limit
         workable = workable[:limit]
     prior_counts, prior_texts = read_prior_closers()
+    prior_openers: dict[str, int] = {}
+    for _, recent_comment in prior_texts:
+        for sig in opener_signature(recent_comment):
+            prior_openers[sig] = prior_openers.get(sig, 0) + 1
+    generate_args = [workable, cfg, prior_counts, prior_texts]
+    if "prior_openers" in generate_comments.__code__.co_varnames:
+        generate_args.append(prior_openers)
     entries, dropped, mirror_log, p36_note, family_note, vp_note = generate_comments(
-        workable, cfg, prior_counts, prior_texts)
+        *generate_args)
     written = write_queue(entries, cfg) if entries else 0
     # B4 AFTER the queue write, deliberately [P56]: the survivors passed the
     # same deterministic checks the failures flunked, so discarding them

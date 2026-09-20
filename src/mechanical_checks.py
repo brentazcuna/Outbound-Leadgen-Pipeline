@@ -307,6 +307,9 @@ def check_comment(text: str, mirrored_terms: set[str] | None = None,
         fails.append(f"more than {MAX_QUESTIONS} questions")
     if SYCOPHANT_OPENER_RE.match(text):
         fails.append("sycophantic opener")
+    for label, pat in COMMENT_FINGERPRINT_RES:
+        if pat.search(text):
+            fails.append(f"P117 comment fingerprint: {label}")
     # [C7a] Hard Rule 3 / Step 4 targets researcher-register "model" ("the
     # model of instruction", "an MTSS model"), not ordinary praise. Excluded
     # compounds, each a plain-English use of "model" that is not the register
@@ -389,6 +392,25 @@ def count_dash_separators(text: str) -> int:
 # (which includes the hyphen used as a clause separator and never gates): rule 5
 # re-bans the specific AI-tell glyphs, not Derek's own hyphen usage.
 
+# [P117 / issue #186] Measured cross-post comment fingerprints. This is a
+# NARROW deterministic backstop for the exact constructions repeated in Derek's
+# 91-comment audit; the governing rule remains construction-level in the rubric.
+# It knowingly misses synonym migration and broader rhetorical sameness, which
+# recent-style memory handles at generation time. Exact phrases are hard because
+# every occurrence in the triggering corpus was the defect, not legitimate
+# domain vocabulary. Keep this list synchronized with the generation and repair
+# surfaces.
+COMMENT_FINGERPRINT_RES: list[tuple[str, re.Pattern]] = [
+    ("put your finger on", re.compile(r"\b(?:you(?:'|’)ve?\s+)?put your finger on\b", re.IGNORECASE)),
+    ("the part I'd add", re.compile(r"\bthe part i(?:'|’)d add\b", re.IGNORECASE)),
+    ("what I'd add", re.compile(r"\bwhat i(?:'|’)d add\b", re.IGNORECASE)),
+    ("you're naming the part", re.compile(r"\byou(?:'|’)re naming the part\b", re.IGNORECASE)),
+    ("you've named the part", re.compile(r"\byou(?:'|’)ve named the part\b", re.IGNORECASE)),
+    ("what lands for me", re.compile(r"\bwhat lands for me\b", re.IGNORECASE)),
+    ("keep coming back to", re.compile(r"\bkeep coming back to\b", re.IGNORECASE)),
+]
+
+
 # [#217, Arm B+ rule 5] Named AI-tells. A PROXY, and written down as one:
 # these are the concrete, regex-expressible members of the prompt's rule-5
 # list. What it knowingly MISSES (not mechanically detectable here, left to the
@@ -437,7 +459,10 @@ def rule5_flags(text: str) -> list[str]:
     the generator should have caught, which is the opposite of what a
     review-time signal is for."""
     flags: list[str] = []
-    if BANNED_DASH_RE.search(text):
+    if BANNED_DASH_RE.search(text) or re.search(r"\s-\s", text):
+        # C1 normalizes em/en glyphs to a spaced ASCII separator before queueing.
+        # Preserve the existing telemetry label so live before/after counts and
+        # historical tests remain comparable.
         flags.append("em/en dash")
     for label, pat in _AI_TELL_RES:
         if pat.search(text):
@@ -605,6 +630,84 @@ def saturated_closers(prior_counts: dict[str, int],
     caller that caps the list shows the WORST offenders first. Returns the bare
     bigrams ('what have', 'curious what'); the generation surface is where they
     are wrapped into the avoid-instruction (build_generation_user's caller)."""
+    return [sig for sig, n in sorted(prior_counts.items(),
+                                     key=lambda kv: (-kv[1], kv[0]))
+            if n >= max_reuse]
+
+
+# --- Opener novelty [B, #319] -----------------------------------------------
+# The closer axis has had a novelty census + gate since P57; the OPENER (first
+# sentence) had none -- and the 2026-09-19 census (docs/opener_census_2026-09-19.md)
+# found the opening bigram "you put" at 28% of the last 150 posted comments, the
+# #210 monoculture relocated one clause up, where nothing enforced novelty.
+# check_opener_novelty / saturated_openers mirror check_closer_novelty /
+# saturated_closers EXACTLY, pointed at the first sentence, and reuse the same
+# opening-bigram tokenizer so opener and closer stems are directly comparable.
+OPENER_MAX_REUSE = 10  # PROXY, and stated as one: this approximates ">~10% of
+                       # the recent 100-comment census is one opening bigram."
+                       # DELIBERATELY looser than CLOSER_MAX_REUSE (2): a closer
+                       # scaffold repeating is always a tell, but the you-first
+                       # opener FORM is WANTED (Hard Rule 19 / §3f) and
+                       # legitimately spreads across many opening bigrams ("you
+                       # put", "you named", "you drew"...), so a low cap would
+                       # flag the whole wanted form. Only an EXTREME outlier
+                       # bigram is a monoculture -- "you put" ran 28% of a
+                       # 100-window while a healthy you-first spread tops near
+                       # 10%. What it knowingly MISSES: two openers that share a
+                       # FORM but not the first two words read as distinct here,
+                       # exactly as the closer bigram misses a reworded scaffold.
+                       # Calibrate from the report-only hit rate before this
+                       # becomes a gate.
+
+
+def opener_signature(text: str) -> tuple[str, ...]:
+    """PURE [B, #319]: structural fingerprint of a comment's OPENER -- the
+    opening bigram of its FIRST sentence. Mirror of closer_signature (which
+    fingerprints the LAST/penultimate sentences); the tokenizer is identical
+    (letters and apostrophes, lowercased, first two words) so opener and closer
+    stems line up and a future opener gate matches the census that measured it.
+    Returns () for empty text or a text with no word characters."""
+    sents = _sentences(text)
+    if not sents:
+        return ()
+    words = re.findall(r"[a-z']+", sents[0].lower())
+    stem = " ".join(words[:2])
+    return (stem,) if stem else ()
+
+
+def check_opener_novelty(text: str, prior_counts: dict[str, int],
+                         max_reuse: int = OPENER_MAX_REUSE) -> CheckResult:
+    """Fail when this comment's opener bigram has already been used max_reuse
+    times across the recent approved/posted census plus the current batch --
+    exact mirror of check_closer_novelty, pointed at the first sentence.
+
+    REPORT-ONLY on its first live cycle [B, #319]: it is deliberately NOT in
+    generation._generate_one's hard_ok, so a hit is surfaced (generate_comments'
+    OPENER NOVELTY block) and fed to the prompt as an avoid-list, never
+    regenerated. The closer version's false positives cost a regen, which is how
+    B4 comes back at cap 45 >> supply -- so the hit rate is measured before this
+    is promoted to a gate."""
+    for sig in opener_signature(text):
+        used = prior_counts.get(sig, 0)
+        if used >= max_reuse:
+            return CheckResult(
+                ok=False,
+                failures=[f"opener bigram reuse: \"{sig}...\" already used "
+                          f"{used} times in recent comments"],
+            )
+    return CheckResult(ok=True)
+
+
+def saturated_openers(prior_counts: dict[str, int],
+                      max_reuse: int = OPENER_MAX_REUSE) -> list[str]:
+    """PURE [B, #319]: the opener bigrams that have ALREADY hit the reuse cap in
+    the current census -- exactly the set check_opener_novelty would reject.
+    Mirror of saturated_closers: fed to the generation prompt up front as a
+    P61-safe avoid-list (a NEGATIVE list, never an example to copy) so the
+    generator dodges the monoculture opening on attempt 0 instead of the
+    pipeline learning it only after the fact. Sorted worst-first (descending
+    count, then bigram) so a caller that caps the list keeps the most over-used
+    openers."""
     return [sig for sig, n in sorted(prior_counts.items(),
                                      key=lambda kv: (-kv[1], kv[0]))
             if n >= max_reuse]

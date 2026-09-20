@@ -338,7 +338,7 @@ class Config:
         # own input did, and that is a prompt change like any other, so it gets
         # a version. Ships UN-RECALIBRATED while Stage 4's output posts nowhere
         # (daily_post_cap is 0); recalibration is a gate on un-pausing.
-        return self.raw.get("verifier_version", "verifier_v8")
+        return self.raw.get("verifier_version", "verifier_v9")
 
     # competitor_terms REMOVED 2026-07-22 (field_map v1.4): competitor
     # suppression retired per Derek; the Config competitor_list key is ignored.

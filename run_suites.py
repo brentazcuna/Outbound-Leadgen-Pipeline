@@ -1982,6 +1982,7 @@ SUITES = [
     ("tests_run_stage3_5.py", 25),  # 22 -> 25: p36/family/vp notes pinned to stdout
                                     # (generation.run returned them; this script dropped them).
                                     # 11 -> 22: --limit parse (6 reject cases) + forwarding
+    ("test_issue_186.py", 17),       # P117: 9 fingerprints + memory/prompt guards
 ]
 
 PASS_RE = re.compile(r"^PASS", re.M)
@@ -2025,8 +2026,13 @@ def main() -> int:
         bad = [l for l in out.splitlines() if l.startswith("FAIL") or "Traceback" in l]
         if bad:
             print(f"\n--- {path} ---")
-            for line in bad[:25]:
-                print("  " + line)
+            if "Traceback" in out:
+                traceback_at = out.rfind("Traceback")
+                for line in out[traceback_at:].splitlines()[:30]:
+                    print("  " + line)
+            else:
+                for line in bad[:25]:
+                    print("  " + line)
     return 1
 
 
