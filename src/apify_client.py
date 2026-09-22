@@ -283,9 +283,9 @@ TIER2_QUERIES = [
 # count: tier2_queries = 5
 # count: candidate_queries = 13
 # LIVE_QUERIES is the WHOLE-CONFIG sum across LANES, not lane A alone: with the
-# V2 arm (#312) and the PW arm (#343 T6) now active it is lane A's 31 + V2's 71
-# + PW's 20 author URLs = 122.
-# count: live_queries = 122
+# V2 arm (#312) and both profile watchlists active, it is lane A's 31 + V2's 71
+# + PW's 50 rural-leader URLs + PWC's 8 organization-leader URLs = 160.
+# count: live_queries = 160
 # `cell phone policy school district` is still excluded and is now one of FOUR
 # mandate topics that are not queried -- it was excluded on measurement before
 # ever shipping, the other three on measurement after. It was FIVE until P84
@@ -806,7 +806,7 @@ V2P_LANE = ("V2P: P1+P2 depth (codes 67+69)",
 # and scoring stamps every row V2. Since #388 the V2 topic terms are SPLIT across
 # two lanes -- V2P (28 P1+P2-non-lit terms, codes 67+69, maxPosts 10) and V2 (43
 # Literacy+P3 terms, code 67, maxPosts 3) -- so theoretical_max_records is now
-# 31x20 + 28x10 + 43x3 + 20x3 = 1089 and B7's ceiling recomputes automatically
+# 31x20 + 28x10 + 43x3 + 58x3 = 1203 and B7's ceiling recomputes automatically
 # (no hand-edited threshold).
 #
 # TO REVERT: re-comment the `V2_LANE,` line below -- a one-line, control-flow-free
@@ -839,36 +839,65 @@ V2P_LANE = ("V2P: P1+P2 depth (codes 67+69)",
 # depth (#309). No authorsIndustryId/searchQueries here -- _run_profile_scrape
 # deletes them (a keyword+industry filter is meaningless for a fixed author list).
 #
-# CURATED LIST (T5/#262). Originally 20 confirmed handles; TRIMMED to 12 at T5-4
-# (2026-09-18) -- see the removal note inside the list. 18 of the original 20 were
-# transcribed from #262's seed table (all eligible
-# content in the 123-author #260 probe came from this ~19-author tail); the last
-# two (Carver, Graham) were the #262 gaps, resolved for free from the 08-27
-# main-mode run datasets -- Carver's #260 "org/null id" is superseded by his real
-# /in/josephcarver profile, and Graham (08-27 net-new eligible) resolved to
-# /in/brian-graham-ed-d. Source artifact + provenance: docs/pw_watchlist_authors_seed.md.
-# The lane is ACTIVE (#343 T6) against this list. Changing the list size re-bumps
-# the count: markers further down (live_queries, theoretical_max_records).
+# RURAL EDUCATION LEADERS (2026-09-22). The prior 12-person PW list was
+# replaced in full with the 50 LinkedIn profiles supplied by Derek from
+# "Rural K-12 Education Association 110 email verified Prospects sept 6 2025".
+# URLs are canonicalised to HTTPS and preserved by profile slug. Source artifact
+# and the complete active list: docs/pw_watchlist_authors_seed.md.
+# The lane remains ACTIVE (#343 T6). It now runs in five author batches because
+# the actor accepts at most 10 authorUrls per call. PWC_AUTHOR_URLS remains a
+# separate, unchanged eight-person educational-organization leader cohort.
 PW_AUTHOR_URLS: list[str] = [
-    "https://www.linkedin.com/in/kristylundstrom",          # Kristy Lundström
-    "https://www.linkedin.com/in/shawn-joseph-7217b32b",    # Shawn Joseph (PGCPS)
-    "https://www.linkedin.com/in/amycatherinefoley",        # Amy Foley
-    "https://www.linkedin.com/in/josephcarver",             # Joseph Carver (Academy of the Sacred Heart)
-    "https://www.linkedin.com/in/dr-nick-angel-879a583b1",  # Dr. Nick Angel [converter: reply + connection]
-    "https://www.linkedin.com/in/bmosbacker",               # Dr. Barrett Mosbacker
-    "https://www.linkedin.com/in/jackie-westerfield-544b0821",  # Jackie Westerfield [converter: reply + connection]
-    "https://www.linkedin.com/in/kevin-lewis-1b73b822",     # Kevin Lewis
-    "https://www.linkedin.com/in/dr-cinde-lock-014275112",  # Dr. Cinde Lock
-    "https://www.linkedin.com/in/emmanuel-texier-a54846b9", # Emmanuel Texier
-    "https://www.linkedin.com/in/joshua-j-clark-635581173", # Joshua J. Clark
-    "https://www.linkedin.com/in/brian-graham-ed-d",        # Brian Graham (Grand Island Central SD)
-    # T5-4 (2026-09-18): 8 hard-zero non-producers REMOVED per the T6 yield
-    # readout (never landed a comment + zero inbound over the lane's life): Sean
-    # Elgut, Dr. Chris Hobbs, Jonathan Schoenwald, Krishna R. D., Craig Davis,
-    # Michel Lafrance, Sarah (Wright) Sims, Wade Hackl. The two proven inbound
-    # converters (Angel, Westerfield) are kept. 20 -> 12; the freed slots are
-    # taken by the PWC cluster lane (PWC_AUTHOR_URLS), so the ~20-author,
-    # 60-record watchlist footprint (and theoretical_max_records) is unchanged.
+    "https://www.linkedin.com/in/nancy-mangum-lel",  # Nancy Mangum
+    "https://www.linkedin.com/in/edward-albert-ed-d-8b769733",  # Edward Albert, Ed.D.
+    "https://www.linkedin.com/in/christopher-lagoni-81812820",  # Christopher Lagoni
+    "https://www.linkedin.com/in/bill-tarleton-399b3a70",  # Bill Tarleton
+    "https://www.linkedin.com/in/bonniemillswalker",  # Bonnie Walker
+    "https://www.linkedin.com/in/jason-marshall-26802a1b",  # Jason Marshall
+    "https://www.linkedin.com/in/greg-wyman-ba114b34",  # Greg Wyman
+    "https://www.linkedin.com/in/jaime-festa-daigle",  # Jaime Festa-Daigle
+    "https://www.linkedin.com/in/jen-rehse-84188b111",  # Jen Rehse
+    "https://www.linkedin.com/in/aaron-fischer-25974414",  # Aaron Fischer
+    "https://www.linkedin.com/in/amanda-cisar",  # Amanda Cisar
+    "https://www.linkedin.com/in/kaylaschoenberg",  # Kayla Schoenberg
+    "https://www.linkedin.com/in/ray-patrick-669b0840",  # Ray Patrick
+    "https://www.linkedin.com/in/jeff-eide-841517134",  # Jeff Eide
+    "https://www.linkedin.com/in/brandon-robinson-educleader",  # Brandon Robinson
+    "https://www.linkedin.com/in/piper-riddle",  # Piper Riddle, Ed.S.
+    "https://www.linkedin.com/in/hailey-winkleman",  # Hailey Winkleman
+    "https://www.linkedin.com/in/jaleesacjones",  # Dr. Jaleesa Jones-Thompson
+    "https://www.linkedin.com/in/patti-permenter-ed-d-2942a569",  # Dr. Patti Permenter
+    "https://www.linkedin.com/in/michelle-boyle",  # Michelle Boyle
+    "https://www.linkedin.com/in/erin-lafary-6b7210196",  # Erin Lafary
+    "https://www.linkedin.com/in/jennyceesay",  # Jenny Ceesay
+    "https://www.linkedin.com/in/margo-lababdeh-roberston",  # Margo Lababdeh-Harris
+    "https://www.linkedin.com/in/rebecca-tucker-pri",  # Rebecca Tucker
+    "https://www.linkedin.com/in/dreamagentry",  # Dreama Gentry
+    "https://www.linkedin.com/in/johnarodgersgpc",  # Johna Rodgers
+    "https://www.linkedin.com/in/bob-moore-lexington",  # Bob Moore
+    "https://www.linkedin.com/in/ameliamm",  # Amelia Maniscalco
+    "https://www.linkedin.com/in/alixandracarter",  # Alixandra Carter
+    "https://www.linkedin.com/in/jane-hodgdon",  # Jane Hodgdon
+    "https://www.linkedin.com/in/cearraselbrade",  # Cearra Sears
+    "https://www.linkedin.com/in/megan-cremeans-867763b3",  # Megan Cremeans
+    "https://www.linkedin.com/in/stephen-kostyo-48989238",  # Stephen Kostyo
+    "https://www.linkedin.com/in/angie-boggs",  # Angie Boggs
+    "https://www.linkedin.com/in/shane-garver-51458064",  # Shane Garver
+    "https://www.linkedin.com/in/allen-pratt-5913688b",  # Allen Pratt
+    "https://www.linkedin.com/in/velaeducationalconsultants",  # Melissa Sadorf
+    "https://www.linkedin.com/in/kelli-moore5",  # Kelli Moore
+    "https://www.linkedin.com/in/shondranise-rhine-lpc-phr-835b52116",  # Shondranise Rhine
+    "https://www.linkedin.com/in/gary-funk-97428678",  # Gary Funk
+    "https://www.linkedin.com/in/mcornettmedia",  # Michael Cornett
+    "https://www.linkedin.com/in/tevinshouse",  # Tevin Shouse
+    "https://www.linkedin.com/in/meautivation1221",  # Meau Jones
+    "https://www.linkedin.com/in/ismaila-ceesay-jd-mpa",  # Ismaila Ceesay
+    "https://www.linkedin.com/in/cici-clanton",  # Courtney Clanton
+    "https://www.linkedin.com/in/sarahehakes",  # Sarah Hakes
+    "https://www.linkedin.com/in/megan-parker-sutton-550954151",  # Megan Sutton
+    "https://www.linkedin.com/in/taylor-mccabe-juhnke",  # Taylor McCabe-Juhnke
+    "https://www.linkedin.com/in/dr-regina-washington-arthur-drph-85b0581b",  # Regina Washington-Arthur
+    "https://www.linkedin.com/in/darryl-k-lester-437b64332",  # Darryl Lester
 ]
 PW_LANE = ("PW: profile watchlist ed-leaders",
            PW_AUTHOR_URLS,
@@ -1030,7 +1059,7 @@ def is_profile_lane(lane_id: str) -> bool:
 # B7 (volume anomaly) ceiling, DERIVED from the configuration it bounds rather
 # than written down. A literal just moves the trap: the live config is now lane A
 # (31 queries x 20) + the V2P arm (28 queries x 10, #388) + the V2 arm (43
-# queries x 3) + the PW arm (20 authors x 3) = 1089, so a literal tuned to a
+# queries x 3) + the profile arms (58 authors x 3) = 1203, so a literal tuned to a
 # prior total would trip on the first run, and any literal trips again the
 # moment someone changes a lane -- and whoever changes it will not be thinking
 # about B7.
@@ -1042,16 +1071,16 @@ def is_profile_lane(lane_id: str) -> bool:
 # markers below are what P94 checks; see
 # surface_preflight.check_query_count_claims.
 #
-# THESE READ THE LIVE, ACTIVE CONFIG (lane A + V2 + PW). The Profile Watchlist
-# arm (#343 T6) is now ACTIVE -- its 20 curated author URLs occupy the `queries`
+# THESE READ THE LIVE, ACTIVE CONFIG (lane A + V2 + PW + PWC). Both profile
+# watchlist arms are ACTIVE -- its 20 curated author URLs occupy the `queries`
 # slot, so it adds N_authors (20) to live_queries and N_authors x maxPosts_pw
 # (20 x 3 = 60) to theoretical_max_records, exactly as T4/#349 derived. max_posts
 # is unchanged: it reads BASE_INPUT["maxPosts"], not the lanes, and PW's maxPosts
 # 3 is below lane A's 20 anyway. check_query_count_claims derives all three by
 # CALLING the code, so a stale marker fails the build.
-# count: live_queries = 122
+# count: live_queries = 160
 # count: max_posts = 20
-# count: theoretical_max_records = 1089
+# count: theoretical_max_records = 1203
 #
 # Derived, B7 is structurally untrippable by any legitimate config change, while
 # still catching exactly what it was built for: the actor returning far more than
@@ -1070,8 +1099,9 @@ B7_HEADROOM = 1.35   # judgment margin for benign over-delivery, not a measureme
 def theoretical_max_records() -> int:
     """The most records one cycle can legitimately return: every query in every
     lane saturating that LANE'S maxPosts cap. Lane A (31 x 20) + V2P (28 x 10,
-    #388) + V2 (43 x 3) + PW (20 x 3) = 1089 today, with the V2P + V2 arms (the
-    #388 split of the #312/#389 topic pool) and the PW arm (#343 T6) active.
+    #388) + V2 (43 x 3) + profile watchlists
+    (58 x 3) = 1203 today, with the V2P + V2 arms (the #388 split of the
+    #312/#389 topic pool) and both PW/PWC profile arms active.
 
     Per-lane, not BASE_INPUT-wide, because maxPosts is an overridable key and
     _run_scrape applies each lane's overrides to the payload (scrape_probe's arm A
