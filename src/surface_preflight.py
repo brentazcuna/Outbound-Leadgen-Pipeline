@@ -1918,6 +1918,15 @@ def _derived_counts() -> dict[str, int]:
         # Counted here so the `count:` markers on their definitions are checked.
         "v2p_queries": len(ac.V2_P1P2_QUERIES),
         "v2_remainder_queries": len(ac.V2_REMAINDER_QUERIES),
+        # 2026-09-22 second split: V2_P1P2_QUERIES itself is unchanged (still
+        # partitions V2_QUERIES with v2_remainder_queries above); these two
+        # partition V2_P1P2_QUERIES in turn, by which ACTOR CALL scrapes them.
+        "v2p_accreditation_queries": len(ac.V2P_ACCREDITATION_QUERIES),
+        "v2p_rest_queries": len(ac.V2P_REST_QUERIES),
+        # New, unmeasured candidate strings (2026-09-22) -- NOT part of the
+        # ratified taxonomy, so not a partition of anything above.
+        "v2p_strategic_planning_candidate_queries":
+            len(ac.V2P_STRATEGIC_PLANNING_CANDIDATE_QUERIES),
         "live_queries": sum(len(queries) for _, queries, _ in ac.LANES),
         "lanes": len(ac.LANES),
         "max_posts": ac.BASE_INPUT["maxPosts"],
