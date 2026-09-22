@@ -975,6 +975,13 @@ def assemble_row(record: dict, scored: dict, scrape_time: datetime,
         # no NULL ambiguity.
         "Discovery_Source": record.get(
             "DISCOVERY_SOURCE", apify_client.DISCOVERY_TOPIC_DISCOVERY),
+        # ICP_Watchlist [2026-09-22] -- identity, not lane (see
+        # apify_client.is_icp_watchlist_author). map_record stamps the key
+        # only on a True match (same conditional-stamp pattern as
+        # DISCOVERY_SOURCE above), so this default supplies "No" for every
+        # other row -- never blank, matching ICP_Unverified/
+        # Auto_Skip_Triggered's own default-write convention two lines up.
+        "ICP_Watchlist": record.get("ICP_WATCHLIST", "No"),
     }
 
 
