@@ -409,6 +409,30 @@ QUEUE_COLUMNS = [
 # cell instead of its own. Renamed to "Connection_Request_Sent_Date" here to
 # keep the invariant real (see the "no duplicate names" check below) while
 # preserving position, order and total column count exactly as specified.
+#
+# Discovery_Source [2026-09-22] -- APPENDED, NOT INSERTED, same rule as
+# above. Carries the source Scored Posts row's scrape-lane value
+# ("Topic Discovery" / "Profile Watchlist" / "Watchlist Cluster", see
+# action_tier.V2_WATCHLIST_DISCOVERY_SOURCES) forward one more hop, the same
+# way generation._plan_queue_rows already carries it Scored Posts -> Queue
+# (#347). _append_engagement_log reads it off queue_row, which already has
+# it, so this is a pure carry -- no new vocabulary. It is NOT the same axis
+# as "which drafting command touched this row" (/icp-worklist vs
+# /draft-inbound); that's a distinct, not-yet-built field and "ICP-worklist"
+# is deliberately not a value here, because no scrape lane produces it --
+# /icp-worklist never creates a Scored Posts row (see .claude/commands/
+# icp-worklist.md), so it could never legitimately set this cell.
+#
+# DEPLOY ORDER, hard dependency (same shape as the P80/AA1 Query column):
+# this name must exist in the LIVE Engagement Log header BEFORE this code
+# ships. _append_engagement_log resolves every name via
+# eng_schema.columns.index(name); a name absent from the live header raises
+# there, but load_engagement_schema() (poster.run, called before any row is
+# read) fails first and loud because this name is also added to
+# ENGAGEMENT_LOG_REQUIRED_COLUMNS below -- an early, clean abort ("aborts
+# having written nothing") instead of a mid-write crash after a comment has
+# already posted to LinkedIn. Add the sheet column, confirm the header
+# read-back, THEN deploy this.
 ENGAGEMENT_LOG_COLUMNS = [
     "Lead_ID", "Author_Name", "Author_LI_URL", "Post_URL",
     "Initial_Engagement_Date", "Comment_Draft", "Comment_Final",
@@ -419,6 +443,7 @@ ENGAGEMENT_LOG_COLUMNS = [
     "Strategy_Note", "Reply_Draft", "Reply_Status", "Reply_Sent_Date",
     "Connection_Draft", "Connection_Status", "Connection_Request_Sent_Date",
     "Connection_Accepted_Date", "DM_Draft", "DM_Status", "DM_Sent_Date",
+    "Discovery_Source",
 ]
 
 # ENGAGEMENT_LOG_REQUIRED_COLUMNS -- issue #201 (2026-08-15, ACTIVE INCIDENT).

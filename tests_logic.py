@@ -9759,6 +9759,7 @@ check("Schema: ENGAGEMENT_LOG_COLUMNS full order is exactly the live header row"
           "Strategy_Note", "Reply_Draft", "Reply_Status", "Reply_Sent_Date",
           "Connection_Draft", "Connection_Status", "Connection_Request_Sent_Date",
           "Connection_Accepted_Date", "DM_Draft", "DM_Status", "DM_Sent_Date",
+          "Discovery_Source",
       ], _ELC)
 check("2026-08-05: ENGAGEMENT_LOG_COLUMNS gained Posted_By last of the frozen 15 (column O)",
       _ELC[14] == "Posted_By", _ELC[14])
@@ -9766,8 +9767,9 @@ check("2026-08-05: ENGAGEMENT_LOG_COLUMNS gained Posted_By last of the frozen 15
 # columns appended at positions 16-32. The first 15 are FROZEN and must not
 # reorder; only two of the 17 new ones (Posted_By_Account, Author_Provider_ID)
 # are wired to a writer yet -- see _append_engagement_log in src/poster.py.
-check("Inbound Stage 2: ENGAGEMENT_LOG_COLUMNS widened to 32 columns",
-      len(_ELC) == 32, len(_ELC))
+check("Inbound Stage 2: ENGAGEMENT_LOG_COLUMNS widened to 32 columns "
+      "(33 as of the 2026-09-22 Discovery_Source append below)",
+      len(_ELC) == 33, len(_ELC))
 check("Inbound Stage 2: frozen first 15 columns unchanged",
       _ELC[:15] == [
           "Lead_ID", "Author_Name", "Author_LI_URL", "Post_URL",
@@ -9780,6 +9782,10 @@ check("Inbound Stage 2: positions 16-17 are Posted_By_Account, Author_Provider_I
       (_ELC[15], _ELC[16]))
 check("Inbound Stage 2: position 32 is DM_Sent_Date",
       _ELC[31] == "DM_Sent_Date", _ELC[31])
+check("2026-09-22: ENGAGEMENT_LOG_COLUMNS gained Discovery_Source, appended "
+      "last (position 33) -- carries the source Scored Posts row's scrape-"
+      "lane value one more hop, same name as Scored Posts/Queue (#347)",
+      _ELC[32] == "Discovery_Source" and len(_ELC) == 33, _ELC[32])
 
 # _append_engagement_log writes the two new post-time cells (Posted_By_Account,
 # Author_Provider_ID) at their real positions and leaves the rest of the
@@ -9818,8 +9824,9 @@ try:
           _ael_row[_ELC.index("Author_Provider_ID")] == "prov-9", _ael_row)
     check("Inbound Stage 2: _append_engagement_log leaves the remaining inbound columns blank",
           all(_ael_row[_ELC.index(c)] == "" for c in _ELC[17:]), _ael_row)
-    check("Inbound Stage 2: _append_engagement_log appends the full 32-wide row",
-          _ael_width == 32 and len(_ael_row) == 32, (_ael_width, len(_ael_row)))
+    check("Inbound Stage 2: _append_engagement_log appends the full 33-wide row "
+          "(32 + 2026-09-22 Discovery_Source append)",
+          _ael_width == 33 and len(_ael_row) == 33, (_ael_width, len(_ael_row)))
 finally:
     sheets.get_values, sheets.append_rows = _o_gv3, _o_ar3
 
@@ -9835,7 +9842,7 @@ from src.core import ENGAGEMENT_LOG_REQUIRED_COLUMNS as _ELRC
 import src.core as _core201
 check("issue #201: ENGAGEMENT_LOG_REQUIRED_COLUMNS excludes exactly "
       "'Comment_Draft' and nothing else",
-      _ELRC == [c for c in _ELC if c != "Comment_Draft"] and len(_ELRC) == 31,
+      _ELRC == [c for c in _ELC if c != "Comment_Draft"] and len(_ELRC) == 32,
       _ELRC)
 import re as _re201
 _201_KEY_ACCESS_RE = _re201.compile(r'''[\[\(]\s*["']Comment_Draft["']\s*[,\]\)]''')
@@ -9853,6 +9860,15 @@ check("issue #201: 'Comment_Draft' is never read or written by that exact "
 # "Comment_Draft (from model)". This is the fixture every test below in this
 # section uses, so what is proven here is proven against the actual incident,
 # not a synthetic stand-in for it.
+#
+# Discovery_Source APPENDED at the tail [2026-09-22] -- NOT part of the
+# 2026-08-15 incident capture (that column didn't exist yet), but this
+# fixture also has to satisfy today's ENGAGEMENT_LOG_REQUIRED_COLUMNS or the
+# "(a)"/"(b, negative)" checks below would wrongly assert that current code
+# accepts a header it should now reject. Appending it at the tail (not
+# interleaving it among the 5 historical insertions) keeps the actual
+# incident's drift shape undisturbed and honest about what's dated evidence
+# vs. what's a later, mechanical keep-current addition.
 _201_LIVE_HEADER = [
     "Lead_ID", "Author_Name", "Author_LI_URL", "Post_URL",
     "Actual post (only for B&D review)", "Initial_Engagement_Date",
@@ -9865,10 +9881,12 @@ _201_LIVE_HEADER = [
     "Strategy_Note", "Reply_Draft", "Reply_Status", "Reply_Sent_Date",
     "Connection_Draft", "Connection_Status", "Connection_Request_Sent_Date",
     "Connection_Accepted_Date", "DM_Draft", "DM_Status", "DM_Sent_Date",
+    "Discovery_Source",
 ]
 check("issue #201 fixture: the real live header is 37 columns (32 + 5 "
-      "inserted), matching the incident's own description",
-      len(_201_LIVE_HEADER) == 37, len(_201_LIVE_HEADER))
+      "inserted), matching the incident's own description (38 as of the "
+      "2026-09-22 Discovery_Source tail-append -- see comment above)",
+      len(_201_LIVE_HEADER) == 38, len(_201_LIVE_HEADER))
 
 # (a) sheets.load_engagement_schema() against the REAL live header: every
 # required name resolves to its correct PHYSICAL position, including one that
@@ -9881,9 +9899,9 @@ try:
     check("issue #201 (a): load_engagement_schema succeeds against the real "
           "drifted live header (does not raise)",
           _201a_schema.tab == "Engagement Log")
-    check("issue #201 (a): the returned Schema's width is the LIVE width (37), "
-          "not the frozen 32",
-          len(_201a_schema.columns) == 37, len(_201a_schema.columns))
+    check("issue #201 (a): the returned Schema's width is the LIVE width "
+          "(38), not the frozen 32",
+          len(_201a_schema.columns) == 38, len(_201a_schema.columns))
     check("issue #201 (a): Posted_By_Account resolves to its REAL physical "
           "column (U, index 21) -- 4 human columns sit before it",
           _201a_schema.cell("Posted_By_Account", 5) == "'Engagement Log'!U5",
@@ -9922,9 +9940,9 @@ try:
     )
     _201b_tab, _201b_rows, _201b_width = _201b_written[0]
     _201b_row = _201b_rows[0]
-    check("issue #201 (c): the append is sized to the LIVE header width (37), "
+    check("issue #201 (c): the append is sized to the LIVE header width (38), "
           "not the frozen 32",
-          _201b_width == 37 and len(_201b_row) == 37, (_201b_width, len(_201b_row)))
+          _201b_width == 38 and len(_201b_row) == 38, (_201b_width, len(_201b_row)))
     check("issue #201 (c): Posted_By_Account/Author_Provider_ID land at their "
           "REAL physical index, correctly shifted past the human columns",
           _201b_row[_201_LIVE_HEADER.index("Posted_By_Account")] == "acct-9"
