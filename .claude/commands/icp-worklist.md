@@ -1,5 +1,5 @@
 ---
-description: Proactive ICP pass — for authors we commented on who HAVEN'T replied, drafts a static-template connection note + ICP rank into the Engagement Log, feeding the auto-connect queue. Writes drafts, never sends.
+description: Proactive ICP pass — for authors we commented on who HAVEN'T replied, drafts a short post-context connection note + ICP rank into the Engagement Log, feeding the auto-connect queue. Writes drafts, never sends.
 ---
 
 # /icp-worklist — proactive ICP connect candidates
@@ -57,15 +57,19 @@ leaders and their advisers are core; vendors pitching their own product are NO.
 
 ## Step 4 — Draft the connection note (STRONG or POSSIBLE only)
 
-Governor: **the approved STATIC template** (`docs/connection_note_templates.md`,
-same as `/draft-inbound`'s connection note, **NOT V2**). **Static for ALL, Derek
-2026-09-11** — do NOT personalize from our comment or their post. Fill
-`{first_name}` only; route by `Posted_By` (Brent-in-Derek's-network → template 3;
-else the prospect note 1/2). Greeting takes a comma, NO em dash (`Hi
-{first_name}, …`, Brent 2026-09-12); no markdown.
-**Under the account's invite-note cap** (free <200 chars, Premium <300 —
-LinkedIn-enforced, T1-verified 2026-09-09; posting is on Brent's FREE account, so
-<200 now), NO pitch, NO link, HuddleUp never named. NO-ICP rows: no draft.
+Governor: **the approved contextual rules**
+(`docs/connection_note_templates.md`, same as `/draft-inbound`'s connection
+note, **NOT V2**). Ground the note in one brief, factual topic from `Post_Text`:
+`Hi {first_name}, I appreciated your post about {brief_topic}. I'd like to
+connect and learn more about your work.` The shorter ending, `I'd like to
+connect.`, is also allowed. If the topic cannot be grounded reliably, leave the
+draft blank for human review. Reliable Brent-in-Derek's-network rows use the
+warm-via-Derek shape instead; never infer that signal from network distance.
+Greeting takes a comma, with NO em/en dash; no markdown.
+**Under the account's invite-note cap** (free <200 chars, Premium <300; prefer
+<200 for every account — LinkedIn-enforced, T1-verified 2026-09-09; posting is
+on Brent's FREE account, so <200 now), NO pitch, question, sign-off, link, or
+HuddleUp mention. NO-ICP rows: no draft.
 
 > **Light complimentary replies (Derek's "reply to a few") are DEFERRED, not
 > automated.** Auto-replying to someone who never engaged = commenting twice on

@@ -1,35 +1,59 @@
-# Connection-note templates (static, Derek-approved 2026-09-10; greeting punctuation per Brent 2026-09-12)
+# Contextual connection-note rules (Derek-approved 2026-09-22)
 
-Static connection notes for the auto-connect lane. **Fully static:** the only
-fill is `{first_name}`. The wording is **Derek's own** (supplied 2026-09-10).
-Note 3 is his text trimmed only to fit Brent's free-account cap (see Caps). We
-are never cold at the connect step -- we were already exchanging comments -- so
-the notes lead with that.
+Connection notes are short, factual continuations of a real post, comment, or
+reply. Personalize each note with **one brief topic drawn from the row's actual
+context**. Do not summarize the entire exchange, invent common ground, or turn
+the note into a pitch.
 
-**No sign-off.** Derek's `— Brent` / `— Derek` at the end of each message was
-just his label to tell Brent which version was which (2026-09-10); it is NOT
-part of the note and is not included. With the sign-off gone, the prospect note
-is the SAME text whether Brent or Derek sends it (the sign-off was the only
-difference), so there is one prospect note (1/2) plus the Brent->Derek's-network
-note (3).
+## Approved message shapes
 
-## Which note to use — static template for ALL (Derek 2026-09-11)
+### Replier lane
 
-**Use the matching static template below for every connection request** — whether
-or not the person replied to our comment. Fill `{first_name}` only and route by
-`Posted_By` (see Routing).
+Use one of these shapes when the author replied to our comment:
 
-Derek decided (2026-09-11, via Brent) that he wants his static wording used across
-the board, so the earlier **two-tier rule is RETIRED**: do NOT personalize the
-connection note from the exchange or from their post, even on a strong reply. The
-KB-14.5 personalized bridge is no longer a connection-note path.
+> Hi {first_name}, I enjoyed our exchange about {brief_topic}. I'd like to connect.
 
-(The *reply* is still personalized per V2/V2.1 — this rule governs only the
-connection-request message.)
+> Hi {first_name}, I appreciated our exchange about {brief_topic}. I'd like to connect and learn more about your work.
+
+When the reply describes how a practice developed, this concise variation is
+also allowed:
+
+> Hi {first_name}, I enjoyed hearing how {brief_detail}. I'd like to connect and learn more about your work.
+
+### Proactive non-replier ICP lane
+
+Use the source post as the grounding context:
+
+> Hi {first_name}, I appreciated your post about {brief_topic}. I'd like to connect and learn more about your work.
+
+The shorter ending, `I'd like to connect.`, is also allowed.
+
+### Warm via Derek
+
+Use only when the row carries a reliable Derek-network signal:
+
+> Hi {first_name}, I appreciated your exchange with Derek about {brief_topic}. I work with Derek and would like to connect.
+
+## Context rules
+
+- `{brief_topic}` should normally be **3-8 words** and name one factual idea
+  present in the source context.
+- Replier lane: ground it in the author's reply and the exchange it continues.
+- Non-replier lane: ground it in the author's source post.
+- Warm-via-Derek lane: ground it in the documented exchange with Derek.
+- Use `enjoyed` or `appreciated` naturally. Do not cycle synonyms to manufacture
+  variety.
+- Do not claim that we share challenges, goals, or problems unless the source
+  context explicitly supports that claim.
+- **Defaults closed:** if the topic cannot be grounded reliably, leave
+  `Connection_Draft` blank for human review rather than guessing.
+
+The reply itself remains personalized per V2/V2.1. These rules govern only the
+connection-request message.
 
 ## When to draft — qualification is ACCOUNT-CONDITIONAL (Derek 2026-09-16)
 
-The above decides *which* template. This decides *whether* a connection note is
+The above decides *how* to draft. This decides *whether* a connection note is
 drafted at all in the **repliers lane** (a row where the author replied to our
 comment, `Author_Reply_ID` non-blank). It is keyed on `Posted_By`:
 
@@ -42,8 +66,8 @@ comment, `Author_Reply_ID` non-blank). It is keyed on `Posted_By`:
   reply is not substantive or the call is unclear.
 
 Scope: this governs the **repliers lane only**. The proactive non-replier lane
-(`/icp-worklist`) is unchanged (it qualifies on ICP fit). Routing, wording,
-dedup-per-person, caps, and the comma greeting are all unchanged. The send-time
+(`/icp-worklist`) still qualifies on ICP fit. Routing, dedup-per-person, caps,
+and the comma greeting are unchanged. The send-time
 stamp gate (`/connect-prep`) applies the SAME account-conditional basis, so a
 Brent/Adam row with any reply is stampable and a Derek row still needs a
 substantive reply (or an ICP basis).
@@ -60,11 +84,11 @@ invite volume; the per-account `Connect_Daily_Cap` (Adam = 5) and the sender's
 
 - Brent = **free** account -> note must be **<200 chars**.
 - Derek = **Premium** -> **<300 chars**.
-- The prospect note (1/2) is ~158 as written. Note 3 as Derek first wrote it was
-  **214** -> over the 200 cap -> a live 422 (the T1 failure mode), so it is
-  trimmed to ~185 with headroom for long first names. Beyond that `/connect-prep`
-  trims under cap, never mid-sentence. (Counts are ~1 char lower than the
-  original em-dash wording; see the change log.)
+- Prefer **<200 chars for every account** so the same draft remains safe if
+  routing changes. Derek's Premium account permits <300, but that is headroom,
+  not a target.
+- If a grounded draft exceeds its account cap, shorten the topic or use the
+  shorter approved ending. Never truncate mid-sentence.
 
 ## No em dash in the greeting (Brent 2026-09-12)
 
@@ -75,50 +99,54 @@ This realigns the notes with our standard `no-ai-tells` habit
 (`core.BANNED_DASH_RE`) — AI overuses em dashes, so they read as a tell.
 
 `/connect-prep` and the drafters (`/draft-inbound`, `/icp-worklist`,
-`/process-replies`) must **NOT** re-introduce the em dash; a comma follows the
+`/process-replies`) must **NOT** introduce an em or en dash; a comma follows the
 first name. (The auto-connect send path applies no dash guard, so whatever the
-template says here is what goes out — the punctuation lives here, not in code.)
+draft says here is what goes out.)
 
-## Mechanical (all three)
+## Mechanical (all shapes)
 
 No markdown (LinkedIn renders literally), no pitch, no link, **HuddleUp never
-named**. No em dash — the greeting takes a comma (above). Wording is Derek's
-(greeting punctuation per Brent 2026-09-12); do not otherwise "improve" it.
+named**. No question, sign-off, or meeting ask. No em/en dash. The greeting is
+`Hi {first_name}, ...`. Keep the note to two short sentences when practical.
 
-## The templates ({first_name} is the only fill)
-
-### 1 / 2. Prospect note -- Brent OR Derek sending  (free <200 / Premium <300)  [verbatim, same text either sender]
-
-> Hi {first_name}, we were exchanging comments, and I thought I'd reach out here and connect since it seems like we're trying to solve some of the same problems.
-
-### 3. Brent -> a connection of Derek's  (free, <200)  [trimmed to fit cap]
-
-> Hi {first_name}, I saw your exchange with Derek Luebbe in the comments and thought I'd connect. I work with Derek, and it seems like we're all thinking about some of the same challenges.
-
-_Derek's original note 3 (214 chars with the em-dash greeting, over cap) for
-reference:_ "Hi {first_name} — I saw the exchange you were having with Derek
-Luebbe in the comments and thought I'd reach out and connect. I work with Derek.
-It seems like we're all thinking about some of the same challenges."
-
-## Routing (which template for a row)
+## Routing (which shape for a row)
 
 - `Posted_By` is Brent AND the row carries a reliable **Derek's-network** signal
-  (a warm-via-Derek row) -> template **3**.
-- Otherwise (Brent or Derek sending to their own prospect) -> the **prospect
-  note (1/2)** -- same text either way.
+  (a warm-via-Derek row) -> use **Warm via Derek**.
+- An author replied to our comment -> use **Replier lane**.
+- An ICP-qualified author has not replied -> use **Proactive non-replier ICP
+  lane**.
 
 **Fallback:** network distance in the sheet is relative to the SENDING account,
-not Derek's, so "in Derek's network" is not knowable from distance alone. Absent
-an explicit Derek's-network signal on the row, **default to the prospect note
-(1/2)** -- never guess membership to reach for template 3.
+not Derek's, so "in Derek's network" is not knowable from distance alone. Never
+guess membership to use the warm-via-Derek shape.
 
 ## Wiring note
 
-`{first_name}` is the only fill key -- align it to whatever `/connect-prep` /
-`/draft-inbound` actually substitute (the fill key, not the display) at wiring
-time.
+`{first_name}`, `{brief_topic}`, and `{brief_detail}` describe drafting inputs;
+they are not literal tokens to send. The plan-usage drafter writes the completed
+note to `Connection_Draft`, and `/connect-prep` verifies it before stamping it
+ready.
 
 ## Change log
+
+### Patch 3 — short contextual notes replace static wording (2026-09-22)
+
+**Decision:** Replace the one-size-fits-all connection text with a short,
+source-grounded note. Replier notes name one topic from the exchange; proactive
+ICP notes name one topic from the post; reliable warm-via-Derek notes name one
+topic from that exchange. If no topic can be grounded, leave the draft blank.
+**Preserved:** account-conditional qualification, ICP qualification, sender
+routing, dedup-per-person, daily caps, ready-status gating, send spacing, and
+automation schedules are unchanged.
+**Mechanical:** no pitch, link, question, sign-off, HuddleUp mention, or em/en
+dash. Prefer <200 chars for every sender; LinkedIn's existing account-specific
+caps remain binding.
+**Cross-surface sync:** `/connect-prep`, `/icp-worklist`, `/draft-inbound`, and
+`/process-replies` now draft or validate contextual notes. The disabled billed
+pass still returns an empty `connection_draft` and cannot overwrite this path.
+**Existing drafts:** this patch governs new drafts only. It does not rewrite or
+stamp any existing sheet row.
 
 ### Patch 1 — greeting em dash -> comma (2026-09-12)
 

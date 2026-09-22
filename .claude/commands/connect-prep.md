@@ -6,10 +6,10 @@ description: T3 plan-prep — verify, trim to <cap, and stamp a batch of connect
 
 The auto-connector (`auto-connect.yml`) sends **only** notes stamped
 `Connection_Status="ready"`. This plan-usage pass is the ONLY thing that stamps
-ready — it verifies each note is an **approved connection note** (the approved
-static template — static for ALL connection requests per Derek 2026-09-11, see
-`docs/connection_note_templates.md`), trims it under the account cap, and stamps
-it. **Old billed drafts are never stamped**, so they can never be auto-sent.
+ready — it verifies each note is an **approved contextual connection note**
+(see `docs/connection_note_templates.md`), trims it under the account cap, and
+stamps it. **Old billed drafts are never stamped**, so they can never be
+auto-sent.
 `/draft-inbound` and `/icp-worklist` just *write* connection drafts (unstamped);
 this command *gates* them.
 
@@ -35,21 +35,20 @@ never double-invites). Prefer the strongest/most-recent row per person.
 
 ## Step 2 — Per candidate: verify → trim → (rank) → stamp
 
-1. **Verify it's an APPROVED connection note** (`docs/connection_note_templates.md`),
-   not an old billed draft. **One accepted shape (Derek 2026-09-11): the approved
-   STATIC template — replier or not.** It must match one of the templates in the
-   doc with only `{first_name}` filled, routed correctly by `Posted_By`
-   (Brent-in-Derek's-network → template 3; else the prospect note 1/2). **KEEP its
-   greeting comma** (`Hi {first_name}, …`) — **no em dash** (Brent 2026-09-12);
-   if a draft still has the old em-dash greeting, fix it to the comma. NO pitch,
-   NO link, HuddleUp never named. If it fails (old billed
-   draft, a personalized/off-template note, or wrong routing), **re-draft it to the
-   correct static template** before stamping. (The former KB-14.5 personalized
-   replier bridge is RETIRED.)
+1. **Verify it's an APPROVED contextual connection note**
+   (`docs/connection_note_templates.md`), not an old billed draft. It must use
+   the correct lane (replier / proactive ICP / reliable warm-via-Derek), name
+   one brief factual topic grounded in that lane's source context, and use an
+   approved short ending. The greeting is `Hi {first_name}, …` with a comma and
+   **no em/en dash**. NO pitch, question, sign-off, link, or HuddleUp mention.
+   Do not claim shared problems or goals unless the source explicitly supports
+   that claim. If the topic cannot be verified, leave the note unstamped for
+   human review. If the wording is stale or ungrounded, re-draft it from the
+   source context before stamping.
 2. **Trim under the account cap:** free tier **<200 chars**, Premium (Derek)
-   **<300** (LinkedIn-enforced, T1-verified). Posting is on Brent's FREE account,
-   so <200 for those. Preserve the anchor; never truncate mid-sentence. (Template 3
-   is pre-trimmed to fit; a longer `{first_name}` should still hold, but re-check.)
+   **<300** (LinkedIn-enforced, T1-verified). Prefer <200 for every account;
+   posting is on Brent's FREE account, so <200 is mandatory there. Shorten the
+   topic or use the shorter approved ending; never truncate mid-sentence.
 3. **ICP rank (optional for now):** if an `ICP_Rank` convention is in place, write
    it (lower = stronger). Deferred until the rank-storage decision is made — the
    connector falls back to input order without it.
