@@ -566,6 +566,12 @@ def _append_engagement_log(
         # 15 inbound columns fill during later detection/generation stages.
         "Posted_By_Account": posted_by_account,
         "Author_Provider_ID": author_provider_id,
+        # Discovery_Source [2026-09-22]: a pure carry from the queue row,
+        # which already has it (generation._plan_queue_rows carries it
+        # Scored Posts -> Queue, #347). .get() with a blank default, same
+        # fail-open discipline as that carry -- a legacy/backfilled queue
+        # row with no Discovery_Source leaves the cell blank, never KeyError.
+        "Discovery_Source": queue_row.get("Discovery_Source", ""),
     }
     # Join Author_LI_URL from Scored Posts (column F) by normalized URL.
     urls = sheets.get_values(SCORED.cols("Post_URL", "Author_LI_URL"))
