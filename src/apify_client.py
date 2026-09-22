@@ -283,9 +283,13 @@ TIER2_QUERIES = [
 # count: tier2_queries = 5
 # count: candidate_queries = 13
 # LIVE_QUERIES is the WHOLE-CONFIG sum across LANES, not lane A alone: with the
-# V2 arm (#312) and both profile watchlists active, it is lane A's 31 + V2's 71
-# + PW's 50 rural-leader URLs + PWC's 8 organization-leader URLs = 160.
-# count: live_queries = 160
+# V2 arm (#312), the V2P Accreditation/Strategic-Planning-candidate split
+# (2026-09-22), and both profile watchlists active, it is lane A's 31 + V2's
+# 71 (28 P1+P2-non-lit + 43 Literacy+P3, now scraped across V2P/V2PA/V2 --
+# see the #388 LANE SPLIT and V2PA_LANE/V2PS_LANE blocks) + V2PS's 5 new
+# candidate strings + PW's 50 rural-leader URLs + PWC's 8 organization-leader
+# URLs = 165.
+# count: live_queries = 165
 # `cell phone policy school district` is still excluded and is now one of FOUR
 # mandate topics that are not queried -- it was excluded on measurement before
 # ever shipping, the other three on measurement after. It was FIVE until P84
@@ -781,10 +785,86 @@ V2_LANE = ("V2: multi-topic Topic Discovery",
 # fine (we only needed arms separate to MEASURE). postedLimit "24h" matches
 # lane A / V2. maxPosts 10 = the probe-saturated depth (#381: 36/43 P1+P2 queries
 # filled at cap 10), a bounded ~+$21/mo of Apify at ~$0.004/returned post.
-V2P_LANE = ("V2P: P1+P2 depth (codes 67+69)",
-            V2_P1P2_QUERIES,
+#
+# SECOND SPLIT [2026-09-22, Derek]: the Accreditation terms carry their OWN
+# industry-code treatment now (V2PA_LANE, below) -- codes 67+69 excluded real
+# ICP supply once before (this exact file's BASE_INPUT comment: "69" alone
+# was live for a month and produced 1 eligible post), so Accreditation moved
+# to 67+68 (Higher Ed, verified against the actor's own live taxonomy -- see
+# V2PA_LANE) instead of guessing wider. V2P_LANE keeps the REMAINDER of the
+# P1+P2-non-lit pool (Strategic Planning + School Improvement + Curriculum,
+# 21 of the 28 terms) at the original 67+69. V2_P1P2_QUERIES itself is
+# UNCHANGED -- still the full 28-term taxonomy union; only which ACTOR CALL
+# each term is scraped through moved.
+V2P_ACCREDITATION_QUERIES: list[str] = _v2_dedup_terms(
+    lambda name, _priority: name == "Accreditation")
+# count: v2p_accreditation_queries = 7
+
+V2P_REST_QUERIES: list[str] = [
+    q for q in V2_P1P2_QUERIES if q not in V2P_ACCREDITATION_QUERIES]
+# count: v2p_rest_queries = 21
+
+V2P_LANE = ("V2P: P1+P2 depth minus Accreditation (codes 67+69)",
+            V2P_REST_QUERIES,
             {"authorsIndustryId": ["67", "69"], "postedLimit": "24h",
              "maxPosts": 10})
+
+# Accreditation's own lane [2026-09-22, Derek]. Codes 67 (Primary/Secondary)
+# + 68 (Higher Education) -- BOTH verified 2026-09-22 against the actor's
+# live industry taxonomy (github.com/HarvestAPI/linkedin-industry-codes-v2,
+# the same source docs/keyword_candidates_research_2026-08-11.md already
+# cites for this actor; cross-checked against this file's own documented 67
+# and 69 to confirm the source agrees with what's already live). Derek
+# explicitly declined a third code standing in for "Education Management" --
+# that name does not exist in the current taxonomy at all (it is a pre-2023
+# LinkedIn category the 2023 taxonomy refresh split into several current
+# ones, none of them a clean match), so this stays 67+68, not a guess.
+V2PA_LANE = ("V2PA: accreditation (codes 67+68)",
+             V2P_ACCREDITATION_QUERIES,
+             {"authorsIndustryId": ["67", "68"], "postedLimit": "24h",
+              "maxPosts": 10})
+
+# Strategic Planning CANDIDATES [2026-09-22, Derek] -- ON TRIAL, same posture
+# as Lane A's CANDIDATE_QUERIES (P86): these 5 strings are new, unmeasured
+# phrasing, deliberately NOT added to V2_CONVERSATION_LANES / V2_P1P2_QUERIES
+# / V2_QUERIES. Folding untested strings into the ratified taxonomy is a
+# #389-style move that needs MEASURED evidence first; this list is how that
+# evidence gets produced, not a substitute for it. The ratified Strategic
+# Planning terms ("strategic plan", "strategic planning", "institutional
+# priorities", ...) are UNCHANGED and keep running in V2P_REST_QUERIES above
+# -- this is an ADDITION, not a replacement.
+#
+# HYPOTHESIS: the ratified terms are too generic to isolate people ACTIVELY
+# doing plan-implementation work (vs. anyone who mentions strategy), so these
+# substitute more specific, implementation-focused phrasing. Run at a
+# BROADER industry pool than the rest of V2P to also test whether consultants
+# doing this work (not just K-12 staff) are reachable this way -- codes 67 +
+# 11 (Business Consulting and Services) + 102 (Strategic Management Services,
+# a CHILD of 11 whose name is a near-literal match for this topic), both
+# verified 2026-09-22 against the same live taxonomy as V2PA_LANE above.
+# Derek explicitly excluded code 1810 (Professional Services, the broad
+# top-level umbrella -- legal/accounting/engineering/advertising/etc., not
+# just consulting) as too wide.
+#
+# "school improvement plan" DUPLICATES Lane A's MANDATE_QUERIES entry
+# verbatim -- DELIBERATE, not an oversight (matching this file's own
+# "DUPLICATION IS INTENTIONAL" precedent, TIER1_QUERIES section above): Lane
+# A scrapes it at code 67 only; this lane scrapes it at 67+11+102, so the two
+# calls reach genuinely different populations despite the identical string.
+# Sheet-level dedup collapses any actual duplicate POST; it does not collapse
+# the Query-column attribution, so a post either call finds will show both
+# entries there.
+V2P_STRATEGIC_PLANNING_CANDIDATE_QUERIES: list[str] = [
+    "school improvement plan", "action plan implementation",
+    "strategic facilitation", "district strategic plan",
+    "improvement planning process",
+]
+# count: v2p_strategic_planning_candidate_queries = 5
+
+V2PS_LANE = ("V2PS: strategic planning candidates (codes 67+11+102)",
+             V2P_STRATEGIC_PLANNING_CANDIDATE_QUERIES,
+             {"authorsIndustryId": ["67", "11", "102"], "postedLimit": "24h",
+              "maxPosts": 10})
 # === end V2 wiring =========================================================
 
 # Scrape lanes as DATA, so main.py's control flow does not change when a lane is
@@ -931,10 +1011,14 @@ LANES = [
     ("A: code 67, literacy + mandate",
      TIER1_QUERIES + TIER2_QUERIES + MANDATE_QUERIES + CANDIDATE_QUERIES,
      {"authorsIndustryId": ["67"]}),
-    V2P_LANE,  # <-- ACTIVE (#388). P1+P2 depth lane, codes 67+69, maxPosts 10. Re-comment to turn off.
+    V2P_LANE,  # <-- ACTIVE (#388). P1+P2 depth minus Accreditation, codes 67+69, maxPosts 10. Re-comment to turn off.
     V2_LANE,   # <-- ACTIVE (#312). Now the Literacy+P3 remainder (#388). Re-comment to turn the V2 arm off.
     PW_LANE,   # <-- ACTIVE (#343 T6). Re-comment this line to turn the Profile Watchlist arm off.
     PWC_LANE,  # <-- ACTIVE (T5-4, 2026-09-18). Cluster ed-org leaders. Re-comment to turn the cluster arm off.
+    # APPENDED, not inserted, so every LANES[i]-indexed test above stays valid
+    # (T4's "V2P at index 1" etc.) -- these two are the 2026-09-22 V2P split.
+    V2PA_LANE,  # <-- ACTIVE. Accreditation, codes 67+68, maxPosts 10.
+    V2PS_LANE,  # <-- ACTIVE. Strategic planning CANDIDATES (on trial), codes 67+11+102, maxPosts 10.
 ]
 
 
@@ -994,6 +1078,8 @@ LANE_RUBRICS: dict[str, str] = {
     "A": RUBRIC_V2,   # #385: repointed from RUBRIC_V1 (V1 literacy scorer retired)
     "V2": RUBRIC_V2,
     "V2P": RUBRIC_V2,  # #388: P1+P2 depth lane -- same V2 rubric as V2_LANE
+    "V2PA": RUBRIC_V2,  # 2026-09-22: Accreditation split of V2P -- same V2 rubric
+    "V2PS": RUBRIC_V2,  # 2026-09-22: Strategic Planning candidates -- same V2 rubric
     "PWC": RUBRIC_V2,  # T5: cluster watchlist scores on V2, same as PW. Present
                        # while PWC_LANE is commented out of LANES (harmless when
                        # no record carries LANE "PWC"), so T5-4 stays one flip.
@@ -1058,8 +1144,9 @@ def is_profile_lane(lane_id: str) -> bool:
 
 # B7 (volume anomaly) ceiling, DERIVED from the configuration it bounds rather
 # than written down. A literal just moves the trap: the live config is now lane A
-# (31 queries x 20) + the V2P arm (28 queries x 10, #388) + the V2 arm (43
-# queries x 3) + the profile arms (58 authors x 3) = 1203, so a literal tuned to a
+# (31 queries x 20) + the V2P split (21 queries x 10 + 7 Accreditation x 10 +
+# 5 Strategic-Planning-candidates x 10, 2026-09-22) + the V2 arm (43
+# queries x 3) + the profile arms (58 authors x 3) = 1253, so a literal tuned to a
 # prior total would trip on the first run, and any literal trips again the
 # moment someone changes a lane -- and whoever changes it will not be thinking
 # about B7.
@@ -1078,9 +1165,9 @@ def is_profile_lane(lane_id: str) -> bool:
 # is unchanged: it reads BASE_INPUT["maxPosts"], not the lanes, and PW's maxPosts
 # 3 is below lane A's 20 anyway. check_query_count_claims derives all three by
 # CALLING the code, so a stale marker fails the build.
-# count: live_queries = 160
+# count: live_queries = 165
 # count: max_posts = 20
-# count: theoretical_max_records = 1203
+# count: theoretical_max_records = 1253
 #
 # Derived, B7 is structurally untrippable by any legitimate config change, while
 # still catching exactly what it was built for: the actor returning far more than
@@ -1098,10 +1185,12 @@ B7_HEADROOM = 1.35   # judgment margin for benign over-delivery, not a measureme
 
 def theoretical_max_records() -> int:
     """The most records one cycle can legitimately return: every query in every
-    lane saturating that LANE'S maxPosts cap. Lane A (31 x 20) + V2P (28 x 10,
-    #388) + V2 (43 x 3) + profile watchlists
-    (58 x 3) = 1203 today, with the V2P + V2 arms (the #388 split of the
-    #312/#389 topic pool) and both PW/PWC profile arms active.
+    lane saturating that LANE'S maxPosts cap. Lane A (31 x 20) + V2P-rest
+    (21 x 10) + V2PA Accreditation (7 x 10) + V2PS Strategic-Planning
+    candidates (5 x 10, 2026-09-22) + V2 (43 x 3) + profile watchlists
+    (58 x 3) = 1253 today, with the V2P/V2PA/V2PS/V2 arms (the #388 split of
+    the #312/#389 topic pool, further split 2026-09-22) and both PW/PWC
+    profile arms active.
 
     Per-lane, not BASE_INPUT-wide, because maxPosts is an overridable key and
     _run_scrape applies each lane's overrides to the payload (scrape_probe's arm A

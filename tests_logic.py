@@ -5685,15 +5685,19 @@ finally:
 # query gone, maxPosts still 20), which should only ever change deliberately.
 _lane_label, _lane_q, _lane_ov = _ap.LANES[0]
 
-check("lane: five lanes ship -- A (literacy/mandate) + V2P (P1+P2 depth, #388) "
-      "+ V2 (Literacy+P3 remainder, #312/#388) + PW (profile watchlist, #343 T6) "
-      "+ PWC (cluster ed-org leaders, T5-4)",
-      len(_ap.LANES) == 5
+check("lane: seven lanes ship -- A (literacy/mandate) + V2P (P1+P2 depth "
+      "minus Accreditation, #388/2026-09-22) + V2 (Literacy+P3 remainder, "
+      "#312/#388) + PW (profile watchlist, #343 T6) + PWC (cluster ed-org "
+      "leaders, T5-4) + V2PA (accreditation, 2026-09-22) + V2PS (strategic "
+      "planning candidates, 2026-09-22)",
+      len(_ap.LANES) == 7
       and _ap.lane_id_of(_ap.LANES[0][0]) == "A"
       and _ap.lane_id_of(_ap.LANES[1][0]) == "V2P"
       and _ap.lane_id_of(_ap.LANES[2][0]) == "V2"
       and _ap.lane_id_of(_ap.LANES[3][0]) == "PW"
-      and _ap.lane_id_of(_ap.LANES[4][0]) == "PWC",
+      and _ap.lane_id_of(_ap.LANES[4][0]) == "PWC"
+      and _ap.lane_id_of(_ap.LANES[5][0]) == "V2PA"
+      and _ap.lane_id_of(_ap.LANES[6][0]) == "V2PS",
       str([l[0] for l in _ap.LANES]))
 check("lane: override pins code 67", _lane_ov == {"authorsIndustryId": ["67"]}, str(_lane_ov))
 check("lane: 31 queries (18 shipped + P86's 13 candidates on trial)",
@@ -5751,10 +5755,13 @@ check("B7: ceiling exceeds the theoretical max",
       _ap.b7_ceiling() > _ap.theoretical_max_records(),
       f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
 check("B7: theoretical max sums each lane's own cap -- lane A (31 x 20) + V2P "
-      "(28 x 10, #388) + V2 (43 x 3) + PW (12 x 3) + PWC (8 x 3, T5-4)",
+      "(28 x 10 across V2P/V2PA post-2026-09-22 split, #388) + V2PS "
+      "candidates (5 x 10, 2026-09-22) + V2 (43 x 3) + PW + PWC (3 each)",
       _ap.theoretical_max_records()
       == len(_lane_q) * _ap.BASE_INPUT["maxPosts"]
-         + len(_ap.V2_P1P2_QUERIES) * 10 + len(_ap.V2_REMAINDER_QUERIES) * 3
+         + len(_ap.V2_P1P2_QUERIES) * 10
+         + len(_ap.V2P_STRATEGIC_PLANNING_CANDIDATE_QUERIES) * 10
+         + len(_ap.V2_REMAINDER_QUERIES) * 3
          + len(_ap.PW_AUTHOR_URLS) * 3 + len(_ap.PWC_AUTHOR_URLS) * 3,
       str(_ap.theoretical_max_records()))
 # A legitimately-large live cycle must sit under the ceiling -- otherwise B7
@@ -5850,19 +5857,20 @@ try:
           f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
 finally:
     _ap.LANES[:] = _o_lanes
-check("T4: live LANES restored after the probe -- PW active, bound back to 1203",
-      _ap.theoretical_max_records() == 1203 and _ap.PW_LANE in _ap.LANES,
+check("T4: live LANES restored after the probe -- PW active, bound back to 1253",
+      _ap.theoretical_max_records() == 1253 and _ap.PW_LANE in _ap.LANES,
       str(_ap.theoretical_max_records()))
-# The P94 count: markers read the LIVE config, now lane A + V2P + V2 + PW.
-# check_query_count_claims derives all three by CALLING the code (see its
-# docstring), so this also proves the markers were re-bumped to the active config.
+# The P94 count: markers read the LIVE config, now lane A + V2P + V2PA + V2PS
+# + V2 + PW + PWC. check_query_count_claims derives all three by CALLING the
+# code (see its docstring), so this also proves the markers were re-bumped to
+# the active config.
 from src import surface_preflight as _sp_t4
 check("T4: check_query_count_claims passes -- the count: markers track the live "
-      "active config (160 / 20 / 1203) with the #388 split on",
+      "active config (165 / 20 / 1253) with the #388 + 2026-09-22 splits on",
       _sp_t4.check_query_count_claims() == [], str(_sp_t4.check_query_count_claims()))
-check("B7: shipped bound restored after the override cases -- lane A 620 + V2P 280 "
-      "+ V2 129 + PW/PWC 174 = 1203",
-      _ap.theoretical_max_records() == 1203 and _ap.b7_ceiling() == 1624,
+check("B7: shipped bound restored after the override cases -- lane A 620 + "
+      "V2P-rest 210 + V2PA 70 + V2PS 50 + V2 129 + PW/PWC 174 = 1253",
+      _ap.theoretical_max_records() == 1253 and _ap.b7_ceiling() == 1691,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
 # --- V2 MULTI-TOPIC LANE, ACTIVE [#298 wiring, #312 activation] -------------
@@ -5873,10 +5881,12 @@ check("B7: shipped bound restored after the override cases -- lane A 620 + V2P 2
 
 # ACTIVE: the live config is lane A + V2P + V2 + PW (#388/#343 T6). If V2_LANE is
 # ever re-commented, theoretical_max/live_queries drop back and these fail loudly.
-check("V2 active: V2_LANE IS in the live LANES list (5 lanes: A + V2P + V2 + PW + PWC)",
-      _ap.V2_LANE in _ap.LANES and len(_ap.LANES) == 5, str(len(_ap.LANES)))
-check("V2 active: the live query count and B7 bound include the V2P + V2 + PW + PWC arms",
-      _ap.theoretical_max_records() == 1203 and _ap.b7_ceiling() == 1624,
+check("V2 active: V2_LANE IS in the live LANES list (7 lanes: A + V2P + V2PA "
+      "+ V2PS + V2 + PW + PWC, 2026-09-22)",
+      _ap.V2_LANE in _ap.LANES and len(_ap.LANES) == 7, str(len(_ap.LANES)))
+check("V2 active: the live query count and B7 bound include the V2P + V2PA + "
+      "V2PS + V2 + PW + PWC arms",
+      _ap.theoretical_max_records() == 1253 and _ap.b7_ceiling() == 1691,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
 # BINDING: the lane id "V2" routes to the V2 rubric; the fail-safe still holds
@@ -5934,10 +5944,10 @@ check("PW active: PW_LANE is in the active LANES list",
       str([_ap.lane_id_of(l[0]) for l in _ap.LANES]))
 # ACTIVE ceiling: with PW in LANES it adds N_authors x maxPosts_pw to the derived
 # B7 bound (T4/#349 proves the per-lane derivation); the live ceiling is now
-# lane A + V2P + V2 + PW + PWC = 1203 (#388 split).
+# lane A + V2P + V2PA + V2PS + V2 + PW + PWC = 1253 (#388 + 2026-09-22 splits).
 check("PW active: theoretical_max_records includes both profile arms "
-      "(A + V2P + V2 + PW + PWC = 1203)",
-      _ap.theoretical_max_records() == 1203, str(_ap.theoretical_max_records()))
+      "(A + V2P + V2PA + V2PS + V2 + PW + PWC = 1253)",
+      _ap.theoretical_max_records() == 1253, str(_ap.theoretical_max_records()))
 
 # SHAPE + OVERRIDES: label id "PW", author URLs in the second slot (SAME tuple
 # shape a keyword lane uses, so T4 counts len(urls) x maxPosts with no special
@@ -6208,33 +6218,38 @@ check("V2 taxonomy: Other is the only Inactive lane",
 # ACTIVE-STATE + DEACTIVATION PROOF: the V2 lane is live at maxPosts 3, so the
 # bound reads its per-lane override (this is #298's "B7 reads the V2 lane's
 # overrides" criterion, now realised live). Since #388 the V2 lane holds only the
-# 43 Literacy+P3 remainder (the 28 P1+P2 terms are on V2P at maxPosts 10), so the
-# live bound is 31x20 (lane A, inherits BASE 20) + 28x10 (V2P) + 43x3 (V2)
-# + 50x3 (PW) + 8x3 (PWC) = 1203, NOT (31+71)x20 = 2040. The topic
-# remainder and both profile lanes stay cost-fit at depth 3.
+# 43 Literacy+P3 remainder (the 28 P1+P2 terms are on V2P/V2PA/V2PS, 2026-09-22
+# split, at maxPosts 10 each), so the live bound is 31x20 (lane A, inherits BASE
+# 20) + 21x10 (V2P) + 7x10 (V2PA) + 5x10 (V2PS) + 43x3 (V2) + 50x3 (PW)
+# + 8x3 (PWC) = 1253, NOT (31+71)x20 = 2040. The topic remainder and both
+# profile lanes stay cost-fit at depth 3.
 check("V2 cost-fit: the V2 override carries maxPosts 3, applied lane-wide (#309/#312)",
       _ap.V2_LANE[2].get("maxPosts") == 3, str(_ap.V2_LANE[2]))
-check("V2 active: theoretical_max is 31x20 + 28x10 + 43x3 + 50x3 + 8x3 = 1203 "
-      "(lane A at BASE maxPosts 20, V2P at 10, V2 + PW + PWC at maxPosts 3)",
-      _ap.theoretical_max_records() == 31 * 20 + 28 * 10 + 43 * 3 + 50 * 3 + 8 * 3
-      and _ap.theoretical_max_records() == 1203,
+check("V2 active: theoretical_max is 31x20 + 21x10 + 7x10 + 5x10 + 43x3 + 50x3 "
+      "+ 8x3 = 1253 (lane A at BASE maxPosts 20, V2P/V2PA/V2PS at 10, V2 + PW "
+      "+ PWC at maxPosts 3)",
+      _ap.theoretical_max_records()
+      == 31 * 20 + 21 * 10 + 7 * 10 + 5 * 10 + 43 * 3 + 50 * 3 + 8 * 3
+      and _ap.theoretical_max_records() == 1253,
       str(_ap.theoretical_max_records()))
 check("V2 active: B7 ceiling still clears the raised bound",
       _ap.b7_ceiling() > _ap.theoretical_max_records(),
       f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
 # DEACTIVATION: re-commenting V2_LANE (removing it from LANES) drops the bound
-# by V2's 129 (43 x 3), leaving lane A (620) + V2P (280) + PW (150)
-# + PWC (24) = 1074 -- the one-line revert path, proven then restored.
+# by V2's 129 (43 x 3), leaving lane A (620) + V2P (210) + V2PA (70) + V2PS
+# (50) + PW (150) + PWC (24) = 1124 -- the one-line revert path, proven then
+# restored.
 _o_lanes_v2 = list(_ap.LANES)
 try:
     _ap.LANES[:] = [_l for _l in _ap.LANES if _l is not _ap.V2_LANE]
-    check("V2 deactivation: removing V2_LANE drops its 129, leaving A + V2P + PW + PWC = 1074",
-          len(_ap.LANES) == 4 and _ap.theoretical_max_records() == 1074,
+    check("V2 deactivation: removing V2_LANE drops its 129, leaving A + V2P + "
+          "V2PA + V2PS + PW + PWC = 1124",
+          len(_ap.LANES) == 6 and _ap.theoretical_max_records() == 1124,
           str((len(_ap.LANES), _ap.theoretical_max_records())))
 finally:
     _ap.LANES[:] = _o_lanes_v2
-check("V2 active: LANES restored to all five lanes after the deactivation probe",
-      len(_ap.LANES) == 5 and _ap.theoretical_max_records() == 1203,
+check("V2 active: LANES restored to all seven lanes after the deactivation probe",
+      len(_ap.LANES) == 7 and _ap.theoretical_max_records() == 1253,
       str(len(_ap.LANES)))
 
 # --- V2P P1+P2 DEPTH LANE, ACTIVE [#388] ------------------------------------
@@ -6253,13 +6268,25 @@ check("V2P decision: override pairs codes 67+69 at maxPosts 10, postedLimit 24h"
       _v2p_ov == {"authorsIndustryId": ["67", "69"], "postedLimit": "24h",
                   "maxPosts": 10},
       str(_v2p_ov))
-check("V2P decision: 28 P1+P2-non-literacy queries, every one a P1/P2 lane term "
-      "that is NOT the Literacy lane",
-      _v2p_q is _ap.V2_P1P2_QUERIES and len(_v2p_q) == 28
-      and set(_v2p_q) == {t for _n, p, terms in _ap.V2_CONVERSATION_LANES
-                          if p in (_ap.LANE_PRIORITY_P1, _ap.LANE_PRIORITY_P2)
-                          and _n != _ap._LITERACY_LANE_NAME for t in terms},
+check("V2P decision [2026-09-22]: 21 P1+P2-non-literacy, non-Accreditation "
+      "queries -- V2P_LANE now holds V2P_REST_QUERIES, not the full 28-term "
+      "V2_P1P2_QUERIES (Accreditation split out to V2PA_LANE below)",
+      _v2p_q is _ap.V2P_REST_QUERIES and len(_v2p_q) == 21
+      and set(_v2p_q) == (
+          {t for _n, p, terms in _ap.V2_CONVERSATION_LANES
+           if p in (_ap.LANE_PRIORITY_P1, _ap.LANE_PRIORITY_P2)
+           and _n != _ap._LITERACY_LANE_NAME for t in terms}
+          - set(_ap.V2P_ACCREDITATION_QUERIES)),
       str(len(_v2p_q)))
+check("V2P/V2PA partition: V2P_REST_QUERIES + V2P_ACCREDITATION_QUERIES "
+      "reassemble V2_P1P2_QUERIES exactly (disjoint, union is the 28-term "
+      "pool) -- the 2026-09-22 split moved WHICH CALL scrapes each term, not "
+      "the taxonomy membership itself",
+      set(_ap.V2P_REST_QUERIES).isdisjoint(_ap.V2P_ACCREDITATION_QUERIES)
+      and set(_ap.V2P_REST_QUERIES) | set(_ap.V2P_ACCREDITATION_QUERIES)
+          == set(_ap.V2_P1P2_QUERIES),
+      str((len(_ap.V2P_REST_QUERIES), len(_ap.V2P_ACCREDITATION_QUERIES),
+           len(_ap.V2_P1P2_QUERIES))))
 check("V2P split: V2P + V2 query pools are DISJOINT and their union is V2_QUERIES "
       "(the 71-term marker source is unchanged by the split)",
       set(_ap.V2_P1P2_QUERIES).isdisjoint(_ap.V2_REMAINDER_QUERIES)
@@ -6281,6 +6308,76 @@ check("V2P routing: keyword lane (not profile), sources by Topic Discovery",
       _ap.discovery_source_for_lane("V2P"))
 check("V2P: its postedLimit is a valid actor value (not a 400-crashing string)",
       _v2p_ov["postedLimit"] in _ap.ACTOR_POSTED_LIMITS, _v2p_ov["postedLimit"])
+
+# --- V2PA (Accreditation) + V2PS (Strategic Planning candidates), ACTIVE
+# [2026-09-22, Derek] ---------------------------------------------------------
+# Same shape as the V2P block above: assert RELATIONSHIPS, plus the values
+# that ARE the decision. Industry codes verified against
+# github.com/HarvestAPI/linkedin-industry-codes-v2 (67=Primary and Secondary
+# Education, 68=Higher Education, 11=Business Consulting and Services,
+# 102=Strategic Management Services -- all cross-checked against this file's
+# own pre-existing 67/69 to confirm the source agrees with what was already
+# live).
+_v2pa_label, _v2pa_q, _v2pa_ov = _ap.V2PA_LANE
+_v2ps_label, _v2ps_q, _v2ps_ov = _ap.V2PS_LANE
+
+check("V2PA active: V2PA_LANE is in LANES, id 'V2PA'",
+      _ap.V2PA_LANE in _ap.LANES
+      and any(_ap.lane_id_of(l[0]) == "V2PA" for l in _ap.LANES),
+      str([_ap.lane_id_of(l[0]) for l in _ap.LANES]))
+check("V2PA decision: codes 67+68 (K-12 + Higher Ed, NOT a guessed third code "
+      "for 'Education Management' -- Derek declined it, 2026-09-22) at "
+      "maxPosts 10, postedLimit 24h",
+      _v2pa_ov == {"authorsIndustryId": ["67", "68"], "postedLimit": "24h",
+                  "maxPosts": 10},
+      str(_v2pa_ov))
+check("V2PA membership: exactly the 7 ratified Accreditation terms, derived "
+      "from V2_CONVERSATION_LANES via _v2_dedup_terms (not hand-copied)",
+      _v2pa_q == _ap._v2_dedup_terms(lambda name, _p: name == "Accreditation")
+      and len(_v2pa_q) == 7, str(_v2pa_q))
+check("V2PA binding: id 'V2PA' routes to the V2 rubric",
+      _ap.rubric_id_for_lane("V2PA") == _ap.RUBRIC_V2, str(_ap.LANE_RUBRICS))
+check("V2PA routing: keyword lane (not profile), sources by Topic Discovery",
+      not _ap.is_profile_lane("V2PA")
+      and _ap.discovery_source_for_lane("V2PA") == _ap.DISCOVERY_TOPIC_DISCOVERY,
+      _ap.discovery_source_for_lane("V2PA"))
+check("V2PA: its postedLimit is a valid actor value",
+      _v2pa_ov["postedLimit"] in _ap.ACTOR_POSTED_LIMITS, _v2pa_ov["postedLimit"])
+
+check("V2PS active: V2PS_LANE is in LANES, id 'V2PS'",
+      _ap.V2PS_LANE in _ap.LANES
+      and any(_ap.lane_id_of(l[0]) == "V2PS" for l in _ap.LANES),
+      str([_ap.lane_id_of(l[0]) for l in _ap.LANES]))
+check("V2PS decision: codes 67+11+102 (Business Consulting and Services + "
+      "Strategic Management Services -- code 1810 Professional Services "
+      "explicitly excluded by Derek as too broad) at maxPosts 10, "
+      "postedLimit 24h",
+      _v2ps_ov == {"authorsIndustryId": ["67", "11", "102"],
+                  "postedLimit": "24h", "maxPosts": 10},
+      str(_v2ps_ov))
+check("V2PS membership: exactly the 5 new candidate strings, and NONE of "
+      "them is a ratified V2_QUERIES term -- this is an ADDITION on trial, "
+      "never a silent replacement of the taxonomy",
+      len(_v2ps_q) == 5 and not (set(_v2ps_q) & set(_ap.V2_QUERIES)),
+      str(_v2ps_q))
+check("V2PS: the ratified Strategic Planning terms are UNTOUCHED -- still in "
+      "V2P_REST_QUERIES, not replaced by the candidates",
+      {"strategic plan", "strategic planning"} <= set(_ap.V2P_REST_QUERIES),
+      str(_ap.V2P_REST_QUERIES))
+check("V2PS overlap: 'school improvement plan' is DELIBERATELY duplicated "
+      "with Lane A's MANDATE_QUERIES (different industry codes test a "
+      "different population under the same string, not an oversight)",
+      "school improvement plan" in _v2ps_q
+      and "school improvement plan" in _ap.MANDATE_QUERIES,
+      str(_v2ps_q))
+check("V2PS binding: id 'V2PS' routes to the V2 rubric",
+      _ap.rubric_id_for_lane("V2PS") == _ap.RUBRIC_V2, str(_ap.LANE_RUBRICS))
+check("V2PS routing: keyword lane (not profile), sources by Topic Discovery",
+      not _ap.is_profile_lane("V2PS")
+      and _ap.discovery_source_for_lane("V2PS") == _ap.DISCOVERY_TOPIC_DISCOVERY,
+      _ap.discovery_source_for_lane("V2PS"))
+check("V2PS: its postedLimit is a valid actor value",
+      _v2ps_ov["postedLimit"] in _ap.ACTOR_POSTED_LIMITS, _v2ps_ov["postedLimit"])
 
 # The lane's overrides must reach the ACTOR PAYLOAD, and must not touch
 # BASE_INPUT. Driven through the REAL _run_scrape with the fake-requests harness,
@@ -9145,10 +9242,13 @@ try:
     _qc = _derived_counts()
     check("surface_preflight query_count_claims: the derived counts are COMPUTED "
           "from the real lists, not mirrored arithmetic -- live_queries is what "
-          "LANES actually holds (lane A's four sublists + the V2 arm + the PW and "
-          "PWC arms' author URLs, #343 T6 / T5-4)",
+          "LANES actually holds (lane A's four sublists + the V2 arm + the "
+          "2026-09-22 V2PS candidates [NOT part of v2_queries -- they're "
+          "deliberately outside the ratified taxonomy] + the PW and PWC arms' "
+          "author URLs, #343 T6 / T5-4)",
           _qc["live_queries"] == _qc["tier1_queries"] + _qc["tier2_queries"]
           + _qc["mandate_queries"] + _qc["candidate_queries"] + _qc["v2_queries"]
+          + _qc["v2p_strategic_planning_candidate_queries"]
           + len(_qc_ap.PW_AUTHOR_URLS) + len(_qc_ap.PWC_AUTHOR_URLS),
           str(_qc))
 
