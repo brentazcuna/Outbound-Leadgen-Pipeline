@@ -1311,6 +1311,47 @@ def is_own_profile_post(item: dict) -> bool:
     return pid == target_handle
 
 
+# ICP_Watchlist [2026-09-22]. IDENTITY, not lane. DISCOVERY_SOURCE (defined
+# above, PW_LANE/PWC_LANE section) names how a post was SCRAPED -- the PW/PWC
+# lanes target these URLs directly. It says nothing about a post that reaches
+# Scored Posts some OTHER way: same person, same topic, but surfaced by a
+# keyword lane (A/V2/V2P) instead. That post carries
+# Discovery_Source="Topic Discovery" today, and if the PW lane ALSO caught it
+# the same cycle, dedup() keeps whichever copy sorts first in LANES (Lane A
+# precedes PW), so the watchlist identity can be lost entirely -- a PW
+# author's post that scores too low to Engage becomes invisible with no way
+# to filter it back into view. is_icp_watchlist_author answers "is this
+# author on the list", independent of lane, so map_record can stamp it
+# regardless of which lane's copy survives.
+#
+# PW ONLY, not PW+PWC (Derek, 2026-09-22): PWC is a deliberately separate
+# cohort whose yield T5-1 exists to measure apart from PW; folding it into
+# one combined flag would blur that split. Extend the frozenset below (not a
+# second flag) if that scope ever changes.
+#
+# Reuses _profile_handle/_norm_handle (#354, both defined above) so an
+# author's publicIdentifier and a watchlist URL are compared after the exact
+# same normalisation is_own_profile_post already relies on -- one
+# canonicalisation, not two.
+_PW_WATCHLIST_HANDLES: frozenset[str] = frozenset(
+    _profile_handle(u) for u in PW_AUTHOR_URLS)
+
+
+def is_icp_watchlist_author(item: dict) -> bool:
+    """True when `item`'s author is on the PW watchlist, by publicIdentifier
+    -- independent of which lane `item` was actually scraped through (a
+    keyword-lane item can match this just as a PW-lane item can). Reads
+    `item["author"]["publicIdentifier"]` directly rather than a pre-built
+    author_fields dict so this has no ordering dependency on map_record's
+    other author-field construction. Default-CLOSED: a missing/malformed
+    author or publicIdentifier normalises to "", which cannot match any real
+    watchlist handle (the frozenset never contains ""), so this only ever
+    returns True on a positive, exact handle match -- never a guess."""
+    author = item.get("author")
+    pid = _norm_handle(author.get("publicIdentifier")) if isinstance(author, dict) else ""
+    return bool(pid) and pid in _PW_WATCHLIST_HANDLES
+
+
 def _parse_finished_at(finished: str) -> datetime:
     """Normalise a run's `finishedAt` string to an aware UTC datetime. Shared
     by scrape_lane's two calls (initial + retry) so the max() below is well
@@ -1819,6 +1860,13 @@ def map_record(item: dict, query_fallback: str = "", lane_id: str = "") -> dict:
     discovery = discovery_source_for_lane(lane_id)
     if discovery != DISCOVERY_TOPIC_DISCOVERY:
         record["DISCOVERY_SOURCE"] = discovery
+    # ICP_WATCHLIST (2026-09-22): identity, not lane -- see
+    # is_icp_watchlist_author's docstring. Same conditional-stamp pattern as
+    # DISCOVERY_SOURCE just above and for the same reason: only a True match
+    # sets the key, so every non-watchlist record's key set is unchanged
+    # byte-for-byte and assemble_row supplies the single "No" default.
+    if is_icp_watchlist_author(item):
+        record["ICP_WATCHLIST"] = "Yes"
     return record
 
 

@@ -246,6 +246,21 @@ SCORED_POSTS_COLUMNS = [
     # assemble_row writes), "Profile Watchlist" for the #348 PW lane. This is the
     # isolation key the #291 net-new measurement slices on.
     "Discovery_Source",
+    # ICP_Watchlist (AG) APPENDED 2026-09-22, same append-never-insert rule.
+    # IDENTITY, not lane -- see apify_client.is_icp_watchlist_author's
+    # docstring. Discovery_Source names how a row was SCRAPED (the PW lane
+    # targets these authors directly); this names WHO the author IS,
+    # independent of lane, so a PW-watchlist author's post that arrives via a
+    # keyword lane (or that dedup() collapses in favor of a keyword-lane
+    # copy) is still findable. Values: "Yes" when the row's author matched
+    # the PW watchlist at scrape time (src.apify_client.PW_AUTHOR_URLS,
+    # PW-only per Derek 2026-09-22 -- PWC is intentionally excluded, its
+    # yield is measured separately), "No" otherwise -- never blank, same
+    # default-write convention as ICP_Unverified/Auto_Skip_Triggered. Lets
+    # Scored Posts be filtered for ICP authors whose post scored too low to
+    # reach Engage/Usually Engage, which Total_Score/ACTION alone cannot
+    # answer once a row has been auto-skipped or Total_Score-capped.
+    "ICP_Watchlist",
 ]
 # F1_Reason (Y) and F2_Reason (Z) APPENDED 2026-08-06, obeying the same
 # append-never-insert rule as QUEUE_COLUMNS below: every A1 range for this

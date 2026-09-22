@@ -767,14 +767,19 @@ check("F4_REASON_CAP is 2000 -- shared by F1/F2/F4_Reason, so widening it is "
 # would shift Comment_Status/Suppression_Reason out from under every reader)
 # fails here.
 check("SCORED_POSTS_COLUMNS ends with F1_Reason, F2_Reason, Query, the four V2 "
-      "dual-output fields, then Discovery_Source (#347), in order",
-      _asm_spc[-8:] == ["F1_Reason", "F2_Reason", "Query",
+      "dual-output fields, then Discovery_Source (#347), then ICP_Watchlist "
+      "(2026-09-22), in order",
+      _asm_spc[-9:] == ["F1_Reason", "F2_Reason", "Query",
                         "Scoring_Rubric_Version", "Conversation_Lane",
                         "Lane_Priority", "Qualification_Type",
-                        "Discovery_Source"], _asm_spc[-8:])
-check("Discovery_Source (#347) is APPENDED as the LAST Scored Posts column, "
-      "never inserted",
-      _asm_spc[-1] == "Discovery_Source", _asm_spc[-1])
+                        "Discovery_Source", "ICP_Watchlist"], _asm_spc[-9:])
+check("Discovery_Source (#347) is still APPENDED, never inserted -- now "
+      "second-to-last (ICP_Watchlist appended after it, 2026-09-22), but its "
+      "position relative to every column before it is unchanged",
+      _asm_spc[-2] == "Discovery_Source", _asm_spc[-2])
+check("ICP_Watchlist (2026-09-22) is APPENDED as the LAST Scored Posts "
+      "column, never inserted",
+      _asm_spc[-1] == "ICP_Watchlist", _asm_spc[-1])
 
 _asm_record = {
     "POST_DATE": "2026-07-20", "POST_URL": "https://x/asm/1",
@@ -6042,6 +6047,57 @@ check("PW stamp: a keyword-lane record leaves DISCOVERY_SOURCE unset (assemble_r
       "DISCOVERY_SOURCE" not in _kw_rec and len(_kw_rec) == 18,
       str(sorted(_kw_rec)))
 
+# ICP_Watchlist [2026-09-22]: identity, not lane -- is_icp_watchlist_author
+# fires on ANY lane, not just PW/PWC, which is the whole point (a watchlist
+# author's post surfaced by a keyword lane must still be findable). Nancy
+# Mangum is PW_AUTHOR_URLS[0]; Richard Culatta (rculatta) is PWC-only, used
+# below to prove the PW-only scope (Derek, 2026-09-22).
+def _icpw_item(pid, atype="profile"):
+    return {"author": None if pid is None else
+            {"publicIdentifier": pid, "type": atype, "name": "x"}}
+
+check("is_icp_watchlist_author: a real PW handle matches",
+      _ap.is_icp_watchlist_author(_icpw_item("nancy-mangum-lel")) is True)
+check("is_icp_watchlist_author: match is case- and trailing-slash-insensitive "
+      "(shares _norm_handle with is_own_profile_post, #354)",
+      _ap.is_icp_watchlist_author(_icpw_item("Nancy-Mangum-LEL/")) is True)
+check("is_icp_watchlist_author: a non-watchlist author does NOT match",
+      _ap.is_icp_watchlist_author(_icpw_item("someone-else-entirely")) is False)
+check("is_icp_watchlist_author: PWC-only author (rculatta) does NOT match -- "
+      "PW only, not PW+PWC (Derek, 2026-09-22)",
+      _ap.is_icp_watchlist_author(_icpw_item("rculatta")) is False)
+check("is_icp_watchlist_author: missing/None author -> False, never a guess "
+      "(default-closed)",
+      _ap.is_icp_watchlist_author(_icpw_item(None)) is False
+      and _ap.is_icp_watchlist_author({}) is False)
+check("is_icp_watchlist_author: blank publicIdentifier -> False (the frozenset "
+      "never contains '', so this can't accidentally match a malformed row)",
+      _ap.is_icp_watchlist_author(_icpw_item("")) is False)
+
+# map_record wiring: stamped only on a match, independent of lane_id -- a
+# keyword-lane item (lane_id="A") from a PW author still gets it.
+_icpw_pw_item = dict(_pw_item, author={"publicIdentifier": "nancy-mangum-lel",
+                                        "type": "profile", "name": "Nancy Mangum"})
+_icpw_kw_rec = _ap.map_record(_icpw_pw_item, "fallback", "A")
+check("map_record: ICP_WATCHLIST='Yes' stamped on a keyword-lane (A) item "
+      "from a PW author -- identity, not lane",
+      _icpw_kw_rec.get("ICP_WATCHLIST") == "Yes", _icpw_kw_rec.get("ICP_WATCHLIST"))
+check("map_record: a non-watchlist author's record has no ICP_WATCHLIST key "
+      "(assemble_row supplies the 'No' default; key set stays 18)",
+      "ICP_WATCHLIST" not in _kw_rec, str(sorted(_kw_rec)))
+
+# assemble_row default: "No" when unset, "Yes" when map_record set it --
+# never blank, matching ICP_Unverified/Auto_Skip_Triggered's own convention.
+_icpw_scored_stub = {"Total_Score": 10, "ACTION": "Skip"}
+_icpw_scrape_time = datetime(2026, 9, 22, 12, 0, tzinfo=timezone.utc)
+_icpw_row_no = _sc.assemble_row(_kw_rec, _icpw_scored_stub, _icpw_scrape_time)
+_icpw_row_yes = _sc.assemble_row(_icpw_kw_rec, _icpw_scored_stub, _icpw_scrape_time)
+check("assemble_row: ICP_Watchlist defaults to 'No' (never blank) when "
+      "map_record left the key unset",
+      _icpw_row_no["ICP_Watchlist"] == "No", _icpw_row_no["ICP_Watchlist"])
+check("assemble_row: ICP_Watchlist carries 'Yes' through when map_record set it",
+      _icpw_row_yes["ICP_Watchlist"] == "Yes", _icpw_row_yes["ICP_Watchlist"])
+
 # #354 Defect 2: is_own_profile_post -- profile-lane attribution guard. An
 # authorUrls scrape also returns the target's RESHARES (attributed to the ORIGINAL
 # author) and ORG-PAGE posts (author.type=="company", null publicIdentifier). Both
@@ -7234,8 +7290,9 @@ check("col_letter: rejects negatives", _raises(lambda: _cl(-1), ValueError))
 # The two real call sites, so a schema change that crosses Z fails HERE.
 check("col_letter: the QUEUE's real width lands on AE", _cl(len(_QC)) == "AE",
       f"{len(_QC)} cols -> {_cl(len(_QC))}")
-check("col_letter: Scored Posts' real width lands on AF",
-      _cl(len(_SPC)) == "AF", f"{len(_SPC)} cols -> {_cl(len(_SPC))}")
+check("col_letter: Scored Posts' real width lands on AG "
+      "(AF + 2026-09-22 ICP_Watchlist append)",
+      _cl(len(_SPC)) == "AG", f"{len(_SPC)} cols -> {_cl(len(_SPC))}")
 
 # The pure function being right is not the same as main() USING it. A mutant
 # restoring chr(ord("A") + n - 1) at the call site survived every test above,
@@ -7254,8 +7311,8 @@ try:
     _asked.clear()
     _os.environ.update({"DUMP_TAB": _dr.SCORED_POSTS_TAB, "DUMP_FROM": "957", "DUMP_TO": "966"})
     _dr.main()
-    check("dump_rows.main asks for the SCORED POSTS range (32 cols -> AF)",
-          _asked == [f"'{_dr.SCORED_POSTS_TAB}'!A957:AF966"], str(_asked))
+    check("dump_rows.main asks for the SCORED POSTS range (33 cols -> AG)",
+          _asked == [f"'{_dr.SCORED_POSTS_TAB}'!A957:AG966"], str(_asked))
     # DUMP_FROM=1 used to succeed (row 1 IS the header, so 'Scored Posts'!A1:X10
     # was a real, if useless, request). Schema.rect refuses lo < 2 and raises
     # ValueError -- uncaught, that is a traceback and a nonzero exit from an
@@ -9711,8 +9768,9 @@ except Exception as _sm_exc:  # noqa: BLE001
 # the SAME ranges the call sites currently hardcode by hand.
 from src.core import SCORED as _SCORED, QUEUE as _QUEUE, ENGAGEMENT as _ENGAGEMENT
 
-check("Schema: SCORED_POSTS_COLUMNS is the live 32-column width",
-      len(_SPC) == 32, len(_SPC))
+check("Schema: SCORED_POSTS_COLUMNS is the live 32-column width "
+      "(33 as of the 2026-09-22 ICP_Watchlist append)",
+      len(_SPC) == 33, len(_SPC))
 check("Schema: QUEUE_COLUMNS is the live 31-column width",
       len(_QC) == 31, len(_QC))
 
@@ -9735,8 +9793,11 @@ check("Schema: SCORED_POSTS_COLUMNS full order is exactly the live header row",
           "Auto_Skip_Triggered", "Auto_Skip_Reason", "Actioned", "Comment_Status",
           "Suppression_Reason", "F1_Reason", "F2_Reason", "Query",
           "Scoring_Rubric_Version", "Conversation_Lane", "Lane_Priority",
-          "Qualification_Type", "Discovery_Source",
+          "Qualification_Type", "Discovery_Source", "ICP_Watchlist",
       ], _SPC)
+check("2026-09-22: SCORED_POSTS_COLUMNS gained ICP_Watchlist, appended last "
+      "(position 33, column AG)",
+      _SPC[32] == "ICP_Watchlist" and len(_SPC) == 33, _SPC[32])
 check("Schema: QUEUE_COLUMNS full order is exactly the live header row",
       _QC == [
           "Queue_ID", "Post_URL", "Author_Name", "Author_Headline",
@@ -10171,7 +10232,7 @@ check("Schema: ENGAGEMENT_LOG_COLUMNS has no duplicate names",
 # assert the implementation against itself and prove nothing. If Schema ever
 # disagrees with one of these, the fix is almost certainly to Schema, not to
 # the literal: the literal is frozen to what the live sheet actually is.
-check("Schema: SCORED.all()", _SCORED.all() == "'Scored Posts'!A2:AF")
+check("Schema: SCORED.all()", _SCORED.all() == "'Scored Posts'!A2:AG")
 check("Schema: SCORED.cell(Comment_Status, 12)",
       _SCORED.cell("Comment_Status", 12) == "'Scored Posts'!W12")
 check("Schema: SCORED.cell(Suppression_Reason, 12)",
@@ -10233,7 +10294,7 @@ check("Schema: QUEUE.letter(Human_Review_Notes) -- the past-Z case",
 check("Schema: QUEUE.rect(215, 234) -- the exact dump_rows.py range",
       _QUEUE.rect(215, 234) == "'Comment_Review_Queue'!A215:AE234")
 check("Schema: SCORED.rect(957, 966)",
-      _SCORED.rect(957, 966) == "'Scored Posts'!A957:AF966")
+      _SCORED.rect(957, 966) == "'Scored Posts'!A957:AG966")
 
 # ---- Schema validation: every bad call raises, nothing silently clamps ----
 check("Schema: unknown column via cell() raises",
