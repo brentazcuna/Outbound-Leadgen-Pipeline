@@ -17081,6 +17081,127 @@ else:
     check("census guard: ...and the instruction text is pinned statically "
           "instead", "must all be on the SAME ref" in _CD_SRC)
 
+# --- lane_yield_census.py: per-lane eligible breakdown [2026-09-22] --------
+# Same shape as the census_discrepancies.py block above: SAFETY first
+# (read-only at the code level, workflow credential guard), then BEHAVIOUR
+# (the Lane A / V2P / V2 attribution logic, which is the one genuinely
+# fallible piece here -- Discovery_Source alone is exact for PW/PWC/Topic
+# Discovery-as-a-whole).
+_LYC_SRC = _cd_path.Path("lane_yield_census.py").read_text(encoding="utf-8")
+_LYC_WF = _cd_path.Path(".github/workflows/lane-yield-census.yml").read_text(encoding="utf-8")
+
+_LYC_WRITERS = ("update_values", "batch_update_values", "append_rows", "set_value",
+                "trip_breaker", "ensure_tab", "ensure_columns")
+check("lane_yield_census: calls no write function -- read-only is enforced in "
+      "the code, not only by the workflow's secrets",
+      not [w for w in _LYC_WRITERS if w in _LYC_SRC],
+      str([w for w in _LYC_WRITERS if w in _LYC_SRC]))
+
+_LYC_WF_CODE = "\n".join(l for l in _LYC_WF.splitlines() if not l.lstrip().startswith("#"))
+_LYC_FORBIDDEN = ("ANTHROPIC_API_KEY", "APIFY_TOKEN", "UNIPILE")
+check("lane_yield_census workflow: passes GOOGLE_SERVICE_ACCOUNT_JSON and "
+      "nothing else, so no billed call, no scrape and no POST are possible "
+      "by construction",
+      "GOOGLE_SERVICE_ACCOUNT_JSON" in _LYC_WF_CODE
+      and not [k for k in _LYC_FORBIDDEN if k in _LYC_WF_CODE],
+      str([k for k in _LYC_FORBIDDEN if k in _LYC_WF_CODE]))
+check("lane_yield_census workflow: the comment DOES still name the absent "
+      "credentials -- stripping comments must not become an excuse to stop "
+      "documenting why",
+      all(k in _LYC_WF for k in _LYC_FORBIDDEN))
+
+import lane_yield_census as _lyc
+
+check("lane_yield_census: a Lane-A-only query (mandate topic) attributes to "
+      "Lane A",
+      _lyc._lane_for_topic_discovery_row("chronic absenteeism district") == "Lane A")
+check("lane_yield_census: a V2P-only term (Accreditation lane) attributes to V2P",
+      _lyc._lane_for_topic_discovery_row("accreditation") == "V2P")
+check("lane_yield_census: a V2-only term (Literacy lane) attributes to V2",
+      _lyc._lane_for_topic_discovery_row("Science of Reading") == "V2")
+check("lane_yield_census: 'literacy coaching' -- verbatim in BOTH Lane A's "
+      "TIER2_QUERIES and V2's Literacy lane -- is AMBIGUOUS, never guessed "
+      "into one lane",
+      _lyc._lane_for_topic_discovery_row("literacy coaching") == _lyc.AMBIGUOUS,
+      _lyc._lane_for_topic_discovery_row("literacy coaching"))
+check("lane_yield_census: a dedup-merged cell naming a Lane-A term AND a "
+      "V2-only term is ambiguous too (semicolon-joined, #347 dedup shape)",
+      _lyc._lane_for_topic_discovery_row("dyslexia screening; Science of Reading")
+      == _lyc.AMBIGUOUS)
+check("lane_yield_census: blank Query -> UNATTRIBUTED, not guessed",
+      _lyc._lane_for_topic_discovery_row("") == _lyc.UNATTRIBUTED)
+check("lane_yield_census: the apify_client lane-fallback marker -> "
+      "UNATTRIBUTED (matches no real lane's query set)",
+      _lyc._lane_for_topic_discovery_row("lane:A (unattributed, 3 queries)")
+      == _lyc.UNATTRIBUTED)
+
+check("lane_yield_census: _bucket_for reads Discovery_Source='Profile "
+      "Watchlist' exactly, ignoring Query entirely",
+      _lyc._bucket_for({"Discovery_Source": "Profile Watchlist",
+                        "Query": "literacy coaching"}) == "PW (Profile Watchlist)")
+check("lane_yield_census: _bucket_for reads Discovery_Source='Watchlist "
+      "Cluster' exactly",
+      _lyc._bucket_for({"Discovery_Source": "Watchlist Cluster", "Query": ""})
+      == "PWC (Watchlist Cluster)")
+check("lane_yield_census: a BLANK Discovery_Source is treated as Topic "
+      "Discovery, mirroring assemble_row's own default -- not a 4th bucket",
+      _lyc._bucket_for({"Discovery_Source": "", "Query": "accreditation"}) == "V2P")
+
+# main() end-to-end: stubbed sheets, real window/partition/eligibility logic.
+def _lyc_row(scrape_date, query, source, action):
+    d = {c: "" for c in _SPC}
+    d.update(Scrape_Date=scrape_date, Query=query, Discovery_Source=source, ACTION=action)
+    return d
+
+_lyc_today = _lyc.now_et().date()
+def _lyc_d(n):
+    return (_lyc_today - timedelta(days=n)).isoformat()
+
+_LYC_ROWS = [
+    _lyc_row(_lyc_d(1), "chronic absenteeism district", "", "Engage"),        # Lane A, eligible
+    _lyc_row(_lyc_d(2), "accreditation", "Topic Discovery", "Skip"),          # V2P, not eligible
+    _lyc_row(_lyc_d(3), "Science of Reading", "Topic Discovery", "Usually Engage"),  # V2, eligible
+    _lyc_row(_lyc_d(1), "literacy coaching", "Topic Discovery", "Engage"),    # ambiguous, eligible
+    _lyc_row(_lyc_d(0), "", "Topic Discovery", "Skip"),                       # unattributed
+    _lyc_row(_lyc_d(2), "", "Profile Watchlist", "Engage"),                   # PW, eligible
+    _lyc_row(_lyc_d(4), "", "Watchlist Cluster", "Usually Engage"),           # PWC, eligible
+    _lyc_row(_lyc_d(10), "Science of Reading", "Topic Discovery", "Engage"),  # OUT of window
+    _lyc_row("not-a-date", "Science of Reading", "Topic Discovery", "Engage"),  # unparseable
+]
+
+def _lyc_run_main():
+    _o_gv, _o_vs = sheets.get_values, sheets.verify_schemas
+    _asked = []
+    import io as _lyc_io, contextlib as _lyc_ctx
+    buf = _lyc_io.StringIO()
+    try:
+        sheets.verify_schemas = lambda *a: _asked.append("verify")
+        sheets.get_values = lambda rng: (
+            _asked.append(rng) or [[r.get(c, "") for c in _SPC] for r in _LYC_ROWS])
+        with _lyc_ctx.redirect_stdout(buf):
+            rc = _lyc.main()
+    finally:
+        sheets.get_values, sheets.verify_schemas = _o_gv, _o_vs
+    return rc, buf.getvalue(), _asked
+
+_LYC_RC, _LYC_OUT, _LYC_ASKED = _lyc_run_main()
+
+check("lane_yield_census main(): verifies the schema BEFORE reading -- a "
+      "drifted header must not silently produce a fabricated breakdown",
+      _LYC_ASKED[0] == "verify", _LYC_ASKED[:2])
+check("lane_yield_census main(): exits 0", _LYC_RC == 0, _LYC_RC)
+check("lane_yield_census main(): the out-of-window row (10 days back) and the "
+      "unparseable-date row are both EXCLUDED from the 7-day count",
+      "9 total rows -- 7 in window, 1 outside it, 1 with an unparseable"
+      in _LYC_OUT, _LYC_OUT[:400])
+check("lane_yield_census main(): partition check passes (buckets sum to "
+      "exactly the in-window rows)",
+      "Partition check OK: buckets sum to exactly the 7 in-window rows"
+      in _LYC_OUT, _LYC_OUT)
+check("lane_yield_census main(): grand TOTAL is 7 rows / 5 eligible (71%)",
+      "TOTAL                                                 7          5      71%"
+      in _LYC_OUT, _LYC_OUT)
+
 # === Inbound Stage 4: reply detection (wayfinder #170) ======================
 from src import detection as _det
 from src.core import ENGAGEMENT as _det_ENG

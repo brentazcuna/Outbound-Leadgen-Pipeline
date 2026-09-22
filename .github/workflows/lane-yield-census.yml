@@ -1,0 +1,41 @@
+name: Lane yield census (manual, read-only)
+# Per-lane eligible-post breakdown over the last 7 days, from already-scored
+# Scored Posts rows: Lane A / V2P / V2 / PW / PWC. Reads and nothing else --
+# see lane_yield_census.py for the full method and its caveats (the Lane A
+# vs V2 split is best-effort, not exact; PW/PWC/Topic-Discovery-as-a-whole
+# are exact).
+#
+# GOOGLE_SERVICE_ACCOUNT_JSON is the ONLY secret in the env. ANTHROPIC_API_KEY,
+# APIFY_TOKEN and the UNIPILE_* credentials are deliberately absent, so a
+# billed model call, a scrape and a POST are all impossible by construction.
+# lane_yield_census.py itself imports no write function -- the read-only
+# property is enforced at the code level too. Same discipline as
+# discrepancy-census.yml, dump-rows.yml and v2-census.yml.
+#
+# DISPATCH: every piece must be on the SAME ref.
+#     gh workflow run lane-yield-census.yml --ref <ref with all three>
+# GitHub reads the workflow FILE from the ref you dispatch -- not from the
+# default branch (see discrepancy-census.yml's own comment on this exact
+# mistake). The ref needs this file, lane_yield_census.py and
+# src/apify_client.py.
+#
+# No inputs on purpose -- the window (7 days) and the tab (Scored Posts) are
+# fixed in the script; an input that changed them would need its own review
+# of what it does to the partition-check guarantee.
+on:
+  workflow_dispatch:
+
+jobs:
+  census:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Census per-lane eligible yield
+        run: python lane_yield_census.py
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
