@@ -5845,19 +5845,19 @@ try:
           f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
 finally:
     _ap.LANES[:] = _o_lanes
-check("T4: live LANES restored after the probe -- PW active, bound back to 1089",
-      _ap.theoretical_max_records() == 1089 and _ap.PW_LANE in _ap.LANES,
+check("T4: live LANES restored after the probe -- PW active, bound back to 1203",
+      _ap.theoretical_max_records() == 1203 and _ap.PW_LANE in _ap.LANES,
       str(_ap.theoretical_max_records()))
 # The P94 count: markers read the LIVE config, now lane A + V2P + V2 + PW.
 # check_query_count_claims derives all three by CALLING the code (see its
 # docstring), so this also proves the markers were re-bumped to the active config.
 from src import surface_preflight as _sp_t4
 check("T4: check_query_count_claims passes -- the count: markers track the live "
-      "active config (122 / 20 / 1089) with the #388 split on",
+      "active config (160 / 20 / 1203) with the #388 split on",
       _sp_t4.check_query_count_claims() == [], str(_sp_t4.check_query_count_claims()))
 check("B7: shipped bound restored after the override cases -- lane A 620 + V2P 280 "
-      "+ V2 129 + PW 60 = 1089",
-      _ap.theoretical_max_records() == 1089 and _ap.b7_ceiling() == 1470,
+      "+ V2 129 + PW/PWC 174 = 1203",
+      _ap.theoretical_max_records() == 1203 and _ap.b7_ceiling() == 1624,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
 # --- V2 MULTI-TOPIC LANE, ACTIVE [#298 wiring, #312 activation] -------------
@@ -5871,7 +5871,7 @@ check("B7: shipped bound restored after the override cases -- lane A 620 + V2P 2
 check("V2 active: V2_LANE IS in the live LANES list (5 lanes: A + V2P + V2 + PW + PWC)",
       _ap.V2_LANE in _ap.LANES and len(_ap.LANES) == 5, str(len(_ap.LANES)))
 check("V2 active: the live query count and B7 bound include the V2P + V2 + PW + PWC arms",
-      _ap.theoretical_max_records() == 1089 and _ap.b7_ceiling() == 1470,
+      _ap.theoretical_max_records() == 1203 and _ap.b7_ceiling() == 1624,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
 # BINDING: the lane id "V2" routes to the V2 rubric; the fail-safe still holds
@@ -5929,10 +5929,10 @@ check("PW active: PW_LANE is in the active LANES list",
       str([_ap.lane_id_of(l[0]) for l in _ap.LANES]))
 # ACTIVE ceiling: with PW in LANES it adds N_authors x maxPosts_pw to the derived
 # B7 bound (T4/#349 proves the per-lane derivation); the live ceiling is now
-# lane A + V2P + V2 + PW = 1089 (#388 split).
-check("PW active: theoretical_max_records includes the PW arm "
-      "(A + V2P + V2 + PW = 1089)",
-      _ap.theoretical_max_records() == 1089, str(_ap.theoretical_max_records()))
+# lane A + V2P + V2 + PW + PWC = 1203 (#388 split).
+check("PW active: theoretical_max_records includes both profile arms "
+      "(A + V2P + V2 + PW + PWC = 1203)",
+      _ap.theoretical_max_records() == 1203, str(_ap.theoretical_max_records()))
 
 # SHAPE + OVERRIDES: label id "PW", author URLs in the second slot (SAME tuple
 # shape a keyword lane uses, so T4 counts len(urls) x maxPosts with no special
@@ -6153,33 +6153,32 @@ check("V2 taxonomy: Other is the only Inactive lane",
 # bound reads its per-lane override (this is #298's "B7 reads the V2 lane's
 # overrides" criterion, now realised live). Since #388 the V2 lane holds only the
 # 43 Literacy+P3 remainder (the 28 P1+P2 terms are on V2P at maxPosts 10), so the
-# live bound is 31x20 (lane A, inherits BASE 20) + 28x10 (V2P) + 43x3 (V2) + 20x3
-# (PW) = 1089, NOT (31+71)x20 = 2040. The remainder stays cost-fit at depth 3.
+# live bound is 31x20 (lane A, inherits BASE 20) + 28x10 (V2P) + 43x3 (V2)
+# + 50x3 (PW) + 8x3 (PWC) = 1203, NOT (31+71)x20 = 2040. The topic
+# remainder and both profile lanes stay cost-fit at depth 3.
 check("V2 cost-fit: the V2 override carries maxPosts 3, applied lane-wide (#309/#312)",
       _ap.V2_LANE[2].get("maxPosts") == 3, str(_ap.V2_LANE[2]))
-check("V2 active: theoretical_max is 31x20 + 28x10 + 43x3 + 12x3 + 8x3 = 1089 (lane A "
-      "at BASE maxPosts 20, V2P at 10, V2 + PW + PWC cost-fit at maxPosts 3; PW 12 + "
-      "PWC 8 = the pre-T5-4 20-author footprint)",
-      _ap.theoretical_max_records() == 31 * 20 + 28 * 10 + 43 * 3 + 12 * 3 + 8 * 3
-      and _ap.theoretical_max_records() == 1089,
+check("V2 active: theoretical_max is 31x20 + 28x10 + 43x3 + 50x3 + 8x3 = 1203 "
+      "(lane A at BASE maxPosts 20, V2P at 10, V2 + PW + PWC at maxPosts 3)",
+      _ap.theoretical_max_records() == 31 * 20 + 28 * 10 + 43 * 3 + 50 * 3 + 8 * 3
+      and _ap.theoretical_max_records() == 1203,
       str(_ap.theoretical_max_records()))
 check("V2 active: B7 ceiling still clears the raised bound",
       _ap.b7_ceiling() > _ap.theoretical_max_records(),
       f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
 # DEACTIVATION: re-commenting V2_LANE (removing it from LANES) drops the bound
-# by V2's 129 (43 x 3), leaving lane A (620) + V2P (280) + PW (36) + PWC (24) = 960
-# -- the one-line revert path, proven then restored. (V2P is a separate #388 line;
-# PW+PWC = the 60-record watchlist footprint since T5-4 split it 12/8.)
+# by V2's 129 (43 x 3), leaving lane A (620) + V2P (280) + PW (150)
+# + PWC (24) = 1074 -- the one-line revert path, proven then restored.
 _o_lanes_v2 = list(_ap.LANES)
 try:
     _ap.LANES[:] = [_l for _l in _ap.LANES if _l is not _ap.V2_LANE]
-    check("V2 deactivation: removing V2_LANE drops its 129, leaving A + V2P + PW + PWC = 960",
-          len(_ap.LANES) == 4 and _ap.theoretical_max_records() == 960,
+    check("V2 deactivation: removing V2_LANE drops its 129, leaving A + V2P + PW + PWC = 1074",
+          len(_ap.LANES) == 4 and _ap.theoretical_max_records() == 1074,
           str((len(_ap.LANES), _ap.theoretical_max_records())))
 finally:
     _ap.LANES[:] = _o_lanes_v2
 check("V2 active: LANES restored to all five lanes after the deactivation probe",
-      len(_ap.LANES) == 5 and _ap.theoretical_max_records() == 1089,
+      len(_ap.LANES) == 5 and _ap.theoretical_max_records() == 1203,
       str(len(_ap.LANES)))
 
 # --- V2P P1+P2 DEPTH LANE, ACTIVE [#388] ------------------------------------
@@ -19553,19 +19552,27 @@ check("t5 incumbent watchlist discovery parity still holds",
 check("t5 PWC scores on v2", _ac.LANE_RUBRICS.get("PWC") == "v2")
 check("t5 PWC discovery tag", _ac.LANE_DISCOVERY.get("PWC") == "Watchlist Cluster")
 check("t5 PWC lane id parses", _ac.lane_id_of(_ac.PWC_LANE[0]) == "PWC")
-# T5-4: the cluster lane is now ACTIVE (8 verified leaders) and PW is trimmed.
-check("t5-4 PWC lane ACTIVE (in LANES)", _ac.PWC_LANE in _ac.LANES)
-check("t5-4 PWC has 8 cluster leaders", len(_ac.PWC_AUTHOR_URLS) == 8, str(len(_ac.PWC_AUTHOR_URLS)))
-check("t5-4 PW trimmed to 12 (8 hard-zeros dropped)", len(_ac.PW_AUTHOR_URLS) == 12, str(len(_ac.PW_AUTHOR_URLS)))
-check("t5-4 watchlist footprint unchanged (12 PW + 8 PWC = 20)",
-      len(_ac.PW_AUTHOR_URLS) + len(_ac.PWC_AUTHOR_URLS) == 20)
-check("t5-4 dropped hard-zeros gone from PW",
-      not any(("sean-elgut" in u or "dr-chris-hobbs" in u or "jonathan-schoenwald" in u
-               or "krishna-r-d" in u or "craig-davis" in u or "michel-lafrance" in u
-               or "sarah-wright-sims" in u or "wbhackl" in u) for u in _ac.PW_AUTHOR_URLS))
-check("t5-4 proven converters kept in PW (Angel, Westerfield)",
-      any("dr-nick-angel" in u for u in _ac.PW_AUTHOR_URLS)
-      and any("jackie-westerfield" in u for u in _ac.PW_AUTHOR_URLS))
+# 2026-09-22: PWC stays at 8 leaders; PW is replaced with 50 rural leaders.
+check("rural PW: PWC lane remains ACTIVE", _ac.PWC_LANE in _ac.LANES)
+check("rural PW: PWC remains the same 8 cluster leaders",
+      len(_ac.PWC_AUTHOR_URLS) == 8, str(len(_ac.PWC_AUTHOR_URLS)))
+check("rural PW: active list contains 50 leaders",
+      len(_ac.PW_AUTHOR_URLS) == 50, str(len(_ac.PW_AUTHOR_URLS)))
+check("rural PW: combined profile footprint is 58 (50 PW + 8 PWC)",
+      len(_ac.PW_AUTHOR_URLS) + len(_ac.PWC_AUTHOR_URLS) == 58)
+check("rural PW: URLs are unique canonical HTTPS LinkedIn profiles",
+      len(set(_ac.PW_AUTHOR_URLS)) == 50
+      and all(u.startswith("https://www.linkedin.com/in/") for u in _ac.PW_AUTHOR_URLS))
+_retired_pw_slugs = (
+    "kristylundstrom", "shawn-joseph-7217b32b", "amycatherinefoley",
+    "josephcarver", "dr-nick-angel-879a583b1", "bmosbacker",
+    "jackie-westerfield-544b0821", "kevin-lewis-1b73b822",
+    "dr-cinde-lock-014275112", "emmanuel-texier-a54846b9",
+    "joshua-j-clark-635581173", "brian-graham-ed-d",
+)
+check("rural PW: all 12 prior PW profiles are removed",
+      not any(slug in url for slug in _retired_pw_slugs for url in _ac.PW_AUTHOR_URLS))
+
 check("t5-4 Spraggins uses the correct VSTE slug, not the -087890130 same-name",
       any("craig-spraggins-86b142256" in u for u in _ac.PWC_AUTHOR_URLS)
       and not any("087890130" in u for u in _ac.PWC_AUTHOR_URLS))
