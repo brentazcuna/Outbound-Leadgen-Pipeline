@@ -697,13 +697,18 @@ V2_QUERIES = _v2_query_pool()
 #     eligible -- 2nd-densest after 67; 93% of its 14 eligibles land in P1+P2;
 #     cross-code dup with 67 = ZERO by construction -> a ["67","69"] union is
 #     cleanly additive, only the existing post-id dedup needed).
-#   * Literacy + all P3 (43 terms) -> V2_LANE, UNCHANGED: code ["67"], maxPosts 3.
-#     Two SEPARATE reasons, one per lever (do not conflate them): the CODE stays
-#     ["67"] because code 69 adds no LITERACY supply (the industry-code-lanes-add-
-#     no-eligible finding still holds for that population) and P3 was never
-#     probed; the DEPTH stays 3 because Literacy is already scraped at maxPosts 20
-#     by Lane A (code 67), so raising it here would be redundant, and P3 has no
-#     measured pin. So neither lever moves on this remainder.
+#   * Literacy + all P3 (43 terms) -> V2_LANE: code ["67"] UNCHANGED, maxPosts
+#     raised 3->10 [2026-09-22, Derek, see V2_LANE's own comment -- UNMEASURED,
+#     reopens the #388 "P3 was unprobed" call on instruction, not evidence].
+#     The CODE stays ["67"] because code 69 adds no LITERACY supply (the
+#     industry-code-lanes-add-no-eligible finding still holds for that
+#     population) and P3 was never probed for it either. The DEPTH originally
+#     stayed 3 because Literacy is already scraped at maxPosts 20 by Lane A
+#     (code 67), so more depth here was redundant FOR LITERACY specifically,
+#     and P3 had no measured saturation pin (unlike V2P's P1+P2 terms, which
+#     #388 measured pinning the cap 75% of query-days before raising it).
+#     Neither reason has been re-examined by a measurement -- the 2026-09-22
+#     raise is a direct instruction, not a #388-style measured finding.
 # Population-breadth (67+69) and depth (maxPosts) are ORTHOGONAL levers that
 # STACK (#388): 69 feeds exactly the P1+P2 lanes V2P deepens. This is the
 # ticket's preferred "dedicated P1+P2 lane" cut, NOT a lane-wide maxPosts bump
@@ -764,16 +769,27 @@ V2_REMAINDER_QUERIES = _v2_query_subpool(False)  # Literacy + P3 -> V2_LANE
 # to add on the actor side.
 V2_LANE = ("V2: multi-topic Topic Discovery",
            V2_REMAINDER_QUERIES,
-           # maxPosts 3 is the cost-fit (#309, raised 2->3 on activation by
-           # Brent's call, 2026-08-24): the 43 remainder terms (Literacy + P3)
-           # still fire every day, only at reduced depth, so spend stays within
-           # the Apify cap. #388 measured the P1+P2 terms pinning this cap 75% of
-           # query-days and moved THEM to V2P_LANE at depth 10; the remainder is
-           # kept at 3 because Literacy-code-69 adds nothing and P3 was unprobed.
+           # maxPosts 10 [2026-09-22, Derek, explicit instruction]. Was 3, the
+           # #309 cost-fit (raised 2->3 on activation, 2026-08-24). THIS
+           # REOPENS A DELIBERATE, CITED PRIOR DECISION WITH NO NEW
+           # MEASUREMENT: #388 raised ONLY V2P's depth to 10 because it had
+           # MEASURED the P1+P2 terms pinning the maxPosts=3 cap 75% of
+           # query-days (i.e. saturating); it explicitly left this remainder
+           # (Literacy + all P3) at 3 because "P3 was unprobed" -- no
+           # equivalent saturation measurement exists for these 43 terms.
+           # Nothing has been measured since to say whether they saturate at
+           # 3 either. Flagged, not blocking, per direct instruction to ship
+           # it. Cost: worst case (full saturation at the new cap on every
+           # query) is +7 posts x 43 queries x ~$0.004/post =~ $1.20/cycle
+           # (~$36/mo) over the old cap; if these queries are NOT currently
+           # saturating at 3, the realized cost rises less than that and
+           # yield does not rise at all -- unmeasured either way. Re-measure
+           # (live Scored Posts, Query column, cap-saturation rate) before
+           # citing this as an intentional depth decision the way #388's is.
            # Applied LANE-WIDE -- one key on the lane's overrides -- and
            # _run_scrape + theoretical_max_records both honour a lane's own
            # maxPosts, so B7's ceiling recomputes automatically, no hand edit.
-           {"authorsIndustryId": ["67"], "postedLimit": "24h", "maxPosts": 3})
+           {"authorsIndustryId": ["67"], "postedLimit": "24h", "maxPosts": 10})
 
 # The #388 P1+P2 DEPTH lane. Same actor/rubric/discovery axis as V2_LANE (it is a
 # keyword lane, scores on the V2 rubric, sources by Topic Discovery), differing
@@ -1146,7 +1162,8 @@ def is_profile_lane(lane_id: str) -> bool:
 # than written down. A literal just moves the trap: the live config is now lane A
 # (31 queries x 20) + the V2P split (21 queries x 10 + 7 Accreditation x 10 +
 # 5 Strategic-Planning-candidates x 10, 2026-09-22) + the V2 arm (43
-# queries x 3) + the profile arms (58 authors x 3) = 1253, so a literal tuned to a
+# queries x 10, raised from x3 2026-09-22 -- see V2_LANE's own comment) + the
+# profile arms (58 authors x 3) = 1554, so a literal tuned to a
 # prior total would trip on the first run, and any literal trips again the
 # moment someone changes a lane -- and whoever changes it will not be thinking
 # about B7.
@@ -1167,7 +1184,7 @@ def is_profile_lane(lane_id: str) -> bool:
 # CALLING the code, so a stale marker fails the build.
 # count: live_queries = 165
 # count: max_posts = 20
-# count: theoretical_max_records = 1253
+# count: theoretical_max_records = 1554
 #
 # Derived, B7 is structurally untrippable by any legitimate config change, while
 # still catching exactly what it was built for: the actor returning far more than
@@ -1187,8 +1204,9 @@ def theoretical_max_records() -> int:
     """The most records one cycle can legitimately return: every query in every
     lane saturating that LANE'S maxPosts cap. Lane A (31 x 20) + V2P-rest
     (21 x 10) + V2PA Accreditation (7 x 10) + V2PS Strategic-Planning
-    candidates (5 x 10, 2026-09-22) + V2 (43 x 3) + profile watchlists
-    (58 x 3) = 1253 today, with the V2P/V2PA/V2PS/V2 arms (the #388 split of
+    candidates (5 x 10, 2026-09-22) + V2 (43 x 10, raised from x3
+    2026-09-22 -- unmeasured, see V2_LANE's own comment) + profile watchlists
+    (58 x 3) = 1554 today, with the V2P/V2PA/V2PS/V2 arms (the #388 split of
     the #312/#389 topic pool, further split 2026-09-22) and both PW/PWC
     profile arms active.
 
