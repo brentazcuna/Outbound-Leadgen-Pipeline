@@ -194,8 +194,16 @@ ratified terms) runs at **codes `["67","11","102"]`** (Business Consulting
 and Services + Strategic Management Services, also verified against the same
 source). Both new lanes: **maxPosts 10**.
 
-Therefore `theoretical_max_records` is **1253**
-(31×20 + 21×10 + 7×10 + 5×10 + 43×3 + 58×3). The topic lanes carry
+**2026-09-22, second change (Derek, direct instruction, unmeasured):**
+`V2_LANE`'s maxPosts raised 3→10. This REOPENS the #388 decision to leave
+this remainder (Literacy + all P3) at depth 3 because "P3 was unprobed" —
+no saturation measurement exists for these 43 terms either before or after
+this change; unlike V2P's 2026-08 raise, this one has no #388-style
+measured justification behind it. See `V2_LANE`'s own comment in
+`src/apify_client.py`.
+
+Therefore `theoretical_max_records` is **1554**
+(31×20 + 21×10 + 7×10 + 5×10 + 43×10 + 58×3). The topic lanes carry
 Discovery_Source "Topic Discovery"; PW and PWC remain separately measurable as
 profile watchlists.
 <!-- count: live_queries=165 --><!-- count: tier1_queries=5 -->
