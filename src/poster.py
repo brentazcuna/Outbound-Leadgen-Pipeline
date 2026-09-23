@@ -925,11 +925,20 @@ def run(cfg: Config) -> dict:
                 summary["skipped_reason"] = "no FRESH approved rows (expired ones marked)"
             break
 
-        # Assignment [2026-08-06; rule 2 replaced 2026-08-14, stage 7d]: WHICH
-        # of the available accounts posts this target -- a priority waterfall
-        # (lowest Priority wins), not history-based any more, so no per-
-        # iteration ledger read is needed here.
-        chosen = assignment.pick_account(target, available)
+        # Assignment [2026-08-06; rule 2 replaced 2026-08-14 stage 7d;
+        # round-robin tier added 2026-09-23 stage 7g]: WHICH of the available
+        # accounts posts this target. The top Priority tier is still a
+        # waterfall (unchanged from 7d); a tier with more than one tied
+        # account round-robins by least-recently-posted, which is why
+        # `last_post_at` is rebuilt fresh every iteration here -- `led` is
+        # live and `led.record()` below updates it mid-wake, so back-to-back
+        # posts in the same wake still alternate instead of both landing on
+        # whichever account happened to sort first.
+        last_post_at = {
+            _account.account_id: led.for_account(_account.account_id).last_post_at()
+            for _account in available
+        }
+        chosen = assignment.pick_account(target, available, last_post_at)
         if isinstance(chosen, assignment.Unavailable):
             if led.posts_this_wake_total() == 0:
                 summary["skipped_reason"] = chosen.reason

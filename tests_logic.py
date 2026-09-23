@@ -12139,6 +12139,71 @@ check("pick_account: an empty accounts list -> Unavailable",
       isinstance(_as_empty, assignment.Unavailable)
       and "no account is available" in _as_empty.reason, str(_as_empty))
 
+# pick_account: round-robin tier [stage 7g, 2026-09-23] --------------------
+# Derek stays priority=1 (a tier of one -> outright waterfall winner,
+# unchanged from 7d). Everyone else is left at the documented blank-Priority
+# default, which already ties them into one `float("inf")` tier under the
+# existing None-safe sort key -- no Priority-cell edit needed to form the
+# rotation.
+_AS_DEREK_P1 = PostingAccount(account_id="derek", display_name="", public_identifier="",
+                               enabled=True, daily_cap=None, weekend_cap=None, priority=1)
+_AS_BRENT = PostingAccount(account_id="brent", display_name="", public_identifier="",
+                            enabled=True, daily_cap=None, weekend_cap=None)
+_AS_ADAM = PostingAccount(account_id="adam", display_name="", public_identifier="",
+                           enabled=True, daily_cap=None, weekend_cap=None)
+
+_as_derek_still_outright = assignment.pick_account(
+    _as_unpinned_row, [_AS_DEREK_P1, _AS_BRENT, _AS_ADAM], {},
+)
+check("pick_account: the sole top-priority account (derek) still wins "
+      "outright even with round-robin tier members present -- the "
+      "round-robin tier never overrides the waterfall",
+      _as_derek_still_outright.account_id == "derek", str(_as_derek_still_outright))
+
+_AS_RR_NOW = datetime(2026, 9, 23, 12, 0, 0)
+
+_as_rr_picks_older = assignment.pick_account(
+    _as_unpinned_row, [_AS_BRENT, _AS_ADAM],
+    {"brent": _AS_RR_NOW - timedelta(hours=1), "adam": _AS_RR_NOW - timedelta(hours=3)},
+)
+check("pick_account: once derek is out of `accounts`, the tied brent/adam "
+      "tier round-robins to whichever posted LONGER ago (adam, 3h vs "
+      "brent's 1h), not the alphabetically- or priority-first account",
+      _as_rr_picks_older.account_id == "adam", str(_as_rr_picks_older))
+
+_as_rr_alternates = assignment.pick_account(
+    _as_unpinned_row, [_AS_BRENT, _AS_ADAM],
+    {"brent": _AS_RR_NOW - timedelta(hours=1), "adam": _AS_RR_NOW},
+)
+check("pick_account: after adam posts (its last_post_at advances to now), "
+      "the same two-account tier alternates back to brent -- this is what "
+      "makes the tier a rotation rather than a one-time tiebreak",
+      _as_rr_alternates.account_id == "brent", str(_as_rr_alternates))
+
+_AS_CASEY = PostingAccount(account_id="casey", display_name="", public_identifier="",
+                            enabled=True, daily_cap=None, weekend_cap=None)
+_as_rr_new_account_goes_first = assignment.pick_account(
+    _as_unpinned_row, [_AS_BRENT, _AS_ADAM, _AS_CASEY],
+    {"brent": _AS_RR_NOW - timedelta(days=5), "adam": _AS_RR_NOW - timedelta(days=5)},
+    # casey has no entry at all -- the extensibility case: a newly enabled
+    # account with a blank Priority cell joins the tier with no code change
+    # and no last_post_at history.
+)
+check("pick_account: a brand-new rotation account absent from "
+      "last_post_at (never posted) is treated as oldest and goes first -- "
+      "this is the whole extensibility story: enabling casey with a blank "
+      "Priority cell is a sheet edit, not a code change",
+      _as_rr_new_account_goes_first.account_id == "casey", str(_as_rr_new_account_goes_first))
+
+_as_rr_equal_stamps_tiebreak = assignment.pick_account(
+    _as_unpinned_row, [_AS_BRENT, _AS_ADAM],
+    {"brent": _AS_RR_NOW, "adam": _AS_RR_NOW},
+)
+check("pick_account: equal last_post_at within the round-robin tier falls "
+      "back to the same account_id tiebreak the waterfall tier already used "
+      "(adam before brent)",
+      _as_rr_equal_stamps_tiebreak.account_id == "adam", str(_as_rr_equal_stamps_tiebreak))
+
 # --- last_post_at, now on ledger.AccountLedger [2026-08-13] -----------------------------------------------------------
 def _as_row(posted_by_account="", posted_status=_PS_POSTED2, posted_at=""):
     return {"Posted_By_Account": posted_by_account, "Posted_Status": posted_status,
@@ -16563,15 +16628,19 @@ check("ledger stage 2: the wake-start daily-cap gate returns BEFORE B2, so a "
       _lg_m5_breakers == [] and _lg_m5_sum["skipped_reason"] == "daily cap 1 reached",
       str((_lg_m5_breakers, _lg_m5_sum)))
 
-# 7. [stage 7d, 2026-08-14] Assignment no longer reads posting history at
-#    all -- it reads Priority. acct-a posted 50 minutes ago and acct-b never
-#    has; under the OLD least-recently-posted rule that would have sent this
-#    row to acct-b (see the superseded assertion this replaces, in git
-#    history). Under the priority waterfall, with both accounts left at a
-#    blank Priority, they tie and the tiebreak is account_id -- acct-a wins,
-#    regardless of either account's posting history. This is the
-#    discriminator that would catch a stray reintroduction of
-#    last_post_at/last_posts into assignment.
+# 7. [stage 7d, 2026-08-14; round-robin tier added stage 7g, 2026-09-23]
+#    Both accounts are left at a blank Priority, so they tie for lowest
+#    priority. Under the stage 7d waterfall (no round-robin tier), a tie
+#    broke on account_id alone -- acct-a always won here, regardless of
+#    posting history, which is what the original version of this test
+#    asserted (see git history for the superseded assertion). Stage 7g gives
+#    a tied tier a round-robin: within the tie, poster.py now passes
+#    pick_account each account's last_post_at from the Ledger, and the
+#    account with the OLDEST last post (or none at all) goes next. acct-a
+#    posted 50 minutes ago; acct-b never has -- so acct-b, not acct-a, gets
+#    this row. This is the discriminator that would catch either a stray
+#    reintroduction of the old account_id-only tiebreak, or poster.py
+#    failing to actually wire last_post_at through to pick_account.
 _lg_m7_rows = [
     _lg_pw_row(9, 20, posted_status=_PS_POSTED,
                posted_at=(_PW_NOW - timedelta(minutes=50)).isoformat(timespec="seconds"),
@@ -16580,11 +16649,11 @@ _lg_m7_rows = [
 ]
 _lg_m7_sum, _lg_m7_writes, *_ = _pw_run_multi(
     _lg_multi_cfg(), _lg_m7_rows, [_LG_PW_ACCT_A, _LG_PW_ACCT_B], gap=30)
-check("ledger stage 2: assignment ignores posting history now -- both "
-      "accounts carry a blank Priority so they tie, and the tiebreak "
-      "(account_id) sends the row to acct-a even though it posted 50 "
-      "minutes ago and acct-b never has",
-      _lg_posted_by_accounts(_lg_m7_writes) == ["acct-a"],
+check("ledger stage 2: a tied (blank-Priority) tier round-robins by "
+      "posting history -- acct-b gets the row because it has never posted, "
+      "even though acct-a would have won the old account_id-only tiebreak "
+      "and posted 50 minutes ago",
+      _lg_posted_by_accounts(_lg_m7_writes) == ["acct-b"],
       str((_lg_m7_sum, _lg_posted_by_accounts(_lg_m7_writes))))
 
 # 7b. And when Priority actually differs, it wins over both history and list
