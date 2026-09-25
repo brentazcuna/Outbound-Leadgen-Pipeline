@@ -11,6 +11,8 @@ row that is waiting on one. This runs on **plan usage**, not the billed API: it
 better drafts because it follows the current **V2 reply methodology** and can
 pull the **live Drive KB**, neither of which the billed path had.
 
+> **Free-tier accounts send no note (Patch 4, 2026-09-25).** Brent and Adam's invites go out bare plus a profile visit; only premium (Derek) sends the note. Keep drafting and stamping as below on every account; see `docs/connection_note_templates.md` "Which accounts actually SEND the note".
+
 ## Non-negotiables
 
 - **DRAFTS ONLY. You never send anything.** No Unipile calls, no posting. The

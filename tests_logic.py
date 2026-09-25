@@ -17756,6 +17756,13 @@ check("get_user: returns the parsed body dict",
       _acp_ut1_result == {"is_relationship": True, "connected_at": "2026-08-01T00:00:00Z"},
       _acp_ut1_result)
 
+# notify (2026-09-25): the default above stays silent (no notify key -- the
+# acceptance-watch path is unchanged); notify=True is the post-invite visit.
+_acp_utn = _uft([_ur(200, {"is_relationship": False}, "")])
+_uc("acct-e", transport=_acp_utn, base="https://x", api_key="k").get_user("ACoAAA-some-id", notify=True)
+check("get_user(notify=True): params carry account_id + notify=true (a notified profile visit)",
+      _acp_utn.calls[0]["params"] == {"account_id": "acct-e", "notify": "true"}, _acp_utn.calls[0]["params"])
+
 _acp_ut2 = _uft([_ur(200, {"is_relationship": True}, "")])
 _uc("acct-e", transport=_acp_ut2, base="https://x", api_key="k").get_user("id with spaces/slash")
 check("get_user: identifier is URL-encoded (spaces/slash escaped)",
@@ -19410,12 +19417,24 @@ check("auto_connect.is_send_ready: a non-blank draft WITHOUT ready is NOT sendab
       _isr({**_ready_row, "Connection_Status": ""}) is False, "sent an unstamped draft")
 check("auto_connect.is_send_ready: already invited (AF set) -> False",
       _isr({**_ready_row, "Connection_Request_Sent_Date": "2026-09-08T10:00:00-04:00"}) is False, "sent twice")
-check("auto_connect.is_send_ready: over the free cap (>=200 chars) -> False even if ready",
-      _isr({**_ready_row, "Connection_Draft": "x" * 205}) is False, "sent over-cap")
+# 2026-09-25: free accounts send NO note, so the draft no longer gates a free
+# row -- the draft-length / blank-draft guards now bind on PREMIUM rows only.
+# (These three checks used a Brent row before; the tier change is deliberate.)
+_prem_row = {**_ready_row, "Posted_By": "Derek Luebbe"}
+check("auto_connect.is_send_ready: premium over its cap (>=300 chars) -> False even if ready",
+      _isr({**_prem_row, "Connection_Draft": "x" * 305}) is False, "sent over-cap")
 check("auto_connect.is_send_ready: a 205-char note IS ok on Derek (premium <300)",
-      _isr({**_ready_row, "Connection_Draft": "x" * 205, "Posted_By": "Derek Luebbe"}) is True, "premium rejected")
-check("auto_connect.is_send_ready: blank draft -> False",
-      _isr({**_ready_row, "Connection_Draft": ""}) is False, "sent blank")
+      _isr({**_prem_row, "Connection_Draft": "x" * 205}) is True, "premium rejected")
+check("auto_connect.is_send_ready: premium blank draft -> False",
+      _isr({**_prem_row, "Connection_Draft": ""}) is False, "sent blank")
+check("auto_connect.is_send_ready: FREE blank draft + ready -> True (free sends no note)",
+      _isr({**_ready_row, "Connection_Draft": ""}) is True, "free row blocked on blank draft")
+check("auto_connect.is_send_ready: FREE over-long draft + ready -> True (draft is never read)",
+      _isr({**_ready_row, "Connection_Draft": "x" * 205}) is True, "free row blocked on draft length")
+check("auto_connect.is_send_ready: FREE still needs the ready stamp (approval gate on every tier)",
+      _isr({**_ready_row, "Connection_Draft": "", "Connection_Status": ""}) is False, "free sent unstamped")
+check("auto_connect.is_send_ready: FREE already invited -> False",
+      _isr({**_ready_row, "Connection_Request_Sent_Date": "2026-09-08T10:00:00-04:00"}) is False, "free sent twice")
 
 # is_already_invited_error + ALREADY_INVITED_STATUS (#446): a cannot_resend_yet
 # 422 is terminal (mark skipped), not a retry-forever error (#442). LinkedIn truth.
@@ -19548,6 +19567,142 @@ check("auto_connect.is_spaced_out: now BEFORE not-before -> False (hold the send
       _iso(_dt3(2026, 9, 8, 20, 30, 0, tzinfo=_ET3), _nowsp) is False, "sent too early")
 check("auto_connect.is_spaced_out: now AT/AFTER not-before -> True",
       _iso(_dt3(2026, 9, 8, 19, 30, 0, tzinfo=_ET3), _nowsp) is True, "blocked wrongly")
+
+# === auto_connect tier + per-wake rounds + stale-spacing fix (2026-09-25) ===
+from src.auto_connect import (
+    is_premium_account as _ipa, invite_message as _imsg, plan_rounds as _plr,
+    _execute_sends as _xs, WAKE_ROUND_PAUSE_SECONDS as _WRP, next_connect_key as _nck2,
+)
+_BRENT_A, _DEREK_A, _ADAM_A = "rQIliTedRbOpg93c7373TA", "eKQKCexvSMGP3V5ss9GbQQ", "jdyHpu_eTqeQbQWoQoaUaA"
+check("auto_connect.is_premium_account: Derek by id -> True", _ipa("", _DEREK_A) is True, True)
+check("auto_connect.is_premium_account: Brent / Adam -> False (free)",
+      (_ipa("Brent Azcuna", _BRENT_A), _ipa("Adam Spencer", _ADAM_A)) == (False, False), "free read as premium")
+check("auto_connect.is_premium_account: unknown -> False (fail-closed to no note)", _ipa("", "") is False, True)
+check("auto_connect.invite_message: premium -> its stripped draft",
+      _imsg({"Posted_By_Account": _DEREK_A, "Connection_Draft": "  Hi Ann, note.  "}) == "Hi Ann, note.", "premium note lost")
+check("auto_connect.invite_message: FREE with a draft present -> None (always blank, Derek 2026-09-25)",
+      _imsg({"Posted_By_Account": _ADAM_A, "Posted_By": "Adam Spencer", "Connection_Draft": "Hi Ann, note."}) is None,
+      "free account sent a note")
+check("auto_connect.invite_message: FREE blank draft -> None",
+      _imsg({"Posted_By_Account": _BRENT_A, "Connection_Draft": ""}) is None, "free non-None")
+
+def _pk(r, acct):
+    return {"_sheet_row": r, "Posted_By_Account": acct, "Author_Provider_ID": f"P{r}", "Author_Name": f"N{r}",
+            "Posted_By": "Derek Luebbe" if acct == _DEREK_A else "", "Connection_Draft": f"Hi N{r}, note."}
+_prs = [_pk(2, "A"), _pk(3, "A"), _pk(4, "B"), _pk(5, "A"), _pk(6, "B")]
+_rows_of = lambda rs: [[p["_sheet_row"] for p in r] for r in rs]
+check("auto_connect.plan_rounds: max 1 -> one round, first pick per account",
+      _rows_of(_plr(_prs, 1)) == [[2, 4]], _rows_of(_plr(_prs, 1)))
+check("auto_connect.plan_rounds: max 2 -> round 1 = each account's 1st, round 2 = each's 2nd; 3rd A dropped",
+      _rows_of(_plr(_prs, 2)) == [[2, 4], [3, 6]], _rows_of(_plr(_prs, 2)))
+check("auto_connect.plan_rounds: a huge max is clamped to 3 rounds",
+      len(_plr([_pk(i, "A") for i in range(2, 12)], 99)) == 3, len(_plr([_pk(i, "A") for i in range(2, 12)], 99)))
+check("auto_connect.plan_rounds: 0 / negative clamps UP to 1 (never zero, never wider)",
+      _rows_of(_plr(_prs, 0)) == [[2, 4]], _rows_of(_plr(_prs, 0)))
+check("auto_connect.plan_rounds: no empty trailing rounds",
+      _rows_of(_plr([_pk(2, "A")], 3)) == [[2]], _rows_of(_plr([_pk(2, "A")], 3)))
+
+from src.config import Config as _CfgMW
+check("Config.connect_max_per_wake: missing -> 1 (nothing changes until set)",
+      _CfgMW(raw={}).connect_max_per_wake == 1, _CfgMW(raw={}).connect_max_per_wake)
+check("Config.connect_max_per_wake: '2' -> 2", _CfgMW(raw={"connect_max_per_wake": "2"}).connect_max_per_wake == 2, True)
+check("Config.connect_max_per_wake: '9' clamps to 3", _CfgMW(raw={"connect_max_per_wake": "9"}).connect_max_per_wake == 3, True)
+check("Config.connect_max_per_wake: garbage / blank -> 1 (fail-safe narrow)",
+      (_CfgMW(raw={"connect_max_per_wake": "two"}).connect_max_per_wake,
+       _CfgMW(raw={"connect_max_per_wake": ""}).connect_max_per_wake) == (1, 1), True)
+
+class _FakeInviteClient:
+    def __init__(self, log, acct, fail_send=(), fail_visit=False):
+        self.log, self.acct, self.fail_send, self.fail_visit = log, acct, fail_send, fail_visit
+    def send_invite(self, provider, message=None):
+        if provider in self.fail_send:
+            raise RuntimeError(self.fail_send[provider])
+        self.log.append(("invite", self.acct, provider, message))
+    def get_user(self, provider, *, notify=False):
+        if self.fail_visit:
+            raise RuntimeError("visit boom")
+        self.log.append(("visit", self.acct, provider, notify))
+
+def _run_xs(picks, *, max_per_wake=1, raw=None, fail_send=None, fail_visit=False):
+    from datetime import timedelta as _td
+    log, sent, stamps, sleeps, ai = [], [], [], [], []
+    t = {"now": _dt3(2026, 9, 25, 10, 0, 0, tzinfo=_ET3)}
+    def clock():
+        return t["now"]
+    def sleep(sec):
+        sleeps.append(sec)
+        t["now"] = t["now"] + _td(seconds=sec)
+    class _Rng:
+        def uniform(self, a, b):
+            return a
+    raw = {} if raw is None else raw
+    summ = {"sent": 0, "errors": []}
+    _xs(picks, summ, raw=raw, spacing=(60, 90), max_per_wake=max_per_wake,
+        client_factory=lambda a: _FakeInviteClient(log, a, fail_send or {}, fail_visit),
+        write_sent=lambda p, st: sent.append((p["_sheet_row"], st)),
+        write_already_invited=lambda p: ai.append(p["_sheet_row"]),
+        set_stamp=lambda k, v: stamps.append((k, v)),
+        clock=clock, sleep=sleep, rng=_Rng())
+    return {"log": log, "sent": sent, "stamps": stamps, "sleeps": sleeps, "summary": summ, "raw": raw, "ai": ai}
+
+# Default (max 1): today's behaviour -- one per account, NO pause.
+_x1 = _run_xs([_pk(2, _BRENT_A), _pk(3, _BRENT_A), _pk(4, _DEREK_A)])
+check("auto_connect._execute_sends: max 1 -> one invite per account, no pause",
+      ([e[2] for e in _x1["log"] if e[0] == "invite"], _x1["sleeps"]) == (["P2", "P4"], []),
+      (_x1["log"], _x1["sleeps"]))
+check("auto_connect._execute_sends: extra pick beyond the per-wake quota counts as skipped_spacing",
+      _x1["summary"]["skipped_spacing"] == 1, _x1["summary"])
+# Tier: free sends message=None + visits with notify=True; premium sends the note, no visit.
+_inv = {e[2]: e[3] for e in _x1["log"] if e[0] == "invite"}
+check("auto_connect._execute_sends: FREE (Brent) invite carries NO message even though a draft exists",
+      _inv.get("P2", "missing") is None, _inv)
+check("auto_connect._execute_sends: PREMIUM (Derek) invite carries its note",
+      _inv.get("P4") == "Hi N4, note.", _inv)
+check("auto_connect._execute_sends: FREE send is followed by a notify=True profile visit; premium is not visited",
+      [e[1:] for e in _x1["log"] if e[0] == "visit"] == [(_BRENT_A, "P2", True)], _x1["log"])
+check("auto_connect._execute_sends: visit happens AFTER the invite, not before",
+      [e[0] for e in _x1["log"]][:2] == ["invite", "visit"], _x1["log"])
+check("auto_connect._execute_sends: tier counters",
+      (_x1["summary"]["sent_no_note"], _x1["summary"]["sent_with_note"], _x1["summary"]["profile_visits"]) == (1, 1, 1),
+      _x1["summary"])
+# max 2 -> exactly ONE pause (per round, not per invite), within WAKE_ROUND_PAUSE_SECONDS.
+_x2 = _run_xs([_pk(2, _BRENT_A), _pk(3, _BRENT_A), _pk(4, _ADAM_A), _pk(5, _ADAM_A), _pk(6, _BRENT_A)], max_per_wake=2)
+check("auto_connect._execute_sends: max 2 -> two per account, in rounds, 3rd Brent pick held",
+      [e[2] for e in _x2["log"] if e[0] == "invite"] == ["P2", "P4", "P3", "P5"], _x2["log"])
+check("auto_connect._execute_sends: max 2 -> exactly one pause, inside the 2-3 min window",
+      len(_x2["sleeps"]) == 1 and _WRP[0] <= _x2["sleeps"][0] <= _WRP[1], _x2["sleeps"])
+# Stale-check fix: stamps use a FRESH clock (round 2 is after the pause) and the
+# in-memory raw is updated after every send.
+_r1_stamp = dict(_x2["sent"])[2]
+_r2_stamp = dict(_x2["sent"])[3]
+check("auto_connect._execute_sends: round-2 send date is taken AFTER the pause (fresh clock)",
+      _r2_stamp > _r1_stamp, (_r1_stamp, _r2_stamp))
+check("auto_connect._execute_sends: in-memory raw carries the latest next_connect_not_before per account",
+      _x2["raw"].get(_nck2(_BRENT_A)) == _x2["stamps"][-2][1] and _x2["raw"].get(_nck2(_ADAM_A)) == _x2["stamps"][-1][1],
+      (_x2["raw"], _x2["stamps"]))
+check("auto_connect._execute_sends: a stamp is written to the sheet after EVERY send",
+      len(_x2["stamps"]) == 4, _x2["stamps"])
+# Between-wakes gate at wake start: an account still inside its spacing sends NOTHING, even at max 2.
+_x3 = _run_xs([_pk(2, _BRENT_A), _pk(3, _BRENT_A), _pk(4, _DEREK_A)], max_per_wake=2,
+              raw={_nck2(_BRENT_A): "2026-09-25T11:00:00-04:00"})
+check("auto_connect._execute_sends: account inside its spacing window sends nothing this wake (even at max 2)",
+      [e[2] for e in _x3["log"] if e[0] == "invite"] == ["P4"] and _x3["summary"]["skipped_spacing"] == 2,
+      (_x3["log"], _x3["summary"]))
+check("auto_connect._execute_sends: only ONE account left after the gate -> no pause for a lone round",
+      _x3["sleeps"] == [], _x3["sleeps"])
+# A failed visit is counted, never an error, and never undoes the send.
+_x4 = _run_xs([_pk(2, _ADAM_A)], fail_visit=True)
+check("auto_connect._execute_sends: failed profile visit -> counted, send still recorded, NO error/alert",
+      (_x4["summary"]["profile_visit_errors"], _x4["summary"]["sent"], len(_x4["sent"]), _x4["summary"]["errors"]) == (1, 1, 1, []),
+      _x4["summary"])
+# Already-invited 422 stays terminal; a generic failure is recorded; neither is visited or stamped.
+_x5 = _run_xs([_pk(2, _BRENT_A), _pk(3, _ADAM_A)],
+              fail_send={"P2": "422 cannot_resend_yet", "P3": "500 boom"})
+check("auto_connect._execute_sends: cannot_resend_yet -> marked terminal, no error",
+      _x5["ai"] == [2] and _x5["summary"].get("skipped_already_invited") == 1, _x5)
+check("auto_connect._execute_sends: generic send failure -> recorded error, no visit, no stamp",
+      [r for r, _ in _x5["summary"]["errors"]] == [3] and not [e for e in _x5["log"] if e[0] == "visit"]
+      and _x5["stamps"] == [], _x5)
 
 # === T2 auto_reply + connect recalibration ===
 from src.auto_reply import (

@@ -231,6 +231,21 @@ class Config:
         )
 
     @property
+    def connect_max_per_wake(self) -> int:
+        """Max auto-connect invites per ACCOUNT per wake (Config
+        `connect_max_per_wake`). Default 1 = the pre-2026-09-25 behaviour, so a
+        missing cell changes nothing. Clamped to 1..3 and fail-safe to 1 on a
+        blank or unparseable cell: a typo can only narrow, never widen, a burst.
+        Invites past the first in a wake go out in rounds with a 2-3 min pause
+        (auto_connect.WAKE_ROUND_PAUSE_SECONDS). Enforcement lives in
+        auto_connect.plan_rounds, which clamps again."""
+        try:
+            n = int(float(self.raw.get("connect_max_per_wake", "1")))
+        except (TypeError, ValueError):
+            return 1
+        return min(max(n, 1), 3)
+
+    @property
     def connect_spacing_minutes(self) -> tuple[int, int]:
         """Spacing between AUTO-CONNECT invites (minutes) -- SEPARATE from the
         poster's spacing_minutes. LinkedIn throttles connection invites far harder
