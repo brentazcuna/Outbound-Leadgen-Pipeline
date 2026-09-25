@@ -295,6 +295,26 @@ class Config:
         return self.raw.get("pacing_enabled", "TRUE").strip().upper() != "FALSE"
 
     @property
+    def verdict_opener_repair_enabled(self) -> bool:
+        """[P119] Kill switch for the verdict-opener repair route
+        (mechanical_checks.verdict_opener -> a never-drop first-sentence repair in
+        generation._generate_one). Default TRUE, parsed exactly like
+        pacing_enabled: only the one word FALSE in the Config cell turns it off;
+        blank, missing, or anything else leaves it ON. When OFF, the detector
+        still runs REPORT-ONLY on accepted comments (a VERDICT OPENER flag in the
+        run summary) but no draft is routed to repair.
+
+        Why a switch at all (Derek, 2026-09-25): the route rewrites posted text
+        and adds one Anthropic repair call per affected comment -- measured at
+        ~72% of v1.44 comments -- so an operator must be able to stop it with a
+        cell edit, without a deploy. The route never drops a comment, so turning
+        it OFF only stops the rewrite; it never changes supply.
+
+        This code default is INERT once the Config tab defines the key: the sheet
+        wins, and no test can see the sheet."""
+        return self.raw.get("verdict_opener_repair_enabled", "TRUE").strip().upper() != "FALSE"
+
+    @property
     def urgency_days(self) -> int:
         """The tier boundary `poster._select_fresh_target` uses to split fresh
         candidates into an urgent tier (most-urgent-first, absolute

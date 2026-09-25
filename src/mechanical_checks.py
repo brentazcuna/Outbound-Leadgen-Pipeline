@@ -671,6 +671,78 @@ OPENER_MAX_REUSE = 10  # PROXY, and stated as one: this approximates ">~10% of
                        # becomes a gate.
 
 
+# [P119] VERDICT-OPENER detector -- rubric §3f(2)'s banned construction made
+# checkable: the first sentence delivers a verdict about a fragment of the post
+# ("[X] is the part/one/line...", "[X] is what makes...", "[X] is a sharp way
+# to...", "...stays with me"). It feeds a NEVER-DROP repair route in
+# generation._generate_one (the C1 dash pattern), never hard_ok and never a drop.
+#
+# STATED AS A PROXY. It approximates "the first sentence assesses which part of
+# the post matters" with six surface shapes found in the v1.44 corpus, checked
+# only in the FIRST sentence and only in its first 28 words. It catches the
+# you-subject form ("You naming X is the part I'd build on") on purpose -- same
+# verdict, different subject. It KNOWINGLY MISSES: "is where this connects...",
+# "is one I don't see..." (excluded: the same shape opens legitimate
+# personal-experience lines, "is one I've watched break down"), and any verdict
+# without a copula. It EXCLUDES a match inside a subordinate clause (after a
+# break, "because/that/since/..."), which is a claim about an idea, not the post.
+# Measured 2026-09-25 against a hand-labelled v1.44 corpus (89 posted first
+# sentences: 67 verdict / 16 not / 6 borderline): recall 64/67, 0/16 false
+# positives; 51 of 281 v1.41-v1.43 first sentences flagged, ~49 clear verdicts.
+_VO_COP = r"\b(?:is|are|was|were|'s)\s+"
+_VO_ASSESS_NOUN = (r"(?:part|parts|piece|line|one|bit|detail|thing|word|number|item|point|move|"
+                   r"question|distinction|premise|idea|reframe|pivot|shift|heart|choice|signal|"
+                   r"cost|game|ballgame|kind of thing|framing|cut|lens)")
+VERDICT_OPENER_SHAPES: list[tuple[str, re.Pattern]] = [
+    ("is the [assessment]", re.compile(
+        _VO_COP + r"the\s+(?:\w+[\s-]+){0,2}?" + _VO_ASSESS_NOUN + r"\b", re.IGNORECASE)),
+    ("is what [verb]s", re.compile(
+        _VO_COP + r"what\s+(?:makes?|reframes?|gives?|keeps?|turns?|changes?|matters|lands|shifts?)\b",
+        re.IGNORECASE)),
+    ("graded move", re.compile(
+        _VO_COP + r"(?:a|an|the)\s+(?:\w+\s+)?(?:sharp|sharper|clean|cleaner|clever|smart|rare|useful|"
+        r"right|honest|elegant|nice)\s+(?:way|cut|move|call|reframe|forcing function|name|lens|framing|"
+        r"one|part|sign)\b", re.IGNORECASE)),
+    ("reflective tag", re.compile(
+        r"\b(?:stays? with me|stops? me|i keep turning over|i(?:'|\u2019)d (?:want to )?sit (?:with|on|in on)|"
+        r"(?:what|the one|the part|the line) i(?:'|\u2019)d point|reframes this for me|"
+        r"worth (?:holding onto|naming)|i want to sit with)\b", re.IGNORECASE)),
+    ("does a lot of work", re.compile(
+        r"\bdoes\s+(?:a lot of|real|the heavy|most of the)\s+(?:work|lifting)\b", re.IGNORECASE)),
+    ("is the whole game", re.compile(
+        _VO_COP + r"the\s+(?:whole|real)\s+(?:game|ballgame|heart|story)\b", re.IGNORECASE)),
+]
+_VO_GRADE_VERB = re.compile(r"\b(?:rings true|cuts through|is spot on)\b", re.IGNORECASE)
+_VO_SUBORD = re.compile(
+    r"^\s*(?:because|since|that|so|if|when|while|although|though|which means)\b", re.IGNORECASE)
+VERDICT_OPENER_HEAD_WORDS = 28
+
+
+def _vo_in_subordinate(head: str, start: int) -> bool:
+    """True if the match sits in a clause that opens with a subordinator AFTER a
+    break (, ; :). A sentence-initial "That/This" is a DETERMINER ("That 25/75
+    split is the honest reframe"), never a subordinator, so it never excludes."""
+    cut = max(head.rfind(c, 0, start) for c in ",;:")
+    return cut >= 0 and bool(_VO_SUBORD.match(head[cut + 1:start]))
+
+
+def verdict_opener(text: str) -> str | None:
+    """PURE [P119]: the shape label when the comment's FIRST sentence is a
+    verdict about a fragment of the post, else None. See the block comment
+    above for what this is a proxy for and what it knowingly misses."""
+    sents = _sentences(text or "")
+    if not sents:
+        return None
+    head = " ".join(sents[0].split()[:VERDICT_OPENER_HEAD_WORDS])
+    for label, pat in VERDICT_OPENER_SHAPES:
+        for m in pat.finditer(head):
+            if not _vo_in_subordinate(head, m.start()):
+                return label
+    if _VO_GRADE_VERB.search(head) and re.match(r"^\s*(?:the|that|this)\b", head, re.IGNORECASE):
+        return "graded verb"
+    return None
+
+
 def opener_signature(text: str) -> tuple[str, ...]:
     """PURE [B, #319]: structural fingerprint of a comment's OPENER -- the
     opening bigram of its FIRST sentence. Mirror of closer_signature (which

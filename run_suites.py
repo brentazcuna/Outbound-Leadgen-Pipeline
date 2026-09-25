@@ -1982,6 +1982,7 @@ SUITES = [
     ("tests_run_stage3_5.py", 25),  # 22 -> 25: p36/family/vp notes pinned to stdout
                                     # (generation.run returned them; this script dropped them).
                                     # 11 -> 22: --limit parse (6 reject cases) + forwarding
+    ("test_p119_verdict_opener.py", 40),  # NEW [P119, 2026-09-25]: 12 detector fires (both subjects, all shapes incl. 2 reflective-tag-only), 8 quiet cases (congrats, a/an reaction, 'lands as', own-experience, 2 subordinate-clause claims, 'is one I've', question), later-sentence + empty, 2 KNOWN MISSES pinned, 3 kill-switch parse, 11 ladder (repair accepted, repair-prompt, first-sentence-only fix + shape, stats, you-subject, NEVER DROPS queue, regen carries fix, broken repair keeps fallback, hard fail still drops, switch OFF 1 call, clean fast path), 3 caller (flag threaded, routed/fixed/queued summary, OFF report-only). 16 mutations killed, incl. "verdict skips the never-drop fallback" (NEVER DROPS -> c=None).
     ("test_issue_186.py", 35),       # 17 -> 35 [P118]: +2 worth-phrases labelled + rejected mid-sentence (x2 = 4), +6 "stands out" forms, +1 stated proxy cost (non-verdict also rejected), +3 look-alike no-fire (standout/stand outside/outstanding), +6 fingerprint parity (clean, fires surface-drops, fires code-drops, fires missing anchor, in-quote-period list end, rubric next-sentence not swept); the two P117 "not an over-broad hard fingerprint" checks were REVERSED in place (net 0). 11 mutations killed. Prior: P117: 9 fingerprints + memory/prompt guards
 ]
 
