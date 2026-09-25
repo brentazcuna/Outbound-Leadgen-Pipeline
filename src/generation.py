@@ -48,7 +48,7 @@ from .mechanical_checks import (COMMENT_SOFT_MAX_WORDS, check_closer_families,
                                 saturated_openers, slop_flags,
                                 uses_thesis_vocabulary)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_44.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_45.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
 # [#319] Stance-critique pass -- enforcement prompt for P104/#366 (no projected

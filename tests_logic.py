@@ -1420,7 +1420,7 @@ check("P70: post_text=None keeps the pre-P70 take-it-on-trust behavior, so "
 # whole suite until these two existed.
 _efficacy_txt = ("The efficacy question is the one nobody asks out loud here. Most "
                  "districts buy the program and never revisit it. That is the part "
-                 "worth sitting with, because the answer changes what you do next.")
+                 "to keep asking, because the answer changes what you do next.")
 check("P70 PROXY BOUNDARY: a post saying 'efficient' does NOT license 'efficacy'",
       not check_comment(_efficacy_txt, {"efficacy"},
                         post_text="We need a more efficient way to run this.").ok)
@@ -1431,7 +1431,7 @@ check("P70 PROXY BOUNDARY: 'efficacy' IS licensed when the post says it",
                               post_text="Nobody asks about efficacy after the purchase.").failures))
 _pedagogy_txt = ("The pedagogy question is the one nobody asks out loud here. Most "
                  "districts buy the program and never revisit it. That is the part "
-                 "worth sitting with, because the answer changes what you do next.")
+                 "to keep asking, because the answer changes what you do next.")
 check("P70 PROXY BOUNDARY: a post saying 'pedagogical' does NOT license 'pedagogy'",
       not check_comment(_pedagogy_txt, {"pedagogy"},
                         post_text="The pedagogical shift is the real story here.").ok)

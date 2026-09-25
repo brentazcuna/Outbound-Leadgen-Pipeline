@@ -45,10 +45,10 @@ from .config import Config
 from .core import (IN_SCOPE_COUNTRY_CODES, REMOVED_PRIVATE_SCHOOL_KEYWORDS,
                     RUBRIC_VERSION, SCORING_RUBRIC_VERSION,
                     SCORING_RUBRIC_VERSION_V2)
-from .generation import (GEN_SYSTEM_PATH, RUBRIC_PATH,
+from .generation import (GEN_SYSTEM_PATH, REPAIR_SYSTEM_PATH, RUBRIC_PATH,
                          STANCE_CRITIQUE_SYSTEM_PATH, _rubric_for_model)
 from .mechanical_checks import (
-    BANNED_VOCAB, CLOSER_FAMILY_MAX_SHARE, MAX_QUESTIONS,
+    BANNED_VOCAB, CLOSER_FAMILY_MAX_SHARE, COMMENT_FINGERPRINT_RES, MAX_QUESTIONS,
 )
 from .scoring import _post_block
 # MAX_SENTENCE_WORDS removed at P65 (Derek's decision): check_comment no
@@ -913,6 +913,91 @@ def check_banned_vocab_parity(rubric_text: str | None = None,
         problems.append(
             f"banned-vocab parity: rubric bans '{word}' but BANNED_VOCAB does not"
         )
+    return problems
+
+
+# [P118] Where each surface states the measured-fingerprint list. The anchor
+# locates the bullet; the list is the first sentence after the word
+# "fingerprints" in it, and its members are the QUOTED phrases in that sentence.
+_FINGERPRINT_SURFACE_ANCHORS = {
+    "rubric rule 5": "**NO named AI-tells",
+    "generation_system.md": "NO AI TELLS [",
+    "repair_system.md": "No measured comment fingerprints",
+}
+_QUOTED_RE = re.compile(r'[\u201c"]([^\u201d"]+)[\u201d"]')
+
+
+def _norm_phrase(text: str) -> str:
+    return text.replace("\u2019", "'").strip().strip(",.;:").strip().lower()
+
+
+def _extract_fingerprint_list(text: str, anchor: str) -> set[str] | None:
+    """The quoted phrases of the fingerprint sentence under `anchor`, or None
+    if the anchor or the list cannot be found. The sentence ends at the first
+    period OUTSIDE quotes (the rubric puts commas/periods inside its curly
+    quotes), so a later sentence of other named tells is never swept in."""
+    start = text.find(anchor)
+    if start < 0:
+        return None
+    i = text.find("fingerprints", start)
+    if i < 0:
+        return None
+    in_quote, j = False, i
+    while j < len(text):
+        c = text[j]
+        nxt = text[j + 1] if j + 1 < len(text) else " "
+        if c in ('"', "\u201c", "\u201d"):
+            closing = (c == "\u201d") or (c == '"' and in_quote)
+            in_quote = (not in_quote) if c == '"' else (c == "\u201c")
+            # `...with.” Next` -- the period sits INSIDE the closing quote.
+            if closing and j > 0 and text[j - 1] == "." and nxt in " \n":
+                break
+        elif c == "." and not in_quote and nxt in " \n":
+            break
+        j += 1
+    phrases = {_norm_phrase(m) for m in _QUOTED_RE.findall(text[i:j + 1])}
+    return phrases or None
+
+
+def check_fingerprint_parity(rubric_text: str | None = None,
+                             gen_system_text: str | None = None,
+                             repair_text: str | None = None,
+                             code_labels: list[str] | None = None) -> list[str]:
+    """[P118] The measured comment fingerprints are stated in three
+    model-facing surfaces (rubric rule 5, the generation prompt, the repair
+    prompt) and hard-failed in code by `COMMENT_FINGERPRINT_RES`. They drifted
+    apart once already: rubric Hard Rule 19 said "the nine ... are mechanically
+    rejected" while the code rejected seven, and "worth sitting with" posted
+    mid-sentence (queue row 1022). This fails when any surface's list and the
+    code's labels disagree, in either direction.
+
+    PROXY, stated: it compares the phrase LABELS (the quoted strings) against
+    the code's labels, not what each regex matches -- a regex that stopped
+    matching its own label is the per-pattern tests' job, not this check's."""
+    problems: list[str] = []
+    if rubric_text is None:
+        rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")  # RAW-RUBRIC-OK: parity is a property of the FILE; check_rubric_embed_integrity is the one that inspects the embed
+    if gen_system_text is None:
+        gen_system_text = GEN_SYSTEM_PATH.read_text(encoding="utf-8")
+    if repair_text is None:
+        repair_text = REPAIR_SYSTEM_PATH.read_text(encoding="utf-8")
+    if code_labels is None:
+        code_labels = [label for label, _ in COMMENT_FINGERPRINT_RES]
+    code = {_norm_phrase(l) for l in code_labels}
+    texts = {"rubric rule 5": rubric_text, "generation_system.md": gen_system_text,
+             "repair_system.md": repair_text}
+    for surface, anchor in _FINGERPRINT_SURFACE_ANCHORS.items():
+        found = _extract_fingerprint_list(texts[surface], anchor)
+        if found is None:
+            problems.append(f"fingerprint parity: could not locate the fingerprint list in {surface} "
+                            f"(anchor {anchor!r})")
+            continue
+        for phrase in sorted(found - code):
+            problems.append(f"fingerprint parity: {surface} lists '{phrase}' but "
+                            f"COMMENT_FINGERPRINT_RES does not reject it")
+        for phrase in sorted(code - found):
+            problems.append(f"fingerprint parity: COMMENT_FINGERPRINT_RES rejects '{phrase}' but "
+                            f"{surface} does not list it")
     return problems
 
 
@@ -2491,6 +2576,7 @@ def check_surfaces() -> list[str]:
     problems += check_geography_scope_parity_v2()
     problems += check_verifier_identity()
     problems += check_banned_vocab_parity()
+    problems += check_fingerprint_parity()
     problems += check_scoring_calibration_heading()
     problems += check_threshold_parity()
     problems += check_closer_family_names()
