@@ -13,6 +13,8 @@ auto-sent.
 `/draft-inbound` and `/icp-worklist` just *write* connection drafts (unstamped);
 this command *gates* them.
 
+> **Free-tier accounts send no note (Patch 4, 2026-09-25).** Brent and Adam's invites go out bare plus a profile visit; only premium (Derek) sends the note. Keep drafting and stamping as below on every account; see `docs/connection_note_templates.md` "Which accounts actually SEND the note".
+
 ## Non-negotiables
 
 - **Never sends. Never stamps a note you did not verify THIS run.** Writes only
@@ -65,4 +67,4 @@ the connector's next dry-run should now show these in "would send."
 ## After
 
 Run `auto-connect.yml` (DRY-RUN) to see the connector pick from what you stamped —
-it sends nothing, just logs the top-5/account/ET-day it would invite.
+it sends nothing, just logs the top picks per account (Accounts tab `Connect_Daily_Cap`) it would invite.

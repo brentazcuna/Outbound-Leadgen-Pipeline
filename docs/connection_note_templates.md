@@ -80,6 +80,25 @@ there, while holding his own real identity to the higher engagement bar.
 invite volume; the per-account `Connect_Daily_Cap` (Adam = 5) and the sender's
 2–4h spacing still bound actual sends.
 
+## Which accounts actually SEND the note — tier-conditional (Derek 2026-09-25)
+
+**Only premium accounts send the note.** The auto-connector
+(`src/auto_connect.invite_message`) sends the plan-verified `Connection_Draft`
+on a **premium** account (Derek) and sends **no note at all** on a **free**
+account (Brent, Adam), even when a draft exists, then visits the author's
+profile (`get_user notify=True`). Tier is `auto_connect.is_premium_account`;
+an unknown account counts as free, so it sends a bare invite, never an
+unreviewed note.
+
+**Drafters still draft for every account.** The draft stays the record of the
+grounded topic and of the qualification decision, and the plan path depends on
+it: `/connect-prep` selects rows with a non-blank `Connection_Draft`, and
+`/icp-worklist` uses a blank draft as its "not yet handled" marker. Stopping
+drafts on free rows would strand them un-stamped. So: draft and stamp exactly
+as below on every account; know that on free accounts the text is not sent.
+(Dropping free-tier drafting would need `/connect-prep` and `/icp-worklist` to
+select on qualification instead of on the draft; not done.)
+
 ## Caps (LinkedIn-enforced, T1-verified)
 
 - Brent = **free** account -> note must be **<200 chars**.
@@ -129,6 +148,41 @@ note to `Connection_Draft`, and `/connect-prep` verifies it before stamping it
 ready.
 
 ## Change log
+
+### Patch 4 — free-tier accounts send no note; profile visit after the invite (2026-09-25)
+
+**Gap identified:** Owner-directed change, not a defect fix. Derek asked that
+free-tier accounts (Brent, Adam) send connection requests with no personalized
+note and visit the profile after sending, while premium (Derek) keeps sending
+its note. Context: a free LinkedIn seat may drop invite notes or cap them
+monthly, and nothing in the pipeline can see whether a note attached
+(`src/unipile.py send_invite` docstring; the T1 "does the note attach?" check
+has no recorded result).
+**Resolution:** Tier decides the note at SEND time, in one place
+(`auto_connect.invite_message`): premium sends the draft, free sends none, even
+if a draft exists, and a free-tier send is followed by a notified profile
+visit. `is_send_ready` still requires the `ready` stamp on every tier; the
+draft/length guard now binds on premium only. The drafting and stamping rules
+in this doc are unchanged, for the reason in the "Which accounts actually SEND
+the note" section.
+**Rejected alternatives:** (a) stop drafting on free rows: rejected for now,
+because `/connect-prep` and `/icp-worklist` key on the draft cell, so free rows
+would never be stamped; (b) drop the `ready` gate for free rows since there is
+no note to verify: rejected, because the stamp is also the qualification and
+dedup approval, not only a note check.
+**Verified blast radius:** Changes what reaches LinkedIn on Brent and Adam:
+their invites go out bare from the first live wake after merge. No scoring,
+comment rubric, or verifier surface is touched. Existing free-row drafts stay
+in the sheet unused.
+**Location:** new section "Which accounts actually SEND the note"; this entry.
+Code: `src/auto_connect.py` (is_premium_account, invite_message,
+is_send_ready, _execute_sends), `src/unipile.py` (get_user notify).
+**Cross-surface sync:** the four plan-usage command files gain a one-line
+pointer to this section (drafting behaviour unchanged). Not a model-facing
+surface: no `check_surfaces()` dependency, no rescore, no verifier
+recalibration.
+**Deployed:** Documentation + code in the PR — NOT deployed until merged; takes
+effect on the first auto-connect wake after merge.
 
 ### Patch 3 — short contextual notes replace static wording (2026-09-22)
 

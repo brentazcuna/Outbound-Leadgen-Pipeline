@@ -288,7 +288,7 @@ class UnipileClient:
             return body["items"]
         return []
 
-    def get_user(self, identifier: str) -> dict:
+    def get_user(self, identifier: str, *, notify: bool = False) -> dict:
         """GET /api/v1/users/{identifier} -- the connection/relationship read
         live-verified in wayfinder #174 (docs/unipile_capability_map.md §1b).
         Read-only. `identifier` is the person's provider_id. Returns the
@@ -296,13 +296,20 @@ class UnipileClient:
         resolve_post/list_comment_replies -- NOT requests.HTTPError, keeping
         this logic layer free of a requests import). A body that is not a
         dict returns {} defensively rather than crashing an
-        acceptance-watch wake over a shape surprise."""
+        acceptance-watch wake over a shape surprise.
+
+        A profile read IS a LinkedIn profile visit (Unipile docs: `notify` =
+        "whether the profile visit should be notified to the viewee", default
+        false). notify=False (the default, what the acceptance-watch uses) keeps
+        the visit silent; notify=True is the deliberate post-invite visit on
+        free-tier accounts (auto_connect, Derek 2026-09-25). How LinkedIn surfaces
+        a notified visit is UNVERIFIED live."""
         encoded = urllib.parse.quote(identifier, safe="")
         resp = self._transport.request(
             "GET",
             f"{self._resolved_base()}/api/v1/users/{encoded}",
             headers=self._headers(),
-            params={"account_id": self.account_id},
+            params={"account_id": self.account_id, **({"notify": "true"} if notify else {})},
             timeout=60,
         )
         if not (200 <= resp.status < 300):

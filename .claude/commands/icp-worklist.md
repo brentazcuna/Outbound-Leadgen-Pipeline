@@ -12,9 +12,11 @@ replied. This is the **proactive** sibling of `/draft-inbound`:
   note + ICP rank, so they enter the connect funnel too.
 
 Both are plan-usage **drafters** that write to the Engagement Log; the **pipeline
-auto-sends** what they draft (5/account/ET-day, best-ICP first — see
+auto-sends** what they draft (per-account `Connect_Daily_Cap`, best-ICP first — see
 `docs/send_detection_poll_spec_2026-09-09.md`). This command does **not** ask
 anyone to click, and does **not** send.
+
+> **Free-tier accounts send no note (Patch 4, 2026-09-25).** Brent and Adam's invites go out bare plus a profile visit; only premium (Derek) sends the note. Keep drafting and stamping as below on every account; see `docs/connection_note_templates.md` "Which accounts actually SEND the note".
 
 ## Non-negotiables
 
@@ -26,7 +28,7 @@ anyone to click, and does **not** send.
   even when they have many rows (repeat authors are common). Pick the row with
   the strongest/most-recent context; leave the duplicates' `Connection_Draft`
   blank so the auto-connector never double-invites one person.
-- **No cap here.** The 5/account/ET-day cap + spacing live in the auto-connector,
+- **No cap here.** The per-account daily cap (Accounts tab `Connect_Daily_Cap`) + spacing live in the auto-connector,
   which ranks ALL candidates (this command's + `/draft-inbound`'s) and sends the
   best 5. This command just drafts + ranks; it never rations.
 - **Testing account** (`unipile_account_id`) — mechanics, not Derek's real leads.
@@ -92,7 +94,7 @@ deduped per person. Re-verify the live header before writing (#205). Nothing els
 - Skipped + why (NO-ICP / already invited / already drafted / has a reply → in
   `/draft-inbound`'s lane). KB availability.
 - Note that these now sit in the shared auto-connect queue; the pipeline sends
-  the top 5/account/ET-day. Nothing to click.
+  the top picks per account per ET day (`Connect_Daily_Cap`). Nothing to click.
 
 ## Open Derek item (surface, don't resolve)
 

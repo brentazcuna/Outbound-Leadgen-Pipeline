@@ -10,6 +10,8 @@ replies and stamps them ready, folding `/draft-inbound` + `/reply-prep` +
 `/connect-prep` into ONE run. Run it on a cadence (e.g. daily) to keep the
 scheduled senders fed. **Never sends.**
 
+> **Free-tier accounts send no note (Patch 4, 2026-09-25).** Brent and Adam's invites go out bare plus a profile visit; only premium (Derek) sends the note. Keep drafting and stamping as below on every account; see `docs/connection_note_templates.md` "Which accounts actually SEND the note".
+
 ## Non-negotiables
 
 - **Never sends.** Writes only `Strategy_Note`, `Reply_Draft`, `Reply_Status`,
