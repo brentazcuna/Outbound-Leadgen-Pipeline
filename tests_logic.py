@@ -2491,6 +2491,68 @@ finally:
     _ap.requests, _ap.time = _o_ap
     _ap.reset_retry_stats()
 
+# --- Apify credential travels in a HEADER, never the URL (2026-09-25) --------
+# The token used to go as ?token=..., and a requests HTTPError message embeds the
+# full URL -- so a 403 wrote the live token into Run_Log Notes (three cells,
+# redacted by hand 2026-09-25). Capture EVERY call the client makes (start, poll,
+# abort, dataset fetch) and assert the token is only in Authorization.
+_tok_calls = []
+def _aq_cap(queues):
+    def _pop(q):
+        def _call(*a, **kw):
+            _tok_calls.append((q, a, kw))
+            item = queues[q].pop(0)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+        return _call
+    return _NS(request=_pop("request"), get=_pop("get"), post=_pop("post"),
+               ConnectionError=_rq.ConnectionError, Timeout=_rq.Timeout,
+               HTTPError=_rq.HTTPError, RequestException=_rq.RequestException)
+_o_ap2 = (_ap.requests, _ap.time)
+try:
+    _ap.time = _ATime()
+    # start + poll to SUCCEEDED
+    _ap.requests = _aq_cap({"request": [_AResp(200, {"data": {"id": "r1", "status": "READY"}})],
+                            "get": [_AResp(200, {"data": {"id": "r1", "status": "SUCCEEDED",
+                                                          "defaultDatasetId": "d"}})],
+                            "post": []})
+    _ap._run_scrape(["q"])
+    # dataset fetch (one short page)
+    _ap.requests = _aq_cap({"request": [_AResp(200, [])], "get": [], "post": []})
+    _ap.fetch_items("d")
+    # deadline hit -> best-effort abort POST
+    _ap.requests = _aq_cap({"request": [_AResp(200, {"data": {"id": "r2", "status": "RUNNING"}})],
+                            "get": [], "post": [_AResp(200, {})]})
+    try:
+        _ap._run_scrape(["q"], timeout_s=0)
+    except RuntimeError:
+        pass
+finally:
+    _ap.requests, _ap.time = _o_ap2
+    _ap.reset_retry_stats()
+_tok_kinds = sorted({(q, (a[1] if q == "request" else a[0]).rsplit("/", 1)[-1]) for q, a, kw in _tok_calls})
+check("apify auth: the capture saw start, poll, dataset fetch AND abort (4 call shapes)",
+      len(_tok_calls) == 5  # 2 starts (the abort scenario starts its own run), poll, fetch, abort
+      and _tok_kinds == [("get", "r1"), ("post", "abort"), ("request", "items"), ("request", "runs")],
+      str(_tok_kinds))
+check("apify auth: EVERY call carries Authorization: Bearer <token>",
+      all((kw.get("headers") or {}).get("Authorization") == "Bearer test-token" for _, _, kw in _tok_calls),
+      str([kw.get("headers") for _, _, kw in _tok_calls]))
+check("apify auth: NO call puts the token in query params",
+      all("token" not in (kw.get("params") or {}) for _, _, kw in _tok_calls),
+      str([kw.get("params") for _, _, kw in _tok_calls]))
+check("apify auth: NO call puts the token value anywhere in the URL",
+      all("test-token" not in str(a) for _, a, _ in _tok_calls), str([a for _, a, _ in _tok_calls]))
+# Source guard: no `"token":` query-param literal may come back in the client or
+# the scripts that call Apify directly (a new call site would re-open the leak).
+import re as _re_tok
+_tok_src = {f: open(f, encoding="utf-8").read() for f in
+            ("src/apify_client.py", "pull_recent_runs.py", "scrape_probe.py", "rescore_sample.py")}
+check("apify auth: no `\"token\":` query param literal in the client or Apify scripts",
+      not [f for f, t in _tok_src.items() if _re_tok.search(r'["\']token["\']\s*:', t)],
+      str([f for f, t in _tok_src.items() if _re_tok.search(r'["\']token["\']\s*:', t)]))
+
 # --- P82: scrape_lane -- per-query empty-return detection + single retry.
 # Measured 2026-08-11: the actor intermittently returns ZERO rows for one
 # query in a multi-query lane, with no error -- the run SUCCEEDS, the
