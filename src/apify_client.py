@@ -1150,7 +1150,14 @@ def discovery_source_for_lane(lane_id: str) -> str:
 # LANE_RUBRICS/LANE_DISCOVERY) so scrape_lane_for dispatches without main.py
 # branching on lane id. FAIL-SAFE: an unmapped lane is a KEYWORD lane -- a wiring
 # slip scrapes by keyword (the live, trusted path), never silently by author URL.
-PROFILE_LANE_IDS = frozenset({"PW"})
+#
+# That fail-safe is also how PWC shipped broken: T5-4 (2026-09-18) activated
+# PWC_LANE and gave it LANE_RUBRICS + LANE_DISCOVERY entries but never added it
+# here, so its 8 author URLs went out as keyword `searchQueries` (industry 67, no
+# `authorUrls`) and returned 0 every cycle -- read as routine empty-query noise.
+# A lane whose tuple holds author URLs MUST be listed here; tests_logic.py pins
+# that invariant over every active LANES entry.
+PROFILE_LANE_IDS = frozenset({"PW", "PWC"})
 
 
 def is_profile_lane(lane_id: str) -> bool:
