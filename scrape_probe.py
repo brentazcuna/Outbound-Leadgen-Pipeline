@@ -86,7 +86,7 @@ import sys
 
 sys.path.insert(0, ".")
 from src import apify_client, scoring, spend_gate
-from src.apify_client import _token
+from src.apify_client import _auth_headers
 from src.core import extract_activity_id, normalize_url
 from src.pricing import COST_PER_POST_USD
 from calibrate_icp_proxy import ORDER, tier_of
@@ -492,7 +492,7 @@ def budget_ok() -> bool:
     import requests
     try:
         resp = requests.get("https://api.apify.com/v2/users/me/limits",
-                            params={"token": _token()}, timeout=30)
+                            headers=_auth_headers(), timeout=30)
         resp.raise_for_status()
         data = resp.json().get("data", {})
     except Exception as exc:  # noqa: BLE001 -- see docstring: fail open

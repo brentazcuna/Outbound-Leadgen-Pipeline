@@ -1250,6 +1250,17 @@ def _token() -> str:
     return os.environ["APIFY_TOKEN"]
 
 
+def _auth_headers() -> dict:
+    """The Apify credential as an `Authorization: Bearer` HEADER (Apify supports
+    both this and a `?token=` query param). NEVER send it as a query param: a
+    requests HTTPError's message embeds the full request URL, main.py writes that
+    message into Run_Log Notes, and run_log.alert can put it in a GitHub issue.
+    That is how the live token sat in plain text in three Run_Log cells
+    (2026-08-24, 09-17, 09-25) until redacted by hand on 2026-09-25. A header
+    never appears in the URL, so an error message cannot carry it."""
+    return {"Authorization": f"Bearer {_token()}"}
+
+
 _TERMINAL = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT")
 
 
@@ -1294,7 +1305,7 @@ def _run_scrape(queries: list[str], timeout_s: int = 1800,
     resp = _request_with_retry(
         "POST", f"{APIFY_BASE}/acts/{ACTOR_ID}/runs",
         max_retries=START_RETRIES,
-        params={"token": _token()},
+        headers=_auth_headers(),
         json=payload,
         timeout=60,
     )
@@ -1306,7 +1317,7 @@ def _run_scrape(queries: list[str], timeout_s: int = 1800,
     while time.time() < deadline:
         try:
             r = requests.get(
-                f"{APIFY_BASE}/actor-runs/{run_id}", params={"token": _token()}, timeout=60
+                f"{APIFY_BASE}/actor-runs/{run_id}", headers=_auth_headers(), timeout=60
             )
             if r.status_code in _RETRYABLE_STATUS:
                 raise requests.HTTPError(f"{r.status_code} on poll", response=r)
@@ -1337,7 +1348,7 @@ def _run_scrape(queries: list[str], timeout_s: int = 1800,
         # abort failing must not mask the timeout error itself.
         try:
             requests.post(f"{APIFY_BASE}/actor-runs/{run_id}/abort",
-                          params={"token": _token()}, timeout=30)
+                          headers=_auth_headers(), timeout=30)
         except requests.RequestException:
             pass
         raise RuntimeError(
@@ -1356,8 +1367,8 @@ def fetch_items(dataset_id: str) -> list[dict]:
         r = _request_with_retry(
             "GET", f"{APIFY_BASE}/datasets/{dataset_id}/items",
             max_retries=MAX_RETRIES,
+            headers=_auth_headers(),
             params={
-                "token": _token(),
                 "format": "json",
                 "clean": "true",
                 "offset": offset,

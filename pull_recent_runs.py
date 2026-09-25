@@ -22,7 +22,7 @@ dataset already paid for). Never touches the Sheet, never calls Anthropic.
 This docstring said "not imported by tests_logic.py" until P95, when the suite
 began importing classify_duplicates to bind it to the real dedup(). MODULE
 IMPORT MUST STAY SIDE-EFFECT FREE AND OFFLINE for that to hold: every network
-call lives inside a function, and _token() is never read at import. Keep it
+call lives inside a function, and the token (_auth_headers) is never read at import. Keep it
 that way, or the offline suite acquires a network dependency.
 
 Run: python3 pull_recent_runs.py
@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 import requests
 
 sys.path.insert(0, ".")
-from src.apify_client import ACTOR_ID, APIFY_BASE, _token, fetch_items, map_record
+from src.apify_client import ACTOR_ID, APIFY_BASE, _auth_headers, fetch_items, map_record
 from src.core import extract_activity_id, normalize_url
 from src.scoring import dedup
 
@@ -48,12 +48,13 @@ def list_recent_runs(limit: int = 20, desc: bool = False) -> list[dict]:
     twenty oldest runs, not the twenty most recent. This script's date-window
     filter is order-independent, hence the False default; pass desc=True when
     "recent" is meant literally (scrape_probe's recompute does)."""
-    params = {"token": _token(), "status": "SUCCEEDED", "limit": limit}
+    params = {"status": "SUCCEEDED", "limit": limit}
     if desc:
         params["desc"] = "1"
     r = requests.get(
         f"{APIFY_BASE}/acts/{ACTOR_ID}/runs",
         params=params,
+        headers=_auth_headers(),
         timeout=60,
     )
     r.raise_for_status()
