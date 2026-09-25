@@ -6044,6 +6044,38 @@ try:
 finally:
     _ap._run_profile_scrape, _ap.scrape_lane = _o_route
 
+# PWC ROUTING (2026-09-25). PWC shipped (T5-4, 2026-09-18) with rubric + discovery
+# bindings but NOT in PROFILE_LANE_IDS, so it fell to the keyword path: its author
+# URLs were sent as searchQueries and every cycle returned 0. These pin the fix.
+check("PWC routing: is_profile_lane is True for 'PWC' (the cluster watchlist is a PROFILE lane)",
+      _ap.is_profile_lane("PWC"), str(_ap.PROFILE_LANE_IDS))
+_o_route2 = (_ap._run_profile_scrape, _ap.scrape_lane)
+try:
+    _routed2 = []
+    _ap._run_profile_scrape = lambda urls, overrides=None, timeout_s=1800: (
+        _routed2.append(("profile", list(urls))),
+        _ap.ProfileScrapeResult(items=(), finished_at=None, runs=()))[1]
+    _ap.scrape_lane = lambda queries, overrides=None, timeout_s=1800, raw=False: (
+        _routed2.append(("keyword", list(queries))),
+        _ap.ScrapeResult(items=(), finished_at=None, requested=(),
+                         first_call_counts={}, missing=(), retry_counts={},
+                         still_missing=(), runs=(), retried=False))[1]
+    _ap.scrape_lane_for(_ap.PWC_LANE[0], list(_ap.PWC_LANE[1]), overrides=dict(_ap.PWC_LANE[2]))
+    check("PWC routing: scrape_lane_for sends the LIVE PWC_LANE to _run_profile_scrape with "
+          "all its author URLs, NOT the keyword scrape_lane",
+          _routed2 == [("profile", list(_ap.PWC_AUTHOR_URLS))], str(_routed2))
+finally:
+    _ap._run_profile_scrape, _ap.scrape_lane = _o_route2
+# INVARIANT over every active lane: a lane whose tuple holds LinkedIn profile URLs
+# must be a profile lane. This is the check that would have caught PWC -- and any
+# future author-list lane added to LANES without a PROFILE_LANE_IDS entry.
+_url_lanes = [_ap.lane_id_of(l[0]) for l in _ap.LANES
+              if l[1] and all(str(q).startswith("https://www.linkedin.com/in/") for q in l[1])]
+check("PROFILE_LANE_IDS invariant: every active LANES entry made of /in/ profile URLs is a "
+      "profile lane (PW and PWC today)",
+      set(_url_lanes) >= {"PW", "PWC"} and all(_ap.is_profile_lane(i) for i in _url_lanes),
+      str([(i, _ap.is_profile_lane(i)) for i in _url_lanes]))
+
 # DISCOVERY STAMP through map_record: a PW-tagged record carries
 # DISCOVERY_SOURCE="Profile Watchlist" (the one extra key); a keyword record does
 # not (assemble_row defaults it), so map_record's keyword key set stays 18.
