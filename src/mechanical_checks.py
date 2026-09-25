@@ -408,6 +408,17 @@ COMMENT_FINGERPRINT_RES: list[tuple[str, re.Pattern]] = [
     ("you've named the part", re.compile(r"\byou(?:'|’)ve named the part\b", re.IGNORECASE)),
     ("what lands for me", re.compile(r"\bwhat lands for me\b", re.IGNORECASE)),
     ("keep coming back to", re.compile(r"\bkeep coming back to\b", re.IGNORECASE)),
+    # [P118] The two "worth" phrases were stated as hard-banned at P117 but were
+    # only caught by P55's closer check (final sentence STARTING "Worth ...ing"),
+    # so mid-sentence uses posted (queue row 1022, 2026-09-20).
+    ("worth sitting with", re.compile(r"\bworth sitting with\b", re.IGNORECASE)),
+    ("worth staying with", re.compile(r"\bworth staying with\b", re.IGNORECASE)),
+    # [P118, Derek 2026-09-25] "stands out" as a verdict about the post/author:
+    # 42 posted comments, 8 of 89 at v1.44, every one the verdict usage. A PROXY
+    # for "a verdict about what matters": it also rejects a non-verdict use ("a
+    # student who stands out") -- accepted; the exception defaults closed and a
+    # false positive is regenerated, never posted.
+    ("stands out", re.compile(r"\b(?:stands?|stood|standing)\s+out\b", re.IGNORECASE)),
 ]
 
 
