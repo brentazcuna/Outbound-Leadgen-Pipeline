@@ -458,7 +458,7 @@ ACTIVE_RULE_LABELS_ASOF = "2026-09-25"
 # src.core.RUBRIC_VERSION by surface_preflight.check_active_rule_labels(): a
 # rubric bump that does not refresh this stamp (and the labels + ASOF above)
 # fails the suite. MUST move in lockstep with the list above.
-ACTIVE_RULE_LABELS_RUBRIC_VERSION = "v1.45"
+ACTIVE_RULE_LABELS_RUBRIC_VERSION = "v1.46"
 ACTIVE_RULE_LABELS = [
     ("P62", "four verifier tests promoted"),
     ("P63", "Derek's family purposes"),
@@ -498,6 +498,7 @@ ACTIVE_RULE_LABELS = [
     ("P116", "CONCRETE-LAYER test: extend the P60/P106 found-not-fitted noun-swap test from the value proposition and the closing sentence to the AFFIRM-THEN-EXTEND added layer itself ('the part I'd add'). The residual know-it-all in the v1.41/v1.42 corpus was NOT the scaffolding (the ideals use 'the part I'd add' and 'a lot of schools skate past' verbatim) but the layer stating a UNIVERSAL law of leaders/schools/orgs as settled fact ('the read tends to come from those deepest in the role') -- the Derek/Brent rejects call it 'eager to show all we know' / 'steps that seem certain' / 'let me tell you about it'. Fix: the added layer must name something specific to THIS post; if it reads equally well noun-swapped under another author's post it is an abstract generalization -> rewrite concrete-and-tentative or cut. Keep the scaffolding; affirm the author's own answer as true out loud ('more time would help, no question'). Negative illustrations only (P61); describable/generator-owned, no code gate. Grounded in Engagement Log L-0197/L-0199/L-0202 (draft/ideal deltas + Brent's K/M feedback); Brent-authorized 2026-09-13, Derek-gated"),
     ("P117", "ISSUE #186 comment variety: remove positive phrase seeds and the mandatory you/your opener; choose one post-fitting conversational purpose; compare against the last eight accepted comments as negative-only style memory; hard-reject the nine measured fingerprints while broader structure stays generator-owned."),
     ("P118", "fingerprint backstop made to reject what P117 claimed: 'worth sitting with' / 'worth staying with' now hard-fail in ANY sentence position (were closer-start only via P55; queue row 1022 posted mid-sentence), plus 'stands out' in any form (stand/stands/stood/standing out) as the migrated reflective-verdict synonym (Derek 2026-09-25; 8 of 89 posted v1.44 comments). Prose count 'nine' removed; surface_preflight.check_fingerprint_parity pins the code list to rubric rule 5 + generation + repair prompts."),
+    ("P119", "VERDICT OPENER detected in code and repaired, never dropped: mechanical_checks.verdict_opener (six first-sentence shapes, 'The...' and 'You...' subjects alike, stated proxy) routes a hard-clean draft through the C1 never-drop fallback -- repair rewrites ONLY the first sentence, later attempts regenerate with the named fix, exhaustion queues it. Kill switch Config verdict_opener_repair_enabled (default TRUE). §3f(2)/generation/repair prompts tightened with real v1.44 negatives; P109's stale 'B4-halt' rationale retired. Shape measured at 72% of v1.44 first sentences (vs ~20% v1.41-v1.43)."),
 ]
 
 

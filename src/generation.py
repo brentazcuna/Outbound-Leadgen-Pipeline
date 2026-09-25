@@ -45,12 +45,26 @@ from .mechanical_checks import (COMMENT_SOFT_MAX_WORDS, check_closer_families,
                                 family_share_report, opener_signature,
                                 over_soft_length,
                                 rule5_flags, saturated_closers,
-                                saturated_openers, slop_flags,
+                                saturated_openers, slop_flags, verdict_opener,
                                 uses_thesis_vocabulary)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_45.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_46.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
+
+# [P119] The named fix the ladder hands the repair pass (and, if repair cannot
+# clear it, the next full regen as feedback) when verdict_opener() fires on a
+# hard-clean draft. Mirrors the rule in rubric §3f(2) and repair_system.md's
+# permitted verdict-opener repair; it names the FIRST SENTENCE ONLY so the
+# minimal edit cannot wander into the closer or the argument.
+VERDICT_OPENER_FIX = (
+    "rewrite ONLY the first sentence: it opens with a verdict about a fragment of "
+    "the post (shape: {shape}) -- e.g. '[X] is the part/one/line...', '[X] is what "
+    "makes...', '[X] is a sharp/clean way to...', '...stays with me', with a 'The...' "
+    "or 'You...' subject alike. Open instead by responding directly to one concrete "
+    "detail of THIS post (a reaction, a question, a connection, or an "
+    "acknowledgment) without judging which part of the post matters; leave every "
+    "other sentence unchanged")
 # [#319] Stance-critique pass -- enforcement prompt for P104/#366 (no projected
 # problem/goal; no reflexive gap-probing closer). Like repair_system.md it
 # OPERATIONALIZES rules canonical in generation_system.md (spelling out the
@@ -577,6 +591,15 @@ def generate_comments(rows: list[dict], cfg: Config,
         # while preserving that test/extension seam.
         if "opener_counts" in _generate_one.__code__.co_varnames:
             generation_kwargs["opener_counts"] = opener_counts
+        # [P119] Same seam convention for the verdict-opener route: thread the
+        # kill switch and a per-comment stats dict only when the active callable
+        # accepts them, so older monkeypatched harnesses keep their signature.
+        vstats: dict = {}
+        if "verdict_repair" in _generate_one.__code__.co_varnames:
+            # getattr: the real Config always defines this (default TRUE); only an
+            # offline fake cfg can lack it, and it keeps its pre-P119 behaviour.
+            generation_kwargs["verdict_repair"] = getattr(cfg, "verdict_opener_repair_enabled", False)
+            generation_kwargs["verdict_stats"] = vstats
         comment, fail_note, mirrored, closer_move, value_prop, retro_blocks, over_soft = _generate_one(
             system, row, cfg.regen_max_cycles, closer_counts,
             family_counts, allowance, recent_families, recent_value_props,
@@ -621,7 +644,8 @@ def generate_comments(rows: list[dict], cfg: Config,
         corpus.append((me, comment))
         entries.append({"row": row, "comment": comment, "mirrored": mirrored,
                         "closer_move": closer_move, "value_prop": value_prop,
-                        "over_soft_at_accept": over_soft})
+                        "over_soft_at_accept": over_soft,
+                        "verdict_routed": bool(vstats.get("seen"))})
 
     # The B4 >50% tripwire moved to run() [P56]: it now fires AFTER write_queue
     # so the paid survivors are queued instead of discarded with the failures.
@@ -725,6 +749,22 @@ def generate_comments(rows: list[dict], cfg: Config,
         family_note += (
             f" | SLOP FLAGS (report-only) {len(slop_hits)}: "
             + "; ".join(f"{name} [{', '.join(flags)}]" for name, flags in slop_hits[:6])
+        )
+
+    # [P119] Verdict-opener route telemetry, REPORT-ONLY, same optional-segment
+    # convention: routed = a draft of this comment carried the shape at some
+    # attempt (so it went through repair/regen); fixed = routed and the QUEUED
+    # text no longer carries it; still = the queued text carries it (repair could
+    # not clear it, or the kill switch is OFF and this is detection only).
+    routed = [e for e in entries if e.get("verdict_routed")]
+    still = [(e["row"]["Author_Name"], shape) for e in entries
+             if (shape := verdict_opener(e["comment"]))]
+    if routed or still:
+        fixed = sum(1 for e in routed if not verdict_opener(e["comment"]))
+        family_note += (
+            f" | VERDICT OPENER{'' if getattr(cfg, 'verdict_opener_repair_enabled', False) else ' (repair OFF, report-only)'}: "
+            f"{len(routed)} routed, {fixed} fixed, {len(still)} queued with the shape"
+            + (": " + "; ".join(f"{n} [{sh}]" for n, sh in still[:6]) if still else "")
         )
 
     # P67: value-proposition spread, REPORTED ONLY -- never a gate. Rubric 2f
@@ -881,7 +921,9 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                   recent_thesis: list[bool] | None = None,
                   stance_critique: bool = False,
                   recent_style_comments: list[str] | None = None,
-                  opener_counts: dict[str, int] | None = None
+                  opener_counts: dict[str, int] | None = None,
+                  verdict_repair: bool = False,
+                  verdict_stats: dict | None = None
                   ) -> tuple[str | None, str, list[str], int | None, int | None, int, bool]:
     """Returns (comment, fail_note, mirrored_terms, closer_move, value_prop,
     retroactive_block_count, over_soft_at_accept) [#223: the 7th element].
@@ -1220,7 +1262,15 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         # the drop set. A dash that repair cannot strip is QUEUED with the dash,
         # never dropped, so this adds no new B4 exposure at cap 45 >> supply.
         has_dash = bool(BANNED_DASH_RE.search(comment))
-        if hard_ok and soft is None and not has_dash:
+        # [P119] Verdict opener: a hard-clean draft whose FIRST sentence is a
+        # verdict about the post takes the SAME never-drop fallback path as the
+        # soft cap and the dash -- NOT hard_ok, NOT the drop set -- so it costs a
+        # repair call, never supply. Off (report-only downstream) when the
+        # verdict_opener_repair_enabled kill switch is FALSE.
+        verdict_shape = verdict_opener(comment) if verdict_repair else None
+        if verdict_shape and verdict_stats is not None:
+            verdict_stats["seen"] = True
+        if hard_ok and soft is None and not has_dash and not verdict_shape:
             # short enough, hard-clean, AND dash-free -- accept fast path. [#223]
             # over_soft_seen is True here iff an earlier attempt was over the SOFT
             # cap (the dash-only fallback does NOT set it -- [C1, #319]), which is
@@ -1242,6 +1292,8 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             if has_dash:
                 fixes.append("replace the em dash or en dash with a period, comma, "
                              "or parentheses (rule 5 -- no em/en dashes)")
+            if verdict_shape:
+                fixes.append(VERDICT_OPENER_FIX.format(shape=verdict_shape))
             feedback = "; ".join(fixes)
             draft, draft_mirrored, draft_move, draft_vp = comment, mirrored, closer_move, value_prop
             draft_vp_anchor = vp_anchor
