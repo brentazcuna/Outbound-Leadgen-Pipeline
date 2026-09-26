@@ -295,6 +295,18 @@ class Config:
         return self.raw.get("pacing_enabled", "TRUE").strip().upper() != "FALSE"
 
     @property
+    def p120_enabled(self) -> bool:
+        """[P120] Kill switch for the code-requested "visible implementation"
+        closer. Default TRUE (Derek 2026-09-26: live on merge), parsed exactly
+        like pacing_enabled -- only the one word FALSE turns it off. When OFF,
+        code requests no P120 closers; the ban on unrequested connection
+        language (mechanical_checks.check_p120) stays in force regardless.
+
+        This code default is INERT once the Config tab defines the key: the
+        sheet wins, and no test can see the sheet."""
+        return self.raw.get("p120_enabled", "TRUE").strip().upper() != "FALSE"
+
+    @property
     def author_window_days(self) -> int:
         """[2026-09-26] Rolling window, in days, within which the SAME posting
         account may not comment on the SAME author twice (measured from the
