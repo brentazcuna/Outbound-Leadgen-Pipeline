@@ -62,8 +62,9 @@ tied accounts) becomes the new minimum automatically.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from .posting_account import PostingAccount
 
@@ -180,3 +181,96 @@ def pick_account(
         return (True, stamp, account.account_id)
 
     return sorted(tier, key=_round_robin_key)[0]
+
+
+
+# ---- AUTHOR WINDOW [2026-09-26] ------------------------------------------
+# The same ACCOUNT must not comment on the same AUTHOR more than once within a
+# rolling `author_window_days` (Config, default 7; 0 disables), measured from
+# the COMMENT's Posted_At -- not the post's publish date, which is what
+# scoring's AUTHOR WEEKLY CAP keys on. Per account only: if Brent commented on
+# an author, only Brent is blocked; Derek and Adam may still comment.
+#
+# IDENTITY IS A SET, AND A MATCH ON ANY MEMBER COUNTS (union, the fail-closed
+# direction -- same spirit as ledger.counts_as_posted). Members:
+#   - the scoring._author_key form: "li:<handle>" from Author_LI_URL, else
+#     "name:<Author_Name>" (mirrored below, pinned to scoring by a test, so
+#     the window and the weekly cap can never disagree about who an author is);
+#   - "pid:<Author_Provider_ID>" -- LinkedIn's permanent id, which survives a
+#     vanity-URL change the handle does not. Known for past posts (Engagement
+#     Log) and for the current target only after resolve_post.
+# STATED AS A PROXY for "the same person": it knowingly misses a person whose
+# handle changed AND whose provider id is unknown on one side.
+_AUTHOR_HANDLE_RE = re.compile(r"/in/([^/?#]+)")
+
+
+def author_identities(author_li_url: str, author_name: str,
+                      provider_id: str = "") -> frozenset[str]:
+    """PURE. The identity keys for one author (see the block comment above).
+    The first member reproduces scoring._author_key exactly."""
+    keys: set[str] = set()
+    m = _AUTHOR_HANDLE_RE.search((author_li_url or "").strip())
+    if m:
+        keys.add("li:" + m.group(1).strip().rstrip("/").lower())
+    elif (author_name or "").strip():
+        keys.add("name:" + author_name.strip())
+    if (provider_id or "").strip():
+        keys.add("pid:" + provider_id.strip())
+    return frozenset(keys)
+
+
+AuthorHistory = dict  # account_id -> {identity -> latest Posted_At (aware datetime)}
+
+
+def record_author_post(history: AuthorHistory, account_id: str,
+                       identities: frozenset[str], posted_at: datetime) -> None:
+    """Fold one post into `history` in place, keeping the LATEST time per
+    (account, identity). Used both to build the wake-start history and to
+    update it mid-wake after each post, so two posts on one author in the same
+    wake cannot both clear the window."""
+    per = history.setdefault(account_id, {})
+    for key in identities:
+        prev = per.get(key)
+        if prev is None or posted_at > prev:
+            per[key] = posted_at
+
+
+def author_window_reopens_at(history: AuthorHistory, account_id: str,
+                             identities: frozenset[str], now: datetime,
+                             window_days: int) -> datetime | None:
+    """PURE. When `account_id` may next comment on this author: None if it is
+    clear NOW (never commented, commented longer ago than the window, or the
+    window is disabled with window_days <= 0), else the reopening time
+    (latest matching Posted_At + window)."""
+    if window_days <= 0 or not identities:
+        return None
+    per = history.get(account_id, {})
+    stamps = [per[k] for k in identities if k in per]
+    if not stamps:
+        return None
+    reopen = max(stamps) + timedelta(days=window_days)
+    return reopen if reopen > now else None
+
+
+def split_by_author_window(accounts: list[PostingAccount], history: AuthorHistory,
+                           identities: frozenset[str], now: datetime, window_days: int,
+                           blocked_ids: frozenset[str] = frozenset()
+                           ) -> tuple[list[PostingAccount], dict[str, datetime]]:
+    """PURE. Split `accounts` into (allowed, {blocked account_id: reopen time}).
+    `blocked_ids` are accounts ALREADY known to be blocked for this target this
+    wake (the post-resolve provider-id guard found them); they are blocked
+    until at least `now` + window, whatever the history says. Order of
+    `allowed` is preserved so pick_account's own rules apply unchanged."""
+    allowed: list[PostingAccount] = []
+    blocked: dict[str, datetime] = {}
+    for acct in accounts:
+        if acct.account_id in blocked_ids and window_days > 0:
+            reopen = author_window_reopens_at(history, acct.account_id, identities, now, window_days)
+            blocked[acct.account_id] = reopen or (now + timedelta(days=window_days))
+            continue
+        reopen = author_window_reopens_at(history, acct.account_id, identities, now, window_days)
+        if reopen is None:
+            allowed.append(acct)
+        else:
+            blocked[acct.account_id] = reopen
+    return allowed, blocked
