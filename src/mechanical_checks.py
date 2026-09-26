@@ -419,7 +419,70 @@ COMMENT_FINGERPRINT_RES: list[tuple[str, re.Pattern]] = [
     # student who stands out") -- accepted; the exception defaults closed and a
     # false positive is regenerated, never posted.
     ("stands out", re.compile(r"\b(?:stands?|stood|standing)\s+out\b", re.IGNORECASE)),
+    # [P120, Derek 2026-09-26] Account-wide hard bans: the literal "connect"
+    # asks the P120 connection language must never collapse into (too literal,
+    # too repetitive). Only the approved P120_CONNECTION_PHRASES may invite
+    # further contact, and only when code requested one.
+    ("I'd love to connect", re.compile(r"\bi(?:'|\u2019)d love to connect\b", re.IGNORECASE)),
+    ("hope we can connect", re.compile(r"\bhope we can connect\b", re.IGNORECASE)),
 ]
+
+
+# [P120] The "visible implementation" closer's CONNECTION LANGUAGE: the closed,
+# Derek-approved set (2026-09-26). This tuple is the SOURCE OF TRUTH; rubric
+# §3e, generation_system.md and repair_system.md must list exactly these, which
+# surface_preflight.check_p120_phrase_parity enforces. Code -- not the model --
+# picks which phrase a comment uses (generation's P120 rotation), so none repeats
+# back to back. A named, explicit exception to Hard Rule 2 ("never pitch a
+# meeting"): allowed ONLY when code requested it for that comment.
+P120_CONNECTION_PHRASES: tuple[str, ...] = (
+    "I'd love to swap ideas on that if you're open to it.",
+    "I'd be interested in finding out how you're approaching it.",
+    "I'd love to find out how you're trying to solve that.",
+    "I'd be interested in learning more about how you're thinking about it, if you're open to it.",
+)
+
+
+def _p120_norm(text: str) -> str:
+    """Lowercase, curly->straight apostrophes, collapse whitespace, drop a
+    trailing period -- so a phrase matches however the model punctuates the end."""
+    t = re.sub(r"\s+", " ", (text or "").replace("\u2019", "'").lower()).strip()
+    return t[:-1] if t.endswith(".") else t
+
+
+def p120_phrases_present(text: str) -> list[str]:
+    """PURE [P120]. The approved connection phrases that appear in `text`."""
+    norm = _p120_norm(text)
+    return [p for p in P120_CONNECTION_PHRASES if _p120_norm(p) in norm]
+
+
+def check_p120(text: str, requested: bool, phrase: str | None = None) -> CheckResult:
+    """PURE [P120]. The mechanical half of the P120 closer, used by the
+    never-drop repair route in generation._generate_one.
+
+    - requested (code asked for P120 AND the generator declared the post in the
+      pool): the closing must carry a genuine question -- a '?' in the last three
+      sentences (the structure is statement -> question -> optional connection);
+      and when `phrase` is given, that EXACT approved phrase must appear.
+    - on EVERY comment: no approved connection phrase may appear except the one
+      code requested -- connection language lives only where code put it.
+
+    PROXY, stated: "a '?' in the closing" stands in for "a genuine curiosity
+    question"; whether it is genuine (not rhetorical, not gap-probing where the
+    post named no gap) is the generator's call under §3e, not this check's."""
+    fails: list[str] = []
+    present = p120_phrases_present(text)
+    wanted = phrase if requested else None
+    for p in present:
+        if p != wanted:
+            fails.append(f'P120 connection phrase not requested for this comment: "{p}"')
+    if requested:
+        tail = " ".join(_sentences(text)[-3:])
+        if "?" not in tail:
+            fails.append("P120 closer missing its curiosity question")
+        if phrase and phrase not in present:
+            fails.append(f'P120 requested connection phrase missing: "{phrase}"')
+    return CheckResult(ok=not fails, failures=fails)
 
 
 # [#217, Arm B+ rule 5] Named AI-tells. A PROXY, and written down as one:

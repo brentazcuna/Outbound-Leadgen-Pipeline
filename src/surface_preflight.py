@@ -49,6 +49,7 @@ from .generation import (GEN_SYSTEM_PATH, REPAIR_SYSTEM_PATH, RUBRIC_PATH,
                          STANCE_CRITIQUE_SYSTEM_PATH, _rubric_for_model)
 from .mechanical_checks import (
     BANNED_VOCAB, CLOSER_FAMILY_MAX_SHARE, COMMENT_FINGERPRINT_RES, MAX_QUESTIONS,
+    P120_CONNECTION_PHRASES,
 )
 from .scoring import _post_block
 # MAX_SENTENCE_WORDS removed at P65 (Derek's decision): check_comment no
@@ -998,6 +999,37 @@ def check_fingerprint_parity(rubric_text: str | None = None,
         for phrase in sorted(code - found):
             problems.append(f"fingerprint parity: COMMENT_FINGERPRINT_RES rejects '{phrase}' but "
                             f"{surface} does not list it")
+    return problems
+
+
+def check_p120_phrase_parity(rubric_text: str | None = None,
+                             gen_system_text: str | None = None,
+                             repair_text: str | None = None,
+                             phrases: tuple[str, ...] | None = None) -> list[str]:
+    """[P120] The approved connection sentences live in code
+    (mechanical_checks.P120_CONNECTION_PHRASES, the source of truth) and must be
+    stated in all three model-facing surfaces that can produce or repair a
+    closer. A surface missing one would never produce it; a phrase the code does
+    not list would be rejected by check_p120 whenever the model used it. PROXY,
+    stated: presence of each phrase's normalized text in the surface -- it does
+    not check that a surface lists NO extra phrase (check_p120 rejects any
+    unlisted one at generation time, so an extra one fails loudly there)."""
+    from .mechanical_checks import _p120_norm
+    problems: list[str] = []
+    if rubric_text is None:
+        rubric_text = RUBRIC_PATH.read_text(encoding="utf-8")  # RAW-RUBRIC-OK: parity is a property of the FILE; check_rubric_embed_integrity is the one that inspects the embed
+    if gen_system_text is None:
+        gen_system_text = GEN_SYSTEM_PATH.read_text(encoding="utf-8")
+    if repair_text is None:
+        repair_text = REPAIR_SYSTEM_PATH.read_text(encoding="utf-8")
+    if phrases is None:
+        phrases = P120_CONNECTION_PHRASES
+    for surface, text in (("rubric", rubric_text), ("generation_system.md", gen_system_text),
+                          ("repair_system.md", repair_text)):
+        norm = _p120_norm(text)
+        for ph in phrases:
+            if _p120_norm(ph) not in norm:
+                problems.append(f"P120 phrase parity: {surface} does not state the approved connection sentence '{ph}'")
     return problems
 
 
@@ -2577,6 +2609,7 @@ def check_surfaces() -> list[str]:
     problems += check_verifier_identity()
     problems += check_banned_vocab_parity()
     problems += check_fingerprint_parity()
+    problems += check_p120_phrase_parity()
     problems += check_scoring_calibration_heading()
     problems += check_threshold_parity()
     problems += check_closer_family_names()
