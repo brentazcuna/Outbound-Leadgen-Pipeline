@@ -13661,6 +13661,31 @@ sheets.get_values = lambda rng: [[_rtu_today, "OK", "A", "65"], []]
 check("ran_today_utc: trailing blank row skipped, real newest row wins -> True",
       _rl.ran_today_utc() is True)
 
+# [2026-09-26] TRIAGE rows are NOT cycles. The trap: a triage note appended after
+# 00:00 UTC but before that day's cycle made the guard skip the day's ONLY cycle.
+sheets.get_values = lambda rng: [
+    [_rtu_yesterday, "OK", "A", "70"], [_rtu_today, "TRIAGE", "", ""]]
+check("ran_today_utc: a TRIAGE row dated today does NOT block -- the newest CYCLE row (yesterday) decides -> False",
+      _rl.ran_today_utc() is False)
+sheets.get_values = lambda rng: [
+    [_rtu_yesterday, "OK", "A", "70"], [_rtu_today, " triage ", "", ""], [_rtu_today, "Triage", "", ""]]
+check("ran_today_utc: TRIAGE is matched case/space-insensitively, and several are all skipped -> False",
+      _rl.ran_today_utc() is False)
+sheets.get_values = lambda rng: [
+    [_rtu_today, "OK", "A", "65"], [_rtu_today, "TRIAGE", "", ""]]
+check("ran_today_utc: today's real cycle BELOW a TRIAGE row still blocks the 2nd fire -> True",
+      _rl.ran_today_utc() is True)
+sheets.get_values = lambda rng: [
+    [_rtu_yesterday, "OK", "A", "70"], [_rtu_today, "FAILED", "A", ""]]
+check("ran_today_utc: a same-day FAILED cycle still blocks (only TRIAGE is excluded) -> True",
+      _rl.ran_today_utc() is True)
+sheets.get_values = lambda rng: [[_rtu_today, "TRIAGE", "", ""]]
+check("ran_today_utc: a tab holding ONLY a TRIAGE row -> False (nothing has run)",
+      _rl.ran_today_utc() is False)
+sheets.get_values = lambda rng: [[_rtu_yesterday, "OK", "A", "70"], [_rtu_today]]
+check("ran_today_utc: a today row with no status column is still a cycle row (short row safe) -> True",
+      _rl.ran_today_utc() is True)
+
 # FAIL-OPEN on transport error: a Sheets outage must let the day PROCEED, not
 # abort it -- this runs before daily()'s try/finally, so an escaping error would
 # lose the whole cycle. (recent_scraped_counts re-raises; this deliberately does
