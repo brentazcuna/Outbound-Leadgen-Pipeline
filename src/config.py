@@ -295,6 +295,24 @@ class Config:
         return self.raw.get("pacing_enabled", "TRUE").strip().upper() != "FALSE"
 
     @property
+    def author_window_days(self) -> int:
+        """[2026-09-26] Rolling window, in days, within which the SAME posting
+        account may not comment on the SAME author twice (measured from the
+        comment's Posted_At; per account -- see assignment.split_by_author_window
+        and poster.run). Default 7. 0 disables the rule. A blank or unparseable
+        cell falls back to 7 (the rule stays ON: a typo must not silently
+        switch it off); a negative value is treated as 0.
+
+        This code default is INERT once the Config tab defines the key: the
+        sheet wins, and no test can see the sheet."""
+        raw = str(self.raw.get("author_window_days", "7")).strip()
+        try:
+            n = int(float(raw))
+        except (TypeError, ValueError):
+            return 7
+        return max(n, 0)
+
+    @property
     def verdict_opener_repair_enabled(self) -> bool:
         """[P119] Kill switch for the verdict-opener repair route
         (mechanical_checks.verdict_opener -> a never-drop first-sentence repair in

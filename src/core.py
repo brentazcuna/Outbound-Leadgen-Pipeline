@@ -574,6 +574,7 @@ PS_POSTING = "posting"                # sentinel written BEFORE the Unipile call
 PS_POSTED = "Posted"
 PS_FAILED_PREFIX = "Failed: "
 PS_SKIPPED_EXPIRED = "Skipped: expired before posting"  # Phase B guard
+PS_SKIPPED_AUTHOR_WINDOW = "Skipped: author window"  # every account blocked past Engage_Before [2026-09-26]
                                       # [2026-07-22]: an APPROVED queue row
                                       # whose post passed Engage_Before before
                                       # it ever posted. Terminal for candidacy
