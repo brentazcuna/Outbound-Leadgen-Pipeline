@@ -16,6 +16,9 @@ ticket T3):
     from a V2 bridge. So a row is send-ready only once a PLAN pass has verified it
     (current KB-14.5, trimmed <cap, ranked) and stamped Connection_Status="ready".
     Old drafts are never stamped ready, so they can never be auto-sent.
+    ONE deliberate exception (Derek 2026-09-30): src/icp_autoconnect.py stamps
+    rank-1/2 non-repliers on Derek/Adam rows from a code-assembled template whose
+    only model output (the topic) is checked in code. See that module.
 
   * ONE INVITE PER PERSON. An author holds several rows (Justin is L-0453 AND
     L-0514, same provider_id); dedup is by Author_Provider_ID, and a provider

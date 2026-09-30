@@ -15,6 +15,8 @@ this command *gates* them.
 
 > **Free-tier accounts send no note (Patch 4, 2026-09-25).** Brent and Adam's invites go out bare plus a profile visit; only premium (Derek) sends the note. Keep drafting and stamping as below on every account; see `docs/connection_note_templates.md` "Which accounts actually SEND the note".
 
+> **Automated lane (2026-09-30).** Rows stamped by `src/icp_autoconnect.py` ("Auto ICP lane" tag in `Strategy_Note`) were verified in code and are already `ready`; do not re-draft or re-stamp them. See `docs/connection_note_templates.md`, "Automated non-replier lane".
+
 ## Non-negotiables
 
 - **Never sends. Never stamps a note you did not verify THIS run.** Writes only

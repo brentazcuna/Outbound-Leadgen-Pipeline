@@ -99,6 +99,44 @@ as below on every account; know that on free accounts the text is not sent.
 (Dropping free-tier drafting would need `/connect-prep` and `/icp-worklist` to
 select on qualification instead of on the draft; not done.)
 
+## Automated non-replier lane — code drafts AND stamps (Derek 2026-09-30)
+
+`src/icp_autoconnect.py` runs at the end of every `main.daily` cycle and is the
+ONE place a connection note is stamped `ready` without a plan pass. It covers a
+deliberately narrow population:
+
+- `Posted_By_Account` is Derek's or Adam's account id. **Brent's account is
+  excluded** (by id, in `ELIGIBLE_ACCOUNT_IDS`).
+- Our comment is `auto_connect_nonreplier_days`+ ET days old (Config, default 4,
+  `0` = off), the author has NOT replied, and the row has no connection draft,
+  status, or send date.
+- The person has no connection draft, status, send date, or captured reply on
+  ANY row, and is not on the Do_Not_Comment denylist. One row per person.
+- **Rank 1 or 2 ICP fit, decided in code (no model):** the scoring stage's top
+  F1 tier for the rubric that scored the post (V2: 45 or 30; v7: 20; a blank
+  version is a pre-column v7 row) with `ICP_Unverified = No`, AND a headline
+  keyword match. Rank 1: superintendent, head of school, headmaster/mistress,
+  (executive) headteacher. Rank 2: an assistant/deputy/area/community version
+  of those, principal, chief academic officer, directors of curriculum /
+  instruction / teaching and learning / literacy / academics / professional
+  learning / school improvement, or an executive director with a district
+  marker. Any vendor or consulting term in the headline, or a
+  former/retired/aspiring qualifier attached to the title, excludes it. This is
+  a PROXY for "senior leader employed by a school or district" and knowingly
+  misses leaders whose headline doesn't name the role.
+
+The note is the **proactive non-replier shape above, assembled by code**; a
+model call supplies only `{brief_topic}` (3–8 words) and code rejects the row
+unless the topic passes the mechanical rules here (no dash, question, link,
+HuddleUp, markdown) and shares at least one content word with the post (a
+grounding proxy, not a proof). A row that fails any check is skipped, never
+rewritten. The account-conditional reply rules above do not apply: this lane
+only ever sees non-repliers. On Adam's (free) account the invite still goes out
+without the note.
+
+The plan passes (`/icp-worklist`, `/connect-prep`) must not re-draft or re-stamp
+rows this lane stamped; their `Strategy_Note` carries an "Auto ICP lane" tag.
+
 ## Caps (LinkedIn-enforced, T1-verified)
 
 - Brent = **free** account -> note must be **<200 chars**.
@@ -148,6 +186,42 @@ note to `Connection_Draft`, and `/connect-prep` verifies it before stamping it
 ready.
 
 ## Change log
+
+### Patch 5 — automated rank-1/2 non-replier lane stamps without a plan pass (2026-09-30)
+
+**Gap identified:** Owner-directed change. Derek asked that ICP rank-1/2
+authors we commented on from his or Adam's account, who have not replied after
+4 days, get a connection note drafted and stamped ready automatically each
+daily cycle. Triggering case: the 2026-09-29/30 manual passes left rank-1
+superintendents unreached for weeks (e.g. Engagement Log rows 540 Tony
+Watlington, 413 Brian Graham, 539 Krish Mohip, commented 2026-09-04..10)
+because only a manual `/icp-worklist` run could reach them.
+**Resolution:** New section "Automated non-replier lane" above; code in
+`src/icp_autoconnect.py`, wired as the last, fail-soft step of `main.daily`;
+Config `auto_connect_nonreplier_days` (default 4, 0 disables, malformed = off).
+**Rejected alternatives:** (a) a model call to judge ICP fit: rejected by Derek
+in favour of the scoring F1 tier plus a headline keyword rule, which is free
+and deterministic; (b) let the model write the whole note: rejected, the note
+is a fixed template and the model supplies only the topic, checked in code;
+(c) run in the `generate-replies` wake so a paused pipeline doesn't stop it:
+Derek chose the daily cycle, so this lane pauses with `pipeline_enabled`;
+(d) include Brent: excluded by Derek.
+**Verified blast radius:** Class 3 for outreach, none for scoring/comments.
+It narrows `auto_connect`'s "send only plan-verified notes" safeguard for
+exactly this population. Read-only preview against the live sheet on
+2026-09-30: the first cycle after merge would stamp 19 people (8 rank 1,
+11 rank 2; 17 Derek, 2 Adam), all commented 20–47 days earlier; each was
+checked by hand and two rule fixes came out of that preview (a "Principal
+School Counselor" brand false positive excluded; blank-version v7 rows
+admitted). Sending is still bounded by `autosend_connect`, the account
+allowlist, and each account's `Connect_Daily_Cap`.
+**Location:** new section "Automated non-replier lane"; this entry. Code:
+`src/icp_autoconnect.py`, `src/config.py`, `src/main.py`,
+`prompts/icp_connect_topic_system.md`; tests `test_icp_autoconnect.py`,
+`tests_main_integration.py`; docstring in `src/auto_connect.py`; commands
+`/icp-worklist`, `/connect-prep`.
+**Deployment status:** Documentation and code on branch
+`feat/auto-icp-nonreplier-connect` — NOT deployed.
 
 ### Patch 4 — free-tier accounts send no note; profile visit after the invite (2026-09-25)
 

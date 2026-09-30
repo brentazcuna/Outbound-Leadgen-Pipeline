@@ -18,6 +18,8 @@ anyone to click, and does **not** send.
 
 > **Free-tier accounts send no note (Patch 4, 2026-09-25).** Brent and Adam's invites go out bare plus a profile visit; only premium (Derek) sends the note. Keep drafting and stamping as below on every account; see `docs/connection_note_templates.md` "Which accounts actually SEND the note".
 
+> **Automated lane (2026-09-30).** `main.daily` now drafts and stamps rank-1/2 non-repliers on Derek's and Adam's accounts after `auto_connect_nonreplier_days` (see `docs/connection_note_templates.md`, "Automated non-replier lane"). Rows it stamped carry an "Auto ICP lane" tag in `Strategy_Note`; skip them. This command still covers Brent's account, rank 3+ fits, and anything the lane skipped.
+
 ## Non-negotiables
 
 - **DRAFTS ONLY. Never sends.** Writes exactly `Connection_Draft` + the ICP-rank

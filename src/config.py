@@ -39,6 +39,24 @@ class Config:
         return self.raw.get("autosend_connect", "FALSE").strip().upper() == "TRUE"
 
     @property
+    def auto_connect_nonreplier_days(self) -> int:
+        """Days after our comment before the auto ICP non-replier lane
+        (src/icp_autoconnect.py) drafts AND stamps a connection note for a
+        rank-1/2 non-replier on Derek's or Adam's account. 0 disables the lane.
+        Defaults to 4 when the key is absent -- Derek's explicit call
+        (2026-09-30), the deliberate opposite of autosend_connect's fail-closed
+        default; actual SENDING still needs autosend_connect TRUE. A blank cell
+        means the default, the same as every other key here; a malformed or
+        negative cell reads as 0 (off): an unreadable value must not start an
+        outbound lane."""
+        raw = str(self.raw.get("auto_connect_nonreplier_days", "") or "").strip() or "4"
+        try:
+            n = int(float(raw))
+        except ValueError:
+            return 0
+        return max(n, 0)
+
+    @property
     def autosend_reply(self) -> bool:
         """Auto-REPLY live send on/off (T2). Defaults FALSE -- fail-closed, same
         as autosend_connect: a missing key means 'do NOT auto-post replies'. Only
