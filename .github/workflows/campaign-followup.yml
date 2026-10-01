@@ -1,0 +1,40 @@
+name: "Campaign: Accreditation follow-up (Touch 2 / Touch 3)"
+# Accreditation campaign ("Accred Higher Ed Institution"), Derek's account only,
+# standalone from the main pipeline. Daily: Touch 2 three days after connecting, Touch 3 seven days after Touch 2, each only if the contact has not replied (re-checked just before sending).
+# Scheduled by the Cloudflare Worker (dispatcher/, poster tick at 15:30 UTC) --
+# no GitHub cron, per the 2026-09-13 sole-scheduler rule. Dispatches default to
+# LIVE mode, which is a no-op until the Config key
+# campaign_accred_live is TRUE.
+# For a dry run (logs only, writes nothing) dispatch by hand with mode=dry-run.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run logs only; live acts (still gated on campaign_accred_live)"
+        required: false
+        default: "live"
+        type: choice
+        options: [dry-run, live]
+concurrency:
+  group: campaign-followup
+  cancel-in-progress: false
+permissions:
+  contents: read
+  issues: write        # run_log.alert on per-contact errors / top-level abort
+jobs:
+  campaign-followup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Campaign followup
+        run: python -m src.main campaign-followup${{ inputs.mode != 'dry-run' && '-live' || '' }}
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
+          UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

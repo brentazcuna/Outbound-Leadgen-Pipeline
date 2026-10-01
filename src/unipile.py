@@ -467,6 +467,92 @@ class UnipileClient:
             )
         return resp.body if isinstance(resp.body, dict) else {}
 
+    # ---- Direct messages (Accreditation campaign, 2026-10-01) ----------------
+    # ⚠️ ALL FOUR SHAPES BELOW ARE SPEC-ONLY, never executed against the live
+    # provider (docs/unipile_capability_map.md §3 lists /chats and /messages
+    # from the spec only). Same discipline as send_invite: a wrong field
+    # surfaces as a raised 4xx with the raw text, never a silent success.
+
+    def start_chat(self, provider_id: str, text: str) -> dict:
+        """POST /api/v1/chats -- open (or continue) a 1:1 LinkedIn conversation
+        with `provider_id` and send `text` as its first message. multipart/
+        form-data with account_id, text, attendees_ids. Returns the body dict;
+        the caller reads `chat_id` from it. A non-2xx raises RuntimeError."""
+        resp = self._transport.request(
+            "POST",
+            f"{self._resolved_base()}/api/v1/chats",
+            headers=self._headers(),
+            files={"account_id": (None, self.account_id), "text": (None, text),
+                   "attendees_ids": (None, provider_id)},
+            timeout=60,
+        )
+        if not (200 <= resp.status < 300):
+            raise RuntimeError(
+                f"Unipile returned {resp.status} starting a chat with {provider_id} "
+                f"on account {self.account_id}: {resp.text[:300]}"
+            )
+        return resp.body if isinstance(resp.body, dict) else {}
+
+    def send_chat_message(self, chat_id: str, text: str) -> dict:
+        """POST /api/v1/chats/{chat_id}/messages -- send `text` into an existing
+        conversation. multipart/form-data with text. Returns the body dict. A
+        non-2xx raises RuntimeError."""
+        encoded = urllib.parse.quote(chat_id, safe="")
+        resp = self._transport.request(
+            "POST",
+            f"{self._resolved_base()}/api/v1/chats/{encoded}/messages",
+            headers=self._headers(),
+            files={"text": (None, text)},
+            timeout=60,
+        )
+        if not (200 <= resp.status < 300):
+            raise RuntimeError(
+                f"Unipile returned {resp.status} messaging chat {chat_id} "
+                f"on account {self.account_id}: {resp.text[:300]}"
+            )
+        return resp.body if isinstance(resp.body, dict) else {}
+
+    def _paged_items(self, url: str, params: dict, *, max_pages: int, what: str) -> list[dict]:
+        """GET `url` following `cursor` until it clears or `max_pages` is hit.
+        Returns the flat list of dict items. A non-2xx raises RuntimeError."""
+        items: list[dict] = []
+        cursor: str | None = None
+        for _ in range(max_pages):
+            page_params = dict(params, **({"cursor": cursor} if cursor else {}))
+            resp = self._transport.request("GET", url, headers=self._headers(),
+                                           params=page_params, timeout=60)
+            if not (200 <= resp.status < 300):
+                raise RuntimeError(
+                    f"Unipile returned {resp.status} listing {what} "
+                    f"on account {self.account_id}: {resp.text[:300]}"
+                )
+            body = resp.body if isinstance(resp.body, dict) else {}
+            page = body.get("items")
+            if isinstance(page, list):
+                items.extend(x for x in page if isinstance(x, dict))
+            cursor = body.get("cursor") or None
+            if not cursor:
+                break
+        return items
+
+    def list_chats(self, *, after: str | None = None, max_pages: int = 10) -> list[dict]:
+        """GET /api/v1/chats -- this account's conversations, newest first,
+        optionally only those active since `after` (ISO 8601). Read-only. Each
+        1:1 chat is expected to carry `id` and `attendee_provider_id`."""
+        params = {"account_id": self.account_id, "limit": 100}
+        if after:
+            params["after"] = after
+        return self._paged_items(f"{self._resolved_base()}/api/v1/chats", params,
+                                 max_pages=max_pages, what="chats")
+
+    def list_chat_messages(self, chat_id: str, *, max_pages: int = 5) -> list[dict]:
+        """GET /api/v1/chats/{chat_id}/messages -- the messages in one
+        conversation. Read-only. Each is expected to carry `timestamp` and
+        `is_sender` (1 when this account sent it)."""
+        encoded = urllib.parse.quote(chat_id, safe="")
+        return self._paged_items(f"{self._resolved_base()}/api/v1/chats/{encoded}/messages",
+                                 {"limit": 100}, max_pages=max_pages, what=f"messages in chat {chat_id}")
+
     def send_reply(self, social_id: str, text: str, parent_comment_id: str) -> str:
         """POST a THREADED reply -- a reply to comment `parent_comment_id` under
         the post `social_id` -- and return the new reply's comment_id. Same

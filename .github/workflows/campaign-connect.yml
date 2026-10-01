@@ -1,0 +1,40 @@
+name: "Campaign: Accreditation connect (Touch 1 invites)"
+# Accreditation campaign ("Accred Higher Ed Institution"), Derek's account only,
+# standalone from the main pipeline. Daily: up to 10 Touch 1 invites, under an 18/day ceiling combined with Derek's pipeline invites. Invites are spaced 2-5 min apart, hence the long timeout.
+# Scheduled by the Cloudflare Worker (dispatcher/, poster tick at 14:30 UTC) --
+# no GitHub cron, per the 2026-09-13 sole-scheduler rule. Dispatches default to
+# LIVE mode, which is a no-op until the Config key
+# campaign_accred_live is TRUE.
+# For a dry run (logs only, writes nothing) dispatch by hand with mode=dry-run.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run logs only; live acts (still gated on campaign_accred_live)"
+        required: false
+        default: "live"
+        type: choice
+        options: [dry-run, live]
+concurrency:
+  group: campaign-connect
+  cancel-in-progress: false
+permissions:
+  contents: read
+  issues: write        # run_log.alert on per-contact errors / top-level abort
+jobs:
+  campaign-connect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Campaign connect
+        run: python -m src.main campaign-connect${{ inputs.mode != 'dry-run' && '-live' || '' }}
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
+          UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -129,3 +129,11 @@ V2CENSUS_WORKFLOW      = "v2-census.yml"             # poster tick, hour 12 (aft
 REFRESHHEALTH_WORKFLOW = "refresh-health.yml"        # poster tick, hour 15
 QUOTECENSUS_WORKFLOW   = "quote-census.yml"          # poster tick, Mon hour 13
 THESISCENSUS_WORKFLOW  = "thesis-census.yml"         # poster tick, Mon hour 13
+
+# Accreditation campaign [2026-10-01], Derek's account only. Same fan-out rule:
+# poster ticks, var-gated. detect runs first so a reply stops the next touch;
+# every job is a no-op until the Config key campaign_accred_live is TRUE
+# (detect sends nothing either way).
+CAMPAIGN_DETECT_WORKFLOW   = "campaign-detect.yml"     # poster tick, hour 13
+CAMPAIGN_CONNECT_WORKFLOW  = "campaign-connect.yml"    # poster tick, hour 14
+CAMPAIGN_FOLLOWUP_WORKFLOW = "campaign-followup.yml"   # poster tick, hour 15

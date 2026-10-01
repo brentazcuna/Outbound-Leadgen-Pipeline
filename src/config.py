@@ -39,6 +39,14 @@ class Config:
         return self.raw.get("autosend_connect", "FALSE").strip().upper() == "TRUE"
 
     @property
+    def campaign_accred_live(self) -> bool:
+        """"Accred Higher Ed Institution" campaign live send on/off
+        (src/campaign_*.py). Defaults FALSE -- fail CLOSED like autosend_connect:
+        a missing key means the campaign's three jobs only log what they would
+        send. Only the campaign's live paths read it."""
+        return self.raw.get("campaign_accred_live", "FALSE").strip().upper() == "TRUE"
+
+    @property
     def auto_connect_nonreplier_days(self) -> int:
         """Days after our comment before the auto ICP non-replier lane
         (src/icp_autoconnect.py) drafts AND stamps a connection note for a

@@ -724,9 +724,30 @@ def auto_reply_live() -> None:
     print(summary)
 
 
+def _campaign(module_name: str, *, live: bool) -> None:
+    """Accreditation campaign wake (src/campaign_*.py). Dry-run logs only;
+    live sends only when Config campaign_accred_live is TRUE (detect sends
+    nothing either way). Fail-soft per contact inside run(); a top-level
+    failure alerts and fails the run loudly."""
+    import importlib
+    module = importlib.import_module(f"src.{module_name}")
+    cfg = config_mod.load()
+    try:
+        module.run(cfg, dry_run=not live)
+    except Exception as exc:  # noqa: BLE001 - alert, then fail the run loudly
+        run_log.alert(f"{module_name} ({'live' if live else 'dry-run'}) ABORTED", f"{type(exc).__name__}: {exc}")
+        raise
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "daily"
     {"daily": daily, "post": post, "detect": detect,
      "generate-replies": generate_replies, "monitor": monitor,
      "auto-connect": auto_connect_run, "auto-connect-live": auto_connect_live,
-     "auto-reply": auto_reply_run, "auto-reply-live": auto_reply_live}[mode]()
+     "auto-reply": auto_reply_run, "auto-reply-live": auto_reply_live,
+     "campaign-connect": lambda: _campaign("campaign_connect", live=False),
+     "campaign-connect-live": lambda: _campaign("campaign_connect", live=True),
+     "campaign-detect": lambda: _campaign("campaign_detect", live=False),
+     "campaign-detect-live": lambda: _campaign("campaign_detect", live=True),
+     "campaign-followup": lambda: _campaign("campaign_followup", live=False),
+     "campaign-followup-live": lambda: _campaign("campaign_followup", live=True)}[mode]()
