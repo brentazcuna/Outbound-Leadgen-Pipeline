@@ -203,12 +203,39 @@ class _Schema:
     def all(self): return "ALL"
 
 
-writes = ia.plan_writes([{"_sheet_row": 7, "_note": "N", "_rank": 1, "_strategy_note": "S"}], _Schema())
+writes = ia.plan_writes([{"_sheet_row": 7, "_note": "N", "_rank": 1, "_strategy_note": "S", "Posted_By_Account": DEREK}], _Schema())
 check("plan_writes: exactly four cells per row", len(writes) == 4)
 check("plan_writes: only the four allowed columns",
       {w["range"].split("!")[0] for w in writes} == {"Connection_Draft", "ICP_Rank", "Connection_Status", "Strategy_Note"})
 check("plan_writes: status is exactly 'ready'", {w["range"]: w["values"][0][0] for w in writes}["Connection_Status!7"] == "ready")
 check("plan_writes: rank written as a string", {w["range"]: w["values"][0][0] for w in writes}["ICP_Rank!7"] == "1")
+
+# --- scope guard: Derek + Adam only, rank 1-2 only ----------------------------------------
+def _entry(r, acct, rank, name="Derek Luebbe"):
+    return {"_sheet_row": r, "_note": "N", "_rank": rank, "_strategy_note": "S", "Posted_By_Account": acct, "Posted_By": name}
+
+
+for label, e, want in [
+    ("Derek rank 1", _entry(2, DEREK, 1), True),
+    ("Adam rank 2", _entry(2, ADAM, 2, "Adam Spencer"), True),
+    ("Brent rank 1", _entry(2, BRENT, 1, "Brent Azcuna"), False),
+    ("Brent id under Derek's display name", _entry(2, BRENT, 1), False),
+    ("Derek rank 3", _entry(2, DEREK, 3), False),
+    ("Adam rank 5", _entry(2, ADAM, 5, "Adam Spencer"), False),
+    ("Derek no rank", _entry(2, DEREK, None), False),
+    ("Derek rank as string '1'", _entry(2, DEREK, "1"), False),
+    ("unknown account rank 1", _entry(2, "someoneElse", 1), False),
+    ("blank account rank 1", _entry(2, "", 1), False),
+]:
+    check(f"in_lane_scope: {label} -> {want}", ia.in_lane_scope(e) is want)
+
+mixed = ia.plan_writes([_entry(2, DEREK, 1), _entry(3, BRENT, 1, "Brent Azcuna"), _entry(4, ADAM, 3, "Adam Spencer"),
+                        _entry(5, ADAM, 2, "Adam Spencer")], _Schema())
+check("plan_writes: Brent and rank-3 entries get no cells; in-scope rows keep all four",
+      sorted({int(w["range"].split("!")[1]) for w in mixed}) == [2, 5] and len(mixed) == 8,
+      str([w["range"] for w in mixed]))
+check("plan_writes: an all-out-of-scope batch writes nothing",
+      ia.plan_writes([_entry(3, BRENT, 2, "Brent Azcuna"), _entry(4, DEREK, 4)], _Schema()) == [])
 
 # --- Config key -------------------------------------------------------------------------
 for raw, want in [({}, 4), ({"auto_connect_nonreplier_days": ""}, 4), ({"auto_connect_nonreplier_days": "0"}, 0),
@@ -314,6 +341,27 @@ check("run: days=0 -> disabled, no sheet read, no model call",
 s6, st6 = run_with([row(2, Author_Provider_ID="A9", Author_Name="123 Org")], [(row(2), scored_rec("Superintendent", text=TEXT))], {})
 check("run: no reliable first name -> skipped before any model call",
       s6["skips"]["no_reliable_first_name"] == 1 and st6["model_calls"] == 0, str(s6))
+
+# Write-time guard: force out-of-scope candidates PAST selection (as a future
+# selection regression would) and confirm run() still never writes them.
+real_select = ia.select_candidates
+rr_brent_r1 = dict(rr_brent, _sheet_row=4, _rank=1, _reason="forced")
+rr_sup_r3 = dict(rr_sup, _sheet_row=2, _rank=3, _reason="forced")
+rr_prin_ok = dict(rr_prin, _sheet_row=3, _rank=2, _reason="F1=45")
+ia.select_candidates = lambda rows, idx, today, days, denied=None: ([rr_sup_r3, rr_prin_ok, rr_brent_r1], Counter())
+try:
+    s7, st7 = run_with([rr_sup, rr_prin, rr_brent], pairs,
+                       {"A1": topics["A1"], "A2": topics["A2"], "A3": "more fingerprints on the plan"})
+finally:
+    ia.select_candidates = real_select
+w7 = {w["range"]: w["values"][0][0] for w in (st7["writes"] or [])}
+check("run guard: Brent row and rank-3 row reaching the write step are never written",
+      not any(k.endswith("!4") or k.endswith("!2") for k in w7), str(w7))
+check("run guard: the in-scope Adam rank-2 row is still stamped",
+      w7.get("Connection_Status!3") == "ready" and s7["stamped"] == 1 and s7["stamped_rows"] == [3], str(s7))
+check("run guard: blocked rows are counted and alerted",
+      s7["skips"]["out_of_scope_at_write"] == 2
+      and "ICP auto-connect: out-of-scope rows blocked at write" in st7["alerts"], f"{s7['skips']} {st7['alerts']}")
 
 # --- summary_note --------------------------------------------------------------------------
 check("summary_note: disabled -> empty", ia.summary_note({"disabled": True}) == "")
