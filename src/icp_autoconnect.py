@@ -51,6 +51,11 @@ ELIGIBLE_ACCOUNT_IDS = frozenset({
     "jdyHpu_eTqeQbQWoQoaUaA",  # Adam Spencer
 })
 
+# The only ranks this lane may stamp. icp_rank() can return nothing else today;
+# in_lane_scope() re-checks it at write time so a future rank rule cannot widen
+# the lane silently.
+LANE_RANKS = frozenset({1, 2})
+
 NOTE_ENDING = " I'd like to connect and learn more about your work."
 NOTE_ENDING_SHORT = " I'd like to connect."  # approved shorter ending, used only to fit the cap
 STRATEGY_TAG = "Auto ICP lane {date}: non-replier {days}d, rank {rank} ({reason}); note drafted and stamped ready by code."
@@ -360,12 +365,24 @@ def _today_et() -> date:
     return datetime.now(ET).date()
 
 
+def in_lane_scope(entry: dict) -> bool:
+    """PURE. The lane's whole scope, re-checked at write time: Derek's or Adam's
+    account (by id -- Brent's rows are never drafted or stamped) AND rank 1 or 2.
+    Selection already enforces both; this is the last gate before the sheet, so
+    a regression upstream drops the row instead of stamping it."""
+    return (_s(entry, "Posted_By_Account") in ELIGIBLE_ACCOUNT_IDS
+            and entry.get("_rank") in LANE_RANKS)
+
+
 def plan_writes(entries: list[dict], eng_schema) -> list[dict]:
     """PURE. Exactly four cells per stamped row, by live header name, nothing
     else: Connection_Draft, ICP_Rank, Connection_Status, Strategy_Note (the
-    audit tag, appended to any existing note)."""
+    audit tag, appended to any existing note). An entry outside the lane's
+    scope (in_lane_scope) gets no cells at all."""
     data = []
     for e in entries:
+        if not in_lane_scope(e):
+            continue
         r = e["_sheet_row"]
         data += [
             {"range": eng_schema.cell("Connection_Draft", r), "values": [[e["_note"]]]},
@@ -433,6 +450,17 @@ def run(cfg, today: date | None = None) -> dict:
             else:
                 summary["skips"]["changed_before_write"] += 1
         entries = still_blank
+    out_of_scope = [e for e in entries if not in_lane_scope(e)]
+    if out_of_scope:
+        # Selection should make this unreachable; if it ever fires, drop the
+        # rows and say so rather than stamp outside Derek + Adam, rank 1-2.
+        summary["skips"]["out_of_scope_at_write"] += len(out_of_scope)
+        run_log.alert(
+            "ICP auto-connect: out-of-scope rows blocked at write",
+            "\n".join(f"Engagement Log row {e['_sheet_row']}: account={_s(e, 'Posted_By_Account')} rank={e.get('_rank')}"
+                      for e in out_of_scope),
+        )
+        entries = [e for e in entries if in_lane_scope(e)]
     if entries:
         sheets.verify_engagement_schema_fresh(eng_schema)
         sheets.batch_update_values(plan_writes(entries, eng_schema))
