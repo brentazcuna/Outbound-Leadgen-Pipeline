@@ -3616,6 +3616,102 @@ try:
           bool(_sum.get("prior_author_cap_note"))
           and "RuntimeError" in _sum["prior_author_cap_note"],
           repr(_sum.get("prior_author_cap_note")))
+
+    # PRE-SCORE GEOGRAPHY DROP [2026-10-05]. A V2 record with a present
+    # non-US/CA code never reaches score_batch; it is still written, as a geo
+    # Skip, through the REAL assemble_row (the stub is swapped back for this
+    # case). A US record and a blank-code record (GEO_UNKNOWN, default closed)
+    # still score. A V1 record with a foreign code is untouched -- the V2 gate
+    # is V2-only.
+    _iso_setup(["ok", "ok"])
+    _sc.assemble_row = _o_iso[3]
+    _geo_scored_urls = []
+    def _geo_sb(batch, st, sys, rubric_id=None):
+        _geo_scored_urls.extend(r["POST_URL"] for r in batch)
+        return [{"F1_Score": 30, "F2_Score": 20, "F3_Score": 16, "Auto_Skip_Reason": None}
+                for _ in batch]
+    _sc.score_batch = _geo_sb
+    def _geo_rec(url, loc, lane):
+        return {"POST_TEXT_FULL": "text", "POST_URL": url, "QUERY": "q", "TYPE": "post",
+                "LANE": lane, "AUTHOR_LOCATION": loc, "POST_DATE": "2026-07-21",
+                "AUTHOR_NAME": "N", "AUTHOR_HEADLINE": "H", "AUTHOR_LINKEDIN_URL": "u"}
+    _sum = _sc.run([_geo_rec("https://x/gb", "GB", "V2"), _geo_rec("https://x/us", "US", "V2"),
+                    _geo_rec("https://x/blank", "", "V2"), _geo_rec("https://x/v1gb", "GB", "")],
+                   _iso_t, _iso_cfg)
+    _geo_rows = {r["Post_URL"]: r for r in _sum["rows"]}
+    check("pre-score geo: the non-US/CA V2 record is NOT sent to the model; US, "
+          "blank-code and V1 records are",
+          sorted(_geo_scored_urls) == ["https://x/blank", "https://x/us", "https://x/v1gb"],
+          str(sorted(_geo_scored_urls)))
+    check("pre-score geo: the skipped record is still WRITTEN as a geo Skip (dedup "
+          "and telemetry keep working)",
+          "https://x/gb" in _geo_rows
+          and _geo_rows["https://x/gb"]["ACTION"] == "Skip"
+          and _geo_rows["https://x/gb"]["Auto_Skip_Reason"] == _at296.V2_GEO_DROP_REASON
+          and _sum["written"] == 4,
+          str((_geo_rows.get("https://x/gb", {}).get("Auto_Skip_Reason"), _sum["written"])))
+    check("pre-score geo: telemetry note counts it as a geo drop and as pre-score",
+          "1 dropped" in _sum["geo_scope"] and "1 before scoring" in _sum["geo_scope"],
+          _sum["geo_scope"])
+    # RUN_LOG COUNTS. daily() copies `scored` into Posts_Scored (col H) and
+    # `actions` into Engage/Usually_Engage/Monitor/Skip (cols I-L); Dashboard v2's
+    # funnel reads H, I and J. A pre-score row must count exactly as the
+    # model-scored geo row it replaces: in `scored` and under Skip.
+    check("pre-score geo: Run_Log Posts_Scored still counts the pre-score row "
+          "(same number Dashboard v2 col E shows)", _sum["scored"] == 4, _sum["scored"])
+    check("pre-score geo: Run_Log Skip count includes the pre-score row",
+          _sum["actions"]["Skip"] >= 1
+          and sum(_sum["actions"].values()) == 4, _sum["actions"])
+    check("pre-score geo: the pre-score row carries zero factor scores",
+          (_geo_rows["https://x/gb"]["F1_Score"], _geo_rows["https://x/gb"]["F2_Score"],
+           _geo_rows["https://x/gb"]["F3_Score"], _geo_rows["https://x/gb"]["Total_Score"]) == (0, 0, 0, 0),
+          str({k: _geo_rows["https://x/gb"].get(k) for k in ("F1_Score", "F2_Score", "F3_Score", "Total_Score")}))
+
+    # PARITY with the old path. Dashboard v2 reads Scored Posts ACTION (J),
+    # Engage_Before (K), Actioned (V) and Comment_Status (W) -- never a factor
+    # score. Build the SAME record the old way (model scores it high, then the
+    # geo gate overrides) and the new way (zeroed, no call): every written column
+    # except the factor scores and Total_Score must be identical.
+    _geo_r = _geo_rec("https://x/par", "GB", "V2")
+    _old_obj = {"F1_Score": 30, "F2_Score": 20, "F3_Score": 16, "Auto_Skip_Reason": None}
+    _sc._verify_scores(_old_obj, _ap.RUBRIC_V2, "GB", "")
+    _old_row = _o_iso[3](_geo_r, _old_obj, _iso_t, _ap.RUBRIC_V2)
+    _sc.write_rows = lambda rows: len(rows)
+    _new_row = _sc.run([_geo_r], _iso_t, _iso_cfg)["rows"][0]
+    _score_cols = {"F1_Score", "F2_Score", "F3_Score", "Total_Score"}
+    _diff = sorted(k for k in set(_old_row) | set(_new_row)
+                   if k not in _score_cols and _old_row.get(k) != _new_row.get(k))
+    check("pre-score geo: PARITY -- the pre-score row equals the old model-scored geo "
+          "row on every column except F1-F3/Total_Score (ACTION, Engage_Before, Actioned, "
+          "Comment_Status, Auto_Skip_*, rubric stamp all unchanged)", _diff == [], str(_diff))
+    check("pre-score geo: PARITY covers the four Dashboard v2 columns",
+          all(_old_row.get(k) == _new_row.get(k)
+              for k in ("ACTION", "Engage_Before", "Actioned", "Comment_Status")))
+
+    # WEEKLY AUTHOR CAP sees the pre-score rows, exactly as it saw their
+    # model-scored rows before (they join `rows` ahead of apply_weekly_cap).
+    _cap_seen = []
+    _sc.apply_weekly_cap = lambda rows, prior=None: (_cap_seen.extend(r["Post_URL"] for r in rows), 0)[1]
+    _sc.score_batch = _geo_sb
+    _sc.run([_geo_rec("https://x/capgb", "GB", "V2"), _geo_rec("https://x/capus", "US", "V2")],
+            _iso_t, _iso_cfg)
+    check("pre-score geo: apply_weekly_cap still receives the pre-score row",
+          sorted(_cap_seen) == ["https://x/capgb", "https://x/capus"], str(_cap_seen))
+    _sc.apply_weekly_cap = lambda rows, prior=None: 0
+
+    # ALL-GEO CYCLE: every record dropped pre-score -> zero model calls, no
+    # rubric file read, no FM-2 divide-by-zero, rows still written.
+    _geo_calls = []
+    _sc.score_batch = lambda *a, **k: (_geo_calls.append(1), [])[1]
+    _bsp_calls = []
+    _sc.build_system_prompt = lambda path=None: (_bsp_calls.append(path), "SYS")[1]
+    _sc.write_rows = lambda rows: len(rows)
+    _all = _sc.run([_geo_rec(f"https://x/all{i}", "IN", "V2") for i in range(3)], _iso_t, _iso_cfg)
+    check("pre-score geo: an all-foreign cycle makes ZERO model calls and builds no prompt",
+          _geo_calls == [] and _bsp_calls == [], str((_geo_calls, _bsp_calls)))
+    check("pre-score geo: an all-foreign cycle still writes every row and does not raise",
+          _all["written"] == 3 and _all["scored"] == 3 and _all["score_batches_failed"] == "",
+          str((_all["written"], _all["scored"], _all["score_batches_failed"])))
 finally:
     (_sc.read_existing_urls, _sc.build_system_prompt, _sc.score_batch,
      _sc.assemble_row, _sc.apply_weekly_cap, _sc.write_rows,
