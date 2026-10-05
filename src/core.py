@@ -613,7 +613,7 @@ def is_benign_post_not_found(status: str) -> bool:
         return False
     return "invalid_post" in s or "post cannot be found" in s
 
-RUBRIC_VERSION = "v1.47"
+RUBRIC_VERSION = "v1.48"
 SCORING_RUBRIC_VERSION = "v7_patched59"
 # The V2 multi-topic scoring rubric is a SEPARATE line from the literacy
 # v7_patched* rubric (3 factors / 100, not 5 / 80). It versions independently

@@ -21,6 +21,7 @@ import random
 from datetime import timedelta
 
 from . import denylist as denylist_mod
+from .mechanical_checks import COMMENT_FINGERPRINT_RES
 from .auto_connect import (
     _et_date_of,
     is_spaced_out,
@@ -58,6 +59,30 @@ REPLY_ALLOWED_ACCOUNTS = {
     "eKQKCexvSMGP3V5ss9GbQQ",
     "jdyHpu_eTqeQbQWoQoaUaA",
 }
+
+
+# [P121, Derek 2026-10-05] Voice bans that also apply to REPLIES. Replies are
+# drafted on plan usage (/process-replies, /reply-prep), so no generation-time
+# check ever sees them; this send-time guard is the only mechanical gate. A
+# ready reply containing one is HELD (never sent) and reported by row in both
+# the dry-run and live summaries -- a person re-drafts it, the sender never
+# edits text. The patterns are COMMENT_FINGERPRINT_RES's own entries, selected
+# by label, so comments and replies share one definition; a label missing there
+# fails at import rather than silently guarding nothing. Deliberately a SUBSET:
+# the rest of the comment fingerprint list was measured on comments, not replies.
+REPLY_BANNED_LABELS: tuple[str, ...] = (
+    "quietly", "cabinet", "what's the read", "keep turning over", "keep coming back to",
+)
+_REPLY_BANNED_RES = [(label, pat) for label, pat in COMMENT_FINGERPRINT_RES
+                     if label in REPLY_BANNED_LABELS]
+if len(_REPLY_BANNED_RES) != len(REPLY_BANNED_LABELS):
+    raise ImportError("REPLY_BANNED_LABELS names a label COMMENT_FINGERPRINT_RES lacks: "
+                      f"{sorted(set(REPLY_BANNED_LABELS) - {l for l, _ in _REPLY_BANNED_RES})}")
+
+
+def reply_banned_phrases(text: str) -> list[str]:
+    """PURE. The REPLY_BANNED_LABELS present in `text`, in COMMENT_FINGERPRINT_RES order."""
+    return [label for label, pat in _REPLY_BANNED_RES if pat.search(str(text or ""))]
 
 
 def is_reply_ready(row: dict) -> bool:
@@ -149,13 +174,19 @@ def select(rows, today, daily_cap: int = REPLY_DAILY_CAP,
     whose author is on it is dropped from candidates, so a denied author is never
     auto-replied. Default None keeps this byte-identical for every existing
     caller/test (the same back-compat pattern as caps_by_account)."""
-    candidates = [r for r in rows
-                  if is_reply_ready(r) and not (denied and denied.row_denied(r))]
+    ready = [r for r in rows
+             if is_reply_ready(r) and not (denied and denied.row_denied(r))]
+    # [P121] Ready but carrying a banned phrase: held, reported, never picked.
+    blocked = [r for r in ready if reply_banned_phrases(r.get("Reply_Draft", ""))]
+    candidates = [r for r in ready if not reply_banned_phrases(r.get("Reply_Draft", ""))]
     ordered = order_candidates(candidates)  # input order until a rank exists
     sent_today = sent_reply_today_by_account(rows, today)
     picks = pick_batch(ordered, sent_today, daily_cap=daily_cap,
                        caps_by_account=caps_by_account)
-    return {"ready_candidates": len(candidates), "sent_today": sent_today, "picks": picks}
+    return {"ready_candidates": len(candidates), "sent_today": sent_today, "picks": picks,
+            "blocked_banned": [{"row": r.get("_sheet_row"), "name": r.get("Author_Name", ""),
+                                "phrases": reply_banned_phrases(r.get("Reply_Draft", ""))}
+                               for r in blocked]}
 
 
 def run(cfg=None, *, dry_run: bool = True, daily_cap: int = REPLY_DAILY_CAP) -> dict:
@@ -195,6 +226,9 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = REPLY_DAILY_CAP) -> 
     sel = select(rows, now.date(), daily_cap=daily_cap,
                  caps_by_account=caps_by_account, denied=denied)
     picks = sel["picks"]
+    for b in sel["blocked_banned"]:
+        print(f"HELD row {b['row']} {b['name']!r}: ready reply contains banned "
+              f"phrase(s) {b['phrases']} [P121] -- re-draft it; not sent.")
 
     if dry_run:
         print(f"DRY-RUN auto-reply: {sel['ready_candidates']} ready, "
@@ -205,7 +239,7 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = REPLY_DAILY_CAP) -> 
                   f"acct={p.get('Posted_By_Account','')} "
                   f"draft={len(str(p.get('Reply_Draft','')))}ch")
         return {"dry_run": True, "ready_candidates": sel["ready_candidates"],
-                "would_send": len(picks),
+                "would_send": len(picks), "blocked_banned": sel["blocked_banned"],
                 "picks": [{"row": p["_sheet_row"], "name": p.get("Author_Name", ""),
                            "account": p.get("Posted_By_Account", "")} for p in picks]}
 
@@ -213,7 +247,8 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = REPLY_DAILY_CAP) -> 
     summary = {"dry_run": False, "autosend_reply": bool(getattr(cfg, "autosend_reply", False)),
                "picked": len(picks), "sent": 0, "skipped_account": 0,
                "skipped_spacing": 0, "skipped_no_parent": 0,
-               "skipped_already_replied": 0, "errors": []}
+               "skipped_already_replied": 0, "errors": [],
+               "blocked_banned": sel["blocked_banned"]}
     if not summary["autosend_reply"]:
         print("LIVE reply REFUSED: autosend_reply Config flag is OFF. Nothing sent.")
         return summary

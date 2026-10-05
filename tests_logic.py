@@ -1322,7 +1322,7 @@ check("pitch guard: 'our work' fails mid-sentence, not just leading",
 # reader tightening this regex further must not break it.
 _inclusive_we_work = ("We work in a system that rewards visible effort over "
                      "durable change. That gap is where most coaching investment "
-                     "quietly leaks out. Nobody names it out loud.")
+                     "slowly leaks out. Nobody names it out loud.")
 check("pitch guard: inclusive 'we work' (not vendor framing) still passes",
       check_comment(_inclusive_we_work).ok,
       "; ".join(check_comment(_inclusive_we_work).failures))
@@ -3977,7 +3977,7 @@ try:
     _p36_batch = [
         {"comment": f"{_STEM} Coaches notice drift early. Short one here."},
         {"comment": f"{_STEM} Data arrives far too late. Nobody tracks that."},
-        {"comment": f"{_STEM} Teachers adapt on their own. Momentum fades quietly."},
+        {"comment": f"{_STEM} Teachers adapt on their own. Momentum fades slowly."},
         {"comment": f"{_STEM} Systems rarely show the gap. November tells the truth."},
     ]
     _q36 = list(_p36_batch)
