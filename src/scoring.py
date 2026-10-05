@@ -1058,14 +1058,37 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
     # is byte-identical to the old single-prompt loop. dict preserves first-seen
     # order, so a V1-first record stream still writes V1 rows first.
     groups: dict[str, list[dict]] = {}
+    # PRE-SCORE GEOGRAPHY DROP [2026-10-05, Derek-approved]. _verify_scores_v2
+    # runs the V2 geo gate FIRST and it overrides any score, so a V2 record whose
+    # authoritative Apify AUTHOR_LOCATION is a present non-US/CA code is a Skip
+    # whatever the model says. Run_Log 2026-09-22..10-05: 69-81% of each cycle's
+    # scored rows ended this way, ~$5.60/cycle of scoring spend buying a verdict
+    # code had already decided. Such records now skip the API call and are
+    # written through the SAME _verify_scores gate and the SAME assemble_row with
+    # zeroed factors, BEFORE apply_weekly_cap / the denylist, exactly where their
+    # model-scored rows used to join `rows`. So ACTION, Auto_Skip_Reason, the
+    # status columns, cross-run dedup (read_existing_urls), the weekly author cap,
+    # the Run_Log counts (scored / Skip / geo dropped) and Dashboard v2 (which
+    # reads ACTION and the status columns, never a factor score) are unchanged.
+    # What is lost: F1-F3 / Total_Score (written 0) and the model's reasons on
+    # those rows. GEO_UNKNOWN (blank code) still scores -- default closed, same
+    # as the gate. V2-only: the V1 lane has no code geo gate.
+    geo_prescore_rows: list[dict] = []
     for rec in scorable:
-        groups.setdefault(rubric_id_for_record(rec), []).append(rec)
+        rid = rubric_id_for_record(rec)
+        if (rid == apify_client.RUBRIC_V2
+                and action_tier.v2_geo_verdict(rec.get("AUTHOR_LOCATION", "")) == action_tier.GEO_DROP):
+            obj = {"F1_Score": 0, "F2_Score": 0, "F3_Score": 0, "Auto_Skip_Reason": None}
+            _verify_scores(obj, rid, rec.get("AUTHOR_LOCATION", ""), rec.get("DISCOVERY_SOURCE", ""))
+            geo_prescore_rows.append(assemble_row(rec, obj, scrape_time, rid))
+            continue
+        groups.setdefault(rid, []).append(rec)
     # One system prompt per arm, built once (not per batch): a group of many
     # batches pays the file read + strip a single time. Built here, before the
     # loop, so a rubric-file read error surfaces before any paid model call.
     prompts = {rid: build_system_prompt(RUBRIC_PATHS[rid]) for rid in groups}
 
-    rows: list[dict] = []
+    rows: list[dict] = list(geo_prescore_rows)
     size = cfg.scoring_batch_size
     # Per-batch isolation [2026-07-22]: one bad batch must not abort its
     # siblings' paid work. A failed batch's records are simply NOT written --
@@ -1206,7 +1229,8 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
         # neither dropped nor flagged anything, so daily() only notes it when
         # there is something to note (same shape as f4_dist / the fail notes).
         "geo_scope": (
-            f"V2 geo: {geo_dropped} dropped (non-US/CA), "
+            f"V2 geo: {geo_dropped} dropped (non-US/CA; "
+            f"{len(geo_prescore_rows)} before scoring, no API call), "
             f"{geo_blank} blank/unverified"
         ) if (geo_dropped or geo_blank) else "",
         "author_suppressed": author_suppressed,
