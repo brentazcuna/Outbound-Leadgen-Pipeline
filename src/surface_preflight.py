@@ -1002,6 +1002,44 @@ def check_fingerprint_parity(rubric_text: str | None = None,
     return problems
 
 
+REPLY_RULES_PATH = Path(__file__).parent.parent / "docs" / "linkedin_comment_reply_v2_rules.md"
+_REPLY_BANNED_ANCHOR = "**Banned voice phrases [Patch 2 / P121]:**"
+
+
+def check_reply_banned_parity(doc_text: str | None = None,
+                              code_labels: tuple[str, ...] | None = None) -> list[str]:
+    """[P121] The reply governor (docs/linkedin_comment_reply_v2_rules.md) is
+    not one of the four model-facing surfaces -- replies are drafted on plan
+    usage from it -- but it states the banned voice phrases that
+    `auto_reply.REPLY_BANNED_LABELS` enforces at send time. A phrase stated in
+    one place and not the other is the QID 116 drift mechanism, so this fails
+    when the doc's anchored bullet and the code disagree, in either direction.
+
+    PROXY, stated: compares the QUOTED phrases between the anchor and the
+    bullet's " (any inflection" note (the note quotes inflection examples, which
+    are not list members, so it ends the list). It compares labels, not what
+    each regex matches -- that is test_p121.py's job."""
+    if doc_text is None:
+        doc_text = REPLY_RULES_PATH.read_text(encoding="utf-8")
+    if code_labels is None:
+        from .auto_reply import REPLY_BANNED_LABELS
+        code_labels = REPLY_BANNED_LABELS
+    start = doc_text.find(_REPLY_BANNED_ANCHOR)
+    if start < 0:
+        return [f"reply banned parity: could not locate {_REPLY_BANNED_ANCHOR!r} in {REPLY_RULES_PATH.name}"]
+    body = doc_text[start + len(_REPLY_BANNED_ANCHOR):]
+    end = body.find(" (any inflection")
+    if end < 0:
+        return [f"reply banned parity: list terminator ' (any inflection' not found in {REPLY_RULES_PATH.name}"]
+    found = {_norm_phrase(m) for m in _QUOTED_RE.findall(body[:end])}
+    code = {_norm_phrase(l) for l in code_labels}
+    problems = [f"reply banned parity: {REPLY_RULES_PATH.name} lists '{p}' but REPLY_BANNED_LABELS does not"
+                for p in sorted(found - code)]
+    problems += [f"reply banned parity: REPLY_BANNED_LABELS holds '{p}' but {REPLY_RULES_PATH.name} does not list it"
+                 for p in sorted(code - found)]
+    return problems
+
+
 def check_p120_phrase_parity(rubric_text: str | None = None,
                              gen_system_text: str | None = None,
                              repair_text: str | None = None,
@@ -2609,6 +2647,7 @@ def check_surfaces() -> list[str]:
     problems += check_verifier_identity()
     problems += check_banned_vocab_parity()
     problems += check_fingerprint_parity()
+    problems += check_reply_banned_parity()
     problems += check_p120_phrase_parity()
     problems += check_scoring_calibration_heading()
     problems += check_threshold_parity()

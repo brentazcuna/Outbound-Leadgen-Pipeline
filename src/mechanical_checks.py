@@ -425,6 +425,20 @@ COMMENT_FINGERPRINT_RES: list[tuple[str, re.Pattern]] = [
     # further contact, and only when code requested one.
     ("I'd love to connect", re.compile(r"\bi(?:'|\u2019)d love to connect\b", re.IGNORECASE)),
     ("hope we can connect", re.compile(r"\bhope we can connect\b", re.IGNORECASE)),
+    # [P121, Derek 2026-10-05] Voice bans from his edits on the Oct 1-4 reply
+    # drafts, account-wide for comments AND replies (auto_reply.REPLY_BANNED_LABELS
+    # names the subset its send-time guard applies). Measured in posted comments:
+    # "quietly" 165 lifetime / 17 of 208 at v1.47, "keep turning over" 26 / 5,
+    # "what's the read" 6, "cabinet" 4 / 1. "I keep coming back to" is already
+    # covered by the P117 "keep coming back to" entry above.
+    # PROXY: "cabinet" bans the WORD, also a legitimate K-12 noun (a district's
+    # leadership cabinet) with no mirror exception -- Derek's explicit call; a
+    # comment on a post about a cabinet must say it another way. Defaults closed.
+    ("quietly", re.compile(r"\bquietly\b", re.IGNORECASE)),
+    ("cabinet", re.compile(r"\bcabinets?\b", re.IGNORECASE)),
+    ("what's the read", re.compile(r"\bwhat(?:'|’)?s the read\b|\bwhat is the read\b", re.IGNORECASE)),
+    ("keep turning over", re.compile(
+        r"\b(?:keep|keeps|kept|keeping)\s+turning(?:\s+(?:it|that|this|them))?\s+over\b", re.IGNORECASE)),
 ]
 
 

@@ -453,12 +453,12 @@ def tentative_marker_count(text: str) -> tuple[int, list[str]]:
 # problem), and the P105 perspective-comment-as-default flip. See
 # rubrics/comment_rubric_v1_33.md's changelog rows for the full text each
 # phrase below compresses.
-ACTIVE_RULE_LABELS_ASOF = "2026-09-26"
+ACTIVE_RULE_LABELS_ASOF = "2026-10-05"
 # [#359] The rubric version this snapshot was last verified against. Pinned to
 # src.core.RUBRIC_VERSION by surface_preflight.check_active_rule_labels(): a
 # rubric bump that does not refresh this stamp (and the labels + ASOF above)
 # fails the suite. MUST move in lockstep with the list above.
-ACTIVE_RULE_LABELS_RUBRIC_VERSION = "v1.47"
+ACTIVE_RULE_LABELS_RUBRIC_VERSION = "v1.48"
 ACTIVE_RULE_LABELS = [
     ("P62", "four verifier tests promoted"),
     ("P63", "Derek's family purposes"),
@@ -500,6 +500,7 @@ ACTIVE_RULE_LABELS = [
     ("P118", "fingerprint backstop made to reject what P117 claimed: 'worth sitting with' / 'worth staying with' now hard-fail in ANY sentence position (were closer-start only via P55; queue row 1022 posted mid-sentence), plus 'stands out' in any form (stand/stands/stood/standing out) as the migrated reflective-verdict synonym (Derek 2026-09-25; 8 of 89 posted v1.44 comments). Prose count 'nine' removed; surface_preflight.check_fingerprint_parity pins the code list to rubric rule 5 + generation + repair prompts."),
     ("P119", "VERDICT OPENER detected in code and repaired, never dropped: mechanical_checks.verdict_opener (six first-sentence shapes, 'The...' and 'You...' subjects alike, stated proxy) routes a hard-clean draft through the C1 never-drop fallback -- repair rewrites ONLY the first sentence, later attempts regenerate with the named fix, exhaustion queues it. Kill switch Config verdict_opener_repair_enabled (default TRUE). §3f(2)/generation/repair prompts tightened with real v1.44 negatives; P109's stale 'B4-halt' rationale retired. Shape measured at 72% of v1.44 first sentences (vs ~20% v1.41-v1.43)."),
     ("P120", "code-requested VISIBLE-IMPLEMENTATION closer: generator declares p120_pool on every comment; code rotates over pool posts (1 in 4 get P120, 1 in 2 of those get one of four approved connection sentences, cycled; counters in Config p120_rotation); check_p120 via never-drop repair (question present, exact requested phrase, no unrequested connection language on any comment); 'I'd love to connect'/'hope we can connect' hard fingerprints; P74 thesis-budget exemption (still recorded); named exceptions to Hard Rule 2 and P102; kill switch p120_enabled default TRUE. No example closings in any surface (P61)."),
+    ("P121", "four more hard fingerprints, comments AND replies (Derek 2026-10-05): 'quietly', 'cabinet' (cabinet/cabinets), 'what's the read', 'keep turning over' (keep turning it over); 'I keep coming back to' already covered by P117. auto_reply refuses to send a ready reply containing any of the five (REPLY_BANNED_LABELS)."),
 ]
 
 
