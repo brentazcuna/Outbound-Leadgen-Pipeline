@@ -52,8 +52,7 @@ Sort each row into exactly one bucket:
 |---|---|---|
 | **Stale** | age > 14 days | `Reply_Status = "skip (stale)"` (Step 5). No drafting, no verifying. |
 | **New** | age <= 14, `Reply_Draft` blank | Draft (Step 3), then verify (Step 4). |
-| **Overnight** | age <= 7, `Reply_Draft` filled | Verify (Step 4), rewriting if it fails. |
-| **Overnight, 8–14 days** | 8 <= age <= 14, `Reply_Draft` filled | List with dates; do not stamp. Derek decides. |
+| **Overnight** | age <= 14, `Reply_Draft` filled | Verify (Step 4), rewriting if it fails. |
 
 A captured reply with empty `Author_Reply_Text` has nothing to respond to:
 leave it blank and list it (it is usually a scrape gap).
@@ -147,8 +146,7 @@ End with these counts (per account where it helps):
 - **New drafts** written this run.
 - **Overnight drafts stamped** ready (and how many were rewritten first).
 - **Stale skipped** (`skip (stale)`).
-- **Waiting on Derek** — his drafts awaiting approval, plus the 8–14-day
-  overnight list (with dates), plus anything flagged (empty reply text,
+- **Waiting on Derek** — his drafts awaiting approval, plus anything flagged (empty reply text,
   unparseable date, reply aimed at someone else).
 
 Then note: `auto-reply-live.yml` (and `auto-connect-live.yml`) pick up the

@@ -11,7 +11,7 @@ billed reply drafts are never stamped -> never auto-posted. (Same safeguard as
 `/connect-prep` does for connection notes.)
 
 > **For daily use, run `/process-replies` instead.** It runs these same checks
-> on the overnight drafts (last 7 days), drafts new captures, stale-skips
+> on the overnight drafts (last 14 days), drafts new captures, stale-skips
 > replies older than 14 days, and holds Derek's drafts for his approval. Keep
 > this command for one-off cleanups: a batch outside that window, or a re-check
 > after a rules change.

@@ -44,7 +44,7 @@ draft-only — they never post autonomously:
 `generate-replies` drafts some of them overnight (both on the Worker's
 detection tick, 0/8/16 UTC). Each morning, run the `/process-replies` Claude
 Code command: it drafts new captures, re-checks the overnight drafts from the
-last 7 days, stamps Brent's and Adam's `ready`, holds Derek's for his approval,
+last 14 days, stamps Brent's and Adam's `ready`, holds Derek's for his approval,
 and marks replies older than 14 days `skip (stale)`. The auto-reply and
 auto-connect senders post only `ready` rows, each from the row's own account.
 `/reply-prep` is kept for one-off cleanups.
