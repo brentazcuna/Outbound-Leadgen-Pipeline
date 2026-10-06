@@ -27,7 +27,8 @@ this command *gates* them.
   account-conditional (Derek 2026-09-16, see `docs/connection_note_templates.md`):**
   Brent/Adam rows qualify on ANY reply; Derek rows need a SUBSTANTIVE reply; either
   account also qualifies on an ICP (non-replier) basis.
-- **Testing account** caveat applies.
+- **Sending account:** each reply and invite sends from the row's own account
+  (`Posted_By_Account`), so voice and caps follow `Posted_By`.
 
 ## Step 1 — Candidates
 
@@ -51,7 +52,7 @@ never double-invites). Prefer the strongest/most-recent row per person.
    source context before stamping.
 2. **Trim under the account cap:** free tier **<200 chars**, Premium (Derek)
    **<300** (LinkedIn-enforced, T1-verified). Prefer <200 for every account;
-   posting is on Brent's FREE account, so <200 is mandatory there. Shorten the
+   <200 is mandatory on the free accounts (Brent, Adam). Shorten the
    topic or use the shorter approved ending; never truncate mid-sentence.
 3. **ICP rank (optional for now):** if an `ICP_Rank` convention is in place, write
    it (lower = stronger). Deferred until the rank-storage decision is made — the

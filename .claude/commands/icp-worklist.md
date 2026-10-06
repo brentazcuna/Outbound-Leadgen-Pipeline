@@ -33,7 +33,8 @@ anyone to click, and does **not** send.
 - **No cap here.** The per-account daily cap (Accounts tab `Connect_Daily_Cap`) + spacing live in the auto-connector,
   which ranks ALL candidates (this command's + `/draft-inbound`'s) and sends the
   best 5. This command just drafts + ranks; it never rations.
-- **Testing account** (`unipile_account_id`) — mechanics, not Derek's real leads.
+- **Sending account:** each reply and invite sends from the row's own account
+  (`Posted_By_Account`), so voice and caps follow `Posted_By`.
 
 ## Step 1 — Scope (bounded, non-repliers only)
 
@@ -71,8 +72,8 @@ draft blank for human review. Reliable Brent-in-Derek's-network rows use the
 warm-via-Derek shape instead; never infer that signal from network distance.
 Greeting takes a comma, with NO em/en dash; no markdown.
 **Under the account's invite-note cap** (free <200 chars, Premium <300; prefer
-<200 for every account — LinkedIn-enforced, T1-verified 2026-09-09; posting is
-on Brent's FREE account, so <200 now), NO pitch, question, sign-off, link, or
+<200 for every account — LinkedIn-enforced, T1-verified 2026-09-09; <200 is
+mandatory on the free accounts, Brent and Adam), NO pitch, question, sign-off, link, or
 HuddleUp mention. NO-ICP rows: no draft.
 
 > **Light complimentary replies (Derek's "reply to a few") are DEFERRED, not
