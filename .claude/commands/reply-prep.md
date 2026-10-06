@@ -10,6 +10,12 @@ it verifies each `Reply_Draft` is a current **V2** reply, then stamps it. Old
 billed reply drafts are never stamped -> never auto-posted. (Same safeguard as
 `/connect-prep` does for connection notes.)
 
+> **For daily use, run `/process-replies` instead.** It runs these same checks
+> on the overnight drafts (last 14 days), drafts new captures, stale-skips
+> replies older than 14 days, and holds Derek's drafts for his approval. Keep
+> this command for one-off cleanups: a batch outside that window, or a re-check
+> after a rules change.
+
 ## Non-negotiables
 
 - **Never sends.** Writes only `Reply_Status` (and `Reply_Draft`, if a draft
@@ -18,7 +24,8 @@ billed reply drafts are never stamped -> never auto-posted. (Same safeguard as
   batch about to be posted (default ~10/account), not all ~102. Idempotent: skip
   rows already `ready`, already sent (`Reply_Sent_Date` set), or with no captured
   author reply (`Author_Reply_ID` blank).
-- **Testing account** caveat applies.
+- **Sending account:** each reply and invite sends from the row's own account
+  (`Posted_By_Account`), so voice and caps follow `Posted_By`.
 
 ## Step 1 — Candidates
 

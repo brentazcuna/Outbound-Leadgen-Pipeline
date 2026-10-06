@@ -23,9 +23,8 @@ pull the **live Drive KB**, neither of which the billed path had.
   `*_Status`, `*_Sent_Date`, `*_Accepted_Date`, or any posting/queue cell.
 - **Idempotent: only ever fill a BLANK draft cell.** Never overwrite a draft a
   human may have edited. If the target draft cell is non-blank, skip that draft.
-- **Account caveat:** posting/sending lands on **Brent's testing account**
-  (`unipile_account_id`), so this measures funnel *mechanics*, not Derek's real
-  leads. Don't imply otherwise in the digest.
+- **Sending account:** each reply and invite sends from the row's own account
+  (`Posted_By_Account`), so voice and caps follow `Posted_By`.
 
 ## Step 1 — Load the governors (read these fresh each run)
 
@@ -49,8 +48,8 @@ pull the **live Drive KB**, neither of which the billed path had.
     no em/en dash.
   - Under the account's invite-note cap (free <200 chars, Premium <300 —
     LinkedIn-enforced, T1-verified 2026-09-09: a 275-char note got a live 400
-    too_many_characters on the free account; Brent's FREE testing account → **<200
-    now**; prefer <200 for every account), NO pitch, question, sign-off, link, or
+    too_many_characters on a free account; the free accounts (Brent, Adam) → **<200**;
+    prefer <200 for every account), NO pitch, question, sign-off, link, or
     HuddleUp mention. **Qualification is
     account-conditional (Derek 2026-09-16):** `Posted_By` Brent/Adam → draft on
     ANY reply; `Posted_By` Derek → only on a **substantive** reply, defaults closed
