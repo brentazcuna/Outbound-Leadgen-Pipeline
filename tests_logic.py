@@ -10893,6 +10893,11 @@ KNOWN_A1_LITERALS = frozenset({
     # grid at the anchor -- is legitimately positional.
     "connection_queue_log.py::'{TAB}'!A2:::1",   # clear_values(): the data region A2:<lastcol>
     "connection_queue_log.py::'{TAB}'!A2::1",    # batch_update_values(): grid anchor
+    # -- refresh_li_status.py: writes Q:V of the Rural K-12 LEAD sheet, a
+    # different spreadsheet with no Schema. Q:V is the operator's fixed layout
+    # (A-P are theirs, untouched); the script checks H's header and that Q1:V1 is
+    # blank or ours before writing. Read of Q1:V + write/read-back of Q1:V<n>.
+    "refresh_li_status.py::'{TAB}'!Q1:V::2",
 })
 
 _a1_actual = _scan_a1_literals(_A1_SCAN_PATHS)
@@ -20190,6 +20195,53 @@ try:
 except RuntimeError as _cqe:
     _cq_raised = "401" in str(_cqe)
 check("unipile list_invitations_sent: non-2xx raises RuntimeError with the status", _cq_raised is True)
+
+# UnipileClient.list_relations: cursor walk, and a cap hit with a cursor still
+# set RAISES -- a partial list would silently read connections as not-connected.
+_rlft = _UFake()
+_rlft.queue(_UResp(status=200, body={"items": [{"member_id": "M1"}], "cursor": "C1"}, text=""))
+_rlft.queue(_UResp(status=200, body={"items": [{"member_id": "M2"}], "cursor": None}, text=""))
+_rl = _UC("acct123", base="https://x", api_key="k", transport=_rlft).list_relations()
+check("unipile list_relations: follows cursor across pages -> flat items",
+      [r["member_id"] for r in _rl] == ["M1", "M2"])
+check("unipile list_relations: hits /users/relations with account_id, limit 100, page-2 cursor",
+      _rlft.calls[0]["url"].endswith("/api/v1/users/relations")
+      and _rlft.calls[0]["params"] == {"account_id": "acct123", "limit": 100}
+      and _rlft.calls[1]["params"].get("cursor") == "C1")
+_rlft_cap = _UFake()
+_rlft_cap.set_responder(lambda *a, **k: _UResp(status=200, body={"items": [{"member_id": "M"}], "cursor": "MORE"}, text=""))
+try:
+    _UC("acct123", base="https://x", api_key="k", transport=_rlft_cap).list_relations(max_pages=3)
+    _rl_raised = False
+except RuntimeError as _rle:
+    _rl_raised = "3 pages" in str(_rle)
+check("unipile list_relations: cursor still set at max_pages raises instead of truncating", _rl_raised is True)
+
+# refresh_li_status.classify: slug match, provider-id fallback, no-URL rows.
+import refresh_li_status as _rls
+_rls_rows = [["h"] * 16,
+             [""] * 7 + ["https://www.linkedin.com/in/Conn-A/"] + [""] * 8,
+             [""] * 7 + ["https://linkedin.com/in/pend-b?x=1"] + [""] * 8,
+             [""] * 7 + ["https://www.linkedin.com/in/old-slug"] + [""] * 8,
+             [""] * 16,
+             [""] * 7 + ["https://www.linkedin.com/in/gone"] + [""] * 8]
+_rls_rel = [{"public_identifier": "conn-a", "member_id": "PA", "created_at": 1790000000000},
+            {"public_identifier": "new-slug", "member_id": "PC", "created_at": 1790000000000}]
+_rls_inv = [{"invited_user_public_id": "pend-b", "invited_user_id": "PB",
+             "parsed_datetime": "2026-09-28T15:00:00.000Z", "date": "Sent 2 weeks ago"}]
+check("refresh_li_status.unmatched_slugs: only slugs in neither list are read individually",
+      _rls.unmatched_slugs(_rls_rows, _rls_rel, _rls_inv) == ["old-slug", "gone"])
+_rls_out = _rls.classify(_rls_rows, _rls_rel, _rls_inv,
+                         {"old-slug": {"provider_id": "PC"}, "gone": {"error": "Unipile returned 422 ..."}},
+                         "T", existing=[[], [], ["Pending", "2026-09-20"]])
+check("refresh_li_status.classify: header row is the six Q:V headers", _rls_out[0] == _rls.OUT_HEADERS)
+check("refresh_li_status.classify: statuses by slug, provider-id fallback, blank URL, 422",
+      [r[0] for r in _rls_out[1:]] == ["Connected", "Pending", "Connected", "No LinkedIn URL", "Not Invited"])
+check("refresh_li_status.classify: profile id from the matching list",
+      [r[3] for r in _rls_out[1:4]] == ["PA", "PB", "PC"])
+check("refresh_li_status.classify: an existing Invite Sent Date is kept over a fresh estimate",
+      _rls_out[2][1] == "2026-09-20")
+check("refresh_li_status.classify: a 422 lookup is noted as unresolvable", "422" in _rls_out[5][5])
 
 # ---- Do_Not_Comment denylist (T2) ----
 from src import denylist as _dl
