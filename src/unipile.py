@@ -368,6 +368,47 @@ class UnipileClient:
                 break
         return items
 
+    def list_relations(self, *, limit: int = 100, max_pages: int = 500) -> list[dict]:
+        """GET /api/v1/users/relations -- every 1st-degree connection of this
+        account. Read-only. Each UserRelation carries `public_identifier`,
+        `member_id` (the ACo... provider id) and `created_at` (epoch ms, the
+        connection date).
+
+        Live-run 2026-10-12 on Derek's account: 9,822 relations, ~99 pages at
+        limit 100. The spec allows 1000/page, but /invite/sent's spec max was
+        provider-illegal (see list_invitations_sent), so this stays at 100 until
+        a larger page is observed to work.
+
+        UNLIKE `_paged_items`, hitting `max_pages` with a cursor still set RAISES
+        instead of returning a partial list. A truncated relation list makes
+        connected people read as "not connected" with no error -- the opposite
+        of failing closed. A non-2xx raises RuntimeError, same idiom as above."""
+        url = f"{self._resolved_base()}/api/v1/users/relations"
+        items: list[dict] = []
+        cursor: str | None = None
+        for _ in range(max_pages):
+            params = {"account_id": self.account_id, "limit": limit}
+            if cursor:
+                params["cursor"] = cursor
+            resp = self._transport.request("GET", url, headers=self._headers(),
+                                           params=params, timeout=60)
+            if not (200 <= resp.status < 300):
+                raise RuntimeError(
+                    f"Unipile returned {resp.status} listing relations "
+                    f"on account {self.account_id}: {resp.text[:300]}"
+                )
+            body = resp.body if isinstance(resp.body, dict) else {}
+            page = body.get("items")
+            if isinstance(page, list):
+                items.extend(x for x in page if isinstance(x, dict))
+            cursor = body.get("cursor") or None
+            if not cursor:
+                return items
+        raise RuntimeError(
+            f"relations list still had a cursor after {max_pages} pages "
+            f"({len(items)} read) on account {self.account_id}; refusing a partial list"
+        )
+
     def post_comment(
         self, social_id: str, text: str, mentions: list[dict] | None = None
     ) -> str:
