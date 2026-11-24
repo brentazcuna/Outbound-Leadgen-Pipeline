@@ -1,0 +1,24 @@
+name: Eval Ideals Judge (manual, one-off)
+
+# Runs the #360 quality_judge over eval_ideals/dataset.json (Derek/Brent's
+# hand-written ideals vs the pipeline drafts for the same posts) and reports
+# whether the judge scores the ideals ABOVE the drafts -- the measurement
+# keystone for #319. Billed: 2 Opus calls per labeled pair (currently 8 total).
+# Reads ANTHROPIC_API_KEY from the repo secrets vault, never a local credential.
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -m eval_ideals.run_judge --live
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

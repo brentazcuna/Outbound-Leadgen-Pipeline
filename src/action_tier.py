@@ -184,6 +184,20 @@ V2_WATCHLIST_F3_MIN = 16
 # (no src/ imports), so the two strings are pinned equal by a test in
 # tests_logic.py instead of importing across the boundary.
 V2_WATCHLIST_DISCOVERY_SOURCE = "Profile Watchlist"
+# T5: the CLUSTER arm's sourcing tag. A distinct analytics string (measured
+# apart from the incumbent watchlist) but functionally the SAME watchlist source
+# -- it arms the identical F2-relaxed rescue path. Must equal
+# apify_client.DISCOVERY_WATCHLIST_CLUSTER; pinned by a tests_logic.py parity
+# check, same as V2_WATCHLIST_DISCOVERY_SOURCE (action_tier stays import-free).
+V2_WATCHLIST_CLUSTER_DISCOVERY_SOURCE = "Watchlist Cluster"
+# The set of Discovery_Source values that count as a watchlist source, for the
+# ONE predicate (is_watchlist_source) that both the scoring rescue and the
+# generation ordering priority consult. A blank never joins (both members are
+# non-empty), so a blank Discovery_Source never matches.
+V2_WATCHLIST_DISCOVERY_SOURCES = frozenset({
+    V2_WATCHLIST_DISCOVERY_SOURCE,
+    V2_WATCHLIST_CLUSTER_DISCOVERY_SOURCE,
+})
 
 # Qualification_Type labels -- the tab's exact analytics strings (they are
 # written verbatim into the Scored Posts / queue Qualification_Type column and
@@ -245,11 +259,12 @@ def passes_watchlist_path(f1: int, f3: int) -> bool:
 
 
 def is_watchlist_source(discovery_source: str) -> bool:
-    """True when a row's Discovery_Source arms the watchlist path. Trimmed exact
-    match on the analytics string; anything else (blank, Topic Discovery, an
-    unknown value) is False -- exception default CLOSED, so only a positively
-    identified watchlist row ever relaxes the F2 gate."""
-    return (discovery_source or "").strip() == V2_WATCHLIST_DISCOVERY_SOURCE
+    """True when a row's Discovery_Source arms the watchlist path. Trimmed
+    membership in V2_WATCHLIST_DISCOVERY_SOURCES (Profile Watchlist OR, T5,
+    Watchlist Cluster); anything else (blank, Topic Discovery, an unknown value)
+    is False -- exception default CLOSED, so only a positively identified
+    watchlist row ever relaxes the F2 gate or takes generation priority."""
+    return (discovery_source or "").strip() in V2_WATCHLIST_DISCOVERY_SOURCES
 
 
 def v2_qualification_type(f1: int, f2: int, f3: int) -> str:

@@ -449,6 +449,56 @@ def rule5_flags(text: str) -> list[str]:
     return flags
 
 
+# [stop-slop] Intensifier-adverb tells, REPORT-ONLY -- same posture as
+# rule5_flags (flag-and-report, never a gate, never raises). Stolen from the
+# stop-slop skill's "-ly / intensifier" list, but SCOPED BY MEASUREMENT, not
+# copied wholesale. A 2026-09-14 census of 888 live Generated_Comment cells ran
+# the whole stop-slop catalogue against our real output: the essay-style tells
+# it leads with -- throat-clearing openers ("here's the thing", "the truth
+# is"), emphasis crutches ("let that sink in"), filler ("at its core"),
+# false-agency ("the data tells us"), dramatic fragmentation -- occurred ~0
+# times, because our comments are 85-95-word replies, not essays. Encoding a
+# rule for a pattern that never fires is the speculative-rule mistake
+# (rubric-patcher Step 1), so those are deliberately NOT here. What the census
+# DID find pervasive is the intensifier adverb: "actually" 589, "just" 215,
+# "really" 49, "honestly" 3, "simply" 2. That -- and only that -- is what this
+# flag reports.
+#
+# A PROXY, stated as one: an intensifier/hedge adverb is usually an emphasis
+# crutch that adds nothing ("this actually matters" == "this matters"). It
+# KNOWINGLY MISSES legitimate uses ("just one teacher", "the actual score",
+# "really struggling"), which is the whole reason it is REPORT-ONLY and MUST
+# NOT become a gate: at ~66% of comments using "actually" a hard fail would
+# drop most of the batch, and mid-B4-ratchet a new drop reason is the exact
+# thing to avoid (the P60 lesson: "a false positive here costs a regeneration,
+# which is how B4 comes back"). Reduction happens at GENERATION time via the
+# prompt's plain-register note (prevention); this is the visibility layer that
+# measures whether that guidance is working. Non-exhaustive and subordinate to
+# the prompt (P43). "genuinely" is deliberately absent -- rule5_flags already
+# owns it as a named tell, and one tell has one home.
+INTENSIFIER_ADVERBS = ("actually", "just", "really", "honestly", "simply",
+                       "literally", "truly")
+_INTENSIFIER_RE = re.compile(
+    r"\b(?:" + "|".join(INTENSIFIER_ADVERBS) + r")\b", re.IGNORECASE)
+
+
+def slop_flags(text: str) -> list[str]:
+    """PURE [stop-slop], REPORT-ONLY: intensifier-adverb tells in `text`.
+    Returns ["adverb: <word>", ...] once per DISTINCT adverb found, in order of
+    first appearance (empty list = clean). Never gates, never raises -- the same
+    posture as rule5_flags. See INTENSIFIER_ADVERBS above for what this is a
+    proxy for, why it is scoped to adverbs alone, and why it must stay
+    report-only."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for m in _INTENSIFIER_RE.finditer(text or ""):
+        w = m.group(0).lower()
+        if w not in seen:
+            seen.add(w)
+            found.append(f"adverb: {w}")
+    return found
+
+
 def ends_with_question(text: str) -> bool:
     """PURE [P59]: does this comment's final sentence ask anything? Used for
     the reported statement-closer share. Measured from the TEXT rather than
@@ -532,6 +582,32 @@ def check_closer_novelty(text: str, prior_counts: dict[str, int],
                           f"{used} times in recent comments"],
             )
     return CheckResult(ok=True)
+
+
+def saturated_closers(prior_counts: dict[str, int],
+                      max_reuse: int = CLOSER_MAX_REUSE) -> list[str]:
+    """PURE [A1, #319]: the closer opening-bigrams that have ALREADY hit the
+    reuse cap in the current census -- exactly the set check_closer_novelty
+    would reject. Any comment whose closer opens with one of these is a
+    guaranteed P57 drop.
+
+    This is the prevention counterpart to the gate, and it exists to break the
+    P57 ratchet's spend+drop cost, not to change what the gate does. Today the
+    generator writes every first attempt BLIND to the census: it learns a stem
+    is dead only from the regen feedback AFTER a failed, paid attempt, and with
+    a small stem vocabulary it rediscovers the same handful of dead openings day
+    after day (the 2026-09 survivor slide 30->11, ~90% of drops P57). Handing
+    the generator this list up front lets it dodge the dead openings on attempt
+    0 instead of burning a regeneration on each -- the gate still enforces,
+    unchanged, so a stem that slips through is caught exactly as before.
+
+    Sorted by descending count then bigram: deterministic for the prompt, and a
+    caller that caps the list shows the WORST offenders first. Returns the bare
+    bigrams ('what have', 'curious what'); the generation surface is where they
+    are wrapped into the avoid-instruction (build_generation_user's caller)."""
+    return [sig for sig, n in sorted(prior_counts.items(),
+                                     key=lambda kv: (-kv[1], kv[0]))
+            if n >= max_reuse]
 
 
 # --- P59: closer-family concentration (the primary repetition guard) --------

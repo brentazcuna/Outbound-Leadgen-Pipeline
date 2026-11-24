@@ -45,7 +45,8 @@ from .config import Config
 from .core import (IN_SCOPE_COUNTRY_CODES, REMOVED_PRIVATE_SCHOOL_KEYWORDS,
                     RUBRIC_VERSION, SCORING_RUBRIC_VERSION,
                     SCORING_RUBRIC_VERSION_V2)
-from .generation import GEN_SYSTEM_PATH, RUBRIC_PATH, _rubric_for_model
+from .generation import (GEN_SYSTEM_PATH, RUBRIC_PATH,
+                         STANCE_CRITIQUE_SYSTEM_PATH, _rubric_for_model)
 from .mechanical_checks import (
     BANNED_VOCAB, CLOSER_FAMILY_MAX_SHARE, MAX_QUESTIONS,
 )
@@ -2401,6 +2402,61 @@ def check_measurement_claims(sources: dict[str, str] | None = None) -> list[str]
     return problems
 
 
+def check_stance_critique_surface(stance_text: str | None = None,
+                                  gen_system_text: str | None = None) -> list[str]:
+    """[#319] prompts/stance_critique_system.md is the ENFORCEMENT prompt for
+    P104/#366 (no projected problem/goal; no reflexive gap-probing closer). Like
+    prompts/repair_system.md, it OPERATIONALIZES rules whose canonical statement
+    lives in generation_system.md -- it spells out the detection cues (the
+    projection shapes, the P108 direction test, the P115 whose-knowledge test) the
+    model applies -- rather than merely pointing at them.
+
+    WHAT THIS CHECK DOES NOT DO (stated plainly, per the 2026-09-15 review that
+    flagged the earlier docstring as overclaiming): it does NOT compare the
+    operational prose to the canonical rule, so a REWORDED cue can still drift from
+    generation_system.md silently -- exactly the residual repair_system.md carries,
+    and it is a hand-maintenance obligation, not something mechanically closed
+    here.
+
+    WHAT IT DOES ENFORCE is ANCHOR parity: every rule-anchor the stance prompt
+    leans on (P104/#366, P108, P115) must ALSO appear in generation_system.md, so
+    a canonical rule that is renamed or removed (its anchor dropped) fires here
+    rather than letting the enforcement prompt outlive the rule it enforces -- the
+    QID-116 mechanism, caught at the anchor level. It also requires the stance
+    prompt to name generation_system.md as the canonical home. The positive half
+    (an anchor is PRESENT) is the robust one, stable under rewording (as in
+    check_eligibility_guidance). EXCEPTIONS DEFAULT CLOSED: a missing file or a
+    missing anchor on either side is a problem, not a skipped check."""
+    problems: list[str] = []
+    if stance_text is None:
+        stance_text = STANCE_CRITIQUE_SYSTEM_PATH.read_text(encoding="utf-8")
+    if gen_system_text is None:
+        gen_system_text = GEN_SYSTEM_PATH.read_text(encoding="utf-8")
+
+    # Every rule-anchor the stance prompt operationalizes must be pinned on BOTH
+    # sides -- adding one to the prompt without adding it here lets that rule drift.
+    for anchor in ("P104/#366", "P108", "P115"):
+        if anchor not in stance_text:
+            problems.append(
+                f"stance critique: anchor {anchor!r} is absent from "
+                "stance_critique_system.md -- the enforcement prompt cites by "
+                "anchor the rules it operationalizes; a dropped anchor unmoors it"
+            )
+        if anchor not in gen_system_text:
+            problems.append(
+                f"stance critique: anchor {anchor!r} is cited by the stance prompt "
+                "but ABSENT from generation_system.md -- the canonical rule moved "
+                "or was renamed; re-anchor the stance prompt to its new label"
+            )
+    if "generation_system.md" not in stance_text:
+        problems.append(
+            "stance critique: stance_critique_system.md must name "
+            "generation_system.md as the canonical home of the rules it enforces "
+            "-- the citation is missing"
+        )
+    return problems
+
+
 def check_surfaces() -> list[str]:
     """Run every surface-integrity check against the real repo files
     and concatenate their findings. CI-only: never called from the runtime
@@ -2439,4 +2495,5 @@ def check_surfaces() -> list[str]:
     problems += check_inbound_reply_no_restatement()
     problems += check_inbound_dm_substitution()
     problems += check_inbound_dm_no_restatement()
+    problems += check_stance_critique_surface()
     return problems

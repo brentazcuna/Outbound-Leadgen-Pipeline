@@ -23,14 +23,6 @@ name: V2 observation census (rollup tab, read-mostly)
 # that has already produced wrong counts in this repo.
 on:
   workflow_dispatch:
-  schedule:
-    # 11:00 UTC daily (~06:00-07:00 America/New_York). Runs after the previous
-    # ET posting day (window ends 23:59 ET) has fully settled and before the new
-    # day ramps, so each daily readout reflects a complete prior day. Cadence is
-    # for the duration of the V2 trial (user story 16); remove the schedule when
-    # the trial ends and keep workflow_dispatch for on-demand reads.
-    - cron: "0 11 * * *"
-
 jobs:
   census:
     runs-on: ubuntu-latest

@@ -7,16 +7,6 @@ name: detect-replies
 # Engagement Log (src/detection.py). A halt or a bad wake here cannot stop
 # the poster: the two workflows share no gate, no latch, no breaker.
 on:
-  schedule:
-    # GitHub-cron BACKSTOP, ~3/day -- same pattern as poster.yml relative to
-    # the Cloudflare dispatcher: the primary driver is the dispatcher (see
-    # dispatcher/wrangler.toml), and this cron is what keeps detection
-    # running at all if that Worker dies. Detection is read-only wrt
-    # posting, so unlike the poster it needs no ET-window gating here --
-    # src/detection.py's own watch-gate (Author_Reply_ID blank, joined
-    # queue row, not expired) is what decides which rows are worth a call,
-    # not the time of day this workflow happens to fire.
-    - cron: "0 */8 * * *"
   workflow_dispatch: {}
 concurrency:
   # Same reasoning as poster-wake's guard: queue the next wake behind this

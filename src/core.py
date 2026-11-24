@@ -481,6 +481,12 @@ ACCOUNTS_COLUMNS = [
     # (DAILY_INVITE_CAP / AUTOSEND_CAP). Appended at the END so existing positional
     # reads (the poster's) do not shift; nothing verify_header's this tab.
     "Connect_Daily_Cap",
+    # Reply_Daily_Cap (col M, added 2026-09-13): per-account REPLY cap read by
+    # auto_reply, separate again from Daily_Cap (posting) and Connect_Daily_Cap
+    # (invites) so all three lanes pace independently. Blank -> fall back to the
+    # reply lane's global default (REPLY_DAILY_CAP). Appended at the END, same
+    # fail-open-to-default rationale as Connect_Daily_Cap above.
+    "Reply_Daily_Cap",
 ]
 
 SCORED     = Schema(SCORED_POSTS_TAB, tuple(SCORED_POSTS_COLUMNS))
@@ -506,6 +512,13 @@ CS_SUPPRESSED_COMPETITOR = "Suppressed_Competitor"  # RETIRED 2026-07-22 (Derek'
                                       # Scored Posts rows retain the value, so
                                       # the constant stays for the state-machine
                                       # record; read_eligible never admits it.
+CS_SUPPRESSED_DENYLIST = "Suppressed_Do_Not_Comment"  # scoring, Do_Not_Comment
+                                      # denylist (src/denylist.py): the author is
+                                      # on the never-auto-engage list. Like the
+                                      # author cap, this is comment-eligibility
+                                      # suppression, not rescoring; read_eligible
+                                      # never admits it, so the row never reaches
+                                      # generation.
 CS_QUEUED = "Queued"                  # comment generation
 CS_APPROVED = "Approved"              # queue sync, on Approve
 CS_REJECTED = "Rejected"              # queue sync, on Reject. TERMINAL by design.

@@ -8,15 +8,6 @@ name: account-monitor
 # stop the poster: this workflow shares no gate, no latch, no breaker with
 # poster.yml or detect_replies.yml.
 on:
-  schedule:
-    # GitHub-cron BACKSTOP, twice daily -- same pattern as detect_replies.yml
-    # relative to the Cloudflare dispatcher: the primary driver is the
-    # dispatcher (see dispatcher/wrangler.toml), and this cron is what keeps
-    # the monitor running at all if that Worker dies. Read-only wrt posting,
-    # so unlike the poster it needs no ET-window gating here --
-    # src/account_monitor.run()'s own roster-and-status read is what decides
-    # what to check, not the time of day this workflow happens to fire.
-    - cron: "13 */12 * * *"
   workflow_dispatch: {}
 concurrency:
   # Same reasoning as detect-replies' guard: queue the next wake behind this

@@ -115,6 +115,31 @@ class Config:
         return self.raw.get("mention_author_enabled", "FALSE").strip().upper() == "TRUE"
 
     @property
+    def stance_critique_enabled(self) -> bool:
+        """#319 -- run the stance-critique pass (prompts/stance_critique_system.md)
+        on each attempt-0 draft before the mechanical gates. It enforces P104/#366
+        (no projected problem/goal; no reflexive gap-probing closer) as a distinct
+        step, because the rule is stated at full weight in generation_system.md and
+        the generator kept breaking it while nominally compliant (measured 2026-09-15:
+        0/19 substantive survivors fully clean; P57 closer reuse ~95% of a ~70% drop
+        rate).
+
+        Default FALSE, the pipeline_enabled/mention_author_enabled direction, NOT the
+        generation/verifier_enabled direction. The asymmetry is deliberate: this pass
+        REWRITES text that will be posted, so its silent failure mode ('we shipped a
+        pass that mangled closers on every comment before anyone reviewed a batch') is
+        outward-facing, exactly like the mention flag's. A missing/partial Config read
+        must therefore leave it OFF, never accidentally on. Absence means disabled;
+        enabling requires SAYING so -- after a before/after drop-rate read and a Brent
+        sign-off (voice authority; Derek gate dropped 2026-09-15).
+
+        Fail-open at the call site regardless: a stance-pass API/parse error returns
+        the original draft unchanged (generation._stance_pass), so this flag being on
+        can never DROP or degrade a comment relative to it being off -- it can only
+        rewrite a closer or leave the draft alone."""
+        return self.raw.get("stance_critique_enabled", "FALSE").strip().upper() == "TRUE"
+
+    @property
     def daily_post_cap(self) -> int:
         return int(float(self.raw.get("daily_post_cap", "0")))
 
@@ -172,15 +197,18 @@ class Config:
         # under 25 from spacing draws alone. Capacity now exceeds the cap and
         # the cap does the trimming.
         #
-        # 23:59 AND NOT 00:00. _inside_window (poster.py) builds `end` from
-        # TODAY's date and tests `start <= now <= end`. "00:00" makes end
-        # today-at-midnight, i.e. EARLIER than start, so the comparison is
-        # unsatisfiable at every instant of every day -- the poster would exit
-        # every wake as out-of-window and post nothing, silently and with a
-        # green check, because an out-of-window exit is a normal exit that
-        # raises nothing and alerts nothing. There is no midnight-wrap
-        # handling in that function. Do not "tidy" this to 00:00 without
-        # first making _inside_window wrap-aware.
+        # This DEFAULT stays a conservative same-day window (08:00 -> 23:59).
+        # _inside_window is now WRAP-AWARE (2026-09-13): an end <= start reads as
+        # crossing midnight, so the live sheet runs a 24h window (04:30 -> 04:29,
+        # anchored at 04:30 ET -- Brent's ask to post around the clock from the
+        # morning cycle). The default is left as a daytime window on purpose: it
+        # is the fail-open fallback if the sheet ever goes unreadable, and a
+        # same-day window is the safer thing to fall back to than 24h posting.
+        #
+        # Still NOT exactly 00:00 as an end: with start 08:00 that wraps to a
+        # near-24h window rather than the empty one the old non-wrap code gave,
+        # but 23:59 keeps the default's intent (a daytime window) unambiguous.
+        # For a wrap window use an end strictly less than start (e.g. 04:29).
         #
         # This default is INERT while the Config tab defines the key (it did,
         # at 20:00, measured 2026-08-04). The sheet wins. The real change is
@@ -221,6 +249,35 @@ class Config:
     @property
     def regen_max_cycles(self) -> int:
         return int(float(self.raw.get("regen_max_cycles", "2")))
+
+    @property
+    def pacing_enabled(self) -> bool:
+        """Generation pacing on/off [Option 2, #319]. When ON (the default),
+        generation.recommended_limit sizes the batch to ~1.3x the recent
+        survivor count so rows fed past the P57 closer-diversity ceiling are not
+        generated-then-dropped (wasted regen spend). When OFF, generation feeds
+        the full daily_post_cap every cycle -- draining the standing candidate
+        pool faster, accepting the higher regen-drop spend.
+
+        Default TRUE, the generation_enabled/verifier_enabled direction, NOT the
+        pipeline_enabled one. The asymmetry is deliberate: pacing is the
+        spend-SAVING designed behaviour, so a missing/partial Config read must
+        leave it ON (fail-open toward saving money), never silently switch to
+        feeding the full cap. Disabling pacing costs real regen spend and is a
+        deliberate operator choice, so it requires SAYING so -- exactly one word,
+        FALSE, in the Config cell; anything else a human might type leaves pacing
+        ON, the loud-and-cheap direction.
+
+        This code default is INERT the moment the Config tab defines the key: the
+        sheet wins, and no test can see the sheet. Turning pacing OFF is the
+        Config cell edit (pacing_enabled = FALSE), not a change here.
+
+        Supersedes the earlier GEN_LIMIT_FLOOR=45 hack, which pinned the floor to
+        the literal cap: daily_post_cap is a VOLATILE sheet value (25 and 45 at
+        different times), so floor==cap was a numeric coincidence that would
+        break silently if the cap moved. A named on/off flag has no such coupling.
+        """
+        return self.raw.get("pacing_enabled", "TRUE").strip().upper() != "FALSE"
 
     @property
     def urgency_days(self) -> int:

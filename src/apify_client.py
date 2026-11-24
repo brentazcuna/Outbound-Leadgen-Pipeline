@@ -839,8 +839,9 @@ V2P_LANE = ("V2P: P1+P2 depth (codes 67+69)",
 # depth (#309). No authorsIndustryId/searchQueries here -- _run_profile_scrape
 # deletes them (a keyword+industry filter is meaningless for a fixed author list).
 #
-# CURATED LIST (T5/#262). The 20 confirmed handles below are measured
-# eligible-producers. 18 were transcribed from #262's seed table (all eligible
+# CURATED LIST (T5/#262). Originally 20 confirmed handles; TRIMMED to 12 at T5-4
+# (2026-09-18) -- see the removal note inside the list. 18 of the original 20 were
+# transcribed from #262's seed table (all eligible
 # content in the 123-author #260 probe came from this ~19-author tail); the last
 # two (Carver, Graham) were the #262 gaps, resolved for free from the 08-27
 # main-mode run datasets -- Carver's #260 "org/null id" is superseded by his real
@@ -851,28 +852,51 @@ V2P_LANE = ("V2P: P1+P2 depth (codes 67+69)",
 PW_AUTHOR_URLS: list[str] = [
     "https://www.linkedin.com/in/kristylundstrom",          # Kristy Lundström
     "https://www.linkedin.com/in/shawn-joseph-7217b32b",    # Shawn Joseph (PGCPS)
-    "https://www.linkedin.com/in/sean-elgut-54a64731",      # Sean Elgut
     "https://www.linkedin.com/in/amycatherinefoley",        # Amy Foley
     "https://www.linkedin.com/in/josephcarver",             # Joseph Carver (Academy of the Sacred Heart)
-    "https://www.linkedin.com/in/dr-nick-angel-879a583b1",  # Dr. Nick Angel
-    "https://www.linkedin.com/in/dr-chris-hobbs",           # Dr. Chris Hobbs
+    "https://www.linkedin.com/in/dr-nick-angel-879a583b1",  # Dr. Nick Angel [converter: reply + connection]
     "https://www.linkedin.com/in/bmosbacker",               # Dr. Barrett Mosbacker
-    "https://www.linkedin.com/in/jonathan-schoenwald-3530398",  # Jonathan Schoenwald
-    "https://www.linkedin.com/in/krishna-r-d-794a7811",     # Krishna R. D.
-    "https://www.linkedin.com/in/craig-davis-55631b12",     # Craig Davis
-    "https://www.linkedin.com/in/jackie-westerfield-544b0821",  # Jackie Westerfield
-    "https://www.linkedin.com/in/michel-lafrance",          # Michel Lafrance
+    "https://www.linkedin.com/in/jackie-westerfield-544b0821",  # Jackie Westerfield [converter: reply + connection]
     "https://www.linkedin.com/in/kevin-lewis-1b73b822",     # Kevin Lewis
-    "https://www.linkedin.com/in/sarah-wright-sims-2104b551",   # Sarah (Wright) Sims
     "https://www.linkedin.com/in/dr-cinde-lock-014275112",  # Dr. Cinde Lock
     "https://www.linkedin.com/in/emmanuel-texier-a54846b9", # Emmanuel Texier
     "https://www.linkedin.com/in/joshua-j-clark-635581173", # Joshua J. Clark
-    "https://www.linkedin.com/in/wbhackl",                  # Wade Hackl
     "https://www.linkedin.com/in/brian-graham-ed-d",        # Brian Graham (Grand Island Central SD)
+    # T5-4 (2026-09-18): 8 hard-zero non-producers REMOVED per the T6 yield
+    # readout (never landed a comment + zero inbound over the lane's life): Sean
+    # Elgut, Dr. Chris Hobbs, Jonathan Schoenwald, Krishna R. D., Craig Davis,
+    # Michel Lafrance, Sarah (Wright) Sims, Wade Hackl. The two proven inbound
+    # converters (Angel, Westerfield) are kept. 20 -> 12; the freed slots are
+    # taken by the PWC cluster lane (PWC_AUTHOR_URLS), so the ~20-author,
+    # 60-record watchlist footprint (and theoretical_max_records) is unchanged.
 ]
 PW_LANE = ("PW: profile watchlist ed-leaders",
            PW_AUTHOR_URLS,
            {"profileScraperMode": "main", "postedLimit": "24h", "maxPosts": 3})
+
+# PWC: profile watchlist -- CLUSTER (T5). The ed-org collaboration/implementation
+# leaders, one per org. LIVE since T5-4 (2026-09-18): the 8 below are wired and
+# PWC_LANE is ACTIVE in LANES. Identical scrape mechanics to PW_LANE (authorUrls
+# axis, main mode, maxPosts 3); the only differences are this author list and the
+# Discovery_Source tag (LANE_DISCOVERY below -> "Watchlist Cluster"), which keeps
+# the cohort's yield measurable apart from the incumbent PW authors. Each of the 8
+# was verified for current role + slug against the org's own site (2026);
+# provenance docs/pwc_cluster_authors_seed.md. HELD pending, NOT below: Frederick
+# Brown (Learning Forward -- person confirmed, LinkedIn slug unresolved, refused to
+# guess) and SETDA's permanent ED (deferred; incumbent is interim).
+PWC_AUTHOR_URLS: list[str] = [
+    "https://www.linkedin.com/in/rculatta",                      # Richard Culatta (ISTE+ASCD, CEO)
+    "https://www.linkedin.com/in/jean-claude-brizard-0080a810",  # Jean-Claude Brizard (Digital Promise, Pres & CEO)
+    "https://www.linkedin.com/in/erinmote",                      # Erin Mote (InnovateEDU, CEO)
+    "https://www.linkedin.com/in/demi-edwards-06b4b964",         # Demi Edwards (Education Reimagined, CEO & Co-Founder)
+    "https://www.linkedin.com/in/amyperrydelcorvo",              # Amy DelCorvo (NYSCATE, CEO/ED)
+    "https://www.linkedin.com/in/joan-wade-668b4610",            # Joan Wade (AESA, Executive Director)
+    "https://www.linkedin.com/in/tammy-maginity-23645351",       # Tammy Maginity (MACUL, Executive Director)
+    "https://www.linkedin.com/in/craig-spraggins-86b142256",     # Craig Spraggins (VSTE, Executive Director) -- NOT the -087890130 same-name profile
+]
+PWC_LANE = ("PWC: profile watchlist cluster",
+            PWC_AUTHOR_URLS,
+            {"profileScraperMode": "main", "postedLimit": "24h", "maxPosts": 3})
 
 LANES = [
     ("A: code 67, literacy + mandate",
@@ -881,6 +905,7 @@ LANES = [
     V2P_LANE,  # <-- ACTIVE (#388). P1+P2 depth lane, codes 67+69, maxPosts 10. Re-comment to turn off.
     V2_LANE,   # <-- ACTIVE (#312). Now the Literacy+P3 remainder (#388). Re-comment to turn the V2 arm off.
     PW_LANE,   # <-- ACTIVE (#343 T6). Re-comment this line to turn the Profile Watchlist arm off.
+    PWC_LANE,  # <-- ACTIVE (T5-4, 2026-09-18). Cluster ed-org leaders. Re-comment to turn the cluster arm off.
 ]
 
 
@@ -913,6 +938,15 @@ RUBRIC_V2 = "v2"
 # slice the #291 measurement reads has one canonical spelling.
 DISCOVERY_TOPIC_DISCOVERY = "Topic Discovery"
 DISCOVERY_PROFILE_WATCHLIST = "Profile Watchlist"
+# Watchlist Cluster (T5-1) -- the distinct sourcing tag for the CLUSTER lane
+# (PWC_LANE below): the ed-org leaders added 2026-09. Functionally a watchlist
+# source exactly like Profile Watchlist (same scoring-rescue path, same
+# generation priority -- action_tier.V2_WATCHLIST_DISCOVERY_SOURCES covers both);
+# the SEPARATE string exists only so the cohort's yield is measured apart from
+# the incumbent PW authors (the T5 success gate slices on it). Pinned equal to
+# action_tier.V2_WATCHLIST_CLUSTER_DISCOVERY_SOURCE by a tests_logic.py parity
+# check, same as DISCOVERY_PROFILE_WATCHLIST.
+DISCOVERY_WATCHLIST_CLUSTER = "Watchlist Cluster"
 
 # FAIL-SAFE DEFAULT (#296 acceptance): an unmapped or unknown lane resolves to
 # the V1 rubric, never V2. A lane added without a LANE_RUBRICS entry scores as
@@ -931,6 +965,9 @@ LANE_RUBRICS: dict[str, str] = {
     "A": RUBRIC_V2,   # #385: repointed from RUBRIC_V1 (V1 literacy scorer retired)
     "V2": RUBRIC_V2,
     "V2P": RUBRIC_V2,  # #388: P1+P2 depth lane -- same V2 rubric as V2_LANE
+    "PWC": RUBRIC_V2,  # T5: cluster watchlist scores on V2, same as PW. Present
+                       # while PWC_LANE is commented out of LANES (harmless when
+                       # no record carries LANE "PWC"), so T5-4 stays one flip.
 
     # PW (#348): the Profile Watchlist arm scores on the SAME multi-topic V2
     # rubric as the keyword V2 lane -- the pilot's economic case is measured
@@ -965,6 +1002,7 @@ def rubric_id_for_lane(lane_id: str) -> str:
 # DISCOVERY_SOURCE onto its records from this map.
 LANE_DISCOVERY: dict[str, str] = {
     "PW": DISCOVERY_PROFILE_WATCHLIST,
+    "PWC": DISCOVERY_WATCHLIST_CLUSTER,  # T5: cluster arm's distinct sourcing tag
 }
 
 
@@ -981,7 +1019,11 @@ def discovery_source_for_lane(lane_id: str) -> str:
 # LANE_RUBRICS/LANE_DISCOVERY) so scrape_lane_for dispatches without main.py
 # branching on lane id. FAIL-SAFE: an unmapped lane is a KEYWORD lane -- a wiring
 # slip scrapes by keyword (the live, trusted path), never silently by author URL.
-PROFILE_LANE_IDS = frozenset({"PW"})
+# The flip side of that fail-safe: a NEW author-URL lane must be added here, or
+# its URLs run as keyword searchQueries. PWC was activated at T5-4 without this
+# entry and scraped the wrong axis until 2026-11-24; tests_logic's "lane path
+# parity" check now fails any active lane whose path disagrees with its keys.
+PROFILE_LANE_IDS = frozenset({"PW", "PWC"})
 
 
 def is_profile_lane(lane_id: str) -> bool:

@@ -26,9 +26,6 @@ name: Thesis census (read-only)
 # reintroduce the read-by-eye method that has produced wrong counts here before).
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 13 * * 1"   # Mondays 13:00 UTC
-
 jobs:
   census:
     runs-on: ubuntu-latest

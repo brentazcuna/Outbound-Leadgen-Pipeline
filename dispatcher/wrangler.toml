@@ -17,34 +17,43 @@ compatibility_date = "2026-08-07"
 # dispatch fired by hand this session ran. So this Worker drives the poster
 # through workflow_dispatch on Cloudflare's cron instead.
 #
-# THE GITHUB CRON IN poster.yml STAYS. It is not replaced, it is backstopped.
-# If this Worker dies, throughput falls back to ~10% of 68 slots rather than to
-# zero, and poster-canary.yml is what tells you it happened. Double-driving is
-# safe: poster.yml has `concurrency: poster-wake, cancel-in-progress: false`,
-# and pacing.decide() re-gates spacing and the rolling-hour cap on every post,
-# so an extra wake no-ops rather than double-posting.
+# CLOUDFLARE IS THE SOLE SCHEDULER [2026-09-13]. The GitHub `schedule:` crons on
+# poster.yml (and every other Worker-driven workflow) were STRIPPED -- GitHub's
+# scheduled runs were unreliable (the daily slot fired up to ~5h late). The ONE
+# GitHub cron kept is poster-canary.yml's: it is the dead-man's-switch that
+# alerts if this Worker stops dispatching (it cannot detect its own death). So if
+# this Worker dies now, posting stops and the canary alerts -- it does NOT fall
+# back to ~10% GitHub-cron throughput anymore. Concurrency + pacing.decide()
+# still make any double-drive a safe no-op (concurrency: poster-wake, and every
+# post re-gates spacing + the rolling-hour cap).
 # ---------------------------------------------------------------------------
 
 [triggers]
 crons = [
-  # POSTER. Once an hour across the posting window.
+  # POSTER. Once an hour, ALL 24 HOURS.
   #
-  # CLOUDFLARE CRON IS UTC ONLY and the posting window is defined in ET, which
-  # shifts. 08:00-23:59 ET is 12:00-03:59 UTC under EDT and 13:00-04:59 UTC
-  # under EST. Hours 12-23,0-4 covers BOTH year-round, which is why this range
-  # matches poster.yml's cron rather than being tighter. The extra hour at each
-  # end costs nothing: poster.run() gates precisely on ET-local time and an
-  # out-of-window wake returns "outside posting window" in seconds, before it
-  # reads the sheet.
+  # The posting window is a 24h WRAP-AROUND window anchored at 04:30 ET (Config
+  # posting_window_start=04:30, posting_window_end=04:29; _inside_window is
+  # wrap-aware). Brent's ask 2026-09-13: begin the day's posting right after the
+  # 4am daily cycle and do NOT stop in the evening -- post around the clock until
+  # the next 04:30. So the poster must wake every hour of the UTC day regardless
+  # of DST; there is no ET span to straddle anymore. The :30 minute is kept so
+  # the poster tick never shares a (minute,hour) with daily-cycle (08:05),
+  # detection (08:00), the canary (05:20) or the monitor (:13) -- event.cron
+  # routing in worker.js stays unambiguous -- and so the 04:30-ET anchor wake
+  # lands cleanly (08:30 UTC under EDT, 09:30 UTC under EST).
   #
-  # 16 in-window dispatches/day. THINNED 2026-08-26 from */30 (32/day) to cut
-  # Actions-minute burn while the account was in paid overage -- each ~24s wake
-  # bills a 1-min minimum, so dispatch COUNT is the dominant Actions cost.
-  # Safe: supply is the binding constraint (~11 eligible/day, well under
-  # daily_post_cap = 25), and spacing (min 20 / max 40 min) plus
-  # MAX_POSTS_PER_HOUR = 3 already bound the rate -- 16 hourly wakes still clear
-  # the actual supply without touching any pacing constant. No pacing/cap change.
-  "0 12-23,0-4 * * *",
+  # 24 dispatches/day (was ~16 over 12-23,0-4 at the old 08:00-23:59 window).
+  # Each ~24s wake bills a 1-min Actions minimum, so this is ~+8 min/day vs the
+  # daytime window; the even-UTC-hour connector piggyback also gains a few
+  # overnight landings. Still safe on RATE: supply is the binding constraint
+  # (~11-30 eligible/day, under daily_post_cap = 45), and spacing (min 20 / max
+  # 40 min) plus MAX_POSTS_PER_HOUR = 3 bound it -- 24h posting spreads the same
+  # capped, supply-limited output across more hours, it does not raise the daily
+  # cap or any pacing constant. Overnight wakes mostly post leftover backlog (new
+  # supply lands at the 4am cycle). (An earlier */30 daytime cadence was THINNED
+  # 2026-08-26 during a paid Actions overage; watch Actions minutes under 24h.)
+  "30 0-23 * * *",
 
   # CANARY. Once a day at 05:20 UTC -- after the ET day has closed under EST
   # too (23:59 EST = 04:59 UTC), so it always reports on a complete ET day.
@@ -74,21 +83,20 @@ crons = [
   "13 */12 * * *",
 
   # DAILY-CYCLE (scrape -> score -> generate the day's supply). Once a day at
-  # 10:05 UTC = 06:05 EDT / 05:05 EST, matching daily_cycle.yml's own GitHub
-  # cron (`0 10 * * *`), which STAYS as the backstop. This Worker dispatch is the
-  # PRIMARY driver, same relationship as the schedules above. Measured
-  # 2026-08-28..09-03, GitHub delayed that single daily slot 4-11h (fired
-  # 10:00-17:00 ET instead of ~06:00 ET), so the day's supply was not generated
-  # until afternoon; a Cloudflare dispatch is not subject to GitHub's drop policy.
+  # 08:05 UTC = 04:05 EDT / 03:05 EST -- i.e. 4am ET in summer (Brent's ask,
+  # 2026-09-13), ~3am in winter (Cloudflare cron is UTC-only and cannot track
+  # DST; earlier-in-winter is fine for a pre-window prep stage). daily_cycle.yml's
+  # GitHub cron was STRIPPED (Cloudflare is the sole scheduler now), so this is
+  # the ONLY driver -- there is no ~10% GitHub backstop behind it anymore.
   #
   # UNLIKE the read-only schedules above, daily-cycle SPENDS, so a double-fire is
   # not free. It is made safe NOT here but in main.daily(): a same-UTC-day guard
-  # no-ops the second cycle (this dispatch + the backstop, ~10% of days) before
-  # any Apify call. Post-id dedup already prevents a double-POST; the guard is
-  # what prevents the double-SCRAPE. FORCE_DAILY (a manual `force` dispatch of
-  # daily_cycle.yml) bypasses the guard. The :05 minute keeps it off :00 and, per
-  # the account-monitor note above, distinct from every other schedule here.
-  "5 10 * * *",
+  # no-ops a second cycle before any Apify call (the only double-fire left is a
+  # manual `force` dispatch, which deliberately BYPASSES the guard). Post-id dedup
+  # already prevents a double-POST; the guard is what prevents the double-SCRAPE.
+  # The :05 minute keeps it off :00 and, per the account-monitor note above,
+  # distinct from every other schedule here (esp. detection's 08:00).
+  "5 8 * * *",
 ]
 
 # NO SECRETS IN THIS FILE. The GitHub token is set out-of-band with
@@ -96,7 +104,7 @@ crons = [
 # which stores it encrypted at Cloudflare and never writes it to disk here.
 # See dispatcher/README.md for the exact token scope.
 [vars]
-GH_REPO = "brentazcuna/huddleup-pipeline"
+GH_REPO = "Jetlag-Learning/huddle-up-leadgen"
 GH_REF = "master"
 POSTER_WORKFLOW = "poster.yml"
 CANARY_WORKFLOW = "poster-canary.yml"
@@ -108,3 +116,16 @@ DAILY_WORKFLOW = "daily_cycle.yml"
 # (~9/day) so the connector's own spacing/cap govern the rate and the extra
 # Actions minutes stay bounded. Unset -> the piggyback is a clean no-op.
 CONNECT_WORKFLOW = "auto-connect-live.yml"
+
+# FAN-OUT vars [2026-09-13]. These workflows lost their GitHub `schedule:` crons
+# (Cloudflare is now the sole scheduler) and are dispatched by worker.js on a
+# mapped existing tick -- NOT a new cron trigger, so the 5-trigger count is
+# unchanged. Each is var-gated: unset -> that dispatch is a clean no-op. Tick map
+# and cadence guards live in worker.js + dispatcher/README.md.
+GENREPLIES_WORKFLOW    = "generate_replies.yml"     # rides DETECT tick (0/8/16 UTC)
+REPLY_WORKFLOW         = "auto-reply-live.yml"       # poster ticks, hours 13-22
+CONNQUEUE_WORKFLOW     = "connection-queue-log.yml"  # poster tick, hour 12
+V2CENSUS_WORKFLOW      = "v2-census.yml"             # poster tick, hour 12 (after daily)
+REFRESHHEALTH_WORKFLOW = "refresh-health.yml"        # poster tick, hour 15
+QUOTECENSUS_WORKFLOW   = "quote-census.yml"          # poster tick, Mon hour 13
+THESISCENSUS_WORKFLOW  = "thesis-census.yml"         # poster tick, Mon hour 13

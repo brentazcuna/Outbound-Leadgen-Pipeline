@@ -32,6 +32,7 @@ from __future__ import annotations
 import random
 from datetime import date, datetime, timedelta
 
+from . import denylist as denylist_mod
 from .core import ET
 
 FREE_NOTE_CAP = 200
@@ -49,23 +50,37 @@ PREMIUM_NOTE_CAP = 300
 DAILY_INVITE_CAP = 3
 READY_STATUS = "ready"
 
-# Terminal status written to a row when LinkedIn refuses the invite with
-# cannot_resend_yet (already invited, still in cooldown). See
-# is_already_invited_error + run()'s send loop (#446).
-ALREADY_INVITED_STATUS = "Skipped: already invited (cannot_resend_yet)"
+# Terminal status written to a row when LinkedIn refuses the invite as
+# already-invited (either 422 subtype -- see is_already_invited_error). The
+# label is subtype-agnostic on purpose: BOTH subtypes mean "already invited,
+# do not resend", and the specific token stays in the Run_Log / alert detail.
+# See is_already_invited_error + run()'s send loop (#446, extended 2026-09-13).
+ALREADY_INVITED_STATUS = "Skipped: already invited"
+
+# LinkedIn/Unipile 422 error-type tokens that mean "an invite to this recipient
+# already exists / was sent recently -- do not resend". Matched as stable
+# provider tokens, never on prose that could be reworded:
+#   - cannot_resend_yet          -- cooldown after a recent invite (#446)
+#   - already_invited_recently   -- "Should delay new invitation to this
+#                                    recipient" (added 2026-09-13; live 422 on
+#                                    Engagement Log row 208, Derek's account,
+#                                    run 34731985736 -- it was looping unmatched)
+_ALREADY_INVITED_TOKENS = ("cannot_resend_yet", "already_invited_recently")
 
 
 def is_already_invited_error(message: str) -> bool:
-    """PURE. True when a send_invite failure is LinkedIn's `cannot_resend_yet`
-    cooldown -- the person was invited recently and cannot be re-invited yet.
+    """PURE. True when a send_invite failure is LinkedIn refusing because the
+    recipient was ALREADY INVITED (either 422 subtype in _ALREADY_INVITED_TOKENS
+    -- a `cannot_resend_yet` cooldown or an `already_invited_recently` throttle).
     This must be treated as TERMINAL for the row (mark it skipped, LinkedIn as
     truth), NOT as a transient error to retry every wake: leaving the row `ready`
     is the #442 loop -- the sender re-picks it, 422s again, alerts every run, and
     burns a daily invite slot forever (issues #442/#446). Matched on the
-    provider's stable error-type token, never on prose that could be reworded.
-    cannot_resend_yet is a COOLDOWN, not proof of a currently-pending invite, so
-    the row is marked skipped (no send date fabricated)."""
-    return "cannot_resend_yet" in (message or "")
+    provider's stable error-type tokens, never on prose that could be reworded.
+    Neither token proves a currently-pending invite, so the row is marked skipped
+    (no send date fabricated)."""
+    msg = message or ""
+    return any(token in msg for token in _ALREADY_INVITED_TOKENS)
 
 # Live send is restricted to these Unipile accounts until each is explicitly
 # cleared for auto-send. Brent's TESTING account (rQIliTedRbOpg93c7373TA), Derek's
@@ -231,7 +246,8 @@ def pick_batch(ordered_candidates: list[dict], sent_today: dict[str, int],
 
 
 def select(rows: list[dict], today: date, daily_cap: int = DAILY_INVITE_CAP,
-           caps_by_account: dict[str, int] | None = None) -> dict:
+           caps_by_account: dict[str, int] | None = None,
+           denied: "denylist_mod.Denylist | None" = None) -> dict:
     """PURE. The whole selection, composed: from every Engagement Log row (each
     carrying `_sheet_row`), compute the invites to send this run. Returns a dict
     with the picks and the intermediate counts, so both the dry-run log and the
@@ -244,7 +260,8 @@ def select(rows: list[dict], today: date, daily_cap: int = DAILY_INVITE_CAP,
         if str(r.get("Connection_Request_Sent_Date", "")).strip()
         and str(r.get("Author_Provider_ID", "")).strip()
     }
-    candidates = [r for r in rows if is_send_ready(r)]
+    candidates = [r for r in rows
+                  if is_send_ready(r) and not (denied and denied.row_denied(r))]
     deduped = dedup_by_provider(order_candidates(candidates), invited_providers)
     sent_today = sent_today_by_account(rows, today)
     picks = pick_batch(deduped, sent_today, daily_cap=daily_cap,
@@ -348,7 +365,12 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = DAILY_INVITE_CAP) ->
               f"using global default {daily_cap} for all accounts.")
 
     now = now_et()
-    sel = select(rows, now.date(), daily_cap=daily_cap, caps_by_account=caps_by_account)
+    # Do_Not_Comment denylist -- fail-open to EMPTY (deny nobody) if unreadable,
+    # so an unreachable tab never halts the connector. Applied via select so both
+    # the dry-run log and the live send drop denied authors identically.
+    denied = denylist_mod.load()
+    sel = select(rows, now.date(), daily_cap=daily_cap,
+                 caps_by_account=caps_by_account, denied=denied)
     picks = sel["picks"]
 
     if dry_run:

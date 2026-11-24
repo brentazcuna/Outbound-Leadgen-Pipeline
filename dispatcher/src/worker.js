@@ -206,38 +206,40 @@ export default {
     // cadence is retuned elsewhere in its own field (e.g. the poster's UTC
     // hour span). Poster is the else branch, so its exact string never gates
     // routing; the four MATCHED prefixes -- canary `20 5`, detection `0 */8`,
-    // account-monitor `13 */12`, daily-cycle `5 10` -- are distinct from each
-    // other and from the poster cron (`0 12-...`, thinned from `*/30` on
-    // 2026-08-26), so this dispatch cannot be ambiguous between them.
+    // account-monitor `13 */12`, daily-cycle `5 8` -- are distinct from each
+    // other and from the poster cron (`30 0-23`: hourly all 24h for the 24h
+    // wrap-around posting window, 2026-09-13; minute :30 keeps it off every
+    // matched tick), so this dispatch cannot be ambiguous between them. Daily's
+    // `5 8` (08:05) is deliberately off detection's `0 */8` (08:00) by the :05
+    // minute, so the two 08:00-ish ticks route unambiguously.
     //
     // DETECTION (Inbound Stage 4, `0 */8`) and the ACCOUNT-SAFETY MONITOR
-    // (wayfinder #185, `13 */12`) are both read-only wrt posting: a dropped
-    // dispatch for either is harmless -- detect_replies.yml and
-    // account-monitor.yml each carry their own GitHub-cron backstop, same as
-    // the poster's -- unlike a missed poster wake, which is why neither gets
-    // special handling beyond routing to its own workflow file.
+    // (wayfinder #185, `13 */12`) are both read-only wrt posting. Their GitHub
+    // `schedule:` crons were STRIPPED (Cloudflare-only, 2026-09-13), so a dropped
+    // dispatch just skips that read-only stage this tick -- harmless, and there
+    // is no GitHub backstop behind them anymore. Neither gets special handling
+    // beyond routing to its own workflow file.
     //
-    // DAILY-CYCLE (`5 10`) is NOT read-only: it scrapes, scores and generates
-    // the day's supply and it SPENDS. A dropped dispatch here means the day's
-    // supply falls back to daily_cycle.yml's own GitHub cron, which drops/delays
-    // that single daily slot heavily (the whole reason this dispatch exists) --
-    // late supply, not no supply. What keeps a DOUBLE dispatch (this + the
-    // backstop, ~10% of days) safe is not this Worker but a same-UTC-day guard
-    // in main.daily(): the second cycle no-ops before any Apify call. See there.
+    // DAILY-CYCLE (`5 8`) is NOT read-only: it scrapes, scores and generates the
+    // day's supply and it SPENDS. Its GitHub cron was stripped too, so this is
+    // the ONLY driver -- a dropped dispatch means NO supply that day (no ~10%
+    // backstop). The only DOUBLE-fire left is a manual `force` dispatch; the
+    // same-UTC-day guard in main.daily() no-ops any second cycle before any Apify
+    // call (force deliberately bypasses it). See there.
     const workflow = event.cron.startsWith("20 5 ")
       ? env.CANARY_WORKFLOW
       : event.cron.startsWith("0 */8 ")
       ? env.DETECT_WORKFLOW
       : event.cron.startsWith("13 ")
       ? env.MONITOR_WORKFLOW
-      : event.cron.startsWith("5 10 ")
+      : event.cron.startsWith("5 8 ")
       ? env.DAILY_WORKFLOW
       : env.POSTER_WORKFLOW;
     ctx.waitUntil(dispatch(env, token, workflow));
 
     // CONNECTOR PIGGYBACK (auto-connect-live). NO 6th cron: this Worker is at
     // Cloudflare's 5-cron-trigger ceiling (wrangler.toml [triggers].crons), so
-    // the connector RIDES the poster's in-window fire (`0 12-23,0-4`, the else
+    // the connector RIDES the poster's in-window fire (`30 0-23`, the else
     // branch above) rather than getting its own schedule. It dispatches a
     // SEPARATE waitUntil, so a connector failure never affects the poster
     // dispatch and vice-versa, and it reuses dispatch()'s 401/403/404/422
@@ -261,6 +263,45 @@ export default {
       const hour = new Date(event.scheduledTime).getUTCHours();
       if (Number.isInteger(hour) && hour % 2 === 0) {
         ctx.waitUntil(dispatch(env, token, env.CONNECT_WORKFLOW));
+      }
+    }
+
+    // FAN-OUT [2026-09-13]. Cloudflare is now the SOLE scheduler: the GitHub
+    // `schedule:` crons on all of these were stripped (unreliable -- daily fired
+    // up to ~5h late). Each rides an existing tick as a SEPARATE waitUntil (a
+    // failure never touches the poster) and is var-gated (a deploy missing the
+    // var is a clean no-op, never a 404 alert). Cadence guards derive from
+    // event.scheduledTime; a garbage clock -> getUTCHours() NaN -> every guard
+    // false -> skip, the same fail-closed direction as the connector above.
+    // NOTE this adds DISPATCHES per tick, not cron TRIGGERS -- still 5 triggers,
+    // so the per-Worker cron ceiling never binds. Tick map: dispatcher/README.md.
+    //
+    // generate_replies rides the DETECTION tick (0/8/16 UTC = its old `30 */8`).
+    if (workflow === env.DETECT_WORKFLOW && env.GENREPLIES_WORKFLOW) {
+      ctx.waitUntil(dispatch(env, token, env.GENREPLIES_WORKFLOW));
+    }
+    // The rest ride poster ticks on their mapped UTC hour / weekday.
+    if (workflow === env.POSTER_WORKFLOW) {
+      const now = new Date(event.scheduledTime);
+      const h = now.getUTCHours();
+      const day = now.getUTCDay(); // 0=Sun..1=Mon; NaN -> all comparisons false
+      if (env.REPLY_WORKFLOW && h >= 13 && h <= 22) {
+        ctx.waitUntil(dispatch(env, token, env.REPLY_WORKFLOW)); // was 9,39 13-22
+      }
+      if (env.CONNQUEUE_WORKFLOW && h === 12) {
+        ctx.waitUntil(dispatch(env, token, env.CONNQUEUE_WORKFLOW)); // was 17 12
+      }
+      if (env.V2CENSUS_WORKFLOW && h === 12) {
+        ctx.waitUntil(dispatch(env, token, env.V2CENSUS_WORKFLOW)); // was 0 11, now after daily
+      }
+      if (env.REFRESHHEALTH_WORKFLOW && h === 15) {
+        ctx.waitUntil(dispatch(env, token, env.REFRESHHEALTH_WORKFLOW)); // was 30 15
+      }
+      if (env.QUOTECENSUS_WORKFLOW && h === 13 && day === 1) {
+        ctx.waitUntil(dispatch(env, token, env.QUOTECENSUS_WORKFLOW)); // was 0 13 Mon
+      }
+      if (env.THESISCENSUS_WORKFLOW && h === 13 && day === 1) {
+        ctx.waitUntil(dispatch(env, token, env.THESISCENSUS_WORKFLOW)); // was 0 13 Mon
       }
     }
   },

@@ -27,6 +27,35 @@ KB-14.5 personalized bridge is no longer a connection-note path.
 (The *reply* is still personalized per V2/V2.1 — this rule governs only the
 connection-request message.)
 
+## When to draft — qualification is ACCOUNT-CONDITIONAL (Derek 2026-09-16)
+
+The above decides *which* template. This decides *whether* a connection note is
+drafted at all in the **repliers lane** (a row where the author replied to our
+comment, `Author_Reply_ID` non-blank). It is keyed on `Posted_By`:
+
+- **`Posted_By` = Brent Azcuna OR Adam Spencer → draft on ANY reply.** Whenever
+  the author replied to our comment, draft the connection note. No substance
+  test — the fact of a reply is sufficient basis.
+- **`Posted_By` = Derek Luebbe → draft ONLY on a SUBSTANTIVE reply** (a real
+  engagement with the idea, not a one-line pleasantry, an emoji, or a bare
+  "thanks"; judge by content, not length). **Defaults closed:** blank when the
+  reply is not substantive or the call is unclear.
+
+Scope: this governs the **repliers lane only**. The proactive non-replier lane
+(`/icp-worklist`) is unchanged (it qualifies on ICP fit). Routing, wording,
+dedup-per-person, caps, and the comma greeting are all unchanged. The send-time
+stamp gate (`/connect-prep`) applies the SAME account-conditional basis, so a
+Brent/Adam row with any reply is stampable and a Derek row still needs a
+substantive reply (or an ICP basis).
+
+*Why:* "substantive reply" is a proxy for "the author is genuinely engaged and
+worth a connection." Derek (owner) is lowering that bar to "any reply" for the
+outreach accounts (Brent = testing, Adam = real free-tier) to widen the funnel
+there, while holding his own real identity to the higher engagement bar.
+⚠️ Volume note: Adam is a real account, so drafting on every reply raises his
+invite volume; the per-account `Connect_Daily_Cap` (Adam = 5) and the sender's
+2–4h spacing still bound actual sends.
+
 ## Caps (LinkedIn-enforced, T1-verified)
 
 - Brent = **free** account -> note must be **<200 chars**.
@@ -118,3 +147,47 @@ from the sheet, so no code change. Not a comment/scoring/verifier surface: no
 `check_surfaces()` run, no rescore, no verifier recalibration applicable.
 **Deployed:** live-verified 2026-09-12 — the 105 Engagement Log drafts read
 `Hi {name}, ...` (spot-checked); doc + four command files updated.
+
+### Patch 2 — connection-note qualification is account-conditional (2026-09-16)
+
+**Gap identified:** Derek (owner) directed a policy change, not a defect fix.
+Before this, the repliers lane drafted a connection note **only when the reply
+was substantive**, for every account (`/process-replies` step 3.2,
+`/draft-inbound` step 3, `/connect-prep` step). Derek wants the outreach
+accounts to connect more aggressively: on Brent's and Adam's comments, ANY
+author reply should trigger a connection request; only his own account should
+keep the substantive-reply bar.
+**Resolution:** Qualification in the **repliers lane** is now keyed on
+`Posted_By`. **Brent Azcuna / Adam Spencer** → draft the connection note
+whenever the author replied (`Author_Reply_ID` non-blank), no substance test.
+**Derek Luebbe** → unchanged: draft only on a SUBSTANTIVE reply, defaults
+closed. The `/connect-prep` ready-stamp gate applies the same split. Template
+wording, routing, dedup-per-person, caps, and greeting are unchanged. The
+`/icp-worklist` non-replier/ICP lane is untouched, and the disabled billed
+generator (`prompts/inbound_reply_system.md`) still returns an empty
+`connection_draft` (Patch of 2026-09-16), so this rule lives only in the
+plan-usage lanes.
+**Rejected alternatives:** (a) lower the bar to "any reply" for ALL accounts —
+rejected, Derek explicitly wants his own real identity held to the higher bar;
+(b) enforce the split in code (`auto_connect`) — rejected, the qualification
+judgment is made by the drafters/`connect-prep` at draft/stamp time and
+`auto_connect` correctly gates only on `Connection_Status="ready"`, so no code
+change is warranted (one rule, one place: the stamp).
+**Verified blast radius:** Class 1 (codifies an owner-set practice going
+forward). No rescore, no verifier calibration — does not touch scoring, the
+comment rubric, or what posts. It DOES increase connection-note drafting/
+sending volume for Brent and Adam going forward; Adam is a real account, so
+watch invite volume (bounded by `Connect_Daily_Cap` Adam=5 + 2–4h spacing).
+Takes effect on the next `/process-replies` / `/draft-inbound` + `/connect-prep`
+run (the billed auto-drafter is disabled).
+**Location:** new "When to draft — qualification is ACCOUNT-CONDITIONAL"
+section above; `/process-replies` step 3.2 + Step 4 stamp note; `/draft-inbound`
+step 1 (connection governor) + step 3 (connection-draft gate); `/connect-prep`
+non-negotiables (basis skip) + step 2 (stamp basis).
+**Cross-surface sync:** not a comment/scoring/verifier surface — no
+`check_surfaces()` dependency, no `src/mechanical_checks.py` or code change, no
+version bump. Rule lives in this doc (canonical) + the three plan-usage command
+files that reference it; all updated this patch.
+**Deployed:** documentation + command files updated 2026-09-16; committed. No
+live send performed in this session. Effective on the next manual drafter +
+connect-prep run.

@@ -25,6 +25,7 @@ import anthropic
 
 from . import action_tier
 from . import config as config_mod
+from . import run_log
 from . import sheets
 from .claude_api import complete_json
 from .config import Config
@@ -41,11 +42,24 @@ from .mechanical_checks import (COMMENT_SOFT_MAX_WORDS, check_closer_families,
                                 check_vp_why_not,
                                 closer_signature, family_allowance,
                                 family_share_report, over_soft_length,
-                                rule5_flags, uses_thesis_vocabulary)
+                                rule5_flags, saturated_closers, slop_flags,
+                                uses_thesis_vocabulary)
 
 RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_43.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
+# [#319] Stance-critique pass -- enforcement prompt for P104/#366 (no projected
+# problem/goal; no reflexive gap-probing closer). Like repair_system.md it
+# OPERATIONALIZES rules canonical in generation_system.md (spelling out the
+# detection cues -- the projection shapes, the P108 direction test, the P115
+# whose-knowledge test) rather than merely citing them, so -- as for
+# repair_system.md -- prose-content parity is NOT mechanically enforced and must
+# be kept faithful to the canonical wording by hand.
+# surface_preflight.check_stance_critique_surface pins ANCHOR parity only
+# (P104/#366, P108, P115 present on both sides + the canonical-home citation),
+# which catches a renamed/removed rule, not a reworded cue. Consumed only by
+# _stance_pass, gated by cfg.stance_critique_enabled (default OFF).
+STANCE_CRITIQUE_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "stance_critique_system.md"
 
 P46_WHITELIST = [
     "Post_Text", "Author_Name", "Author_Headline", "Post_Date", "Post_URL",
@@ -115,6 +129,32 @@ def _rubric_for_model(text: str) -> tuple[str, str]:
                       f"({100 * saved // len(text)}%) not sent")
 
 
+def order_eligible(rows: list[dict]) -> list[dict]:
+    """PURE. The generation eligible-pool ordering: WATCHLIST-FIRST, then
+    Total_Score descending. A row whose Discovery_Source is a watchlist source
+    (action_tier.is_watchlist_source -- Profile Watchlist OR Watchlist Cluster)
+    sorts ahead of EVERY keyword-lane row, so under a binding generation `limit`
+    the watchlist rows are taken first (T5).
+
+    This is the DELIBERATE, Derek-approved override of the pipeline's "sourcing,
+    never priority" principle (see action_tier). The principle stays literally
+    true where it is stated -- qualification carries no sort consequence; the
+    priority lives ONLY here, in generation's ordering, a different locus. There
+    is NO cap: watchlist eligible supply is naturally tiny (~1-2/day), so
+    watchlist-first self-limits, and on a rare spike letting the watchlist take a
+    bigger share is the intended prioritization -- displaced keyword rows stay
+    Not_Queued and recover next run within the Engage_Before window. Spec:
+    docs/spec_t5_watchlist_priority.md.
+
+    Total_Score is NOT touched -- the secondary key is the exact raw-descending
+    sort read_eligible always used, applied WITHIN each group (its MIXED-SCALE
+    #292/#296 note still holds there)."""
+    return sorted(rows, key=lambda r: (
+        0 if action_tier.is_watchlist_source(r.get("Discovery_Source", "")) else 1,
+        -int(float(r.get("Total_Score") or 0)),
+    ))
+
+
 def read_eligible() -> list[dict]:
     values = sheets.get_values(SCORED.all())
     rows = rows_to_dicts(values, SCORED_POSTS_COLUMNS)
@@ -135,8 +175,10 @@ def read_eligible() -> list[dict]:
     # (Total_Score / max_for_version) before comparing. It is harmless during the
     # trial while the two arms are read/measured by Scoring_Rubric_Version rather
     # than raced against each other for a single posting slot.
-    eligible.sort(key=lambda r: -int(float(r["Total_Score"] or 0)))
-    return eligible
+    # WATCHLIST-FIRST ORDERING (T5) -- see order_eligible. The raw Total_Score
+    # descending sort read_eligible always used is now the SECONDARY key, applied
+    # within each of the two groups; the primary key puts watchlist rows first.
+    return order_eligible(eligible)
 
 
 FM1_MIN_FRESH = 4  # below this many fresh rows, the ratio is noise, not signal
@@ -474,7 +516,7 @@ def generate_comments(rows: list[dict], cfg: Config,
         comment, fail_note, mirrored, closer_move, value_prop, retro_blocks, over_soft = _generate_one(
             system, row, cfg.regen_max_cycles, closer_counts,
             family_counts, allowance, recent_families, recent_value_props,
-            recent_thesis)
+            recent_thesis, stance_critique=cfg.stance_critique_enabled)
         retroactive_family_blocks += retro_blocks
         if comment is None:
             note = f"{row['Author_Name']}: {fail_note}"
@@ -586,6 +628,24 @@ def generate_comments(rows: list[dict], cfg: Config,
             + "; ".join(f"{name} [{', '.join(flags)}]" for name, flags in rule5_hits[:6])
         )
 
+    # [stop-slop] Intensifier-adverb tells (slop_flags), REPORT-ONLY -- same
+    # optional-segment convention and same posture as the RULE5 block above:
+    # appended only when at least one accepted comment carries an intensifier
+    # adverb, never gates a comment, and the prompt's plain-register note is the
+    # place these are actually reduced. Surfaced so Derek's live review sees the
+    # adverb rate per batch rather than reading every comment by hand, and so a
+    # drift up (or the prompt guidance NOT taking) is visible in Run_Log.
+    slop_hits = [
+        (e["row"]["Author_Name"], flags)
+        for e in entries
+        if (flags := slop_flags(e["comment"]))
+    ]
+    if slop_hits:
+        family_note += (
+            f" | SLOP FLAGS (report-only) {len(slop_hits)}: "
+            + "; ".join(f"{name} [{', '.join(flags)}]" for name, flags in slop_hits[:6])
+        )
+
     # P67: value-proposition spread, REPORTED ONLY -- never a gate. Rubric 2f
     # states the reasoning: a share is a batch property, not a per-comment
     # fault, and gating one is arithmetically unsatisfiable at small batch
@@ -674,13 +734,71 @@ def _parse_vp_why_not(result: dict) -> str:
     return raw.strip() if isinstance(raw, str) else ""
 
 
+def _stance_pass(comment: str, row: dict, closer_move: int | None,
+                 stance_system: str,
+                 avoid: list[str] | None = None) -> tuple[str, int | None, bool]:
+    """[#319] Enforcement step for P104/#366. Given a draft comment and its post,
+    ask the model whether the closer PROJECTS a problem/goal the author never
+    raised, or is a reflexive gap-probing question; if so, rewrite ONLY the closing
+    move (anchored to the author's own words, or a plain statement close). Returns
+    (comment, closer_move, rewritten) -- the rewrite plus its possibly-changed
+    closing family and rewritten=True, or the inputs unchanged with False.
+
+    FAIL-OPEN, and this is load-bearing: any transport/parse failure, a non-dict
+    result, or a missing rewrite returns the ORIGINAL draft and move untouched,
+    rewritten=False. So the pass being ON can never DROP or degrade a comment
+    relative to it being OFF -- it can only rewrite a closer or leave the draft
+    alone. (Contrast the generate/repair call at the ladder's core, where an API
+    failure drops the post; here the draft in hand is already valid, so the safe
+    direction is to keep it.)
+
+    `avoid` is the saturated-closer opening list (from saturated_closers, the SAME
+    A1 avoid-list the generator gets): the rewrite is told not to open its new
+    closer with a stem already at the P57 reuse cap. Without it a rewrite could
+    swap a projected closer for one that fails check_closer_novelty -- turning the
+    pass into a CAUSE of P57 drops instead of a preventer (2026-09-15 review
+    concern). It is a mechanical DIVERSITY guard on the opening words only; it does
+    not touch the stance logic. P61-safe: a NEGATIVE (avoid) list, not an example.
+
+    closer_move CAN change (a rewrite may switch the closing family), so it is
+    re-declared from the stance result. The value proposition and its anchor are
+    NOT re-declared here (the stance model is not asked to reason about the 12
+    VPs); instead the CALLER treats value_prop as unknown after a rewrite -- see
+    the `rewritten` handling in _generate_one and its provenance note."""
+    post_text = row.get("Post_Text") or ""
+    avoid_clause = (
+        "\n\nWhen you rewrite the closer, do NOT open your closing sentence with "
+        "any of these -- they are over-used in recent comments and a closer that "
+        "opens with one is regenerated by a later gate [P57]: "
+        + ", ".join(f'"{s}..."' for s in avoid)
+        + ". Open your close a different way."
+    ) if avoid else ""
+    user = (
+        "POST:\n" + post_text + "\n\nDRAFT COMMENT:\n" + comment + avoid_clause
+        + "\n\nApply the stance-critique checks. Return the JSON object."
+    )
+    try:
+        result = complete_json(stance_system, user, max_tokens=1500)
+    except (anthropic.APIError, ValueError):
+        return comment, closer_move, False   # fail-open: never worse than pass-off
+    if not isinstance(result, dict):
+        return comment, closer_move, False
+    new_comment = (result.get("comment") or "").strip()
+    if result.get("action") == "rewritten" and new_comment:
+        new_move = _parse_closer_move(result)
+        print(f"  [#319] stance pass rewrote closer: {row.get('Author_Name', '?')}")
+        return new_comment, (new_move if new_move is not None else closer_move), True
+    return comment, closer_move, False
+
+
 def _generate_one(system: str, row: dict, max_cycles: int,
                   closer_counts: dict[str, int] | None = None,
                   family_counts: dict[int, int] | None = None,
                   allowance: int = 10 ** 6,
                   recent_families: list[int] | None = None,
                   recent_value_props: list[int] | None = None,
-                  recent_thesis: list[bool] | None = None
+                  recent_thesis: list[bool] | None = None,
+                  stance_critique: bool = False
                   ) -> tuple[str | None, str, list[str], int | None, int | None, int, bool]:
     """Returns (comment, fail_note, mirrored_terms, closer_move, value_prop,
     retroactive_block_count, over_soft_at_accept) [#223: the 7th element].
@@ -784,10 +902,32 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             )
         else:
             call_system = system
-            # [#358] The first-attempt message is the shared contract; the regen-
-            # feedback suffix is production-only and appended on top (the harnesses
-            # never retry, so they use build_generation_user's output unchanged).
-            user = build_generation_user(row) + (
+            # [A1, #319] Hand the generator the closer openings that are ALREADY
+            # saturated in the census, so it avoids a guaranteed P57 drop on
+            # attempt 0 instead of discovering each dead stem via a paid regen
+            # (the ratchet's spend+drop cost). Production-only, exactly like the
+            # regen-feedback suffix: appended here in _generate_one, NOT in the
+            # shared build_generation_user contract, so the offline harnesses
+            # (#358) still measure the prompt unchanged. The gate
+            # (check_closer_novelty) is untouched -- this only lets generation
+            # dodge it up front; a stem that slips through still fails exactly as
+            # before. Capped so a pathological census cannot bloat the prompt;
+            # saturated_closers sorts worst-first, so the cap keeps the most
+            # over-used openings. P61-safe: a NEGATIVE (avoid) list, not an
+            # example to copy.
+            avoid = saturated_closers(closer_counts or {})[:15]
+            avoid_clause = (
+                "\n\nAVOID opening your closing sentence with any of these -- they "
+                "are over-used in recent comments, so a closer that opens with one "
+                "is regenerated [P57]: "
+                + ", ".join(f'"{s}..."' for s in avoid)
+                + ". Open your close a different way."
+            ) if avoid else ""
+            # [#358] The first-attempt message is the shared contract; the avoid
+            # clause and the regen-feedback suffix are production-only and appended
+            # on top (the harnesses never retry, so they use build_generation_user's
+            # output unchanged).
+            user = build_generation_user(row) + avoid_clause + (
                 f"\n\nPrior draft failed mechanical checks: {feedback}. Fix those specifically."
                 if feedback else ""
             )
@@ -845,6 +985,41 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             feedback = "empty output"
             draft = ""               # nothing to repair
             continue
+        # [#319] Stance-critique pass: enforce P104/#366 on EVERY fresh generation
+        # (attempt 0 AND full regens), before any gate. `not repairing` is the
+        # condition: repair (attempt 1, a minimal edit) never changes the closer,
+        # so its output was already stance-checked as the pre-repair draft and
+        # needn't be re-checked; but a FULL REGEN produces a brand-new draft whose
+        # closer can re-project, so it gets its own pass -- this closes the
+        # attempt-0-only gap the 2026-09-15 review flagged (a regen could otherwise
+        # re-introduce the exact projection the pass exists to stop). Running before
+        # the gates means a projected/reflexive closer is fixed BEFORE it becomes a
+        # P57/anchor failure that burns the regen budget (the "dodge the drop up
+        # front" logic, one level up at the whole-closer stance). Cost: one extra
+        # call per fresh generation (so a row that regens twice pays two); bounded
+        # by the same max_cycles budget. A rewrite still flows through every gate
+        # below, so a bad rewrite fails exactly as a bad draft would. Fail-open in
+        # _stance_pass, so this is never worse than OFF.
+        if stance_critique and not repairing:
+            comment, closer_move, _rewritten = _stance_pass(
+                comment, row, closer_move,
+                STANCE_CRITIQUE_SYSTEM_PATH.read_text(encoding="utf-8"),
+                avoid=saturated_closers(closer_counts or {})[:15])
+            if _rewritten:
+                # PROVENANCE [#319, review 2026-09-15]: a closer rewrite may drop
+                # the language that carried the declared value proposition, so the
+                # draft's value_prop / vp_anchor / vp_why_not can no longer be
+                # trusted to describe the SHIPPED comment. Rather than persist a
+                # possibly-stale label (and feed it into recent_value_props
+                # diversity budgeting), mark the argument UNKNOWN -- exactly the
+                # _parse_value_prop philosophy that "an unknown argument cannot be
+                # budgeted." value_prop None makes check_vp_anchor/check_vp_why_not
+                # no-ops (they gate only 1-12) and keeps the comment out of the VP
+                # budget tail; the body grounding the original draft passed is kept
+                # by the prompt ("keep the opening and concrete specifics"), so no
+                # grounded VP is being smuggled through -- we simply stop asserting
+                # one we can no longer verify. closer_move IS re-declared (above).
+                value_prop, vp_anchor, vp_why_not = None, "", ""
         # [P70] post_text is REQUIRED here: a mirror declaration is honored
         # only where the post demonstrably uses the term. Dropping this
         # argument returns the whole mirror mechanism to trust-me and nothing
@@ -1166,6 +1341,85 @@ def eligible_funnel(*, catch_fm1: bool = False) -> tuple[list[dict], dict]:
         "fm1_halted": fm1_halted,
         "fm1_detail": fm1_detail,
     }
+
+
+# [B, #319] Generation pacing. margin and floor are JUDGMENT MARGINS, not
+# measurements -- same status as run_log.SCRAPE_VOLUME_TRIP_FRACTION and
+# apify_client.B7_HEADROOM. The mechanism they serve: survivors are
+# closer-DIVERSITY-bound (feeding 39 rows vs 15 both yield ~11 survivors -- the
+# P57 ceiling caps them regardless of batch size), so any row fed past that
+# ceiling cannot survive; it is generated, fails P57, and is DROPPED, paying its
+# full regen budget for nothing (and its Scored Posts row stays Not_Queued, so
+# next cycle re-reads and re-pays it). Feeding only slightly more than recently
+# survived converts those doomed-but-paid rows into never-attempted held_back
+# rows: same rows carry forward, $0 spent this cycle. This does NOT change how
+# many post (survivors are diversity-bound below the limit) -- only the waste.
+#
+# margin 1.3: feed 30% more than the recent median survivor count, so the
+# score-sorted top rows have headroom and a mild upswing (or A1 raising the
+# survival rate) is not throttled. floor 20: a spiral guard -- the limit must
+# stay above the observed survivor ceiling (~11-20) so survivors are never
+# LIMIT-bound (which would feed the median down into a throttle spiral), and it
+# is also >= realistic posting throughput so the poster is never starved.
+# Re-tune both once post-A1 survival rates have accumulated in Run_Log; they are
+# starting guesses, not calibrated.
+GEN_LIMIT_MARGIN = 1.3
+GEN_LIMIT_FLOOR = 20
+
+
+def _median(xs: list[int]) -> float:
+    """PURE: median of a non-empty list; 0.0 for an empty one."""
+    s = sorted(xs)
+    n = len(s)
+    if n == 0:
+        return 0.0
+    mid = n // 2
+    return float(s[mid]) if n % 2 else (s[mid - 1] + s[mid]) / 2
+
+
+def limit_from_survivors(recent: list[int], cap: int,
+                         margin: float = GEN_LIMIT_MARGIN,
+                         floor: int = GEN_LIMIT_FLOOR,
+                         min_history: int = run_log.GEN_LIMIT_MIN_HISTORY) -> int:
+    """PURE [B, #319]: how many top-scored rows to feed generation this cycle,
+    given `recent` survivor counts (oldest-first) and the daily post `cap`.
+
+    COLD START: fewer than min_history usable cycles -> return `cap` unchanged.
+    A thin Run_Log and a genuinely low survivor rate are indistinguishable, so
+    fail OPEN to the pre-B behaviour (feed the full cap) rather than throttle a
+    pipeline we cannot yet measure -- the same fail-open default the scrape
+    volume floor takes below its own MIN_HISTORY.
+
+    Otherwise: round(margin * median(recent)), clamped to [floor, cap]. Always
+    <= cap (never generates more than one ET day can post) and always >= floor
+    (the spiral guard). See the module constants above for why margin and floor
+    are what they are."""
+    if len([x for x in recent]) < min_history:
+        return cap
+    target = round(margin * _median(recent))
+    return max(floor, min(cap, target)) if floor <= cap else cap
+
+
+def recommended_limit(cfg: Config) -> int:
+    """[B, #319] The paced generation limit for THIS cycle: read recent survivor
+    counts from Run_Log and size the batch to them (limit_from_survivors). Reads
+    only; fail-open on a Sheets error -- a pacing metric must never abort the
+    cycle, so any transport failure falls back to the full daily cap (pre-B
+    behaviour), exactly the cold-start default.
+
+    [Option 2, #319] When cfg.pacing_enabled is False (an operator set the Config
+    cell to FALSE), pacing is OFF: feed the full daily_post_cap every cycle and
+    do not even read the survivor history. This drains the standing candidate
+    pool faster at the cost of the higher regen-drop spend the pacing was there
+    to save -- a deliberate operator choice. Checked BEFORE the reader so pacing
+    OFF is a true no-op with no Sheets read to fail on."""
+    if not cfg.pacing_enabled:
+        return cfg.daily_post_cap
+    try:
+        recent = run_log.recent_generated_counts()
+    except Exception:  # noqa: BLE001 -- pacing is best-effort; never lose the cycle
+        return cfg.daily_post_cap
+    return limit_from_survivors(recent, cfg.daily_post_cap)
 
 
 def run(cfg: Config, limit: int | None = None) -> dict:

@@ -24,7 +24,7 @@ from pathlib import Path
 
 import anthropic
 
-from . import action_tier, apify_client, sheets
+from . import action_tier, apify_client, denylist as denylist_mod, sheets
 from .claude_api import complete_json
 from .config import Config
 from .core import (
@@ -1105,6 +1105,23 @@ def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
         )
         print(f"scoring: {prior_index_note}")
     author_suppressed = apply_weekly_cap(rows, prior_author_weeks)
+
+    # DO-NOT-COMMENT denylist (OUTBOUND). Suppress any row whose author is on the
+    # Do_Not_Comment tab, unconditionally -- regardless of score or weekly-cap
+    # outcome. Runs AFTER apply_weekly_cap on purpose: the cap only ever compares
+    # an author against themselves, so overwriting a denied author's status here
+    # never changes another author's keeper. read_eligible admits only blank/
+    # Not_Queued, so a Suppressed_Do_Not_Comment row never reaches generation.
+    # Fail-open: an unreadable tab yields an EMPTY denylist (deny nobody) with a
+    # WARN, never a halt -- see denylist.load(). Counted only for rows that were
+    # still comment-eligible (blank/Not_Queued), i.e. the ones this pass actually
+    # kept out of generation, so the telemetry is not inflated by rows the weekly
+    # cap already suppressed.
+    denylist_suppressed = denylist_mod.apply(rows, denylist_mod.load())
+    if denylist_suppressed:
+        print(f"scoring: Do_Not_Comment denylist suppressed {denylist_suppressed} "
+              f"row(s) from generation.")
+
     all_rows = rows + null_rows
     written = write_rows(all_rows) if all_rows else 0
 

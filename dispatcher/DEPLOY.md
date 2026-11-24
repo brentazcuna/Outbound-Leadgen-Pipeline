@@ -12,7 +12,7 @@ in the repo but **never deployed**: `detect_replies.yml` runs were 100%
 `event=schedule`, zero `workflow_dispatch`.
 
 **Drift #2 (2026-09-05).** The opposite failure — the deployed Worker had *lost*
-cron triggers. After the daily-cycle schedule was added (`5 10`, 2026-09-04),
+cron triggers. After the daily-cycle schedule was added (`5 8`, 2026-09-04),
 only **poster + canary** were registered in Cloudflare's Cron Triggers tab;
 **detect, monitor, AND daily were all missing** (detect/monitor dispatches had
 stopped after ~08-30). The `worker.js` code and the `[vars]` were correct — only
@@ -31,7 +31,7 @@ The deployed `worker.js` must be the **five-schedule** version whose routing is:
 const workflow = event.cron.startsWith("20 5 ")  ? env.CANARY_WORKFLOW
                : event.cron.startsWith("0 */8 ") ? env.DETECT_WORKFLOW
                : event.cron.startsWith("13 ")    ? env.MONITOR_WORKFLOW
-               : event.cron.startsWith("5 10 ")  ? env.DAILY_WORKFLOW
+               : event.cron.startsWith("5 8 ")  ? env.DAILY_WORKFLOW
                :                                    env.POSTER_WORKFLOW;
 ```
 
@@ -63,12 +63,13 @@ Workers & Pages → **huddleup-poster-dispatcher**.
    The `GH_TOKEN` **secret** is already set — **do not touch it.**
 3. **Cron triggers** (Settings → *Triggers* → *Cron Triggers*). All **five** must
    be present — match `wrangler.toml` `[triggers].crons` exactly:
-   - `0 12-23,0-4 * * *`  (poster — hourly across the ET window; thinned from
-     `*/30` on 2026-08-26 to cut Actions-minute burn)
+   - `30 0-23 * * *`      (poster — hourly, all 24h, for the 24h wrap-around
+     posting window anchored at 04:30 ET; set 2026-09-13, minute :30 keeps the
+     tick off every other cron and lands the 04:30-ET anchor in both EDT/EST)
    - `20 5 * * *`         (canary)
    - `0 */8 * * *`        (detection)
    - `13 */12 * * *`      (account-safety monitor)
-   - `5 10 * * *`         (daily-cycle)
+   - `5 8 * * *`         (daily-cycle)
 4. **Save.** Then re-open the Cron Triggers tab and **count the rows — there must
    be five.** (Drift #2 was three missing triggers that "saved" without error.)
 

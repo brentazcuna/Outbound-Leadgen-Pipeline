@@ -3184,6 +3184,180 @@ try:
 finally:
     _gen.complete_json = _o_p77
 
+# --- [#319] Stance-critique pass: attempt-0 enforcement of P104/#366. Same
+# monkeypatch style as the P56/P77 blocks. The pass makes a SECOND complete_json
+# call (the stance call) at attempt 0, distinguishable from the generation call
+# because its system prompt is the real stance file ("stance-critique pass ..."),
+# not the "GENSYS" stub. Gated by _generate_one's stance_critique kwarg.
+_stance_calls = []
+def _stance_cj(script):
+    def f(system, user, max_tokens=2000):
+        _stance_calls.append((system, user))
+        return script.pop(0)
+    return f
+
+_o_stance = _gen.complete_json
+try:
+    row_st = _srow("https://x/stance", text="A win we are proud of. " + "x" * 400)
+
+    # (a) OFF by default: no stance call, one generation call only. Guards that
+    # the pass is truly gated -- absence of the kwarg must not invoke it.
+    _stance_calls.clear()
+    _gen.complete_json = _stance_cj([{"comment": _P56_GOOD, "closer_move": 3}])
+    _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one("GENSYS", row_st, 2)
+    check("#319 stance OFF: no stance call when flag absent (default behavior)",
+          _c == _P56_GOOD and len(_stance_calls) == 1
+          and "stance-critique" not in _stance_calls[0][0],
+          f"{_note} calls={len(_stance_calls)}")
+
+    # (b) ON, action=unchanged: draft flows through untouched, closer_move carried.
+    # Exactly 2 calls (generation + stance); the 2nd uses the real stance prompt.
+    _stance_calls.clear()
+    _gen.complete_json = _stance_cj([
+        {"comment": _P56_GOOD, "closer_move": 3},
+        {"action": "unchanged", "comment": _P56_GOOD, "closer_move": 3}])
+    _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one(
+        "GENSYS", row_st, 2, stance_critique=True)
+    check("#319 stance ON/unchanged: draft and closer_move pass through; stance call made",
+          _c == _P56_GOOD and _mv == 3 and len(_stance_calls) == 2
+          and "stance-critique" in _stance_calls[1][0]
+          and _P56_GOOD in _stance_calls[1][1],
+          f"{_note} mv={_mv} calls={len(_stance_calls)}")
+
+    # (c) ON, action=rewritten: the REWRITE (not the draft) is what reaches the
+    # gates, and the re-declared closer_move replaces the draft's. The draft here
+    # is itself CLEAN (_P56_GOOD, closer_move 3) -- so if the stance rewrite did
+    # NOT take effect, attempt 0 would accept the DRAFT and return _P56_GOOD, not
+    # _STANCE_ALT. Asserting the OUTPUT is the distinct rewrite (_STANCE_ALT, move
+    # 1) discriminates the stance pass from a draft that merely passed, and from
+    # the repair ladder (which never runs when attempt 0 is clean).
+    _STANCE_ALT = ("Schools often keep the same coaching cycle each term without "
+                   "checking whether the practice actually reaches the classroom "
+                   "later. Short one here.")
+    _stance_calls.clear()
+    _gen.complete_json = _stance_cj([
+        {"comment": _P56_GOOD, "closer_move": 3},
+        {"action": "rewritten", "comment": _STANCE_ALT, "closer_move": 1}])
+    _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one(
+        "GENSYS", row_st, 2, stance_critique=True)
+    check("#319 stance ON/rewritten: the REWRITE (not the clean draft) reaches the gates and re-declares closer_move",
+          _c == _STANCE_ALT and _mv == 1 and len(_stance_calls) == 2,
+          f"{_note} mv={_mv} calls={len(_stance_calls)} c={_c[:40]!r}")
+
+    # (d) FAIL-OPEN (load-bearing): a stance-call error returns the original draft
+    # UNCHANGED, never a drop or degrade. Stub raises ValueError on the stance
+    # call (system carries the stance prompt); generation call returns clean.
+    _stance_calls.clear()
+    def _stance_failopen(system, user, max_tokens=2000):
+        _stance_calls.append((system, user))
+        if "stance-critique" in system:
+            raise ValueError("simulated stance-pass transport/parse failure")
+        return {"comment": _P56_GOOD, "closer_move": 3}
+    _gen.complete_json = _stance_failopen
+    _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one(
+        "GENSYS", row_st, 2, stance_critique=True)
+    check("#319 stance fail-open: a stance-call error leaves the draft (and move) unchanged, no drop",
+          _c == _P56_GOOD and _mv == 3 and len(_stance_calls) == 2,
+          f"{_note} mv={_mv} calls={len(_stance_calls)}")
+
+    # (e) PROVENANCE close (review 2026-09-15): after a rewrite, value_prop is
+    # reset to UNKNOWN (None) -- a closer rewrite may drop the VP's language, so
+    # the draft's declaration can no longer be trusted to describe the shipped
+    # text. The gen draft declares a GROUNDED value_prop 5 (anchor is a verbatim
+    # span of row_st's post; why_not non-empty), so WITHOUT the reset it would
+    # sail through with value_prop 5 -- asserting _vp is None discriminates the
+    # reset specifically. _STANCE_ALT is defined in (c) above.
+    _stance_calls.clear()
+    _gen.complete_json = _stance_cj([
+        {"comment": _P56_GOOD, "closer_move": 3, "value_prop": 5,
+         "vp_anchor": "A win we are proud of",
+         "vp_why_not": "the other value propositions need a stated problem this post does not raise"},
+        {"action": "rewritten", "comment": _STANCE_ALT, "closer_move": 1}])
+    _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one(
+        "GENSYS", row_st, 2, stance_critique=True)
+    check("#319 stance rewrite resets value_prop to UNKNOWN (provenance: a rewritten closer may drop the VP language)",
+          _c == _STANCE_ALT and _vp is None and _mv == 1,
+          f"{_note} vp={_vp} mv={_mv}")
+
+    # (f) FULL-REGEN coverage close (review 2026-09-15): the pass runs on every
+    # FRESH generation, not just attempt 0. Attempt 0's draft fails P57 novelty
+    # (seeded counts) -> draft_needs_new_closer -> attempt 1 is a full regen (NOT
+    # a repair), which must ALSO get a stance pass. Fixtures reused from the P77
+    # block (module-level names). Expect 4 calls: gen0, stance0, gen1(regen),
+    # stance1 -- and the stance system present on the regen's stance call (idx 3).
+    _stance_calls.clear()
+    _gen.complete_json = _stance_cj([
+        {"comment": _P77_NOVEL_DRAFT},
+        {"action": "unchanged", "comment": _P77_NOVEL_DRAFT},
+        {"comment": _P77_FRESH},
+        {"action": "unchanged", "comment": _P77_FRESH}])
+    _c, _note, _m, _mv, _vp, _rb, _soft = _gen._generate_one(
+        "GENSYS", row77, 2, dict(_seeded_novelty_counts), stance_critique=True)
+    check("#319 stance runs on the FULL REGEN too, not only attempt 0 (closes the attempt-0-only gap)",
+          _c == _P77_FRESH and len(_stance_calls) == 4
+          and "stance-critique" in _stance_calls[3][0],
+          f"{_note} calls={len(_stance_calls)} regen-stance-sys={_stance_calls[3][0][:30] if len(_stance_calls) > 3 else None!r}")
+
+    # (g) HARDENING (2026-09-15): the rewrite is fed the saturated-closer avoid
+    # list (same source A1 gives the generator), so it cannot swap a projected
+    # closer for a P57-saturated one -- otherwise the pass could CAUSE the P57
+    # drops it exists to prevent. Assert the stance call's user message carries
+    # the avoid clause naming a dead stem when the census is saturated, and NOT
+    # when it is clean. Draft _P56_GOOD's closer doesn't use the seeded stems, so
+    # it survives and the stance call is made.
+    _sat_counts = {"what have": 5, "curious what": 5}
+    _sat = _gen.saturated_closers(_sat_counts)
+    _stance_calls.clear()
+    _gen.complete_json = _stance_cj([
+        {"comment": _P56_GOOD, "closer_move": 3},
+        {"action": "unchanged", "comment": _P56_GOOD, "closer_move": 3}])
+    _gen._generate_one("GENSYS", row_st, 2, dict(_sat_counts), stance_critique=True)
+    _stance_user = next((u for s, u in _stance_calls if "stance-critique" in s), "")
+    check("#319 hardening: a saturated census feeds the rewrite an avoid-list naming a dead stem",
+          bool(_sat) and "over-used in recent comments" in _stance_user
+          and any(s in _stance_user for s in _sat),
+          f"sat={_sat} clause_present={'over-used in recent comments' in _stance_user}")
+
+    _stance_calls.clear()
+    _gen.complete_json = _stance_cj([
+        {"comment": _P56_GOOD, "closer_move": 3},
+        {"action": "unchanged", "comment": _P56_GOOD, "closer_move": 3}])
+    _gen._generate_one("GENSYS", row_st, 2, {}, stance_critique=True)
+    _stance_user_clean = next((u for s, u in _stance_calls if "stance-critique" in s), "")
+    check("#319 hardening: a clean census feeds the rewrite NO avoid clause",
+          "over-used in recent comments" not in _stance_user_clean,
+          _stance_user_clean[-80:])
+finally:
+    _gen.complete_json = _o_stance
+
+# [#319] Surface parity: the stance prompt OPERATIONALIZES P104/#366 (like
+# repair_system.md), so check_stance_critique_surface pins ANCHOR parity for every
+# rule it leans on -- P104/#366, P108, P115 -- present on BOTH sides, plus the
+# canonical-home citation. It does NOT close reworded-cue drift (a hand obligation,
+# same as repair_system.md); the anchors catch a renamed/removed rule. Every leg is
+# mutation-verified inline via the injectable params (no file edit needed).
+from src import surface_preflight as _spf
+_st_real = open("prompts/stance_critique_system.md", encoding="utf-8").read()
+_gen_real = open("prompts/generation_system.md", encoding="utf-8").read()
+check("#319 stance surface: clean when both surfaces carry all anchors + citation",
+      _spf.check_stance_critique_surface(_st_real, _gen_real) == [],
+      _spf.check_stance_critique_surface(_st_real, _gen_real))
+check("#319 stance surface: fires when the stance prompt drops the P104/#366 anchor",
+      bool(_spf.check_stance_critique_surface(_st_real.replace("P104/#366", "P999"), _gen_real)),
+      "mutation (stance anchor removed) did not fire")
+check("#319 stance surface: fires when generation_system.md drops the anchor (rule moved)",
+      bool(_spf.check_stance_critique_surface(_st_real, _gen_real.replace("P104/#366", "P999"))),
+      "mutation (gen anchor removed) did not fire")
+check("#319 stance surface: fires when the stance prompt stops naming its canonical home",
+      bool(_spf.check_stance_critique_surface(_st_real.replace("generation_system.md", "X.md"), _gen_real)),
+      "mutation (canonical citation removed) did not fire")
+check("#319 stance surface: fires when the P108 anchor is dropped from generation_system.md (rule moved)",
+      bool(_spf.check_stance_critique_surface(_st_real, _gen_real.replace("P108", "P999"))),
+      "mutation (gen P108 anchor removed) did not fire")
+check("#319 stance surface: fires when the P115 anchor is dropped from the stance prompt (unmoored cue)",
+      bool(_spf.check_stance_critique_surface(_st_real.replace("P115", "P999"), _gen_real)),
+      "mutation (stance P115 anchor removed) did not fire")
+
 # 6. B4 fires in run() AFTER write_queue: survivors queued, histogram in message.
 _o_b4 = (_gen.read_eligible, _gen.read_inflight_keys, _gen.generate_comments,
          _gen.write_queue, sheets.batch_update_values, sheets.verify_schemas)
@@ -3725,7 +3899,7 @@ _P36_LONG = ("Districts keep buying training and hoping it sticks without any "
 
 _o_p36 = _gen.complete_json
 try:
-    _p36_cfg = _NS2(regen_max_cycles=2)
+    _p36_cfg = _NS2(regen_max_cycles=2, stance_critique_enabled=False)
     _p36_rows = [_srow(f"https://x/p36-{i}") for i in range(4)]
 
     # 1. Four same-LENGTH comments with DISTINCT closers -> clustering note
@@ -4549,7 +4723,7 @@ check("rule5: report-only -- check_comment still PASSES text a rule-5 flag fires
 # segment unconditional and the negative case flips red.
 _o_r5wire = _gen217.complete_json
 try:
-    _r5_cfg = _NS2(regen_max_cycles=2)
+    _r5_cfg = _NS2(regen_max_cycles=2, stance_critique_enabled=False)
     _r5_rows = [_srow("https://x/r5-1"), _srow("https://x/r5-2")]
     # An accepted comment that PASSES check_comment yet trips rule 5 (proven by
     # the report-only case just above): em dash + 'genuinely' + antithesis. The
@@ -4569,6 +4743,97 @@ try:
           len(_e5) == 2 and "RULE5 FLAGS" not in _fam5, _fam5)
 finally:
     _gen217.complete_json = _o_r5wire
+
+# --- stop-slop: report-only intensifier-adverb flags (slop_flags) ------------
+# REPORT-ONLY, same contract as rule5_flags: these never gate, so the paired
+# assertion is that check_comment() still PASSES the same text. Each positive
+# case is the red-green pair for one detection path; the negative cases pin the
+# proxy's deliberate scope (adverbs only; "genuinely" owned by rule5).
+from src.mechanical_checks import slop_flags as _slop
+
+check("slop: clean text produces no flags",
+      _slop("The rollout is real and most districts stop at the training day.") == [])
+check("slop: 'actually' is flagged",
+      _slop("The follow-through is where it actually slips away.") == ["adverb: actually"])
+check("slop: 'just' is flagged",
+      _slop("It is just about what holds after the coaches leave.") == ["adverb: just"])
+check("slop: distinct adverbs each flag once, in order of appearance",
+      _slop("It really is just the same problem.") == ["adverb: really", "adverb: just"])
+check("slop: a repeated adverb is reported once, not per-occurrence",
+      _slop("just this, just that, just the other thing") == ["adverb: just"])
+check("slop: 'genuinely' is NOT a slop flag (rule5 owns it; one tell one home)",
+      _slop("This is a genuinely hard problem.") == [])
+check("slop: report-only -- check_comment still PASSES text a slop flag fires on (never a gate)",
+      check_comment(_p59_base + " The follow-through is where it actually slips over time.").ok,
+      str(check_comment(_p59_base + " The follow-through is where it actually slips over time.").failures))
+# Wiring, BEHAVIOURALLY: same mocked-seam technique as the rule5 block above --
+# assert the report-only SLOP FLAGS segment appears on family_note when an
+# accepted comment carries an intensifier adverb, and does NOT when the batch is
+# clean. Delete the slop block from generate_comments and the positive case
+# flips red; make the segment unconditional and the negative case flips red.
+_o_slopwire = _gen217.complete_json
+try:
+    _sl_cfg = _NS2(regen_max_cycles=2, stance_critique_enabled=False)
+    _sl_rows = [_srow("https://x/sl-1"), _srow("https://x/sl-2")]
+    _sl_clean = (_p59_base + " The part I keep circling is what holds once the "
+                 "coaches leave the building for good.")
+    _sl_adverb = (_p59_base + " The follow-through is where it actually slips away "
+                  "once the outside support winds down for the year.")
+    _sl_pos = [{"comment": _sl_clean}, {"comment": _sl_adverb}]
+    _gen217.complete_json = lambda s, u, max_tokens=2000: _sl_pos.pop(0)
+    _e6, _d6, _m6, _p6, _fam6, _v6 = _gen217.generate_comments(_sl_rows, _sl_cfg)
+    check("slop: wiring -- an accepted comment with an intensifier adverb surfaces the SLOP FLAGS segment",
+          len(_e6) == 2 and "SLOP FLAGS (report-only)" in _fam6 and "adverb: actually" in _fam6, _fam6)
+    _sl_clean2 = (_p59_base + " Curious what your strongest sites do differently when "
+                  "the calendar gets tight in the messy middle stretch.")
+    _sl_neg = [{"comment": _sl_clean}, {"comment": _sl_clean2}]
+    _gen217.complete_json = lambda s, u, max_tokens=2000: _sl_neg.pop(0)
+    _e6, _d6, _m6, _p6, _fam6, _v6 = _gen217.generate_comments(_sl_rows, _sl_cfg)
+    check("slop: wiring -- a clean batch produces NO SLOP FLAGS segment (flag-driven, not unconditional)",
+          len(_e6) == 2 and "SLOP FLAGS" not in _fam6, _fam6)
+finally:
+    _gen217.complete_json = _o_slopwire
+
+# --- A1 (#319): saturated-closer avoid-list fed to the generator up front -----
+# The prevention counterpart to check_closer_novelty: hand the generator the
+# closer openings already at the P57 reuse cap so it dodges a guaranteed drop on
+# attempt 0 instead of burning a regen rediscovering each dead stem. The gate is
+# unchanged -- these checks pin that the RIGHT set is computed and that it
+# actually reaches the prompt (census-driven, not always-on).
+from src.mechanical_checks import saturated_closers as _sat
+from src import generation as _genA1
+
+check("A1: saturated_closers returns only bigrams at/over the cap, worst-first",
+      _sat({"what have": 2, "curious what": 1, "when you": 3}) == ["when you", "what have"])
+check("A1: a bigram below the cap is not saturated", _sat({"a b": 1}) == [])
+check("A1: an empty census yields no saturated openings", _sat({}) == [])
+check("A1: the cap is honoured (max_reuse=3 spares a 2-use bigram)",
+      _sat({"what have": 2, "when you": 3}, max_reuse=3) == ["when you"])
+# Wiring, BEHAVIOURALLY: capture the user message _generate_one sends and assert
+# the avoid clause (naming the dead bigram) is PRESENT for a saturated census and
+# ABSENT for a clean one. Same mocked-seam technique as the rule5/P56 blocks;
+# delete the avoid_clause and the positive check flips red, make it unconditional
+# and the negative check flips red.
+_o_a1 = _genA1.complete_json
+try:
+    _a1_cfg = _NS2(regen_max_cycles=2, stance_critique_enabled=False)
+    _a1_rows = [_srow("https://x/a1-1")]
+    _a1_good = _p59_base + " The part I keep circling is what holds once the coaches leave."
+    _a1_cap = {}
+    def _a1_mock(s, u, max_tokens=2000):
+        _a1_cap["user"] = u
+        return {"comment": _a1_good}
+    _genA1.complete_json = _a1_mock
+    _genA1.generate_comments(_a1_rows, _a1_cfg, prior_closers={"what have": 2})
+    check("A1: wiring -- a saturated census puts the avoid-list (with the dead bigram) in the prompt",
+          "AVOID opening your closing sentence" in _a1_cap.get("user", "")
+          and '"what have..."' in _a1_cap.get("user", ""), _a1_cap.get("user", "")[-160:])
+    _a1_cap.clear()
+    _genA1.generate_comments(_a1_rows, _a1_cfg, prior_closers={})
+    check("A1: wiring -- a clean census adds NO avoid-list (clause is census-driven, not always-on)",
+          "AVOID opening your closing sentence" not in _a1_cap.get("user", ""), _a1_cap.get("user", "")[-160:])
+finally:
+    _genA1.complete_json = _o_a1
 
 # --- #221, from #220: non-fatal SOFT word cap (95) ---------------------------
 # Pure seam first: over_soft_length is a plain word-count predicate and the
@@ -4622,7 +4887,7 @@ check("soft-cap fixture: _hard_fail genuinely fails a hard check (P27)",
 
 _o_soft = _gen217.complete_json
 try:
-    _soft_cfg = _NS2(regen_max_cycles=2)
+    _soft_cfg = _NS2(regen_max_cycles=2, stance_critique_enabled=False)
 
     # 1. long -> short on repair: attempt 0 returns the over-soft hard-clean
     #    draft (routed to repair, not accepted, not dropped); attempt 1 (the
@@ -4765,7 +5030,7 @@ try:
           and len({s for s in _p101_sigs}) == 4,
           [(check_comment(c).failures, _csig(c)) for c in _p101_batch])
 
-    _p101_cfg = _NS2(regen_max_cycles=2)
+    _p101_cfg = _NS2(regen_max_cycles=2, stance_critique_enabled=False)
     _p101_calls.clear()
     _gen.complete_json = _p101_cj(
         [{"comment": c, "closer_move": 3} for c in _p101_batch])
@@ -5415,13 +5680,15 @@ finally:
 # query gone, maxPosts still 20), which should only ever change deliberately.
 _lane_label, _lane_q, _lane_ov = _ap.LANES[0]
 
-check("lane: four lanes ship -- A (literacy/mandate) + V2P (P1+P2 depth, #388) "
-      "+ V2 (Literacy+P3 remainder, #312/#388) + PW (profile watchlist, #343 T6)",
-      len(_ap.LANES) == 4
+check("lane: five lanes ship -- A (literacy/mandate) + V2P (P1+P2 depth, #388) "
+      "+ V2 (Literacy+P3 remainder, #312/#388) + PW (profile watchlist, #343 T6) "
+      "+ PWC (cluster ed-org leaders, T5-4)",
+      len(_ap.LANES) == 5
       and _ap.lane_id_of(_ap.LANES[0][0]) == "A"
       and _ap.lane_id_of(_ap.LANES[1][0]) == "V2P"
       and _ap.lane_id_of(_ap.LANES[2][0]) == "V2"
-      and _ap.lane_id_of(_ap.LANES[3][0]) == "PW",
+      and _ap.lane_id_of(_ap.LANES[3][0]) == "PW"
+      and _ap.lane_id_of(_ap.LANES[4][0]) == "PWC",
       str([l[0] for l in _ap.LANES]))
 check("lane: override pins code 67", _lane_ov == {"authorsIndustryId": ["67"]}, str(_lane_ov))
 check("lane: 31 queries (18 shipped + P86's 13 candidates on trial)",
@@ -5479,11 +5746,11 @@ check("B7: ceiling exceeds the theoretical max",
       _ap.b7_ceiling() > _ap.theoretical_max_records(),
       f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
 check("B7: theoretical max sums each lane's own cap -- lane A (31 x 20) + V2P "
-      "(28 x 10, #388) + V2 (43 x 3) + PW (20 x 3)",
+      "(28 x 10, #388) + V2 (43 x 3) + PW (12 x 3) + PWC (8 x 3, T5-4)",
       _ap.theoretical_max_records()
       == len(_lane_q) * _ap.BASE_INPUT["maxPosts"]
          + len(_ap.V2_P1P2_QUERIES) * 10 + len(_ap.V2_REMAINDER_QUERIES) * 3
-         + len(_ap.PW_AUTHOR_URLS) * 3,
+         + len(_ap.PW_AUTHOR_URLS) * 3 + len(_ap.PWC_AUTHOR_URLS) * 3,
       str(_ap.theoretical_max_records()))
 # A legitimately-large live cycle must sit under the ceiling -- otherwise B7
 # trips by design on a healthy run.
@@ -5601,9 +5868,9 @@ check("B7: shipped bound restored after the override cases -- lane A 620 + V2P 2
 
 # ACTIVE: the live config is lane A + V2P + V2 + PW (#388/#343 T6). If V2_LANE is
 # ever re-commented, theoretical_max/live_queries drop back and these fail loudly.
-check("V2 active: V2_LANE IS in the live LANES list (4 lanes: A + V2P + V2 + PW)",
-      _ap.V2_LANE in _ap.LANES and len(_ap.LANES) == 4, str(len(_ap.LANES)))
-check("V2 active: the live query count and B7 bound include the V2P + V2 + PW arms",
+check("V2 active: V2_LANE IS in the live LANES list (5 lanes: A + V2P + V2 + PW + PWC)",
+      _ap.V2_LANE in _ap.LANES and len(_ap.LANES) == 5, str(len(_ap.LANES)))
+check("V2 active: the live query count and B7 bound include the V2P + V2 + PW + PWC arms",
       _ap.theoretical_max_records() == 1089 and _ap.b7_ceiling() == 1470,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
@@ -5890,27 +6157,29 @@ check("V2 taxonomy: Other is the only Inactive lane",
 # (PW) = 1089, NOT (31+71)x20 = 2040. The remainder stays cost-fit at depth 3.
 check("V2 cost-fit: the V2 override carries maxPosts 3, applied lane-wide (#309/#312)",
       _ap.V2_LANE[2].get("maxPosts") == 3, str(_ap.V2_LANE[2]))
-check("V2 active: theoretical_max is 31x20 + 28x10 + 43x3 + 20x3 = 1089 (lane A at "
-      "BASE maxPosts 20, V2P at 10, V2 + PW cost-fit at maxPosts 3)",
-      _ap.theoretical_max_records() == 31 * 20 + 28 * 10 + 43 * 3 + 20 * 3
+check("V2 active: theoretical_max is 31x20 + 28x10 + 43x3 + 12x3 + 8x3 = 1089 (lane A "
+      "at BASE maxPosts 20, V2P at 10, V2 + PW + PWC cost-fit at maxPosts 3; PW 12 + "
+      "PWC 8 = the pre-T5-4 20-author footprint)",
+      _ap.theoretical_max_records() == 31 * 20 + 28 * 10 + 43 * 3 + 12 * 3 + 8 * 3
       and _ap.theoretical_max_records() == 1089,
       str(_ap.theoretical_max_records()))
 check("V2 active: B7 ceiling still clears the raised bound",
       _ap.b7_ceiling() > _ap.theoretical_max_records(),
       f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
 # DEACTIVATION: re-commenting V2_LANE (removing it from LANES) drops the bound
-# by V2's 129 (43 x 3), leaving lane A (620) + V2P (280) + PW (60) = 960 -- the
-# one-line revert path, proven then restored. (V2P is a separate #388 line.)
+# by V2's 129 (43 x 3), leaving lane A (620) + V2P (280) + PW (36) + PWC (24) = 960
+# -- the one-line revert path, proven then restored. (V2P is a separate #388 line;
+# PW+PWC = the 60-record watchlist footprint since T5-4 split it 12/8.)
 _o_lanes_v2 = list(_ap.LANES)
 try:
     _ap.LANES[:] = [_l for _l in _ap.LANES if _l is not _ap.V2_LANE]
-    check("V2 deactivation: removing V2_LANE drops its 129, leaving A + V2P + PW = 960",
-          len(_ap.LANES) == 3 and _ap.theoretical_max_records() == 960,
+    check("V2 deactivation: removing V2_LANE drops its 129, leaving A + V2P + PW + PWC = 960",
+          len(_ap.LANES) == 4 and _ap.theoretical_max_records() == 960,
           str((len(_ap.LANES), _ap.theoretical_max_records())))
 finally:
     _ap.LANES[:] = _o_lanes_v2
-check("V2 active: LANES restored to all four lanes after the deactivation probe",
-      len(_ap.LANES) == 4 and _ap.theoretical_max_records() == 1089,
+check("V2 active: LANES restored to all five lanes after the deactivation probe",
+      len(_ap.LANES) == 5 and _ap.theoretical_max_records() == 1089,
       str(len(_ap.LANES)))
 
 # --- V2P P1+P2 DEPTH LANE, ACTIVE [#388] ------------------------------------
@@ -6267,6 +6536,32 @@ check("verifier gate: independent of generation_enabled",
       and _Cfg(raw={"generation_enabled": "FALSE", "verifier_enabled": "TRUE"}).verifier_enabled is True)
 check("verifier gate: does not perturb generation_enabled's own default",
       _Cfg(raw={"verifier_enabled": "FALSE"}).generation_enabled is True)
+
+# ---- pacing_enabled: the generation-pacing on/off switch [Option 2, #319] ----
+# Default TRUE (fail-open toward the spend-SAVING paced behaviour), parsed the
+# SAME way as generation_enabled/verifier_enabled -- only the exact word FALSE
+# turns pacing off, so a blank/typo/partial read leaves it ON rather than
+# silently feeding the full cap and burning regen budget. Asserted from the same
+# angles as those two gates.
+check("pacing gate: MISSING key means ENABLED (fail-open, pacing stays ON)",
+      _Cfg(raw={}).pacing_enabled is True)
+check("pacing gate: blank cell means ENABLED (a cleared cell is not an OFF)",
+      _Cfg(raw={"pacing_enabled": ""}).pacing_enabled is True)
+check("pacing gate: whitespace-only cell means ENABLED",
+      _Cfg(raw={"pacing_enabled": "   "}).pacing_enabled is True)
+check("pacing gate: 'FALSE' disables pacing (feed the full cap)",
+      _Cfg(raw={"pacing_enabled": "FALSE"}).pacing_enabled is False)
+check("pacing gate: lowercase 'false' disables (operators type by hand)",
+      _Cfg(raw={"pacing_enabled": "false"}).pacing_enabled is False)
+check("pacing gate: ' False ' with padding disables (Sheets pads)",
+      _Cfg(raw={"pacing_enabled": " False "}).pacing_enabled is False)
+check("pacing gate: 'TRUE' enables",
+      _Cfg(raw={"pacing_enabled": "TRUE"}).pacing_enabled is True)
+# A typo must not silently switch to feeding the full cap; only exact FALSE does.
+check("pacing gate: a typo ('off') does NOT disable -- only FALSE does",
+      _Cfg(raw={"pacing_enabled": "off"}).pacing_enabled is True)
+check("pacing gate: '0' does NOT disable",
+      _Cfg(raw={"pacing_enabled": "0"}).pacing_enabled is True)
 
 # ---- verifier_enabled gate, tested against the REAL verifier.run() ----
 # Deliberately NOT going through tests_main_integration.py's mocked daily()
@@ -8794,11 +9089,11 @@ try:
     _qc = _derived_counts()
     check("surface_preflight query_count_claims: the derived counts are COMPUTED "
           "from the real lists, not mirrored arithmetic -- live_queries is what "
-          "LANES actually holds (lane A's four sublists + the V2 arm + the PW arm's "
-          "author URLs, #343 T6)",
+          "LANES actually holds (lane A's four sublists + the V2 arm + the PW and "
+          "PWC arms' author URLs, #343 T6 / T5-4)",
           _qc["live_queries"] == _qc["tier1_queries"] + _qc["tier2_queries"]
           + _qc["mandate_queries"] + _qc["candidate_queries"] + _qc["v2_queries"]
-          + len(_qc_ap.PW_AUTHOR_URLS),
+          + len(_qc_ap.PW_AUTHOR_URLS) + len(_qc_ap.PWC_AUTHOR_URLS),
           str(_qc))
 
     _qc_ok = f"# count: live_queries = {_qc['live_queries']}\n"
@@ -12308,9 +12603,9 @@ check("RUN_LOG_COST_COLUMNS: exactly the six names, in the biller-first order "
       _RLCC == ("cost_apify", "cost_scoring", "cost_generation",
                 "cost_verifier", "cost_per_post", "cost_total"),
       _RLCC)
-check("RUN_LOG_WIDTH is 32 (26 original + the six cost columns), DERIVED not "
-      "a second literal that could drift from RUN_LOG_COST_COLUMNS",
-      _rl.RUN_LOG_WIDTH == 32 == 26 + len(_RLCC), _rl.RUN_LOG_WIDTH)
+check("RUN_LOG_WIDTH is 33 (26 original + the six cost columns + Regen_Dropped, "
+      "#319), DERIVED not a second literal that could drift from RUN_LOG_COST_COLUMNS",
+      _rl.RUN_LOG_WIDTH == 33 == 26 + len(_RLCC) + 1, _rl.RUN_LOG_WIDTH)
 
 _o_ar_rl = sheets.append_rows
 _rl_captured = {}
@@ -12331,11 +12626,11 @@ try:
         offenders="", notes="test notes",
     )
     _rl_row = _rl_captured["rows"][0]
-    check("run_log.append: writes to Run_Log with expected_width == RUN_LOG_WIDTH (32)",
-          _rl_captured["tab"] == "Run_Log" and _rl_captured["expected_width"] == 32,
+    check("run_log.append: writes to Run_Log with expected_width == RUN_LOG_WIDTH (33)",
+          _rl_captured["tab"] == "Run_Log" and _rl_captured["expected_width"] == 33,
           _rl_captured)
-    check("run_log.append: the row is exactly 32 cells wide",
-          len(_rl_row) == 32, len(_rl_row))
+    check("run_log.append: the row is exactly 33 cells wide",
+          len(_rl_row) == 33, len(_rl_row))
     # Regression: the ORIGINAL 26 cells, unchanged and in order.
     _rl_expected_head = [
         "2026-08-21", "OK", "A: test lane",
@@ -12352,12 +12647,46 @@ try:
     ]
     check("run_log.append: the original 26 cells are byte-for-byte unchanged by the widening",
           _rl_row[:26] == _rl_expected_head, _rl_row[:26])
-    check("run_log.append: the six trailing cells are blank placeholders, one per "
-          "RUN_LOG_COST_COLUMNS, in order",
+    check("run_log.append: the six trailing cost cells are blank placeholders, one "
+          "per RUN_LOG_COST_COLUMNS, in order",
           _rl_row[26:32] == [""] * 6 and len(_rl_row[26:32]) == len(_RLCC),
           _rl_row[26:32])
+    # Regen_Dropped (#319): the 33rd cell (0-based index 32). With no "dropped"
+    # key in counts, it is BLANK -- "not reported", distinct from a reported 0.
+    check("run_log.append: the 33rd cell (Regen_Dropped) is blank when counts "
+          "carries no 'dropped' key",
+          _rl_row[32] == "", _rl_row[32])
 finally:
     sheets.append_rows = _o_ar_rl
+
+# --- run_log.append: Regen_Dropped value cases (#319, 2026-09-15) -----------
+# The new trailing column must record len(gen_summary["dropped"]) verbatim:
+# a positive count and a reported 0 are BOTH written as the integer, and a
+# reported 0 stays 0 (never coerced to blank) so Dashboard v2 can tell "the
+# cycle dropped nothing" (0) from "an older/absent write" (blank).
+_o_ar_rl2 = sheets.append_rows
+try:
+    _rl_cap2 = {}
+    sheets.append_rows = lambda tab, rows, expected_width: (
+        _rl_cap2.update(rows=rows), 1)[1]
+    _rl_counts_drop = dict(
+        scraped=100, scored=90, generated=20, dropped=7,
+        actions={"Engage": 4, "Usually Engage": 5, "Monitor": 6, "Skip": 7},
+    )
+    _rl.append(run_date="2026-09-15", cycle_status="OK", lanes="A",
+               counts=_rl_counts_drop, breakers="none",
+               verifier_version="v8", offenders="", notes="")
+    check("run_log.append: Regen_Dropped cell holds the reported drop count",
+          _rl_cap2["rows"][0][32] == 7, _rl_cap2["rows"][0][32])
+
+    _rl_counts_zero = dict(_rl_counts_drop, dropped=0)
+    _rl.append(run_date="2026-09-15", cycle_status="OK", lanes="A",
+               counts=_rl_counts_zero, breakers="none",
+               verifier_version="v8", offenders="", notes="")
+    check("run_log.append: a reported drop count of 0 is written as 0, NOT blank",
+          _rl_cap2["rows"][0][32] == 0, _rl_cap2["rows"][0][32])
+finally:
+    sheets.append_rows = _o_ar_rl2
 
 # --- apify_client.total_usage_usd + run_log.append(apify_cost=...) (#279) --
 # #279 (Apify actual cost -> cost_apify): the summed ACTUAL vendor USD for a
@@ -12396,8 +12725,9 @@ try:
         apify_cost=_ap.total_usage_usd(_ac_runs),
     )
     _rl_row2 = _rl_captured2["rows"][0]
-    check("run_log.append(apify_cost=...): the row is still exactly 32 cells wide",
-          len(_rl_row2) == 32, len(_rl_row2))
+    check("run_log.append(apify_cost=...): the row is still exactly 33 cells wide "
+          "(#319 Regen_Dropped trailing cell, blank here)",
+          len(_rl_row2) == 33, len(_rl_row2))
     check("run_log.append(apify_cost=...): cost_apify cell (index derived from "
           "RUN_LOG_COST_COLUMNS, not hardcoded) holds the summed value",
           _rl_row2[_cost_apify_idx] == str(round(0.00525, 6)), _rl_row2[_cost_apify_idx])
@@ -12814,6 +13144,82 @@ check("recent_scraped_counts: caps at `limit`, keeping the MOST RECENT ones",
 _sv_with_column([])
 check("recent_scraped_counts: empty tab -> []",
       _rl.recent_scraped_counts(10) == [], _rl.recent_scraped_counts(10))
+
+# --- B (#319): generation pacing -- recent_generated_counts + limit_from_survivors
+# Reader: OK-cycle survivor counts (Comments_Generated, column O / index 14),
+# oldest-first, non-OK / blank / non-numeric rows skipped. Offline: sheets.get_values
+# stubbed and restored. limit_from_survivors is PURE (no I/O).
+from src.generation import limit_from_survivors as _lfs, _median as _med
+
+def _gen_rows(pairs):
+    """Stand in for sheets.get_values answering recent_generated_counts' A2:O
+    read: (cycle_status, generated) pairs -> a full-width row with status at
+    index 1 and generated at index 14, matching append()'s column order."""
+    def _row(status, gen):
+        r = ["2026-09-10", status, "lanes"] + [""] * 12
+        r[14] = gen
+        return r
+    sheets.get_values = lambda rng: [_row(s, g) for s, g in pairs]
+
+_gen_saved_gv = sheets.get_values
+try:
+    _gen_rows([("OK", "20"), ("FAILED", "3"), ("OK", ""), ("OK", "13"),
+               ("TRIAGE", "x"), ("OK", "11")])
+    check("recent_generated_counts: OK-cycle numeric survivors only, oldest-first",
+          _rl.recent_generated_counts(10) == [20, 13, 11], _rl.recent_generated_counts(10))
+    _gen_rows([("OK", "30"), ("OK", "25"), ("OK", "20"), ("OK", "13"), ("OK", "11")])
+    check("recent_generated_counts: caps at `limit`, keeping the MOST RECENT ones",
+          _rl.recent_generated_counts(3) == [20, 13, 11], _rl.recent_generated_counts(3))
+    _gen_rows([])
+    check("recent_generated_counts: empty tab -> []",
+          _rl.recent_generated_counts(10) == [], _rl.recent_generated_counts(10))
+finally:
+    sheets.get_values = _gen_saved_gv
+
+# limit_from_survivors (PURE): cold-start -> cap; else clamp(round(margin*median), floor, cap).
+check("B: cold start (< min_history usable cycles) feeds the full cap",
+      _lfs([11, 13], cap=45, min_history=3) == 45)
+check("B: typical diversity-bound survivors pace WELL below the cap",
+      _lfs([20, 17, 13, 11, 13, 11, 11], cap=45) == 20,   # median 13 -> round(16.9)=17 -> floor 20
+      _lfs([20, 17, 13, 11, 13, 11, 11], cap=45))
+check("B: a healthy-diversity run loosens the limit back toward the cap",
+      _lfs([30, 34, 32, 30, 33], cap=45) == 42,            # median 32 -> round(41.6)=42
+      _lfs([30, 34, 32, 30, 33], cap=45))
+check("B: the limit never exceeds the cap", _lfs([50, 60, 55], cap=45) == 45)
+check("B: the floor guards against a throttle spiral (low median still feeds >= floor)",
+      _lfs([5, 6, 7], cap=45) == 20)
+check("B: _median handles even and odd lengths",
+      _med([1, 3]) == 2.0 and _med([1, 2, 3]) == 2.0 and _med([]) == 0.0)
+
+# recommended_limit: pacing_enabled OFF short-circuits to the full cap BEFORE
+# the survivor reader [Option 2, #319]. The stub reader returns low survivors
+# ([5,6,7] -> limit_from_survivors would floor to 20, distinct from the cap 45)
+# AND counts its calls, so the OFF case discriminates a real short-circuit from
+# the fail-open except clause (which ALSO returns the cap): OFF must return the
+# cap WITHOUT reading, while ON must read and pace to the floor.
+from src.generation import recommended_limit as _recl
+_recl_saved_reader = _gen.run_log.recent_generated_counts
+_recl_calls = {"n": 0}
+def _recl_reader():
+    _recl_calls["n"] += 1
+    return [5, 6, 7]   # low survivors -> ON path paces to floor 20, != cap 45
+try:
+    _gen.run_log.recent_generated_counts = _recl_reader
+    _recl_calls["n"] = 0
+    _recl_off = _recl(_NS2(pacing_enabled=False, daily_post_cap=45))
+    check("B: pacing OFF -> recommended_limit returns the full daily_post_cap",
+          _recl_off == 45, _recl_off)
+    check("B: pacing OFF -> the survivor reader is NOT called (short-circuit "
+          "precedes the read, so it is a true no-op)",
+          _recl_calls["n"] == 0, _recl_calls["n"])
+    _recl_calls["n"] = 0
+    _recl_on = _recl(_NS2(pacing_enabled=True, daily_post_cap=45))
+    check("B: pacing ON -> recommended_limit reads survivors and paces below "
+          "the cap (control: the OFF path is a genuine short-circuit, not a "
+          "no-op that pacing would reach anyway)",
+          _recl_on == 20 and _recl_calls["n"] == 1, (_recl_on, _recl_calls["n"]))
+finally:
+    _gen.run_log.recent_generated_counts = _recl_saved_reader
 
 # --- the SCRAPE_REGIME_START cutoff ----------------------------------------
 # The 2026-08-11 incident this exists for: pre-08-05 cycles ran postedLimit=
@@ -14361,13 +14767,25 @@ check("config default posting_window reaches ~midnight ET (>= 950 min) after "
       "the 2026-08-04 extension",
       _pwd_default_min >= 950, (_pwd_default, _pwd_default_min))
 
-# Pins the limitation the 23:59 default exists to dodge. This documents current
-# behaviour, it does not endorse it: if _inside_window is ever made wrap-aware,
-# this check SHOULD fail and be deleted in the same commit.
-check("_inside_window has NO midnight wrap: end 00:00 yields an empty window "
-      "for the entire day (this is why config.py uses 23:59, not 00:00)",
-      _pwd_minutes_inside(("08:00", "00:00")) == 0,
+# _inside_window is WRAP-AWARE as of 2026-09-13 (it replaced the no-midnight-wrap
+# behaviour these checks used to pin). A window whose end is at/earlier than its
+# start crosses midnight and covers the overnight hours a same-day comparison
+# excluded. Mutation-verified: dropping the wrap branch (return the bare
+# start<=now<=end) drives the 24h and the 08:00->00:00 counts to their non-wrap
+# values (1170 and 0), failing both checks below; the normal-window check stays
+# green (it never exercises the wrap branch).
+check("_inside_window wrap: 04:30->04:29 is a FULL 24h window (anchored at 04:30 ET)",
+      _pwd_minutes_inside(("04:30", "04:29")) == 1440,
+      _pwd_minutes_inside(("04:30", "04:29")))
+check("_inside_window wrap: an overnight instant (02:00) is INSIDE the 04:30->04:29 window",
+      _poster._inside_window(_PwdCfg(("04:30", "04:29")),
+                             _PW_NOW.replace(hour=2, minute=0, second=0, microsecond=0)) is True)
+check("_inside_window wrap: 08:00->00:00 wraps to a non-empty window (no longer the empty one 23:59 dodged)",
+      _pwd_minutes_inside(("08:00", "00:00")) == 961,
       _pwd_minutes_inside(("08:00", "00:00")))
+check("_inside_window normal (start < end) is unchanged: 08:00->20:00 = 721 min, no wrap",
+      _pwd_minutes_inside(("08:00", "20:00")) == 721,
+      _pwd_minutes_inside(("08:00", "20:00")))
 # --- rescore_sample.extended_refusal: extended mode refuses loudly instead ---
 # --- of silently no-opping now that extended_only_keys() is empty -----------
 check("rescore_sample.extended_refusal: extended=False never refuses, "
@@ -14401,12 +14819,14 @@ check("rescore_sample.extended_refusal: does NOT refuse when extra_keys is "
 # call load_roster() or touch a sheet. ----
 
 check("ACCOUNTS schema: tab name is 'Accounts'", ACCOUNTS_TAB == "Accounts")
-check("ACCOUNTS schema: 12 columns in the documented order (stage 7b "
-      "2026-08-14 widened 7 -> 11; Connect_Daily_Cap appended 2026-09-12 -> 12)",
+check("ACCOUNTS schema: 13 columns in the documented order (stage 7b "
+      "2026-08-14 widened 7 -> 11; Connect_Daily_Cap appended 2026-09-12 -> 12; "
+      "Reply_Daily_Cap appended 2026-09-13 -> 13)",
       ACCOUNTS_COLUMNS == ["Account_ID", "Display_Name", "Public_Identifier",
                             "Enabled", "Daily_Cap", "Weekend_Cap", "Notes",
                             "Priority", "Hourly_Cap", "Max_Per_Wake",
-                            "Ramp_Start_Date", "Connect_Daily_Cap"],
+                            "Ramp_Start_Date", "Connect_Daily_Cap",
+                            "Reply_Daily_Cap"],
       str(ACCOUNTS_COLUMNS))
 check("ACCOUNTS schema: Schema instance built from ACCOUNTS_COLUMNS",
       ACCOUNTS.columns == tuple(ACCOUNTS_COLUMNS))
@@ -14548,6 +14968,23 @@ _pa_connect = parse_roster([
 check("parse_roster: Connect_Daily_Cap='9' parses to int 9, distinct from Daily_Cap=5",
       _pa_connect[0].connect_daily_cap == 9 and _pa_connect[0].daily_cap == 5,
       str(_pa_connect[0]))
+# parse_roster: Reply_Daily_Cap (col M, 2026-09-13) -- read when present, None
+# when blank/omitted (padded, never 0), independent of Daily_Cap and
+# Connect_Daily_Cap so all three lane caps are distinct on one row.
+check("parse_roster: blank/omitted Reply_Daily_Cap -> None (padded, not 0)",
+      _pa_blank_new[0].reply_daily_cap is None and _pa_connect[0].reply_daily_cap is None,
+      (str(_pa_blank_new[0]), str(_pa_connect[0])))
+_pa_reply = parse_roster([
+    ["acct-9", "Adam Spencer", "adam", "TRUE", "5", "5", "n", "3", "", "", "", "9", "15"],
+])
+check("parse_roster: Reply_Daily_Cap='15' parses to int 15, distinct from "
+      "Daily_Cap=5 and Connect_Daily_Cap=9",
+      _pa_reply[0].reply_daily_cap == 15 and _pa_reply[0].connect_daily_cap == 9
+      and _pa_reply[0].daily_cap == 5, str(_pa_reply[0]))
+check("parse_roster: Reply_Daily_Cap='0' -> 0, NOT None (a real 'no replies "
+      "today' override, distinct from unset)",
+      parse_roster([["a", "", "", "TRUE", "", "", "", "", "", "", "", "", "0"]])[0].reply_daily_cap == 0,
+      "0 collapsed to None")
 
 # parse_roster: a short row (only 7 cells, matching the OLD width) still
 # pads correctly and leaves the four new fields None -- backward
@@ -15186,11 +15623,15 @@ _canary_yml = open(".github/workflows/poster-canary.yml", encoding="utf-8").read
 # the canary silently never fires and every tick dispatches the poster.
 check("worker.js canary cron prefix '20 5 ' matches a cron in wrangler.toml",
       '"20 5 * * *"' in _wrangler and 'event.cron.startsWith("20 5 ")' in _workerjs)
-# The UTC hour span must cover the ET posting window in BOTH EDT and EST.
-# poster.yml already got this right; the Worker has to agree or it dispatches
-# into hours the poster will exit as out-of-window.
-check("wrangler.toml poster cron spans the same UTC hours as poster.yml",
-      "12-23,0-4" in _wrangler and "12-23,0-4" in _poster_yml)
+# The poster cron must cover the ET posting window in BOTH EDT and EST. Since
+# poster.yml's GitHub schedule was stripped (Cloudflare-only, 2026-09-13), the
+# window lives ONLY in wrangler.toml's poster cron -- assert it there. The window
+# is now 24h (wrap-aware, 04:30->04:29 ET, 2026-09-13), so the poster must wake
+# every hour of the UTC day; the :30 minute keeps the tick off daily-cycle (08:05)
+# and detection (08:00) and lands the 04:30-ET anchor wake cleanly in both DST
+# offsets (08:30 UTC EDT / 09:30 UTC EST).
+check("wrangler.toml poster cron wakes hourly across all 24h (24h posting window)",
+      "30 0-23 * * *" in _wrangler)
 # GitHub rejects API calls with no User-Agent, as a 403 that reads like a
 # permissions failure. Workers set no default UA.
 check("worker.js sends a User-Agent header",
@@ -15224,6 +15665,48 @@ check("poster-canary.yml grants actions: read and issues: write",
 # The 15-minute timeout killed two runs that never got a runner (2026-08-06).
 check("poster.yml timeout-minutes is 30, not the 15 that killed queuing runs",
       "timeout-minutes: 30" in _poster_yml and "timeout-minutes: 15" not in _poster_yml)
+
+# ---- Cloudflare-only scheduling / fan-out [2026-09-13] ---------------------
+# GitHub `schedule:` crons were stripped from every Worker-driven workflow --
+# GitHub's scheduled runs fired late/dropped (the daily slot up to ~5h late).
+# Cloudflare's Worker is now the SOLE scheduler; poster-canary keeps its one cron
+# as the dead-man's-switch. Each stripped workflow must keep workflow_dispatch
+# (so the Worker can still trigger it) and carry no cron. Mutation: re-add a cron
+# to any of these -> its named check fails.
+_FANOUT_STRIPPED = ["poster", "daily_cycle", "detect_replies", "account-monitor",
+    "auto-reply-live", "generate_replies", "connection-queue-log", "v2-census",
+    "refresh-health", "quote-census", "thesis-census", "auto-connect-live"]
+for _wf in _FANOUT_STRIPPED:
+    _wf_txt = open(f".github/workflows/{_wf}.yml", encoding="utf-8").read()
+    check(f"{_wf}.yml: GitHub schedule cron stripped (Cloudflare is sole scheduler)",
+          "cron:" not in _wf_txt and "schedule:" not in _wf_txt)
+    check(f"{_wf}.yml: workflow_dispatch kept so the Worker can still trigger it",
+          "workflow_dispatch:" in _wf_txt)
+# The watchdog is the ONE cron that stays -- it is the only thing that catches a
+# dead Worker (the Worker cannot detect its own death). A future strip fails here.
+check("poster-canary.yml KEEPS its GitHub cron (the sole watchdog)",
+      "cron:" in _canary_yml)
+# Each fan-out workflow: a wrangler var names its file AND worker.js dispatches
+# that var. Mutation: drop a var, or its dispatch line, -> the pair fails by name.
+_FANOUT_VARS = {
+    "GENREPLIES_WORKFLOW": "generate_replies.yml",
+    "REPLY_WORKFLOW": "auto-reply-live.yml",
+    "CONNQUEUE_WORKFLOW": "connection-queue-log.yml",
+    "V2CENSUS_WORKFLOW": "v2-census.yml",
+    "REFRESHHEALTH_WORKFLOW": "refresh-health.yml",
+    "QUOTECENSUS_WORKFLOW": "quote-census.yml",
+    "THESISCENSUS_WORKFLOW": "thesis-census.yml",
+}
+for _fo_var, _fo_file in _FANOUT_VARS.items():
+    check(f"wrangler.toml declares {_fo_var} = {_fo_file}",
+          _fo_var in _wrangler and f'"{_fo_file}"' in _wrangler)
+    check(f"worker.js dispatches env.{_fo_var}",
+          f"env.{_fo_var}" in _workerjs)
+# The fan-out cadence guards are clock-derived and fail-closed like the connector:
+# a garbage event.scheduledTime -> getUTCHours()/getUTCDay() NaN -> every guard
+# false -> skip (never a surprise dispatch).
+check("worker.js fan-out derives hour+weekday from event.scheduledTime",
+      "getUTCHours()" in _workerjs and "getUTCDay()" in _workerjs)
 
 # ---- P78 anti-drift: docs/scoring_mechanism_map.md's "Author weekly cap" ----
 # guards-table row must name the function, not a line number that WILL drift.
@@ -18565,6 +19048,8 @@ check("auto_connect.is_send_ready: blank draft -> False",
 from src.auto_connect import is_already_invited_error as _iaie, ALREADY_INVITED_STATUS as _AIS
 check("auto_connect.is_already_invited_error: a cannot_resend_yet message -> True",
       _iaie('Unipile returned 422 inviting X: {"type":"errors/cannot_resend_yet","title":"Cannot resend yet"}') is True)
+check("auto_connect.is_already_invited_error: an already_invited_recently message -> True (#442 loop fix, live 422 row 208 2026-09-13)",
+      _iaie('Unipile returned 422 inviting X: {"status":422,"type":"errors/already_invited_recently","title":"Should delay new invitation to this recipient"}') is True)
 check("auto_connect.is_already_invited_error: an unrelated error -> False (still alerts)",
       _iaie("Unipile returned 500 errors/provider_error") is False)
 check("auto_connect.is_already_invited_error: empty/None -> False",
@@ -18714,6 +19199,16 @@ def _rrow(r, status, sent, acct="A"):
 _rp = _rsel([_rrow(2, "ready", ""), _rrow(3, "ready", ""), _rrow(4, "", "")], _d3(2026, 9, 9), daily_cap=5)
 check("auto_reply.select: ready rows, NO person-dedup (same provider both kept), excludes non-ready",
       [p["_sheet_row"] for p in _rp["picks"]] == [2, 3], [p["_sheet_row"] for p in _rp["picks"]])
+# select: per-account Reply_Daily_Cap (Accounts tab col M) overrides the global
+# daily_cap; an account absent from the map falls to the default (fail-open).
+# Here account B is capped at 1 while A (absent) uses the global default of 5.
+_rp_caps = _rsel(
+    [_rrow(2, "ready", "", acct="A"), _rrow(3, "ready", "", acct="A"),
+     _rrow(4, "ready", "", acct="B"), _rrow(5, "ready", "", acct="B")],
+    _d3(2026, 9, 9), daily_cap=5, caps_by_account={"B": 1})
+check("auto_reply.select: caps_by_account caps B at 1, A (absent) uses global default",
+      [p["_sheet_row"] for p in _rp_caps["picks"]] == [2, 3, 4],
+      [p["_sheet_row"] for p in _rp_caps["picks"]])
 from src.config import Config as _Cfg  # real Config -- module-level _Cfg is shadowed by a fake class earlier
 check("Config.autosend_reply: missing key defaults OFF (fail-closed)",
       _Cfg(raw={}).autosend_reply is False, _Cfg(raw={}).autosend_reply)
@@ -18951,6 +19446,194 @@ try:
 except RuntimeError as _cqe:
     _cq_raised = "401" in str(_cqe)
 check("unipile list_invitations_sent: non-2xx raises RuntimeError with the status", _cq_raised is True)
+
+# ---- Do_Not_Comment denylist (T2) ----
+from src import denylist as _dl
+from src.core import CS_SUPPRESSED_DENYLIST as _CS_DNC
+from src.auto_reply import select as _ar_select
+from src.auto_connect import select as _ac_select
+from src.scoring import AUTHOR_LI_HANDLE_RE as _sc_handle_re
+
+# PARITY GUARD: denylist's handle regex must stay byte-identical to the one
+# scoring._author_key uses, or OUTBOUND denylist matching and the weekly cap
+# would key on different identities after a LinkedIn URL-shape change (the
+# duplicated-but-must-agree drift the standards review flagged). The docstring
+# ASSERTS the mirror; this pins it.
+check("dnc handle regex parity with scoring._author_key",
+      _dl._HANDLE_RE.pattern == _sc_handle_re.pattern,
+      f"{_dl._HANDLE_RE.pattern!r} vs {_sc_handle_re.pattern!r}")
+
+# normalize_handle: full URL, bare handle, query/fragment, uppercase, blank
+check("dnc normalize full url", _dl.normalize_handle("https://www.linkedin.com/in/Malia-Hollowell/") == "malia-hollowell")
+check("dnc normalize bare handle", _dl.normalize_handle("Malia-Hollowell") == "malia-hollowell")
+check("dnc normalize query/frag stripped", _dl.normalize_handle("https://linkedin.com/in/malia-hollowell?x=1") == "malia-hollowell")
+check("dnc normalize blank -> ''", _dl.normalize_handle("") == "" and _dl.normalize_handle(None) == "")
+
+# from_values: skips header, builds BOTH sets, drops blanks
+_dl_vals = [
+    ["Handle", "Provider_ID", "Name", "Reason", "Date_Added"],
+    ["https://www.linkedin.com/in/malia-hollowell/", "", "Malia Hollowell", "Derek", "2026-09-18"],
+    ["", "PID_XYZ", "No Handle Person", "", ""],
+    ["", "", "junk row", "", ""],
+]
+_dl_built = _dl.from_values(_dl_vals)
+check("dnc from_values handle set", _dl_built.handles == frozenset({"malia-hollowell"}))
+check("dnc from_values provider set", _dl_built.providers == frozenset({"PID_XYZ"}))
+check("dnc from_values drops blank-only row", ("" not in _dl_built.handles) and ("" not in _dl_built.providers))
+check("dnc EMPTY is falsy", not _dl.EMPTY)
+check("dnc built is truthy", bool(_dl_built))
+
+# row_denied: by handle, by provider, no-match, blank identity never matches
+check("dnc row_denied by handle", _dl_built.row_denied({"Author_LI_URL": "https://www.linkedin.com/in/malia-hollowell", "Author_Provider_ID": ""}))
+check("dnc row_denied by provider", _dl_built.row_denied({"Author_LI_URL": "", "Author_Provider_ID": "PID_XYZ"}))
+check("dnc row_denied no match", not _dl_built.row_denied({"Author_LI_URL": "https://www.linkedin.com/in/someone-else", "Author_Provider_ID": "PID_OTHER"}))
+check("dnc row_denied blank identity never matches", not _dl_built.row_denied({"Author_LI_URL": "", "Author_Provider_ID": ""}))
+check("dnc EMPTY denies nobody", not _dl.EMPTY.row_denied({"Author_LI_URL": "https://www.linkedin.com/in/malia-hollowell", "Author_Provider_ID": "PID_XYZ"}))
+
+# apply (OUTBOUND): denied rows -> Suppressed_Do_Not_Comment; count = only rows that were still live
+_dl_rows = [
+    {"Author_LI_URL": "https://www.linkedin.com/in/malia-hollowell", "Author_Provider_ID": "", "Comment_Status": CS_NOT_QUEUED, "Suppression_Reason": ""},
+    {"Author_LI_URL": "https://www.linkedin.com/in/keep-me", "Author_Provider_ID": "", "Comment_Status": CS_NOT_QUEUED, "Suppression_Reason": ""},
+    {"Author_LI_URL": "", "Author_Provider_ID": "PID_XYZ", "Comment_Status": _CS_SAC, "Suppression_Reason": "cap"},
+]
+_dl_n = _dl.apply(_dl_rows, _dl_built)
+check("dnc apply suppresses denied handle row", _dl_rows[0]["Comment_Status"] == _CS_DNC)
+check("dnc apply leaves non-denied untouched", _dl_rows[1]["Comment_Status"] == CS_NOT_QUEUED)
+check("dnc apply reclassifies an already-capped denied row too", _dl_rows[2]["Comment_Status"] == _CS_DNC)
+check("dnc apply counts only rows still live (1, not the already-capped one)", _dl_n == 1, str(_dl_n))
+check("dnc apply EMPTY is a no-op", _dl.apply([{"Author_LI_URL": "https://www.linkedin.com/in/malia-hollowell", "Comment_Status": CS_NOT_QUEUED}], _dl.EMPTY) == 0)
+
+# INBOUND: both selectors drop a denied author; default None is byte-identical
+_dnc_today = date(2026, 9, 18)
+_ar_rows = [
+    {"Reply_Status": "ready", "Reply_Draft": "hi", "Reply_Sent_Date": "", "Posted_By_Account": "acct1", "Author_LI_URL": "https://www.linkedin.com/in/malia-hollowell", "Author_Provider_ID": ""},
+    {"Reply_Status": "ready", "Reply_Draft": "hi", "Reply_Sent_Date": "", "Posted_By_Account": "acct1", "Author_LI_URL": "https://www.linkedin.com/in/keep-me", "Author_Provider_ID": ""},
+]
+check("dnc auto_reply.select default None keeps both", _ar_select(_ar_rows, _dnc_today, daily_cap=10)["ready_candidates"] == 2)
+_ar_deny = _ar_select(_ar_rows, _dnc_today, daily_cap=10, denied=_dl_built)
+check("dnc auto_reply.select drops denied author", _ar_deny["ready_candidates"] == 1)
+check("dnc auto_reply.select keeps only the non-denied pick",
+      len(_ar_deny["picks"]) == 1 and _ar_deny["picks"][0]["Author_LI_URL"].endswith("keep-me"))
+
+_ac_rows = [
+    {"Connection_Status": "ready", "Connection_Draft": "hi", "Connection_Request_Sent_Date": "", "Posted_By_Account": "acct1", "Posted_By": "", "Author_Provider_ID": "PID_MALIA", "Author_LI_URL": "https://www.linkedin.com/in/malia-hollowell"},
+    {"Connection_Status": "ready", "Connection_Draft": "hi", "Connection_Request_Sent_Date": "", "Posted_By_Account": "acct1", "Posted_By": "", "Author_Provider_ID": "PID_KEEP", "Author_LI_URL": "https://www.linkedin.com/in/keep-me"},
+]
+check("dnc auto_connect.select default None keeps both", _ac_select(_ac_rows, _dnc_today, daily_cap=10)["ready_candidates"] == 2)
+_ac_deny = _ac_select(_ac_rows, _dnc_today, daily_cap=10, denied=_dl_built)
+check("dnc auto_connect.select drops denied author (by handle)", _ac_deny["ready_candidates"] == 1)
+
+# INBOUND DM backstop: an already-connected denied author is dropped at draft time
+from src.inbound_generation import dm_eligible_rows as _dm_elig
+_dm_rows = [
+    {"Lead_ID": "L1", "Connection_Accepted_Date": "2026-09-17", "DM_Draft": "", "Author_LI_URL": "https://www.linkedin.com/in/malia-hollowell", "Author_Provider_ID": ""},
+    {"Lead_ID": "L2", "Connection_Accepted_Date": "2026-09-17", "DM_Draft": "", "Author_LI_URL": "https://www.linkedin.com/in/keep-me", "Author_Provider_ID": ""},
+]
+check("dnc dm_eligible default None keeps both", len(_dm_elig(_dm_rows)) == 2)
+_dm_deny = _dm_elig(_dm_rows, denied=_dl_built)
+check("dnc dm_eligible drops denied already-connected author",
+      len(_dm_deny) == 1 and _dm_deny[0]["Author_LI_URL"].endswith("keep-me"))
+
+# ---- T5: watchlist priority + cluster lane ----
+from src import apify_client as _ac
+from src import action_tier as _at
+from src.generation import order_eligible as _t5_order
+
+# T5-1 parity: the cluster Discovery_Source string is one value in two modules
+# (apify_client stamps it; action_tier arms on it). action_tier stays import-free,
+# so pin them equal here -- same guard the incumbent Profile Watchlist string has.
+check("t5 cluster discovery parity (action_tier == apify_client)",
+      _at.V2_WATCHLIST_CLUSTER_DISCOVERY_SOURCE == _ac.DISCOVERY_WATCHLIST_CLUSTER,
+      f"{_at.V2_WATCHLIST_CLUSTER_DISCOVERY_SOURCE!r} vs {_ac.DISCOVERY_WATCHLIST_CLUSTER!r}")
+check("t5 incumbent watchlist discovery parity still holds",
+      _at.V2_WATCHLIST_DISCOVERY_SOURCE == _ac.DISCOVERY_PROFILE_WATCHLIST)
+
+# T5-1 lane wiring: PWC bound to V2 scorer + the distinct tag; lane defined but
+# INERT (kept out of active LANES while its URL list is empty).
+check("t5 PWC scores on v2", _ac.LANE_RUBRICS.get("PWC") == "v2")
+check("t5 PWC discovery tag", _ac.LANE_DISCOVERY.get("PWC") == "Watchlist Cluster")
+check("t5 PWC lane id parses", _ac.lane_id_of(_ac.PWC_LANE[0]) == "PWC")
+# T5-4: the cluster lane is now ACTIVE (8 verified leaders) and PW is trimmed.
+check("t5-4 PWC lane ACTIVE (in LANES)", _ac.PWC_LANE in _ac.LANES)
+check("t5-4 PWC has 8 cluster leaders", len(_ac.PWC_AUTHOR_URLS) == 8, str(len(_ac.PWC_AUTHOR_URLS)))
+check("t5-4 PW trimmed to 12 (8 hard-zeros dropped)", len(_ac.PW_AUTHOR_URLS) == 12, str(len(_ac.PW_AUTHOR_URLS)))
+check("t5-4 watchlist footprint unchanged (12 PW + 8 PWC = 20)",
+      len(_ac.PW_AUTHOR_URLS) + len(_ac.PWC_AUTHOR_URLS) == 20)
+check("t5-4 dropped hard-zeros gone from PW",
+      not any(("sean-elgut" in u or "dr-chris-hobbs" in u or "jonathan-schoenwald" in u
+               or "krishna-r-d" in u or "craig-davis" in u or "michel-lafrance" in u
+               or "sarah-wright-sims" in u or "wbhackl" in u) for u in _ac.PW_AUTHOR_URLS))
+check("t5-4 proven converters kept in PW (Angel, Westerfield)",
+      any("dr-nick-angel" in u for u in _ac.PW_AUTHOR_URLS)
+      and any("jackie-westerfield" in u for u in _ac.PW_AUTHOR_URLS))
+check("t5-4 Spraggins uses the correct VSTE slug, not the -087890130 same-name",
+      any("craig-spraggins-86b142256" in u for u in _ac.PWC_AUTHOR_URLS)
+      and not any("087890130" in u for u in _ac.PWC_AUTHOR_URLS))
+check("t5 PWC lane mirrors PW mechanics (main mode, maxPosts 3)",
+      _ac.PWC_LANE[2].get("profileScraperMode") == "main" and _ac.PWC_LANE[2].get("maxPosts") == 3)
+
+# PWC SCRAPE PATH [2026-11-24]. T5-4 activated PWC but PROFILE_LANE_IDS still
+# held only "PW", so is_profile_lane("PWC") was False and the lane's 8 author
+# URLs went to the KEYWORD scrape as searchQueries -- main mode and maxPosts
+# applied to a keyword search for a URL string, no own-post filter. Every
+# PWC check above was true while the lane scraped the wrong axis.
+check("PWC routing: is_profile_lane('PWC') is True (author-URL lane, not keyword)",
+      _ac.is_profile_lane("PWC"), str(_ac.PROFILE_LANE_IDS))
+# STRUCTURAL GUARD for the whole class: a lane's scrape path must agree with
+# what its second tuple element holds. A lane of LinkedIn /in/ URLs that routes
+# as keyword (this bug), or a keyword lane that routes as profile, fails here by
+# lane id -- the next watchlist arm cannot repeat it by forgetting the set.
+_path_mismatch = [
+    _ac.lane_id_of(_l) for _l, _keys, _ov in _ac.LANES
+    if _ac.is_profile_lane(_ac.lane_id_of(_l))
+    != (bool(_keys) and all("linkedin.com/in/" in str(_k) for _k in _keys))]
+check("lane path parity: every active lane of /in/ URLs is a profile lane, and "
+      "every profile lane holds /in/ URLs (no lane scrapes the wrong axis)",
+      _path_mismatch == [], str(_path_mismatch))
+_o_pwc_route = (_ac._run_profile_scrape, _ac.scrape_lane)
+try:
+    _pwc_routed = []
+    _ac._run_profile_scrape = lambda urls, overrides=None, timeout_s=1800: (
+        _pwc_routed.append(("profile", list(urls))),
+        _ac.ProfileScrapeResult(items=(), finished_at=None, runs=()))[1]
+    _ac.scrape_lane = lambda queries, overrides=None, timeout_s=1800, raw=False: (
+        _pwc_routed.append(("keyword", list(queries))),
+        _ac.ScrapeResult(items=(), finished_at=None, requested=(),
+                         first_call_counts={}, missing=(), retry_counts={},
+                         still_missing=(), runs=(), retried=False))[1]
+    _ac.scrape_lane_for(_ac.PWC_LANE[0], list(_ac.PWC_LANE[1]),
+                        overrides=dict(_ac.PWC_LANE[2]))
+    check("PWC routing: scrape_lane_for sends the live PWC lane to "
+          "_run_profile_scrape with its 8 author URLs, NOT the keyword scrape_lane",
+          _pwc_routed == [("profile", list(_ac.PWC_AUTHOR_URLS))], str(_pwc_routed))
+finally:
+    _ac._run_profile_scrape, _ac.scrape_lane = _o_pwc_route
+
+# T5-2 is_watchlist_source recognizes BOTH tags; default-closed otherwise.
+check("t5 is_watchlist_source: Watchlist Cluster -> True", _at.is_watchlist_source("Watchlist Cluster"))
+check("t5 is_watchlist_source: Profile Watchlist -> True", _at.is_watchlist_source("Profile Watchlist"))
+check("t5 is_watchlist_source: trims", _at.is_watchlist_source("  Watchlist Cluster  "))
+check("t5 is_watchlist_source: Topic Discovery -> False", not _at.is_watchlist_source("Topic Discovery"))
+check("t5 is_watchlist_source: blank -> False", not _at.is_watchlist_source("") and not _at.is_watchlist_source(None))
+
+# T5-3 order_eligible: WATCHLIST-FIRST, then Total_Score desc (within each group).
+_t5_rows = [
+    {"Discovery_Source": "Topic Discovery", "Total_Score": 90},    # keyword, high
+    {"Discovery_Source": "Watchlist Cluster", "Total_Score": 10},  # cluster, LOW
+    {"Discovery_Source": "Profile Watchlist", "Total_Score": 50},  # incumbent, mid
+    {"Discovery_Source": "Topic Discovery", "Total_Score": 95},    # keyword, highest
+]
+_t5_ordered = _t5_order(_t5_rows)
+check("t5 order: a LOW-score watchlist row beats a HIGH-score keyword row",
+      _at.is_watchlist_source(_t5_ordered[0]["Discovery_Source"])
+      and _at.is_watchlist_source(_t5_ordered[1]["Discovery_Source"])
+      and not _at.is_watchlist_source(_t5_ordered[2]["Discovery_Source"])
+      and not _at.is_watchlist_source(_t5_ordered[3]["Discovery_Source"]))
+check("t5 order: within watchlist, higher score first (PW 50 before Cluster 10)",
+      _t5_ordered[0]["Total_Score"] == 50 and _t5_ordered[1]["Total_Score"] == 10)
+check("t5 order: within keyword, higher score first (95 before 90)",
+      _t5_ordered[2]["Total_Score"] == 95 and _t5_ordered[3]["Total_Score"] == 90)
+check("t5 order: does not drop or duplicate rows", len(_t5_ordered) == 4)
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

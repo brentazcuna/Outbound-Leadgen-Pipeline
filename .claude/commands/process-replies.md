@@ -42,7 +42,10 @@ blank (not yet drafted). These are the new captures the sweep hasn't reached.
    (rules 9/13). No affirm-then-correct. **Length ~= their comment, never >~1.5x**
    (rule 10). One link allowed only when earned.
 2. **Connection_Draft** — the approved STATIC template
-   (`docs/connection_note_templates.md`), ONLY when the reply is substantive. Fill
+   (`docs/connection_note_templates.md`). **Qualification is account-conditional
+   (Derek 2026-09-16):** if `Posted_By` is **Brent Azcuna or Adam Spencer**, draft
+   on ANY reply (a reply was captured on this row); if `Posted_By` is **Derek
+   Luebbe**, draft ONLY when the reply is **substantive** (defaults closed). Fill
    `{first_name}` only; route by `Posted_By` (Brent-in-Derek's-network → template 3;
    else prospect note 1/2). Do NOT personalize from the exchange. Under the account
    cap (free <200 / Premium <300), NO pitch / NO link / HuddleUp never named. Dedup
@@ -66,6 +69,7 @@ Write everything in one batched update (drafts + statuses), by live header.
 ## Step 5 — Report
 
 Counts: replies drafted+stamped, connection notes drafted+stamped, skipped
-(already drafted / no context / not substantive). Note: the scheduled
+(already drafted / no context / didn't qualify for a connection note — Derek row
+with a non-substantive reply). Note: the scheduled
 `auto-reply-live.yml` (and `auto-connect-live.yml`) will pick these up on their
 next spaced wakes.

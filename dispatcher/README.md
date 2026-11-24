@@ -13,8 +13,8 @@ Cloudflare yourself in step 3. I will not handle it.
 
 ```
 Cloudflare cron  ──POST /actions/workflows/poster.yml/dispatches──▶  GitHub
-   */30 12-23,0-4                                                      │
-   (32 in-window dispatches/day)                                       ▼
+   30 0-23                                                             │
+   (24 dispatches/day, 24h wrap window anchored 04:30 ET)              ▼
                                                                   poster wake
 GitHub cron (kept as a backstop, ~10% creation) ──────────────────────┘
 
@@ -72,7 +72,7 @@ Free plan. Cron Triggers are included on it; nothing here needs a paid tier.
 
    | Cron | What it fires |
    |---|---|
-   | `*/30 12-23,0-4 * * *` | the poster, ~32×/day |
+   | `30 0-23 * * *` | the poster, 24×/day (24h wrap window, 04:30 ET anchor) |
    | `20 5 * * *` | the canary, once/day |
 
    **Both, and exactly these strings.** `worker.js` routes by matching
@@ -201,7 +201,7 @@ wrangler dev --test-scheduled
 then in another terminal:
 
 ```bash
-curl "http://localhost:8787/__scheduled?cron=*/30+12-23,0-4+*+*+*"
+curl "http://localhost:8787/__scheduled?cron=30+0-23+*+*+*"
 ```
 
 **5c. Did GitHub create the run?**

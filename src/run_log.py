@@ -22,12 +22,16 @@ from . import ledger, sheets
 from .core import (RUN_LOG_TAB, RUBRIC_VERSION, SCORING_RUBRIC_VERSION,
                     RUN_LOG_COST_COLUMNS, col_letter)
 
-# 26 original columns + the six cost columns (#278, 2026-08-21) -- DERIVED
-# from RUN_LOG_COST_COLUMNS, not a second literal, so the width and the
-# column list cannot drift apart the way PR #54 let a pacing default and
-# the sheet's own value drift. Value tickets #279-281 fill these in; this
-# prefactor only reserves the positions and writes them blank.
-RUN_LOG_WIDTH = 26 + len(RUN_LOG_COST_COLUMNS)
+# 26 original columns + the six cost columns (#278, 2026-08-21) + one
+# trailing Regen_Dropped column (#319, 2026-09-15) -- the width is DERIVED
+# (not a second literal) so it and the column list cannot drift apart the
+# way PR #54 let a pacing default and the sheet's own value drift. Value
+# tickets #279-281 filled the cost cells in; this prefactor only reserves the
+# positions and writes them blank. Regen_Dropped goes LAST, after the cost
+# block (sheet column AG, 0-based 32), so no hardcoded index in this file
+# (_SCRAPED_IDX=3, _GENERATED_IDX=14, _COST_TOTAL_IDX=31) and no historical
+# row alignment shifts -- append-never-insert.
+RUN_LOG_WIDTH = 26 + len(RUN_LOG_COST_COLUMNS) + 1
 
 ALERT_TITLE_PREFIX = "[HuddleUp pipeline]"
 ALERT_TIMEOUT = 30
@@ -44,6 +48,25 @@ NOTES_CAP = 2000
 # A (run_date) and D (scraped) are ever looked at.
 _SCRAPED_RANGE = "A2:D"
 _RUN_DATE_IDX, _SCRAPED_IDX = 0, 3
+
+# [B, #319] Generation pacing reads Comments_Generated (column O, index 14 of
+# append()'s row -- the per-cycle SURVIVOR count) over recent OK cycles, to size
+# the generation limit to what the batch's diversity actually survives instead
+# of the whole daily cap (see generation.recommended_limit). B (cycle_status) is
+# read too so a FAILED/TRIAGE row -- whose generated cell is blank or partial and
+# does not represent a real diversity ceiling -- is excluded. Index 14 is
+# hardcoded with this note exactly as _SCRAPED_IDX=3 is; append()'s row order is
+# the single source and a reorder there moves both.
+_GENERATED_RANGE = "A2:O"
+_STATUS_IDX, _GENERATED_IDX = 1, 14
+
+# Trailing OK cycles the survivor median is taken over, and the minimum usable
+# history before pacing engages at all. Same fail-open convention as the scrape
+# volume floor (SCRAPE_VOLUME_MIN_HISTORY): below MIN_HISTORY, a thin Run_Log and
+# a genuinely low survivor rate are indistinguishable, so recommended_limit falls
+# back to the full cap rather than throttling a pipeline it cannot yet measure.
+GEN_LIMIT_WINDOW = 7
+GEN_LIMIT_MIN_HISTORY = 3
 
 # #281 cost_per_post: the trailing window, in ET days, over which spend is
 # divided by posted comments. The read must reach column A (run_date) AND the
@@ -196,6 +219,14 @@ def append(run_date: str, cycle_status: str, lanes: str, counts: dict,
     if cost_per_post is not None:
         costs["cost_per_post"] = str(round(cost_per_post, 6))
     row.extend(costs[col] for col in RUN_LOG_COST_COLUMNS)
+    # Regen_Dropped (#319, 2026-09-15): the per-cycle count of rows dropped
+    # after regeneration exhaustion (len(gen_summary["dropped"])), so Dashboard
+    # v2 can read it from its own column instead of parsing the NOTES_CAP-
+    # truncated notes cell. LAST cell, after the cost block. Blank when the
+    # caller omits "dropped" (older callers, gated cycles set it explicitly to
+    # 0) and 0 when the cycle genuinely dropped nothing -- do NOT coerce, the
+    # two states are distinct: blank == "not reported", 0 == "reported zero".
+    row.append(counts.get("dropped", ""))
     sheets.append_rows(RUN_LOG_TAB, [row], expected_width=RUN_LOG_WIDTH)
 
 
@@ -258,6 +289,37 @@ def recent_scraped_counts(limit: int = SCRAPE_VOLUME_WINDOW) -> list[int]:
                 continue
         try:
             values.append(int(str(row[_SCRAPED_IDX]).strip()))
+        except (ValueError, TypeError):
+            continue
+    return values[-limit:] if limit > 0 else []
+
+
+def recent_generated_counts(limit: int = GEN_LIMIT_WINDOW) -> list[int]:
+    """READ-ONLY [B, #319]: up to `limit` trailing PARSEABLE Comments_Generated
+    (survivor) values from OK cycles, oldest first / most recent last. Reads
+    sheets.get_values only -- never writes, never touches any other tab.
+
+    OK-cycle only: a FAILED or TRIAGE row carries a blank or partial generated
+    cell (the cycle did not complete Stage 3 normally), which is not a diversity
+    ceiling and would bias the median. NO regime filter, unlike
+    recent_scraped_counts: survivor counts are bounded by closer-diversity, not
+    by postedLimit, so an old row is still comparable.
+
+    Same fail-open posture as recent_scraped_counts: blanks and non-numeric junk
+    are skipped, a short or empty tab returns fewer than `limit` values (or []),
+    and it never raises on malformed CONTENT. A transport/API failure from
+    sheets.get_values propagates; recommended_limit swallows it so a Sheets blip
+    never aborts the cycle over a pacing metric."""
+    rows = sheets.get_values(f"{RUN_LOG_TAB}!{_GENERATED_RANGE}")
+    values: list[int] = []
+    for row in rows:
+        if not row or len(row) <= _GENERATED_IDX:
+            continue
+        status = str(row[_STATUS_IDX]).strip().upper() if len(row) > _STATUS_IDX else ""
+        if status != "OK":
+            continue
+        try:
+            values.append(int(str(row[_GENERATED_IDX]).strip()))
         except (ValueError, TypeError):
             continue
     return values[-limit:] if limit > 0 else []
