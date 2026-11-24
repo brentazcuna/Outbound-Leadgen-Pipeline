@@ -104,7 +104,7 @@ crons = [
 # which stores it encrypted at Cloudflare and never writes it to disk here.
 # See dispatcher/README.md for the exact token scope.
 [vars]
-GH_REPO = "Jetlag-Learning/huddle-up-leadgen"
+GH_REPO = "brentazcuna/huddleup-pipeline"
 GH_REF = "master"
 POSTER_WORKFLOW = "poster.yml"
 CANARY_WORKFLOW = "poster-canary.yml"
