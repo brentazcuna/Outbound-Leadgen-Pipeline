@@ -329,6 +329,45 @@ _EXISTS_SQL = "SELECT COUNT(*) AS n FROM grid_tabs WHERE tab = ?"
 _ROWS_SQL = ("SELECT r, vals FROM grid_rows WHERE tab = ? AND r >= ? AND r <= ? "
              "ORDER BY r")
 
+# A read of at most this many columns asks D1 for just those cells
+# (json_extract per column) instead of every whole row. Measured 2026-11-24 on
+# the real Queue (2,661 rows x 34 cols): a whole-row column read took ~2.0 s on
+# D1 against ~0.45 s on Sheets, while a bounded 50-row read was at parity, so
+# the cost is the payload of full rows, not the row scan. Rows READ (the
+# billed unit) are unchanged; only the bytes returned shrink. Wider ranges
+# (QUEUE.all() is 32 columns) keep the whole-row read: they need most of the
+# row anyway, and one json_extract per column would cost more than it saves.
+PROJECT_MAX_COLS = 4
+
+
+def _rows_stmt(tab: str, r0: int, c0: int, r1: int | None, c1: int | None):
+    """(sql, params, projected) for the stored rows a read box needs."""
+    hi = _UNBOUNDED if r1 is None else r1
+    if c1 is not None and c1 - c0 + 1 <= PROJECT_MAX_COLS:
+        # Column indexes are ints from parse_box, never caller text, so
+        # inlining them into the JSON path is safe.
+        cols = ", ".join(f"json_extract(vals, '$[{c - 1}]') AS c{c}"
+                         for c in range(c0, c1 + 1))
+        return (f"SELECT r, {cols} FROM grid_rows "
+                "WHERE tab = ? AND r >= ? AND r <= ? ORDER BY r",
+                [tab, r0, hi], True)
+    return _ROWS_SQL, [tab, r0, hi], False
+
+
+def _grid(rows: list[dict], c0: int, c1: int | None,
+          projected: bool) -> dict[int, list[str]]:
+    """Stored rows -> {r: vals}. A projected row is rebuilt as a full-width
+    row (blank up to c0) so _shape cuts it exactly as it cuts a whole row. An
+    index past the end of the stored array comes back NULL -> ""."""
+    if not projected:
+        return {int(x["r"]): json.loads(x["vals"]) for x in rows}
+    out = {}
+    for x in rows:
+        cells = [x[f"c{c}"] for c in range(c0, c1 + 1)]
+        out[int(x["r"])] = [""] * (c0 - 1) + ["" if v is None else str(v)
+                                               for v in cells]
+    return out
+
 
 def _need_tab(tab: str | None, range_a1: str) -> str:
     if tab is None:
@@ -372,17 +411,17 @@ def batch_get_values(ranges: list[str]) -> list[list]:
         tab, rest = split_tab(rng)
         tab = _need_tab(tab, rng)
         r0, c0, r1, c1, _ = parse_box(rest)
-        boxes.append((tab, r0, c0, r1, c1))
+        sql, params, projected = _rows_stmt(tab, r0, c0, r1, c1)
+        boxes.append((tab, r0, c0, r1, c1, projected))
         stmts.append((_EXISTS_SQL, [tab]))
-        stmts.append((_ROWS_SQL, [tab, r0, _UNBOUNDED if r1 is None else r1]))
+        stmts.append((sql, params))
     results = _run(stmts, idempotent=True)
     out = []
-    for i, (tab, r0, c0, r1, c1) in enumerate(boxes):
+    for i, (tab, r0, c0, r1, c1, projected) in enumerate(boxes):
         exists, rows = results[2 * i], results[2 * i + 1]
         if not exists["rows"] or not exists["rows"][0]["n"]:
             raise D1Error(f"Unable to parse range: no tab '{tab}' in D1")
-        grid = {int(x["r"]): json.loads(x["vals"]) for x in rows["rows"]}
-        out.append(_shape(grid, r0, c0, r1, c1))
+        out.append(_shape(_grid(rows["rows"], c0, c1, projected), r0, c0, r1, c1))
     return out
 
 

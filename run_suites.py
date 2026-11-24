@@ -2004,7 +2004,7 @@ SUITES = [
                                         # into author_profile.build. Offline -- fake
                                         # HTTP, no key, no spend. RECOUNTED from
                                         # `grep -c '^PASS'`.
-    ("tests_d1_store.py", 107),  # new [2026-11-24]: D1 grid store + D1_TABS routing
+    ("tests_d1_store.py", 131),  # 107 -> 131: +24 [2026-11-24] D1 column projection (reads of <= PROJECT_MAX_COLS columns ask json_extract for just those cells): 16-range differential vs the whole-row path, SQL-shape checks (one-column read never selects vals; 4 cols projected, 5 not; whole tab + writes keep whole rows), named first-read guard. 6 mutants (offset, json path, width bound, NULL->blank, projection off, flag ignored) each killed by a named FAIL. Prior: new [2026-11-24]: D1 grid store + D1_TABS routing
                                  # (docs/d1_migration_plan.md phase 1). A1 parsing,
                                  # Sheets read/write shape, append batching, echo
                                  # read-back, routing off by default, REST retry

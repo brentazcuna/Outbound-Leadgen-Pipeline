@@ -101,6 +101,14 @@ check("cell_str: USER_ENTERED strips one apostrophe", d1.cell_str("''x", True) =
 # --- the store --------------------------------------------------------------
 
 ex = fresh()
+# First narrow (projected) read in the suite, via attempt(): if projection
+# breaks by raising, this FAILS BY NAME before later reads crash the run.
+d1.add_tab("T0")
+d1.update_values("'T0'!A1", [["v", "w"]])
+check("projection: a narrow read round-trips (named guard, runs first)",
+      attempt(lambda: d1.get_values("'T0'!A1:B1")) == [["v", "w"]],
+      attempt(lambda: d1.get_values("'T0'!A1:B1")))
+d1.drop_tab("T0")
 check("unknown tab: tab_exists is False", d1.tab_exists("T") is False)
 check("unknown tab: get raises like Sheets' unparseable range",
       raises(lambda: d1.get_values("'T'!A1"), d1.D1Error))
@@ -202,6 +210,73 @@ check("batch_update: bounded overflow raises before writing",
       raises(lambda: d1.batch_update_values([{"range": "'P'!C1", "values": [["ok"]]},
                                              {"range": "'P'!A1:A1", "values": [["a", "b"]]}]),
              d1.D1Error) and d1.get_values("'P'!C1") == [])
+
+# column projection: a narrow read asks for just its cells, not whole rows
+class _Spy:
+    """Wraps an executor, keeps every SQL statement and every returned row."""
+    def __init__(self, inner):
+        self.inner, self.sql, self.rows = inner, [], []
+
+    def execute(self, stmts, *, idempotent):
+        res = self.inner.execute(stmts, idempotent=idempotent)
+        self.sql += [s for s, _ in stmts]
+        for r in res:
+            self.rows += r["rows"]
+        return res
+
+
+ex = fresh()
+d1.add_tab("W")
+d1.copy_rows_in("W", [["h1", "h2", "h3", "h4", "h5", "h6"],
+                      ["a", "", "c"],
+                      [],
+                      ["", "", "", "", "", "f"],
+                      ["x", "y"],
+                      ["", "", "", "", "e"]])
+_ranges = ["'W'!A:A", "'W'!B:B", "'W'!C2:C", "'W'!E:E", "'W'!F2:F", "'W'!G:G",
+           "'W'!A2:B", "'W'!B:C", "'W'!C2:F", "'W'!D3:E5", "'W'!A1:A1", "'W'!F6",
+           "'W'!A2:F", "'W'!A:Z", "W", "'W'!2:4"]
+_projected = d1.batch_get_values(_ranges)
+_saved = d1.PROJECT_MAX_COLS
+d1.PROJECT_MAX_COLS = 0          # the whole-row path is the reference
+_reference = d1.batch_get_values(_ranges)
+d1.PROJECT_MAX_COLS = _saved
+for _rng, _p, _ref in zip(_ranges, _projected, _reference):
+    check(f"projection: {_rng} reads the same as the whole-row path", _p == _ref,
+          f"{_p} != {_ref}")
+check("projection: reference path is not trivially empty",
+      _reference[0] == [["h1"], ["a"], [], [], ["x"]] and _reference[4] == [[], [], ["f"]],
+      _reference[:5])
+
+_spy = _Spy(ex)
+d1.set_executor(_spy)
+d1._schema_ready = True
+d1.get_values("'W'!B:B")
+check("projection: a one-column read never selects the whole-row vals",
+      _spy.rows and all("vals" not in r for r in _spy.rows)
+      and not any(s == d1._ROWS_SQL for s in _spy.sql), _spy.sql)
+check("projection: the one-column read asks json_extract for that column only",
+      any("json_extract(vals, '$[1]')" in s and "$[0]" not in s and "$[2]" not in s
+          for s in _spy.sql), _spy.sql)
+_spy.sql, _spy.rows = [], []
+d1.get_values("'W'!A:D")
+check(f"projection: {d1.PROJECT_MAX_COLS} columns is still projected",
+      any("json_extract" in s for s in _spy.sql), _spy.sql)
+_spy.sql, _spy.rows = [], []
+d1.get_values("'W'!A:E")
+check(f"projection: {d1.PROJECT_MAX_COLS + 1} columns reads whole rows",
+      d1._ROWS_SQL in _spy.sql and not any("json_extract" in s for s in _spy.sql), _spy.sql)
+_spy.sql, _spy.rows = [], []
+d1.get_values("W")
+check("projection: an unbounded whole-tab read reads whole rows",
+      d1._ROWS_SQL in _spy.sql, _spy.sql)
+_spy.sql, _spy.rows = [], []
+d1.update_values("'W'!B5", [["y2"]])
+check("projection: writes still merge into whole stored rows",
+      d1.get_values("'W'!A5:C5") == [["x", "y2"]] and any(s == d1._ROWS_SQL for s in _spy.sql),
+      _spy.sql)
+d1.set_executor(ex)
+d1._schema_ready = True
 
 d1.copy_rows_in("Copy", [["h1", "h2"], [], ["x", ""], ["y", "z"]])
 check("copy_rows_in loads a tab as-is", d1.get_values("Copy") == [["h1", "h2"], [], ["x"], ["y", "z"]])
