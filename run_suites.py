@@ -1982,6 +1982,28 @@ SUITES = [
     ("tests_run_stage3_5.py", 25),  # 22 -> 25: p36/family/vp notes pinned to stdout
                                     # (generation.run returned them; this script dropped them).
                                     # 11 -> 22: --limit parse (6 reject cases) + forwarding
+    ("tests_firecrawl_client.py", 73),  # 59 -> 73: +14 [2026-11-24] client-side date
+                                        # window -- the billed comparison measured
+                                        # profile-posts returning 3-4-day-old posts
+                                        # in a 24h lane. window_of + parity with
+                                        # ACTOR_POSTED_LIMITS, post_time (ms / ISO /
+                                        # naive / activity-id proxy / unreadable),
+                                        # the measured case, filter-before-cap,
+                                        # undated dropped, keyword stale -> missing,
+                                        # 'any' unfiltered. Mutation-verified: four
+                                        # mutants (check off, undated kept, cap
+                                        # first, window unwired) each fail by name.
+                                        # RECOUNTED from `grep -c '^PASS'`.
+                                        # NEW [2026-11-24] Firecrawl scrape backend
+                                        # (evaluation, SCRAPE_BACKEND unset = Apify):
+                                        # input mapping, query echo, maxPosts/B7
+                                        # truncation, retry-once of missing only,
+                                        # transport retry + idempotency key, terms
+                                        # error raises, profile absences, backend
+                                        # switch fail-closed, EnrichLayer mapping
+                                        # into author_profile.build. Offline -- fake
+                                        # HTTP, no key, no spend. RECOUNTED from
+                                        # `grep -c '^PASS'`.
 ]
 
 PASS_RE = re.compile(r"^PASS", re.M)

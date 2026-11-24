@@ -41,7 +41,7 @@ import os
 import sys
 from datetime import datetime
 
-from . import account_monitor, apify_client, auto_connect, auto_reply, claude_api, config as config_mod, core, detection, generation, inbound_generation, poster, pricing, queue_sync, run_log, scoring, sheets, verifier
+from . import account_monitor, apify_client, scrape_backend, auto_connect, auto_reply, claude_api, config as config_mod, core, detection, generation, inbound_generation, poster, pricing, queue_sync, run_log, scoring, sheets, verifier
 
 
 def preflight(cfg) -> None:
@@ -131,7 +131,9 @@ def daily() -> None:
             # adapted result reports empty missing/still_missing (absences, not
             # zeros). finished_at is already the max across the lane's own calls;
             # see scrape_lane()'s docstring for why an earlier clock never wins.
-            result = apify_client.scrape_lane_for(label, queries, overrides=overrides)
+            # scrape_backend picks the vendor (SCRAPE_BACKEND; unset = Apify, the
+            # production path). Both return the same ScrapeResult shape.
+            result = scrape_backend.scrape_lane_for(label, queries, overrides=overrides)
             # Sum this lane's actual vendor cost (#279) -- see
             # apify_client.total_usage_usd's docstring for the None handling.
             apify_cost_total += apify_client.total_usage_usd(result.runs)

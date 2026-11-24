@@ -58,3 +58,6 @@ node_modules/
 # ECC's cross-harness payload, dropped at repo ROOT rather than under .claude/.
 # Pruned in the same pass as the rest; the original hunk missed it.
 .agents/
+
+# compare_scrape_backends.py reports (billed run output, local only)
+scrape_compare_*.json
