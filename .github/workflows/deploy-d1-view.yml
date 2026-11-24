@@ -1,0 +1,54 @@
+name: Deploy D1 view page (Cloudflare Worker)
+
+# Deploys d1-view/ (the grid page over D1). MANUAL ONLY, unlike the
+# dispatcher: this page can write to tabs humans edit, so each deploy is a
+# deliberate act, not a side effect of a merge.
+#
+# Needs, before the first run (see d1-view/README.md):
+#   secrets.D1_DATABASE_ID          already set (the pipeline's D1 store)
+#   secrets.CLOUDFLARE_API_TOKEN    the dispatcher's deploy token
+#   secrets.CLOUDFLARE_ACCOUNT_ID
+#   vars.D1_VIEW_ACCESS_TEAM_DOMAIN https://<team>.cloudflareaccess.com
+#   vars.D1_VIEW_ACCESS_AUD         the Access application's AUD tag
+#   vars.D1_VIEW_EDITORS            comma-separated emails allowed to edit
+# Missing Access vars do not fail the deploy; they deploy a page that serves
+# nothing (503). Fail-closed is the intended default.
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-d1-view
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inject the D1 database id
+        env:
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+        run: |
+          if [ -z "$D1_DATABASE_ID" ]; then echo "secrets.D1_DATABASE_ID is empty" >&2; exit 1; fi
+          sed -i "s/__D1_DATABASE_ID__/${D1_DATABASE_ID}/" d1-view/wrangler.toml
+          grep -q "__D1_DATABASE_ID__" d1-view/wrangler.toml && { echo "placeholder not replaced" >&2; exit 1; } || true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Offline tests before deploying
+        run: node --test "d1-view/test/*.test.mjs"
+      - name: wrangler deploy
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: d1-view
+          command: >-
+            deploy
+            --var "ACCESS_TEAM_DOMAIN:${{ vars.D1_VIEW_ACCESS_TEAM_DOMAIN }}"
+            --var "ACCESS_AUD:${{ vars.D1_VIEW_ACCESS_AUD }}"
+            --var "EDITORS:${{ vars.D1_VIEW_EDITORS }}"
