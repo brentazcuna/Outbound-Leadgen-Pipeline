@@ -496,6 +496,18 @@ check("http: persistent 5xx gives up after MAX_RETRIES",
       raises(lambda: hx.execute([("x", [])], idempotent=True), d1.D1Error)
       and len(sess.calls) == d1.MAX_RETRIES + 1, len(sess.calls))
 
+# read_tab: the whole tab in row chunks (one query can pass D1's 50 MB cap).
+fresh()
+_rt = [["h1", "h2"], ["a"], [], [], [], [], ["b", "", "c"], [], ["d"]]
+d1.copy_rows_in("RT", _rt)
+for _n in (1, 2, 3, 4, 100):
+    check(f"read_tab: chunk {_n} equals the one-query whole-tab read (gaps cross chunks)",
+          d1.read_tab("RT", _n) == d1.get_values("'RT'") == [["h1", "h2"], ["a"], [], [], [], [], ["b", "", "c"], [], ["d"]],
+          d1.read_tab("RT", _n))
+d1.copy_rows_in("RT0", [])
+check("read_tab: an empty tab reads as []", d1.read_tab("RT0") == [])
+check("read_tab: a missing tab raises", raises(lambda: d1.read_tab("Nope"), d1.D1Error))
+
 # ---------------------------------------------------------------- d1_tab.py
 # The cutover tool (copy-in / check / tail / rollback copy-out). Sheets is a
 # list in memory; D1 is the in-memory sqlite store.

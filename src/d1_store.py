@@ -390,6 +390,29 @@ def tab_exists(tab: str) -> bool:
     return bool(res["rows"] and res["rows"][0]["n"])
 
 
+# A whole-tab read in ONE query can exceed D1's 50 MB response cap (Scored
+# Posts, ~31k rows, did on 2026-11-24). read_tab pages by sheet row instead.
+READ_CHUNK_ROWS = 2000
+
+
+def read_tab(tab: str, chunk_rows: int = READ_CHUNK_ROWS) -> list[list]:
+    """The whole tab, as get_values("'tab'") returns it, read in row chunks.
+    Chunks follow sheet row numbers up to MAX(r), so a gap of blank rows longer
+    than a chunk cannot end the read early."""
+    res = _run([(_EXISTS_SQL, [tab]),
+                ("SELECT MAX(r) AS m FROM grid_rows WHERE tab = ?", [tab])],
+               idempotent=True)
+    if not res[0]["rows"] or not res[0]["rows"][0]["n"]:
+        raise D1Error(f"Unable to parse range: no tab '{tab}' in D1")
+    last = res[1]["rows"][0]["m"] if res[1]["rows"] else None
+    if last is None:
+        return []
+    rows: dict[int, list[str]] = {}
+    for lo in range(1, int(last) + 1, chunk_rows):
+        rows.update(_read_rows(tab, lo, lo + chunk_rows - 1))
+    return _shape(rows, 1, 1, None, None)
+
+
 def add_tab(tab: str) -> None:
     """Sheets' addSheet. Raises if the tab already exists, as addSheet does."""
     res = _run([("INSERT OR IGNORE INTO grid_tabs (tab) VALUES (?)", [tab])],

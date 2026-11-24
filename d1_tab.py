@@ -191,7 +191,7 @@ def read_sheets(tab: str) -> list[list]:
 def read_d1(tab: str) -> list[list] | None:
     if not d1_store.tab_exists(tab):
         return None
-    return d1_store.get_values(q(tab))
+    return d1_store.read_tab(tab)   # chunked: one query can pass D1's 50 MB cap
 
 
 def write_sheets_below(tab: str, start_row: int, rows: list[list]) -> None:
