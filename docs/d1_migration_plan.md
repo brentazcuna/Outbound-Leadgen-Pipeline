@@ -1,0 +1,109 @@
+# Google Sheets → Cloudflare D1: migration plan
+
+Written 2026-11-24. Status: **phase 1 built.** Offline: `tests_d1_store.py`
+(107 PASS, 18 mutants all killed by a named FAIL). Live: `d1_vertical_test.py`
+is written and dry-run clean (local vs local, and it catches a corrupting
+backend), but **has not yet been run against a real D1 database** — that needs
+a Cloudflare API token only the account owner can create. Record the first
+live result here when it runs.
+
+Run it (PowerShell, from the repo root, token never pasted into chat):
+
+```
+$env:D1_ACCOUNT_ID = "<account id>"; $env:D1_DATABASE_ID = "<database id>"
+$env:CLOUDFLARE_API_TOKEN = Read-Host -MaskInput "D1 token"
+python d1_vertical_test.py            # add --no-parity to skip the Sheets copy
+```
+
+## What moves and what stays
+
+| Tab | Where | Why |
+|---|---|---|
+| Queue, Run_Log, Engagement_Log, probe/census/report tabs | **D1** | Machine-written, large, read in whole ranges every cycle. These hit the Sheets quota (60 writes/min, run 29740476930) and grow without bound (Queue: 2,659 rows on 2026-11-24). |
+| Config | **Sheets** | Hand-edited by design. The five BLOCKED keys move only by deliberate hand edit, and D1 has no spreadsheet view to edit in. |
+| Comment review queue / anything Derek reads by eye | **Sheets** (for now) | Human-facing. Moving it needs a view (a small Worker page or a read-only export) first. |
+
+This is a hybrid on purpose. "No more Sheets at all" would need a UI for
+Config before it is safe; that is phase 4, not phase 1.
+
+## The seam: route by tab, keep every caller
+
+`src/sheets.py` is the only module that talks to the Sheets API. Callers speak
+the **Sheets values API** — A1 ranges like `'Queue'!A2:AF`, `'Tab'!1:1`,
+`W9:X9` — in about 75 `get_values` calls and ~60 files.
+
+Phase 1 does **not** rewrite those callers. `src/d1_store.py` implements the
+same functions (`get_values`, `update_values`, `clear_values`, `append_rows`,
+`batch_get_values`, `batch_update_values`, plus tab existence for
+`ensure_tab` / `ensure_columns`) over a **grid table** in SQLite:
+
+```sql
+grid_tabs (tab TEXT PRIMARY KEY)
+grid_rows (tab TEXT, r INTEGER, vals TEXT /* JSON array of strings */, PRIMARY KEY (tab, r))
+```
+
+`sheets.py` sends a call to D1 when its tab is listed in the `D1_TABS`
+environment variable, and to Sheets otherwise. **Unset `D1_TABS` = today's
+behaviour exactly**, so the switch is per tab, reversible, and off by default.
+
+### What the emulation approximates (a proxy, stated as one)
+
+The grid store reproduces what the code reads back from Sheets, not
+everything Sheets does:
+
+- Reads return strings, trailing empty cells and rows trimmed, leading/interior
+  empty rows kept as `[]` — Sheets' `FORMATTED_VALUE` shape.
+- Writes: `None` skips the cell (Sheets skips nulls); `True/False` → `TRUE/FALSE`;
+  integral floats → `"5"`, other numbers → `repr`. **Number formats, dates and
+  formulas are not evaluated**: a `USER_ENTERED` `=SUM(...)` is stored as text.
+  Nothing in the pipeline writes formulas today; a grep for `"=` writes is the
+  check before routing a new tab.
+- `append_rows` appends after the last non-empty row. Sheets' "table detection"
+  can differ on a tab with gaps; the pipeline's tabs have none.
+- Each write is read-modify-write in one D1 batch. The REST API does **not**
+  guarantee a batch is atomic (cloudflare/developer-platform#79), and two
+  writers on the same row can race. The pipeline already serialises writers
+  with workflow `concurrency:` groups; that is what makes this safe, not D1.
+
+## Access path
+
+Phase 1 uses the **D1 REST API** (`POST /accounts/{acct}/d1/database/{db}/query`,
+body `{"batch": [{sql, params}]}`) with a Cloudflare API token scoped to
+**Account → D1 → Edit**. No Worker deploy is needed (wrangler does not install
+here, and dispatcher auto-deploy is off).
+
+Limits that shape the design:
+- **Free tier daily read/write caps are enforced since 2026-09-01**; over the cap,
+  queries fail until 00:00 UTC. A full-Queue read costs ~2.7k rows read. The
+  vertical test prints rows read/written per operation so the daily budget can
+  be computed from measurement, not guessed.
+- Cloudflare API rate limit (~1,200 requests / 5 min per user). Per-row writes
+  are batched into one request.
+- 100 bound parameters per statement; each statement here binds ≤ 3.
+
+If the REST rate limit or latency bites, phase 3 moves access behind a D1
+binding on a Worker endpoint — the executor interface in `d1_store.py` is the
+only thing that changes.
+
+## Phases
+
+1. **Grid store + vertical test** (this change). Offline suite against local
+   SQLite. Live test: synthetic tab through every function, identical results
+   on D1 and local SQLite; then a **read-only** copy of a real tab from Sheets
+   into D1 and the same real ranges read from both must match cell for cell.
+2. **Shadow one tab.** Route `Run_Log` (append-mostly, low blast radius) to D1
+   while also writing Sheets; a daily census diffs them. Gate: 7 days, zero diff.
+3. **Cut over machine tabs** (Run_Log, then Engagement_Log, then Queue last —
+   it carries the cap ledger, see `ledger.counts_as_posted`). Discrepancy census
+   and the posted-count check must read D1 before Queue moves.
+4. **Human views.** A read-only export or Worker page for the queue; only then
+   consider Config.
+5. **Normalise.** Replace the grid table with real tables per tab (typed
+   columns, indexes on Queue_ID / Post_URL). Callers move off A1 ranges one
+   module at a time. Not before phase 3 is stable.
+
+## What this does not change
+
+The cap, pacing, breakers and ledger logic are untouched: they read the same
+values through the same functions. Config keys stay in Sheets, so every
+"the sheet wins" rule in CLAUDE.md still holds.

@@ -2004,6 +2004,13 @@ SUITES = [
                                         # into author_profile.build. Offline -- fake
                                         # HTTP, no key, no spend. RECOUNTED from
                                         # `grep -c '^PASS'`.
+    ("tests_d1_store.py", 107),  # new [2026-11-24]: D1 grid store + D1_TABS routing
+                                 # (docs/d1_migration_plan.md phase 1). A1 parsing,
+                                 # Sheets read/write shape, append batching, echo
+                                 # read-back, routing off by default, REST retry
+                                 # policy (fake HTTP). 18 mutants all KILLED, each
+                                 # by a named FAIL (file diffs confirmed).
+                                 # RECOUNTED from `grep -c '^PASS'`.
 ]
 
 PASS_RE = re.compile(r"^PASS", re.M)
