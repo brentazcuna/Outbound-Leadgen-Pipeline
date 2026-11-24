@@ -9,10 +9,21 @@ Account · D1 · Edit on the one account. Part A matched local SQLite on all 17
 steps; 11.3 s live over the scenario, 365 rows read, 103 written. Per-step
 latency is ~300 ms per HTTP request (a write step is 2–3 requests because of
 the read-back echo, so ~600–900 ms); the first `ensure_tab` was 2.7 s (cold
-start). **Part B (Sheets → D1 parity on a real tab) was skipped** —
-`GOOGLE_SERVICE_ACCOUNT_JSON` was not set in that shell — so parity against
-real production rows is still unmeasured. Run it with that variable set before
-routing any production tab.
+start). Part B was skipped on that first run (no `GOOGLE_SERVICE_ACCOUNT_JSON`).
+
+**Second live run, 2026-11-24 (tab `VT 20261124T203814`): PASS, exit 0, Parts
+A and B.** Part A again 17/17. Part B copied the real Run_Log (203 rows × 33
+cols, read-only on Sheets; pipeline paused, so no concurrent writer) into D1 in
+1.4 s / 2 requests, then compared six ranges — whole tab, `1:1`, `A:A`,
+`A2:C20`, the last 50 rows, `B:B` — and every one was cell-for-cell equal.
+
+Latency, measured (one run, so indicative): bounded reads are at parity with
+Sheets (~300–370 ms both). **Whole-column and whole-tab reads are 2–4× slower
+on D1** (`A:A` 845 ms vs 336, `B:B` 1020 vs 357, whole tab 1572 vs 414),
+because a column read still scans and returns every full row (`vals` is one
+JSON blob per row; 204 rows read for one column). Fine at Run_Log's size; on
+Queue (2,659 rows) it should be measured before cutover, and if it matters the
+fix is server-side `json_extract` for column ranges, not a schema change.
 
 Measured cost implication: a cycle's worth of whole-tab reads is cheap against
 the 5M rows-read/day free tier, but latency is per *request*, not per row —
