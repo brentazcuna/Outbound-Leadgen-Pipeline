@@ -97,7 +97,8 @@ def _version_ordinal(value: str | None) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def _is_downgrade(key: str, have: str | None, want: str) -> bool:
+def _is_downgrade(key: str, have: str | None, want: str,
+                  correct_from: str | None = None) -> bool:
     """NEVER WRITE A VERSION OLDER THAN THE SHEET ALREADY HAS.
 
     This script derives its targets from the code it ships alongside, which is
@@ -115,8 +116,22 @@ def _is_downgrade(key: str, have: str | None, want: str) -> bool:
     hand edit is the same class of harm as a version regression -- a change
     nobody asked for, with no error. Blocking reports it instead, which is the
     outcome a human can act on.
+
+    THE ONE DELIBERATE EXCEPTION: `correct_from`. [2026-11-25] The sheet held
+    `verifier_v10` while the prompt and the code default were both
+    `verifier_v9`, and no v10 prompt has ever existed on any branch, so every
+    v9 review was stamped v10. The fix is a downgrade by definition, this guard
+    rightly refuses it, and the sheet is not reachable by hand from here. So a
+    run may correct the live value only when the dispatcher NAMES it exactly:
+    `correct_from` must equal the live value character for character. A
+    guessed, stale or blank `correct_from` changes nothing. The value written is
+    still the code-derived target, never anything typed at dispatch, so this
+    can only bring the sheet back to what the code ships.
     """
     if key != "verifier_version":
+        return False
+    if (correct_from and correct_from.strip() and have is not None
+            and have.strip() == correct_from.strip()):
         return False
     a, b = _version_ordinal(have), _version_ordinal(want)
     if have is not None and have.strip() and a is None:
@@ -124,8 +139,10 @@ def _is_downgrade(key: str, have: str | None, want: str) -> bool:
     return a is not None and b is not None and b < a
 
 
-def report_config(cfg_raw: dict[str, str]) -> dict[str, str]:
-    """Prints the live operator state and returns the managed-key diff."""
+def report_config(cfg_raw: dict[str, str],
+                  correct_from: str | None = None) -> dict[str, str]:
+    """Prints the live operator state and returns the managed-key diff.
+    `correct_from` is passed to _is_downgrade; see its docstring."""
     print(f"\n[config] '{CONFIG_TAB}' -- live values (READ ONLY for the blocked keys)")
     for k in sorted(FORBIDDEN_CONFIG_KEYS):
         print(f"  {k:22} = {cfg_raw.get(k, '(unset -> code default applies)')!r}   [BLOCKED]")
@@ -134,16 +151,22 @@ def report_config(cfg_raw: dict[str, str]) -> dict[str, str]:
     print("  --")
     for key, want in _managed_config_targets().items():
         have = cfg_raw.get(key)
+        blocked = _is_downgrade(key, have, want, correct_from)
         if have == want:
             state = "matches"
-        elif _is_downgrade(key, have, want):
+        elif blocked:
             state = (f"BLOCKED -- {want!r} is OLDER than the sheet's {have!r}. "
                      "This branch's code is behind live; dispatch from the "
-                     "branch that ships the newer version.")
+                     "branch that ships the newer version. If the sheet's "
+                     "value is itself wrong, re-dispatch with "
+                     f"correct_version_from={have!r}.")
+        elif _is_downgrade(key, have, want):
+            state = (f"WOULD CORRECT -> {want!r} (the sheet's {have!r} was "
+                     "named in correct_version_from)")
         else:
             state = f"WOULD SET -> {want!r}"
         print(f"  {key:22} = {have!r}   {state}")
-        if have != want and not _is_downgrade(key, have, want):
+        if have != want and not blocked:
             diff[key] = want
 
     # [2026-08-12] The FULL tab, every remaining key, read-only.
@@ -317,7 +340,11 @@ def main() -> int:
 
     _, missing = report_queue_schema()
     cfg_raw = config_mod.load().raw
-    cfg_diff = report_config(cfg_raw)
+    correct_from = os.environ.get("SHEET_MAINT_CORRECT_VERSION_FROM", "").strip() or None
+    if correct_from:
+        print(f"\n  correct_version_from={correct_from!r}: a verifier_version "
+              "downgrade is allowed only if the sheet holds exactly this value")
+    cfg_diff = report_config(cfg_raw, correct_from)
     report_version_strings()
 
     print("\n" + "-" * 74)
