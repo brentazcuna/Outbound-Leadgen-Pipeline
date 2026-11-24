@@ -1,6 +1,6 @@
 # Google Sheets → Cloudflare D1: migration plan
 
-Written 2026-11-24. Status: **phase 1 built and live-verified (Part A).**
+Written 2026-11-24. Status: **phase 1 built and live-verified (Parts A and B).**
 Offline: `tests_d1_store.py` (107 PASS, 18 mutants all killed by a named FAIL).
 
 **First live run, 2026-11-24 (tab `VT 20261124T202642`): PASS, exit 0.**
