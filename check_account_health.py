@@ -25,7 +25,9 @@ interprets the account dict itself.
 
 Modelled on smoke_sheets.py: PASS/FAIL/SKIP lines, skips are not failures,
 exit 0 clean / 1 real problem.
-Run (needs UNIPILE_DSN, UNIPILE_API_KEY, GOOGLE_SERVICE_ACCOUNT_JSON):
+Run (needs GOOGLE_SERVICE_ACCOUNT_JSON, plus the Unipile credentials for the
+account under test -- UNIPILE_DSN + UNIPILE_API_KEY for a v1 account,
+UNIPILE_V2_API_KEY for a v2 `acc_...` account; see unipile_env_names()):
     python check_account_health.py
 """
 from __future__ import annotations
@@ -39,6 +41,7 @@ from src import config as config_mod
 from src import sheets
 from src import unipile
 from src.core import QUEUE, QUEUE_COLUMNS, rows_to_dicts
+from src.unipile_v2 import is_v2_account_id
 
 # Unipile's AccountSourceServiceStatus enum is
 # OK | STOPPED | ERROR | CREDENTIALS | PERMISSIONS | CONNECTING. Only OK means
@@ -63,6 +66,17 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 
 def skip(name: str, why: str) -> None:
     print(f"SKIP  {name}  [{why}]")
+
+
+def unipile_env_names(account_id: str) -> tuple[str, ...]:
+    """PURE. The env credentials the account under test needs [2026-11-24]:
+    a Unipile v2 account (`acc_...`) talks to api.unipile.com/v2 with its own
+    key and no DSN; anything else is v1 and needs the DSN + v1 key. Decided
+    per account, AFTER the account is known, so checking a v2 account never
+    fails on an absent v1 secret and vice versa."""
+    if is_v2_account_id(account_id):
+        return ("UNIPILE_V2_API_KEY",)
+    return ("UNIPILE_DSN", "UNIPILE_API_KEY")
 
 
 def assess(account: dict) -> list[tuple[bool, str, str]]:
@@ -185,18 +199,11 @@ def main() -> int:
     # is checked alongside the Unipile pair because check 2 reads the Config tab:
     # without it, a Sheets auth failure surfaces under a check named for
     # unipile_account_id and sends triage at the wrong system.
-    dsn = os.environ.get("UNIPILE_DSN", "").strip()
-    key = os.environ.get("UNIPILE_API_KEY", "").strip()
-    check("env: UNIPILE_DSN present", bool(dsn))
-    check("env: UNIPILE_API_KEY present", bool(key))
+    # The Unipile credentials are checked further down, once the account under
+    # test is known: which secrets it needs depends on whether it is a v1 or
+    # a v2 account (unipile_env_names).
     check("env: GOOGLE_SERVICE_ACCOUNT_JSON present",
           bool(os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()))
-    if not (dsn and key):
-        for name in ("account retrievable",) + DOWNSTREAM:
-            skip(name, "UNIPILE_DSN/UNIPILE_API_KEY missing -- cannot reach Unipile")
-        print()
-        print("ALL PASS" if not fails else f"FAILURES: {fails}")
-        return 1 if fails else 0
 
     # 2. Config reachable: config.load(), and cfg.unipile_account_id resolves
     # (the property raises when the key is missing; catch and FAIL with the
@@ -230,6 +237,18 @@ def main() -> int:
         account_id = override
     else:
         print(f"INFO  ACCOUNT UNDER TEST  {account_id}  [live Config unipile_account_id]")
+
+    # 1b. Unipile credentials for THIS account's API version. Never print values.
+    needed = unipile_env_names(account_id)
+    missing = [n for n in needed if not os.environ.get(n, "").strip()]
+    for n in needed:
+        check(f"env: {n} present", n not in missing)
+    if missing:
+        for name in ("account retrievable",) + DOWNSTREAM:
+            skip(name, f"{'/'.join(missing)} missing -- cannot reach Unipile")
+        print()
+        print("ALL PASS" if not fails else f"FAILURES: {fails}")
+        return 1 if fails else 0
 
     # 3. Account retrievable: GET {base}/api/v1/accounts/{account_id}.
     # [2026-08-06] Goes through unipile.UnipileClient(account_id).get_account()

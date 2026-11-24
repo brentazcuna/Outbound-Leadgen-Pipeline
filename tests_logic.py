@@ -19635,6 +19635,227 @@ check("t5 order: within keyword, higher score first (95 before 90)",
       _t5_ordered[2]["Total_Score"] == 95 and _t5_ordered[3]["Total_Score"] == 90)
 check("t5 order: does not drop or duplicate rows", len(_t5_ordered) == 4)
 
+# ---- Unipile v2 adapter (src/unipile_v2.py) [2026-11-24] ----------------
+# UnipileClient routes an `acc_...` account to the v2 API and converts every v2
+# response back into the v1 shape the existing callers read. These tests drive
+# the REAL client through FakeTransport (the network is the only fake) and
+# feed the converted shapes into the REAL consumers (check_account_health.assess,
+# detection.match_author_reply / capture_fields), so a shape drift fails here,
+# not in production. The v2 field names themselves come from Unipile's docs and
+# are UNCONFIRMED live until account-health runs against an acc_ account.
+import os as _v2_os
+from src import unipile_v2 as _v2m
+from src import detection as _v2_det
+from src.unipile import FakeTransport as _V2Fake, Response as _V2R, UnipileClient as _V2C
+
+_V2_ACC = "acc_TEST01"
+
+def _v2_client(*responses, account=_V2_ACC):
+    t = _V2Fake(list(responses))
+    return _V2C(account, transport=t, base="https://v2.test/v2", api_key="k2"), t
+
+# Routing: v2 ids go to v2, v1 ids stay on /api/v1 byte-for-byte.
+check("v2 is_v2_account_id: acc_ prefix -> True, v1 id / blank -> False",
+      _v2m.is_v2_account_id("acc_x") and not _v2m.is_v2_account_id("AbCd123")
+      and not _v2m.is_v2_account_id("") and not _v2m.is_v2_account_id(None))
+_v2t = _V2Fake([_V2R(200, {"id": "x"}, "")])
+_V2C("V1ACCT", transport=_v2t, base="https://dsn.test", api_key="k1").get_account()
+check("v2 routing: a v1 account id still hits /api/v1/accounts (v1 path untouched)",
+      _v2t.calls[0]["url"] == "https://dsn.test/api/v1/accounts/V1ACCT", _v2t.calls)
+
+# Default base + lazy v2 key: no base given -> api.unipile.com/v2, X-API-KEY from UNIPILE_V2_API_KEY.
+_v2_saved = {k: _v2_os.environ.get(k) for k in ("UNIPILE_V2_API_KEY", "UNIPILE_V2_BASE")}
+try:
+    _v2_os.environ.pop("UNIPILE_V2_BASE", None)
+    _v2_os.environ["UNIPILE_V2_API_KEY"] = "env-v2-key"
+    _v2t2 = _V2Fake([_V2R(401, {"type": "api/expired_authorization"}, "expired")])
+    # No base and no v1 DSN in this call: if routing ever sends an acc_ id down
+    # the v1 path it raises KeyError('UNIPILE_DSN'). Convert that into a named
+    # FAIL here rather than letting it kill the file (the run_suites trap).
+    try:
+        _V2C(_V2_ACC, transport=_v2t2).get_account(); _v2_route_err = ""
+    except Exception as _e:  # noqa: BLE001
+        _v2_route_err = f"{type(_e).__name__}: {_e}"
+    _v2_c0 = _v2t2.calls[0] if _v2t2.calls else {"url": "", "headers": {}}
+    check("v2 default base is https://api.unipile.com/v2 and the account route is /v2/accounts/{id}",
+          not _v2_route_err and _v2_c0["url"] == "https://api.unipile.com/v2/accounts/acc_TEST01",
+          _v2_route_err or _v2t2.calls)
+    check("v2 key is read from UNIPILE_V2_API_KEY (not the v1 key)",
+          _v2_c0["headers"].get("X-API-KEY") == "env-v2-key", _v2_route_err or _v2_c0["headers"])
+finally:
+    for _k, _v in _v2_saved.items():
+        _v2_os.environ.pop(_k, None)
+        if _v is not None:
+            _v2_os.environ[_k] = _v
+
+# get_account: a non-2xx comes back RAW (callers branch on 401/404) and /users/me is not called.
+_v2c, _v2t = _v2_client(_V2R(401, {"type": "api/expired_authorization"}, "expired-key"))
+_v2r = _v2c.get_account()
+check("v2 get_account: 401 returned raw with its text, and no /users/me call",
+      _v2r.status == 401 and _v2r.text == "expired-key" and len(_v2t.calls) == 1, _v2t.calls)
+
+_V2_ACCOUNT_BODY = {"object": "Account", "id": _V2_ACC, "name": "Test Person", "provider": "linkedin",
+                    "status": "running", "is_locked": False}
+_V2_ME = {"id": "ACoTEST", "display_name": "Test Person", "public_identifier": "test-person"}
+_v2c, _v2t = _v2_client(_V2R(200, dict(_V2_ACCOUNT_BODY), ""), _V2R(200, dict(_V2_ME), ""))
+_v2r = _v2c.get_account()
+check("v2 get_account: second call is GET /v2/{acc}/users/me",
+      len(_v2t.calls) == 2 and _v2t.calls[1]["url"] == "https://v2.test/v2/acc_TEST01/users/me", _v2t.calls)
+_v2_assess = {n: (ok, d) for ok, n, d in _cah.assess(_v2r.body)}
+check("v2 get_account: running account converts to a v1 Account that passes assess() shape + sources",
+      _v2_assess["shape"][0] and _v2_assess["sources"][0], _v2_assess)
+check("v2 get_account: identity line carries the /users/me public identifier",
+      "test-person" in _v2_assess["identity"][1], _v2_assess)
+
+def _v2_status_verdict(**over):
+    body = dict(_V2_ACCOUNT_BODY, **over)
+    c, _ = _v2_client(_V2R(200, body, ""), _V2R(200, dict(_V2_ME), ""))
+    return {n: ok for ok, n, _d in _cah.assess(c.get_account().body)}["sources"]
+check("v2 get_account: disconnected -> sources FAIL (maps to CREDENTIALS, not OK)",
+      _v2_status_verdict(status="disconnected") is False)
+check("v2 get_account: an UNKNOWN v2 status fails closed (never maps to OK)",
+      _v2_status_verdict(status="weird_new_state") is False)
+check("v2 get_account: is_locked overrides running -> sources FAIL",
+      _v2_status_verdict(is_locked=True) is False)
+check("v2 account_to_v1: status mapping pinned (running->OK, disconnected->CREDENTIALS)",
+      _v2m.account_to_v1({"status": "running"}, None)["sources"][0]["status"] == "OK"
+      and _v2m.account_to_v1({"status": "disconnected"}, None)["sources"][0]["status"] == "CREDENTIALS")
+
+_v2c, _v2t = _v2_client(_V2R(200, dict(_V2_ACCOUNT_BODY), ""), _V2R(500, None, "boom"))
+_v2r = _v2c.get_account()
+check("v2 get_account: a failed /users/me still returns 200 + passing shape, identity just blank",
+      _v2r.status == 200 and {n: ok for ok, n, _ in _cah.assess(_v2r.body)}["shape"]
+      and _v2r.body["connection_params"]["im"]["publicIdentifier"] == "", _v2r.body)
+
+# resolve_post: native id on Get a Post; returns Unipile's own id (what every other route takes).
+_V2_URL = "https://www.linkedin.com/posts/someone_topic-activity-7395000000000000001-AbCd"
+_v2c, _v2t = _v2_client(_V2R(200, {"id": "UNIPILE_POST_B64==", "comments_counter": 7,
+                                   "author": {"id": "ACoAUTHOR"}}, ""))
+_v2res = _v2c.resolve_post(_V2_URL)
+check("v2 resolve_post: GET /v2/{acc}/posts/activity:<n> (native id, colon unescaped)",
+      _v2t.calls[0]["url"] == "https://v2.test/v2/acc_TEST01/posts/activity:7395000000000000001", _v2t.calls)
+check("v2 resolve_post: returns (unipile id, comments_counter, author.id)",
+      _v2res == ("UNIPILE_POST_B64==", 7, "ACoAUTHOR"), _v2res)
+check("v2 native_post_id: a ugcPost URL resolves as ugcPost:<n>",
+      _v2m.native_post_id("https://www.linkedin.com/feed/update/urn:li:ugcPost:7395000000000000002/")
+      == "ugcPost:7395000000000000002")
+_v2c, _ = _v2_client(_V2R(404, None, "nope"))
+try:
+    _v2c.resolve_post(_V2_URL); _v2_raised = False
+except RuntimeError:
+    _v2_raised = True
+check("v2 resolve_post: non-2xx raises RuntimeError", _v2_raised)
+_v2c, _ = _v2_client(_V2R(200, {"comments_counter": 1}, ""))
+try:
+    _v2c.resolve_post(_V2_URL); _v2_raised = False
+except RuntimeError:
+    _v2_raised = True
+check("v2 resolve_post: a 200 with no id raises (never posts against a blank id)", _v2_raised)
+
+# list_comment_replies: offset pagination + conversion to the shape detection reads.
+def _v2_reply(i, author_id="ACoR", nd="FIRST_DEGREE"):
+    return {"id": f"c{i}", "text": f"t{i}", "created_at": "2026-11-24T15:00:00Z",
+            "author": {"id": author_id, "display_name": "Rae Plier", "profile_url": "https://li/in/rae",
+                       "public_identifier": "rae", "specifics": {"network_distance": nd}}}
+_v2_pages = [[_v2_reply(i) for i in range(50)], [_v2_reply(50, author_id="ACoAUTHOR", nd="SECOND_DEGREE")]]
+_v2c, _v2t = _v2_client(_V2R(200, {"data": _v2_pages[0]}, ""), _V2R(200, {"data": _v2_pages[1]}, ""))
+_v2reps = _v2c.list_comment_replies("POST/B64=", "CMT=1")
+check("v2 list_comment_replies: URL encodes ids under /posts/{pid}/comments/{cid}/replies",
+      _v2t.calls[0]["url"] == "https://v2.test/v2/acc_TEST01/posts/POST%2FB64%3D/comments/CMT%3D1/replies",
+      _v2t.calls[0]["url"])
+check("v2 list_comment_replies: offset pagination 0 then 50, stops on the short page",
+      [c["params"]["offset"] for c in _v2t.calls] == [0, 50] and len(_v2reps) == 51,
+      [c["params"] for c in _v2t.calls])
+check("v2 list_comment_replies: detection.match_author_reply finds the author on the converted shape",
+      (_v2_det.match_author_reply(_v2reps, "ACoAUTHOR", "") or {}).get("id") == "c50")
+_v2cap = _v2_det.capture_fields(_v2reps[50])
+check("v2 list_comment_replies: capture_fields reads id/text and maps SECOND_DEGREE to its label",
+      _v2cap["Author_Reply_ID"] == "c50" and _v2cap["Author_Reply_Text"] == "t50"
+      and _v2cap["Author_Network_Distance"] == _v2_det.NETWORK_DISTANCE_LABELS["DISTANCE_2"], _v2cap)
+
+# get_user: v1 fields added onto the v2 body.
+_v2c, _v2t = _v2_client(_V2R(200, {"id": "ACoU", "public_identifier": "u",
+                                   "specifics": {"network_distance": "FIRST_DEGREE"}}, ""))
+_v2u = _v2c.get_user("some-slug")
+check("v2 get_user: GET /v2/{acc}/users/{id}; provider_id/network_distance/is_relationship derived",
+      _v2t.calls[0]["url"] == "https://v2.test/v2/acc_TEST01/users/some-slug"
+      and _v2u["provider_id"] == "ACoU" and _v2u["network_distance"] == "FIRST_DEGREE"
+      and _v2u["is_relationship"] is True, (_v2t.calls, _v2u))
+check("v2 get_user: SECOND_DEGREE -> is_relationship False (fail closed)",
+      _v2m.user_to_v1({"specifics": {"network_distance": "SECOND_DEGREE"}})["is_relationship"] is False)
+
+# list_invitations_sent: cursor pagination, type=sent, limit clamp, v1 field names.
+def _v2_rr(i):
+    return {"id": f"r{i}", "type": "sent", "created_at": "2026-11-20T00:00:00Z", "message": "",
+            "user": {"id": f"ACo{i}", "public_identifier": f"p{i}", "display_name": f"N{i}"}}
+_v2c, _v2t = _v2_client(_V2R(200, {"data": [_v2_rr(1)], "next_cursor": "CUR2"}, ""),
+                        _V2R(200, {"data": [_v2_rr(2)], "next_cursor": None}, ""))
+_v2inv = _v2c.list_invitations_sent(limit=250)
+check("v2 list_invitations_sent: GET users/me/relation-requests type=sent, limit clamped to 100",
+      _v2t.calls[0]["url"] == "https://v2.test/v2/acc_TEST01/users/me/relation-requests"
+      and _v2t.calls[0]["params"].get("type") == "sent" and _v2t.calls[0]["params"].get("limit") == 100,
+      _v2t.calls[0])
+check("v2 list_invitations_sent: follows next_cursor and stops when it clears",
+      len(_v2t.calls) == 2 and _v2t.calls[1]["params"].get("cursor") == "CUR2" and len(_v2inv) == 2,
+      _v2t.calls)
+check("v2 list_invitations_sent: items carry v1 invited_user_id / invited_user_public_id / date",
+      _v2inv[0]["invited_user_id"] == "ACo1" and _v2inv[0]["invited_user_public_id"] == "p1"
+      and _v2inv[0]["date"] == "2026-11-20T00:00:00Z", _v2inv[0])
+
+# Writes: JSON bodies, 201 + id discipline, mentions inline.
+_v2c, _v2t = _v2_client(_V2R(201, {"id": "NEWC"}, ""))
+_v2cid = _v2c.post_comment("POST=", "hello there")
+check("v2 post_comment: POST JSON {text} (no multipart) to /posts/{pid}/comments, returns id",
+      _v2cid == "NEWC" and _v2t.calls[0]["method"] == "POST" and not _v2t.calls[0].get("files")
+      and _v2t.calls[0]["json"] == {"text": "hello there"}
+      and _v2t.calls[0]["url"] == "https://v2.test/v2/acc_TEST01/posts/POST%3D/comments", _v2t.calls[0])
+_v2c, _v2t = _v2_client(_V2R(201, {"id": "NEWC"}, ""))
+_v2c.post_comment("POST=", "hello", mentions=[{"name": "A", "profile_id": "ACoAUTHOR"}])
+check("v2 post_comment: a mention is inlined once as @<profile_id> (v2 has no mentions array)",
+      _v2t.calls[0]["json"] == {"text": "@ACoAUTHOR hello"}, _v2t.calls[0]["json"])
+check("v2 mention_text: no usable id -> text unchanged (never a bare @)",
+      _v2m.mention_text("hi", [{"name": "A", "profile_id": "  "}]) == "hi" and _v2m.mention_text("hi", None) == "hi")
+_v2c, _ = _v2_client(_V2R(200, {"id": "NEWC"}, ""))
+try:
+    _v2c.post_comment("POST=", "x"); _v2_raised = False
+except RuntimeError:
+    _v2_raised = True
+check("v2 post_comment: a non-201 raises (same discipline as v1)", _v2_raised)
+_v2c, _v2t = _v2_client(_V2R(201, {"id": "REPLY1"}, ""))
+_v2rid = _v2c.send_reply("POST=", "thanks", "PARENT=")
+check("v2 send_reply: POST JSON {text} to /posts/{pid}/comments/{parent}, returns id",
+      _v2rid == "REPLY1" and _v2t.calls[0]["json"] == {"text": "thanks"}
+      and _v2t.calls[0]["url"] == "https://v2.test/v2/acc_TEST01/posts/POST%3D/comments/PARENT%3D", _v2t.calls[0])
+_v2c, _v2t = _v2_client(_V2R(201, {"id": "RR1"}, ""))
+_v2c.send_invite("ACoX", "hi")
+check("v2 send_invite: POST users/me/relation-requests with {user_id, message}",
+      _v2t.calls[0]["url"] == "https://v2.test/v2/acc_TEST01/users/me/relation-requests"
+      and _v2t.calls[0]["json"] == {"user_id": "ACoX", "message": "hi"}, _v2t.calls[0])
+
+# check_account_health: credentials are decided per account API version.
+check("account-health unipile_env_names: acc_ -> v2 key only; v1 id -> DSN + v1 key",
+      _cah.unipile_env_names("acc_x") == ("UNIPILE_V2_API_KEY",)
+      and _cah.unipile_env_names("V1ACCT") == ("UNIPILE_DSN", "UNIPILE_API_KEY"))
+_v2_saved = {k: _v2_os.environ.get(k) for k in ("UNIPILE_V2_API_KEY", "HEALTH_ACCOUNT_ID")}
+try:
+    _v2_os.environ["HEALTH_ACCOUNT_ID"] = "acc_HEALTH"
+    _v2_os.environ["UNIPILE_V2_API_KEY"] = "v2k"
+    _v2h1 = _cah_run_main(env_missing="UNIPILE_DSN")
+    check("account-health main: a v2 account passes with the v2 key and NO v1 DSN",
+          _v2h1[0] == 0 and "ALL PASS" in _v2h1[1] and "env: UNIPILE_V2_API_KEY present" in _v2h1[1], _v2h1[1])
+    _v2_os.environ.pop("UNIPILE_V2_API_KEY")
+    _v2h2 = _cah_run_main()
+    check("account-health main: a v2 account with the v2 key missing fails under its own name",
+          _v2h2[0] == 1 and "env: UNIPILE_V2_API_KEY present" in _v2h2[1] and "ALL PASS" not in _v2h2[1], _v2h2[1])
+finally:
+    for _k, _v in _v2_saved.items():
+        _v2_os.environ.pop(_k, None)
+        if _v is not None:
+            _v2_os.environ[_k] = _v
+_v2h3 = _cah_run_main(env_missing="UNIPILE_DSN")
+check("account-health main: a v1 account still fails on a missing UNIPILE_DSN",
+      _v2h3[0] == 1 and "env: UNIPILE_DSN present" in _v2h3[1] and "ALL PASS" not in _v2h3[1], _v2h3[1])
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
