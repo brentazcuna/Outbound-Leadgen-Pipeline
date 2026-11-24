@@ -423,7 +423,7 @@ def _dataset_scrape_time(dataset_id: str) -> tuple[datetime, str]:
         token = os.environ["APIFY_TOKEN"]
         resp = requests.get(
             f"{APIFY_BASE}/datasets/{dataset_id}",
-            params={"token": token}, timeout=30,
+            headers={"Authorization": f"Bearer {token}"}, timeout=30,
         )
         resp.raise_for_status()
         data = resp.json()["data"]

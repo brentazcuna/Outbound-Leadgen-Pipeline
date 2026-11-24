@@ -1,5 +1,5 @@
 ---
-description: Proactive ICP pass — for authors we commented on who HAVEN'T replied, drafts a static-template connection note + ICP rank into the Engagement Log, feeding the auto-connect queue. Writes drafts, never sends.
+description: Proactive ICP pass — for authors we commented on who HAVEN'T replied, drafts a short post-context connection note + ICP rank into the Engagement Log, feeding the auto-connect queue. Writes drafts, never sends.
 ---
 
 # /icp-worklist — proactive ICP connect candidates
@@ -12,9 +12,13 @@ replied. This is the **proactive** sibling of `/draft-inbound`:
   note + ICP rank, so they enter the connect funnel too.
 
 Both are plan-usage **drafters** that write to the Engagement Log; the **pipeline
-auto-sends** what they draft (5/account/ET-day, best-ICP first — see
+auto-sends** what they draft (per-account `Connect_Daily_Cap`, best-ICP first — see
 `docs/send_detection_poll_spec_2026-09-09.md`). This command does **not** ask
 anyone to click, and does **not** send.
+
+> **Free-tier accounts send no note (Patch 4, 2026-09-25).** Brent and Adam's invites go out bare plus a profile visit; only premium (Derek) sends the note. Keep drafting and stamping as below on every account; see `docs/connection_note_templates.md` "Which accounts actually SEND the note".
+
+> **Automated lane (2026-09-30).** `main.daily` now drafts and stamps rank-1/2 non-repliers on Derek's and Adam's accounts after `auto_connect_nonreplier_days` (see `docs/connection_note_templates.md`, "Automated non-replier lane"). Rows it stamped carry an "Auto ICP lane" tag in `Strategy_Note`; skip them. This command still covers Brent's account, rank 3+ fits, and anything the lane skipped.
 
 ## Non-negotiables
 
@@ -26,10 +30,11 @@ anyone to click, and does **not** send.
   even when they have many rows (repeat authors are common). Pick the row with
   the strongest/most-recent context; leave the duplicates' `Connection_Draft`
   blank so the auto-connector never double-invites one person.
-- **No cap here.** The 5/account/ET-day cap + spacing live in the auto-connector,
+- **No cap here.** The per-account daily cap (Accounts tab `Connect_Daily_Cap`) + spacing live in the auto-connector,
   which ranks ALL candidates (this command's + `/draft-inbound`'s) and sends the
   best 5. This command just drafts + ranks; it never rations.
-- **Testing account** (`unipile_account_id`) — mechanics, not Derek's real leads.
+- **Sending account:** each reply and invite sends from the row's own account
+  (`Posted_By_Account`), so voice and caps follow `Posted_By`.
 
 ## Step 1 — Scope (bounded, non-repliers only)
 
@@ -57,15 +62,19 @@ leaders and their advisers are core; vendors pitching their own product are NO.
 
 ## Step 4 — Draft the connection note (STRONG or POSSIBLE only)
 
-Governor: **the approved STATIC template** (`docs/connection_note_templates.md`,
-same as `/draft-inbound`'s connection note, **NOT V2**). **Static for ALL, Derek
-2026-09-11** — do NOT personalize from our comment or their post. Fill
-`{first_name}` only; route by `Posted_By` (Brent-in-Derek's-network → template 3;
-else the prospect note 1/2). Greeting takes a comma, NO em dash (`Hi
-{first_name}, …`, Brent 2026-09-12); no markdown.
-**Under the account's invite-note cap** (free <200 chars, Premium <300 —
-LinkedIn-enforced, T1-verified 2026-09-09; posting is on Brent's FREE account, so
-<200 now), NO pitch, NO link, HuddleUp never named. NO-ICP rows: no draft.
+Governor: **the approved contextual rules**
+(`docs/connection_note_templates.md`, same as `/draft-inbound`'s connection
+note, **NOT V2**). Ground the note in one brief, factual topic from `Post_Text`:
+`Hi {first_name}, I appreciated your post about {brief_topic}. I'd like to
+connect and learn more about your work.` The shorter ending, `I'd like to
+connect.`, is also allowed. If the topic cannot be grounded reliably, leave the
+draft blank for human review. Reliable Brent-in-Derek's-network rows use the
+warm-via-Derek shape instead; never infer that signal from network distance.
+Greeting takes a comma, with NO em/en dash; no markdown.
+**Under the account's invite-note cap** (free <200 chars, Premium <300; prefer
+<200 for every account — LinkedIn-enforced, T1-verified 2026-09-09; <200 is
+mandatory on the free accounts, Brent and Adam), NO pitch, question, sign-off, link, or
+HuddleUp mention. NO-ICP rows: no draft.
 
 > **Light complimentary replies (Derek's "reply to a few") are DEFERRED, not
 > automated.** Auto-replying to someone who never engaged = commenting twice on
@@ -88,7 +97,7 @@ deduped per person. Re-verify the live header before writing (#205). Nothing els
 - Skipped + why (NO-ICP / already invited / already drafted / has a reply → in
   `/draft-inbound`'s lane). KB availability.
 - Note that these now sit in the shared auto-connect queue; the pipeline sends
-  the top 5/account/ET-day. Nothing to click.
+  the top picks per account per ET day (`Connect_Daily_Cap`). Nothing to click.
 
 ## Open Derek item (surface, don't resolve)
 

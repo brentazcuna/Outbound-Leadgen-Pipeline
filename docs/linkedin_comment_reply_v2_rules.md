@@ -1,7 +1,7 @@
 # LinkedIn Comments-to-Comments: Version 2 Rules
 
-**Rules version: v2.1** (see Patch Log at the end). v2.1 = the know-it-all-tone
-fix (Patch 1). ✅ **APPROVED / DEPLOYED — Derek signed off on the v2.1 voice
+**Rules version: v2.2** (see Patch Log at the end). v2.1 = the know-it-all-tone
+fix (Patch 1); v2.2 = Derek's banned voice phrases, enforced at send time (Patch 2). ✅ **APPROVED / DEPLOYED — Derek signed off on the v2.1 voice
 (confirmed by Brent 2026-09-11).** v2.1 now governs all reply drafting; the live
 pool may be re-drafted and stamped `ready` under it.
 
@@ -19,6 +19,7 @@ do NOT run automatically):
   `no-ai-tells-blend-in`. The examples below use `—` for readability; strip them.
 - **No markdown** in the posted text — LinkedIn renders `**bold**` / `*italic*` as
   literal asterisks. Spell out `→` / `+` shorthand.
+- **Banned voice phrases [Patch 2 / P121]:** "quietly", "cabinet", "what's the read", "keep turning over", "keep coming back to" (any inflection, including "I keep turning it over" and "I keep coming back to"). Mechanically enforced at SEND time: `auto_reply.REPLY_BANNED_LABELS` holds a `ready` reply containing one and reports its row; it is never sent until re-drafted. The same phrases hard-fail generated comments (`mechanical_checks.COMMENT_FINGERPRINT_RES`). This list is parity-checked against the code by `surface_preflight.check_reply_banned_parity`.
 - **Voice still follows `Posted_By`** (KB 00.0): DEREK account may use first-person
   Head-of-School experience ~20-30%; BRENT / any non-Derek account is an org-observer
   ("patterns we see across organizations"), NEVER first-person school leadership.
@@ -248,7 +249,10 @@ us? Do not jump to the last question prematurely; let the conversation earn the 
 13. **(v2.1)** Did I affirm-then-correct ("you're right, but the hard part is...")? If
     yes, either make the added layer genuinely additive/curious or cut it.
 
-If #9 is no, rewrite it. If any of #10-#13 fire, rewrite before writing the cell.
+14. **(v2.2)** Does the reply contain a banned voice phrase (mechanical caveats above)?
+    If yes, rewrite the sentence in plain words. The sender will hold it otherwise.
+
+If #9 is no, rewrite it. If any of #10-#14 fire, rewrite before writing the cell.
 
 ---
 
@@ -305,3 +309,40 @@ voice (confirmed by Brent). First live batch under v2.1: 16 newly-captured repli
 + 15 connection notes drafted and stamped `ready` via `/process-replies` that day
 (Engagement Log rows 493-529). Remaining v2 pool may be re-drafted under v2.1 on
 the next `/process-replies` passes.
+
+### Patch 2 — Banned voice phrases, enforced at send time (v2.1 -> v2.2)
+
+**Gap identified:** Derek's 2026-10-05 edits on the ten Derek-account replies captured
+Oct 1-4 (Engagement Log rows 877, 993, 1004, 1032, 1045, 1048, 1059, 1064, 1069, 1088)
+removed the same phrases repeatedly: "quietly" (row 993 "the translation step is where
+the assumption quietly breaks"), "cabinet" (993 "cabinet table", 1032 "junior
+cabinet"), "what's the read" (993), "I keep turning over" (877 and the original 1069),
+and "I keep coming back to". His direction: plainer, shorter, conversational, one
+educator talking to another, and drafts containing these rejected automatically.
+Nothing in the reply path could do that: replies are drafted on plan usage, so no
+generation-time check sees them, and `auto_reply.is_reply_ready` checked status only.
+
+**Resolution:** (a) The five phrases are listed in the mechanical caveats and Final
+Quality Check #14. (b) `auto_reply.select` holds any `ready` reply whose draft matches
+one (`REPLY_BANNED_LABELS`, patterns shared with comment-rubric P121's
+`COMMENT_FINGERPRINT_RES` entries) and reports it by row in both dry-run and live
+summaries; the sender never edits the text. (c) `surface_preflight.check_reply_banned_parity`
+fails if this doc's list and the code disagree.
+
+**Rejected alternatives:** (i) *Put Derek's plain replacements ("where things sometimes
+fall apart", "table", "what do you look for") into the rules* — rejected: a stated
+replacement becomes a template the same way worked examples do (P61); the swaps are
+recorded here as provenance only. (ii) *Apply the whole comment fingerprint list to
+replies* — rejected for now: those phrases were measured on comments, not replies;
+widening is a separate call. (iii) *Silently skip a blocked reply* — rejected: a ready
+row that never sends and never says why is invisible; it is printed by row instead.
+
+**Verified blast radius:** Narrows what sends. Measured 2026-10-05 against the live
+Engagement Log: of the 23 replies `ready` and unsent (including the 20 stamped that
+day), the guard holds **0**; of the 198 replies ever sent, **24 (12%)** contain one of
+the five phrases and would have been held. No connection note or DM is affected.
+
+**Location:** header version line; mechanical caveats; Final Quality Check #14;
+`src/auto_reply.py`; `src/surface_preflight.py`.
+
+**Documentation only — NOT deployed:** branch/PR only until merged.

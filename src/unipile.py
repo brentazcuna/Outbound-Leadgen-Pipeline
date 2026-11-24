@@ -307,7 +307,7 @@ class UnipileClient:
             return body["items"]
         return []
 
-    def get_user(self, identifier: str) -> dict:
+    def get_user(self, identifier: str, *, notify: bool = False) -> dict:
         """GET /api/v1/users/{identifier} -- the connection/relationship read
         live-verified in wayfinder #174 (docs/unipile_capability_map.md §1b).
         Read-only. `identifier` is the person's provider_id. Returns the
@@ -315,7 +315,19 @@ class UnipileClient:
         resolve_post/list_comment_replies -- NOT requests.HTTPError, keeping
         this logic layer free of a requests import). A body that is not a
         dict returns {} defensively rather than crashing an
-        acceptance-watch wake over a shape surprise."""
+        acceptance-watch wake over a shape surprise.
+
+        A profile read IS a LinkedIn profile visit (Unipile docs: `notify` =
+        "whether the profile visit should be notified to the viewee", default
+        false). notify=False (the default, what the acceptance-watch uses) keeps
+        the visit silent; notify=True is the deliberate post-invite visit on
+        free-tier accounts (auto_connect, Derek 2026-09-25). How LinkedIn surfaces
+        a notified visit is UNVERIFIED live.
+
+        A v2 (acc_) account ignores `notify`: v2's equivalent parameter is not
+        documented, so the read stays silent (the default-closed side) rather
+        than sending a guessed parameter. The post-invite visit therefore does
+        not notify on a v2 account."""
         v2 = self._v2()
         if v2 is not None:
             return v2.get_user(identifier)
@@ -324,7 +336,7 @@ class UnipileClient:
             "GET",
             f"{self._resolved_base()}/api/v1/users/{encoded}",
             headers=self._headers(),
-            params={"account_id": self.account_id},
+            params={"account_id": self.account_id, **({"notify": "true"} if notify else {})},
             timeout=60,
         )
         if not (200 <= resp.status < 300):
@@ -385,6 +397,47 @@ class UnipileClient:
             if not cursor:
                 break
         return items
+
+    def list_relations(self, *, limit: int = 100, max_pages: int = 500) -> list[dict]:
+        """GET /api/v1/users/relations -- every 1st-degree connection of this
+        account. Read-only. Each UserRelation carries `public_identifier`,
+        `member_id` (the ACo... provider id) and `created_at` (epoch ms, the
+        connection date).
+
+        Live-run 2026-10-12 on Derek's account: 9,822 relations, ~99 pages at
+        limit 100. The spec allows 1000/page, but /invite/sent's spec max was
+        provider-illegal (see list_invitations_sent), so this stays at 100 until
+        a larger page is observed to work.
+
+        UNLIKE `_paged_items`, hitting `max_pages` with a cursor still set RAISES
+        instead of returning a partial list. A truncated relation list makes
+        connected people read as "not connected" with no error -- the opposite
+        of failing closed. A non-2xx raises RuntimeError, same idiom as above."""
+        url = f"{self._resolved_base()}/api/v1/users/relations"
+        items: list[dict] = []
+        cursor: str | None = None
+        for _ in range(max_pages):
+            params = {"account_id": self.account_id, "limit": limit}
+            if cursor:
+                params["cursor"] = cursor
+            resp = self._transport.request("GET", url, headers=self._headers(),
+                                           params=params, timeout=60)
+            if not (200 <= resp.status < 300):
+                raise RuntimeError(
+                    f"Unipile returned {resp.status} listing relations "
+                    f"on account {self.account_id}: {resp.text[:300]}"
+                )
+            body = resp.body if isinstance(resp.body, dict) else {}
+            page = body.get("items")
+            if isinstance(page, list):
+                items.extend(x for x in page if isinstance(x, dict))
+            cursor = body.get("cursor") or None
+            if not cursor:
+                return items
+        raise RuntimeError(
+            f"relations list still had a cursor after {max_pages} pages "
+            f"({len(items)} read) on account {self.account_id}; refusing a partial list"
+        )
 
     def post_comment(
         self, social_id: str, text: str, mentions: list[dict] | None = None
@@ -490,6 +543,92 @@ class UnipileClient:
                 f"on account {self.account_id}: {resp.text[:300]}"
             )
         return resp.body if isinstance(resp.body, dict) else {}
+
+    # ---- Direct messages (Accreditation campaign, 2026-10-01) ----------------
+    # ⚠️ ALL FOUR SHAPES BELOW ARE SPEC-ONLY, never executed against the live
+    # provider (docs/unipile_capability_map.md §3 lists /chats and /messages
+    # from the spec only). Same discipline as send_invite: a wrong field
+    # surfaces as a raised 4xx with the raw text, never a silent success.
+
+    def start_chat(self, provider_id: str, text: str) -> dict:
+        """POST /api/v1/chats -- open (or continue) a 1:1 LinkedIn conversation
+        with `provider_id` and send `text` as its first message. multipart/
+        form-data with account_id, text, attendees_ids. Returns the body dict;
+        the caller reads `chat_id` from it. A non-2xx raises RuntimeError."""
+        resp = self._transport.request(
+            "POST",
+            f"{self._resolved_base()}/api/v1/chats",
+            headers=self._headers(),
+            files={"account_id": (None, self.account_id), "text": (None, text),
+                   "attendees_ids": (None, provider_id)},
+            timeout=60,
+        )
+        if not (200 <= resp.status < 300):
+            raise RuntimeError(
+                f"Unipile returned {resp.status} starting a chat with {provider_id} "
+                f"on account {self.account_id}: {resp.text[:300]}"
+            )
+        return resp.body if isinstance(resp.body, dict) else {}
+
+    def send_chat_message(self, chat_id: str, text: str) -> dict:
+        """POST /api/v1/chats/{chat_id}/messages -- send `text` into an existing
+        conversation. multipart/form-data with text. Returns the body dict. A
+        non-2xx raises RuntimeError."""
+        encoded = urllib.parse.quote(chat_id, safe="")
+        resp = self._transport.request(
+            "POST",
+            f"{self._resolved_base()}/api/v1/chats/{encoded}/messages",
+            headers=self._headers(),
+            files={"text": (None, text)},
+            timeout=60,
+        )
+        if not (200 <= resp.status < 300):
+            raise RuntimeError(
+                f"Unipile returned {resp.status} messaging chat {chat_id} "
+                f"on account {self.account_id}: {resp.text[:300]}"
+            )
+        return resp.body if isinstance(resp.body, dict) else {}
+
+    def _paged_items(self, url: str, params: dict, *, max_pages: int, what: str) -> list[dict]:
+        """GET `url` following `cursor` until it clears or `max_pages` is hit.
+        Returns the flat list of dict items. A non-2xx raises RuntimeError."""
+        items: list[dict] = []
+        cursor: str | None = None
+        for _ in range(max_pages):
+            page_params = dict(params, **({"cursor": cursor} if cursor else {}))
+            resp = self._transport.request("GET", url, headers=self._headers(),
+                                           params=page_params, timeout=60)
+            if not (200 <= resp.status < 300):
+                raise RuntimeError(
+                    f"Unipile returned {resp.status} listing {what} "
+                    f"on account {self.account_id}: {resp.text[:300]}"
+                )
+            body = resp.body if isinstance(resp.body, dict) else {}
+            page = body.get("items")
+            if isinstance(page, list):
+                items.extend(x for x in page if isinstance(x, dict))
+            cursor = body.get("cursor") or None
+            if not cursor:
+                break
+        return items
+
+    def list_chats(self, *, after: str | None = None, max_pages: int = 10) -> list[dict]:
+        """GET /api/v1/chats -- this account's conversations, newest first,
+        optionally only those active since `after` (ISO 8601). Read-only. Each
+        1:1 chat is expected to carry `id` and `attendee_provider_id`."""
+        params = {"account_id": self.account_id, "limit": 100}
+        if after:
+            params["after"] = after
+        return self._paged_items(f"{self._resolved_base()}/api/v1/chats", params,
+                                 max_pages=max_pages, what="chats")
+
+    def list_chat_messages(self, chat_id: str, *, max_pages: int = 5) -> list[dict]:
+        """GET /api/v1/chats/{chat_id}/messages -- the messages in one
+        conversation. Read-only. Each is expected to carry `timestamp` and
+        `is_sender` (1 when this account sent it)."""
+        encoded = urllib.parse.quote(chat_id, safe="")
+        return self._paged_items(f"{self._resolved_base()}/api/v1/chats/{encoded}/messages",
+                                 {"limit": 100}, max_pages=max_pages, what=f"messages in chat {chat_id}")
 
     def send_reply(self, social_id: str, text: str, parent_comment_id: str) -> str:
         """POST a THREADED reply -- a reply to comment `parent_comment_id` under

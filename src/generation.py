@@ -18,6 +18,8 @@
 """
 from __future__ import annotations
 
+import json
+
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -30,24 +32,117 @@ from . import sheets
 from .claude_api import complete_json
 from .config import Config
 from .core import (
-    CS_EXPIRED, CS_NOT_QUEUED, CS_QUEUED, QUEUE, QUEUE_COLUMNS, QUEUE_TAB,
+    BANNED_DASH_RE, CS_EXPIRED, CS_NOT_QUEUED, CS_QUEUED, QUEUE, QUEUE_COLUMNS, QUEUE_TAB,
     RUBRIC_VERSION, SCORED, SCORED_POSTS_COLUMNS, extract_activity_id,
     normalize_url, now_et, parse_date, rows_to_dicts,
 )
 from .mechanical_checks import (COMMENT_SOFT_MAX_WORDS, check_closer_families,
                                 check_closer_novelty, check_comment,
-                                check_family_budget, check_run_lengths,
+                                check_family_budget, check_opener_novelty,
+                                check_run_lengths,
                                 check_semantic_novelty, check_thesis_budget,
                                 check_value_prop_budget, check_vp_anchor,
                                 check_vp_why_not,
                                 closer_signature, family_allowance,
-                                family_share_report, over_soft_length,
-                                rule5_flags, saturated_closers, slop_flags,
+                                family_share_report, opener_signature,
+                                over_soft_length,
+                                rule5_flags, saturated_closers,
+                                saturated_openers, slop_flags, verdict_opener,
+                                check_p120, P120_CONNECTION_PHRASES, CheckResult,
                                 uses_thesis_vocabulary)
 
-RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_43.md"
+RUBRIC_PATH = Path(__file__).parent.parent / "rubrics" / "comment_rubric_v1_48.md"
 GEN_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "generation_system.md"
 REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.md"
+
+# ---- P120: the code-requested "visible implementation" closer -------------
+# RATES ARE SET IN CODE (Derek 2026-09-26), never by the model: the generator
+# DECLARES whether a post is in the P120 pool (`p120_pool`), and a rotation over
+# pool posts requests the move on ~1 in 4 and, of those, adds a connection
+# phrase on ~1 in 2, cycling the approved phrases in order. The counters live in
+# the Config runtime key `p120_rotation` (read and written by run()), so the
+# rates hold across cycles, not just within one batch. The rule is a formula on
+# the running counts rather than a modulo, so it SELF-CORRECTS: a requested
+# P120 that did not land leaves `used` behind and the next pool post is asked
+# again. STATED AS A PROXY: pool membership is the generator's judgment and is
+# not verifiable; the run summary reports the declared counts.
+P120_ROTATION_KEY = "p120_rotation"
+P120_POOL_SHARE = (1, 4)        # request on 1 of every 4 pool posts
+P120_CONNECTION_SHARE = (1, 2)  # of those, add a connection phrase on 1 of 2
+
+
+def load_p120_rotation(raw: dict | None) -> dict:
+    """PURE. The rotation counters from the Config runtime cell, or zeros when
+    absent/unparseable (a lost counter costs rate accuracy for one cycle, never
+    a crash)."""
+    base = {"pool": 0, "used": 0, "conn": 0, "phrase": 0}
+    try:
+        data = json.loads((raw or {}).get(P120_ROTATION_KEY, "") or "{}")
+    except (TypeError, ValueError):
+        return base
+    if not isinstance(data, dict):
+        return base
+    for k in base:
+        try:
+            base[k] = max(int(data.get(k, 0)), 0)
+        except (TypeError, ValueError):
+            pass
+    return base
+
+
+def next_p120_request(rot: dict) -> tuple[bool, str | None]:
+    """PURE. Whether the NEXT pool post should get the P120 closer, and which
+    connection phrase (or None). Evaluated before each generation; it only
+    advances when a post is actually declared in the pool, so a due slot waits
+    for the next pool post."""
+    n, d = P120_POOL_SHARE
+    if (rot["used"] + 1) * d > (rot["pool"] + 1) * n:
+        return False, None
+    cn, cd = P120_CONNECTION_SHARE
+    with_conn = (rot["conn"] + 1) * cd <= (rot["used"] + 1) * cn
+    phrase = P120_CONNECTION_PHRASES[rot["phrase"] % len(P120_CONNECTION_PHRASES)] if with_conn else None
+    return True, phrase
+
+
+def advance_p120_rotation(rot: dict, in_pool: bool, applied: bool, conn_applied: bool) -> None:
+    """Fold one generated comment into the counters, in place."""
+    if not in_pool:
+        return
+    rot["pool"] += 1
+    if applied:
+        rot["used"] += 1
+        if conn_applied:
+            rot["conn"] += 1
+            rot["phrase"] = (rot["phrase"] + 1) % len(P120_CONNECTION_PHRASES)
+
+
+P120_REQUEST_CLAUSE = (
+    "\n\nP120 REQUESTED for this comment [code-selected; see the P120 rule]. "
+    "First decide whether THIS post is in the P120 pool and declare it as p120_pool. "
+    "If it is NOT in the pool, ignore this request, write your normal closer, and "
+    "declare p120_pool false. If it IS: close with (1) a statement of your own "
+    "interest in how the work stays visible between sessions or connected across "
+    "buildings without another meeting -- naming BOTH groups when the post features "
+    "more than one -- then (2) one genuine curiosity question.{conn} Word it freshly "
+    "for this post; do not name HuddleUp and do not pitch.")
+P120_CONN_CLAUSE = (" Then (3) end with this exact sentence, verbatim: \"{phrase}\"")
+P120_NO_CONN_CLAUSE = (" Do NOT add any connection or follow-up sentence.")
+P120_FIX = ("fix the P120 closer: {fails}. Keep the rest of the comment unchanged")
+
+
+# [P119] The named fix the ladder hands the repair pass (and, if repair cannot
+# clear it, the next full regen as feedback) when verdict_opener() fires on a
+# hard-clean draft. Mirrors the rule in rubric §3f(2) and repair_system.md's
+# permitted verdict-opener repair; it names the FIRST SENTENCE ONLY so the
+# minimal edit cannot wander into the closer or the argument.
+VERDICT_OPENER_FIX = (
+    "rewrite ONLY the first sentence: it opens with a verdict about a fragment of "
+    "the post (shape: {shape}) -- e.g. '[X] is the part/one/line...', '[X] is what "
+    "makes...', '[X] is a sharp/clean way to...', '...stays with me', with a 'The...' "
+    "or 'You...' subject alike. Open instead by responding directly to one concrete "
+    "detail of THIS post (a reaction, a question, a connection, or an "
+    "acknowledgment) without judging which part of the post matters; leave every "
+    "other sentence unchanged")
 # [#319] Stance-critique pass -- enforcement prompt for P104/#366 (no projected
 # problem/goal; no reflexive gap-probing closer). Like repair_system.md it
 # OPERATIONALIZES rules canonical in generation_system.md (spelling out the
@@ -334,12 +429,27 @@ def _closer_texts(queue_rows: list[dict],
     return out
 
 
+def _opener_counts(queue_rows: list[dict],
+                   recent_n: int = CLOSER_CENSUS_RECENT_COMMENTS) -> dict[str, int]:
+    """PURE [B, #319]: how often each OPENER bigram (opener_signature, the first
+    sentence) appears among the most recent `recent_n` APPROVED comments -- the
+    opener-axis mirror of _closer_counts. Same window and same _recent_approved
+    corpus as the closer census on purpose: the opener census is derived from the
+    SAME one queue read (read_prior_closers), never a second read."""
+    counts: dict[str, int] = {}
+    for r in _recent_approved(queue_rows, recent_n):
+        for sig in opener_signature(r.get("Generated_Comment", "")):
+            counts[sig] = counts.get(sig, 0) + 1
+    return counts
+
+
 def read_prior_closers() -> tuple[dict[str, int], list[tuple[str, str]]]:
-    """ONE queue read -> both the windowed scaffold census [P57/P59] and the
-    windowed closer corpus the P60 template check compares against. Read once
-    and derived twice on purpose: two reads of the same range could observe
-    different states if a cycle overlapped, and the two guards disagreeing about
-    the corpus is precisely the class of bug this patch is cleaning up."""
+    """ONE queue read -> closer census and recent accepted comment corpus.
+
+    The two-value public contract is preserved for existing callers and tests.
+    Opener counts are derived from the returned corpus in run(), so all three
+    views still come from the same queue read.
+    """
     values = sheets.get_values(QUEUE.all())
     rows = rows_to_dicts(values, QUEUE_COLUMNS)
     return _closer_counts(rows), _closer_texts(rows)
@@ -426,7 +536,14 @@ GENERATION_USER_CONTRACT = (
     "the next-most-plausible value proposition(s) and say why they do NOT hook "
     "onto THIS post. If you cannot rule the alternatives out -- if they hook as "
     "well as your choice -- the post forces no value proposition: return "
-    'value_prop 0. When value_prop is 0, vp_why_not is an empty string>}'
+    'value_prop 0. When value_prop is 0, vp_why_not is an empty string>, '
+    '"p120_pool": <true if THIS post is in the P120 pool per the P120 rule '
+    "(clearly about a training event, conference, PLC day or professional-learning "
+    "initiative; cross-team or cross-department collaboration; implementing a "
+    "framework or initiative; cohort-based leadership development; or team-based "
+    "school improvement or accreditation work) -- false for personal milestones, "
+    "advocacy/policy, general leadership philosophy, student-outcome posts, 1:1 or "
+    'hard-conversation posts. Declare it on every comment>}'
 )
 
 
@@ -443,6 +560,34 @@ def build_generation_user(row: dict) -> str:
         GENERATION_USER_CONTRACT
         + "\n\n"
         + "\n".join(f"{k}: {v}" for k, v in _payload(row).items())
+    )
+
+
+STYLE_MEMORY_RECENT_COMMENTS = 8
+
+
+def build_recent_style_memory(comments: list[str],
+                              limit: int = STYLE_MEMORY_RECENT_COMMENTS) -> str:
+    """PURE [P117/issue #186]. Give generation a bounded cross-run view of
+    recent accepted wording so the prompt's no-fingerprint rule has evidence.
+
+    This is NEGATIVE memory, not a bank of positive examples: the canonical
+    rule lives in generation_system.md and the dynamic block only supplies the
+    recent texts it must avoid copying. A count-bound window scales with posting
+    throughput and cannot grow the prompt indefinitely. Blank comments are
+    ignored; the newest `limit` survive.
+    """
+    recent = [str(c).strip() for c in comments if str(c).strip()][-limit:]
+    if not recent:
+        return ""
+    rendered = "\n".join(f"RECENT {i + 1}: {comment}"
+                         for i, comment in enumerate(recent))
+    return (
+        "\n\nRECENT COMMENT STYLE MEMORY [P117]\n"
+        "Apply generation_system.md's CONVERSATIONAL PURPOSE AND VARIETY rule. "
+        "These comments are NEGATIVE memory only: do not copy their wording, "
+        "opening, ending, question form, or overall rhetorical sequence.\n"
+        + rendered
     )
 
 
@@ -472,7 +617,9 @@ def value_prop_report(value_props: list[int | None]) -> str:
 
 def generate_comments(rows: list[dict], cfg: Config,
                       prior_closers: dict[str, int] | None = None,
-                      prior_texts: list[tuple[str, str]] | None = None
+                      prior_texts: list[tuple[str, str]] | None = None,
+                      prior_openers: dict[str, int] | None = None,
+                      p120_rotation: dict | None = None
                       ) -> tuple[list[dict], list[str], list[str], str, str, str]:
     """Returns (queue_entries, dropped_reasons, mirror_log, p36_note,
     family_note, vp_note). Bounded regen on mechanical failures; the verifier
@@ -489,6 +636,14 @@ def generate_comments(rows: list[dict], cfg: Config,
     # P57: cross-run closer census, updated in-batch so later comments also
     # avoid scaffolds used earlier in THIS run.
     closer_counts = dict(prior_closers or {})
+    # [B, #319] The OPENER census, same cross-run + in-batch discipline as the
+    # closer census beside it: updated per accepted comment so later comments in
+    # this run also dodge an opening bigram this run already leaned on.
+    opener_counts = dict(prior_openers or {})
+    # [B, #319] REPORT-ONLY opener-novelty flags, folded into family_note below
+    # exactly like template_flags -- surfaced for Derek's live review, never a
+    # gate (not in _generate_one's hard_ok), so it can never regenerate a comment.
+    opener_flags: list[str] = []
     # P59 closer-FAMILY budget, allowance corrected at P60. It is recomputed
     # every row against the PROJECTED final batch size (accepted so far plus
     # rows still to come) rather than the planned row count. With the planned
@@ -511,13 +666,52 @@ def generate_comments(rows: list[dict], cfg: Config,
     # [P77] Retroactive family-block diagnostic, accumulated across the whole
     # batch. REPORT-ONLY: see _generate_one's retroactive_block_count comment.
     retroactive_family_blocks = 0
+    p120_batch = {"pool": 0, "requested": 0, "used": 0, "conn": 0, "missed": []}
     for i, row in enumerate(rows):
         allowance = family_allowance(len(entries) + (len(rows) - i))
+        generation_kwargs = {
+            "stance_critique": cfg.stance_critique_enabled,
+            "recent_style_comments": [text for _, text in corpus],
+        }
+        # Existing offline harnesses monkeypatch _generate_one with the older
+        # signature. Thread opener history when the active callable supports it,
+        # while preserving that test/extension seam.
+        if "opener_counts" in _generate_one.__code__.co_varnames:
+            generation_kwargs["opener_counts"] = opener_counts
+        # [P119] Same seam convention for the verdict-opener route: thread the
+        # kill switch and a per-comment stats dict only when the active callable
+        # accepts them, so older monkeypatched harnesses keep their signature.
+        vstats: dict = {}
+        if "verdict_repair" in _generate_one.__code__.co_varnames:
+            # getattr: the real Config always defines this (default TRUE); only an
+            # offline fake cfg can lack it, and it keeps its pre-P119 behaviour.
+            generation_kwargs["verdict_repair"] = getattr(cfg, "verdict_opener_repair_enabled", False)
+            generation_kwargs["verdict_stats"] = vstats
+        # [P120] Code-set rotation: ask for the move only when a slot is due.
+        # p120_rotation is None when the kill switch is off (run() decides), so no
+        # request is ever made; the ban on unrequested connection language still
+        # applies inside _generate_one either way.
+        p120_req = next_p120_request(p120_rotation) if p120_rotation is not None else (False, None)
+        p120_stats: dict = {}
+        if "p120_request" in _generate_one.__code__.co_varnames:
+            generation_kwargs["p120_request"] = p120_req
+            generation_kwargs["p120_stats"] = p120_stats
         comment, fail_note, mirrored, closer_move, value_prop, retro_blocks, over_soft = _generate_one(
             system, row, cfg.regen_max_cycles, closer_counts,
             family_counts, allowance, recent_families, recent_value_props,
-            recent_thesis, stance_critique=cfg.stance_critique_enabled)
+            recent_thesis, **generation_kwargs)
         retroactive_family_blocks += retro_blocks
+        if p120_rotation is not None:
+            _in_pool = p120_stats.get("pool") is True
+            _applied = bool(p120_req[0] and _in_pool and comment
+                            and check_p120(comment, True, p120_req[1]).ok)
+            advance_p120_rotation(p120_rotation, _in_pool, _applied, _applied and p120_req[1] is not None)
+            p120_batch["pool"] += int(_in_pool)
+            p120_batch["requested"] += int(bool(p120_req[0]) and _in_pool)
+            p120_batch["used"] += int(_applied)
+            p120_batch["conn"] += int(_applied and p120_req[1] is not None)
+            if p120_req[0] and _in_pool and comment and not _applied:
+                p120_batch["missed"].append(row["Author_Name"])
         if comment is None:
             note = f"{row['Author_Name']}: {fail_note}"
             dropped.append(note)
@@ -530,6 +724,15 @@ def generate_comments(rows: list[dict], cfg: Config,
             mirror_log.append(f"{row['Author_Name']}: {', '.join(mirrored)}")
         for sig in closer_signature(comment):
             closer_counts[sig] = closer_counts.get(sig, 0) + 1
+        # [B, #319] REPORT-ONLY opener novelty: measure against the census as it
+        # stands (prior + earlier in-batch), THEN fold this comment's opener into
+        # the running census -- mirror of the closer_counts update just above and
+        # of the template check below. A hit is flagged, never regenerated.
+        onov = check_opener_novelty(comment, opener_counts)
+        if not onov.ok:
+            opener_flags.append(f"{row['Author_Name']}: {onov.failures[0]}")
+        for sig in opener_signature(comment):
+            opener_counts[sig] = opener_counts.get(sig, 0) + 1
         if closer_move is not None:
             family_counts[closer_move] = family_counts.get(closer_move, 0) + 1
             recent_families.append(closer_move)
@@ -548,7 +751,8 @@ def generate_comments(rows: list[dict], cfg: Config,
         corpus.append((me, comment))
         entries.append({"row": row, "comment": comment, "mirrored": mirrored,
                         "closer_move": closer_move, "value_prop": value_prop,
-                        "over_soft_at_accept": over_soft})
+                        "over_soft_at_accept": over_soft,
+                        "verdict_routed": bool(vstats.get("seen"))})
 
     # The B4 >50% tripwire moved to run() [P56]: it now fires AFTER write_queue
     # so the paid survivors are queued instead of discarded with the failures.
@@ -599,6 +803,14 @@ def generate_comments(rows: list[dict], cfg: Config,
     if template_flags:
         family_note += (f" | P60 TEMPLATE FLAGS (report-only) {len(template_flags)}: "
                         + "; ".join(template_flags[:6]))
+    # [B, #319] Opener-novelty flags, REPORT-ONLY -- same optional-segment
+    # convention and posture as the TEMPLATE/RULE5/SLOP blocks: appended only
+    # when at least one accepted comment reused an opening bigram already at the
+    # cap, never gates a comment. This is the hit-rate signal that decides whether
+    # check_opener_novelty is promoted from report-only to a hard gate.
+    if opener_flags:
+        family_note += (f" | OPENER NOVELTY FLAGS (report-only) {len(opener_flags)}: "
+                        + "; ".join(opener_flags[:6]))
     # [P77] Retroactive family-block diagnostic, REPORT-ONLY -- never gates.
     # Same optional-segment convention as UNPREVENTED/TEMPLATE FLAGS above:
     # appended only when it has something to say. Counts attempts where
@@ -646,6 +858,35 @@ def generate_comments(rows: list[dict], cfg: Config,
             + "; ".join(f"{name} [{', '.join(flags)}]" for name, flags in slop_hits[:6])
         )
 
+    # [P119] Verdict-opener route telemetry, REPORT-ONLY, same optional-segment
+    # convention: routed = a draft of this comment carried the shape at some
+    # attempt (so it went through repair/regen); fixed = routed and the QUEUED
+    # text no longer carries it; still = the queued text carries it (repair could
+    # not clear it, or the kill switch is OFF and this is detection only).
+    routed = [e for e in entries if e.get("verdict_routed")]
+    still = [(e["row"]["Author_Name"], shape) for e in entries
+             if (shape := verdict_opener(e["comment"]))]
+    if routed or still:
+        fixed = sum(1 for e in routed if not verdict_opener(e["comment"]))
+        family_note += (
+            f" | VERDICT OPENER{'' if getattr(cfg, 'verdict_opener_repair_enabled', False) else ' (repair OFF, report-only)'}: "
+            f"{len(routed)} routed, {fixed} fixed, {len(still)} queued with the shape"
+            + (": " + "; ".join(f"{n} [{sh}]" for n, sh in still[:6]) if still else "")
+        )
+
+    # [P120] Rotation telemetry, REPORT-ONLY: this batch's declared pool, the
+    # requests that met a pool post, what actually landed, and the long-run
+    # counters (the rates code holds to), so actual-vs-target is visible.
+    if p120_rotation is not None and (p120_batch["pool"] or p120_batch["missed"]):
+        family_note += (
+            f" | P120: pool {p120_batch['pool']}, requested {p120_batch['requested']}, "
+            f"used {p120_batch['used']}, connection {p120_batch['conn']}"
+            + (f", missed {len(p120_batch['missed'])} ({'; '.join(p120_batch['missed'][:4])})"
+               if p120_batch["missed"] else "")
+            + f" | long-run pool {p120_rotation['pool']} used {p120_rotation['used']} "
+              f"conn {p120_rotation['conn']} (targets 1/4, 1/2)"
+        )
+
     # P67: value-proposition spread, REPORTED ONLY -- never a gate. Rubric 2f
     # states the reasoning: a share is a batch property, not a per-comment
     # fault, and gating one is arithmetically unsatisfiable at small batch
@@ -679,6 +920,17 @@ def _parse_closer_move(result: dict) -> int | None:
     except (TypeError, ValueError):
         return None
     return move if 0 <= move <= 8 else None
+
+
+def _parse_p120_pool(result: dict) -> bool | None:
+    """PURE [P120]: the declared pool membership, or None when undeclared or not
+    a recognisable boolean (an undeclared post never consumes a P120 slot)."""
+    raw = result.get("p120_pool", None)
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str) and raw.strip().lower() in ("true", "false"):
+        return raw.strip().lower() == "true"
+    return None
 
 
 def _parse_value_prop(result: dict) -> int | None:
@@ -798,7 +1050,13 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                   recent_families: list[int] | None = None,
                   recent_value_props: list[int] | None = None,
                   recent_thesis: list[bool] | None = None,
-                  stance_critique: bool = False
+                  stance_critique: bool = False,
+                  recent_style_comments: list[str] | None = None,
+                  opener_counts: dict[str, int] | None = None,
+                  verdict_repair: bool = False,
+                  verdict_stats: dict | None = None,
+                  p120_request: tuple[bool, str | None] | None = None,
+                  p120_stats: dict | None = None
                   ) -> tuple[str | None, str, list[str], int | None, int | None, int, bool]:
     """Returns (comment, fail_note, mirrored_terms, closer_move, value_prop,
     retroactive_block_count, over_soft_at_accept) [#223: the 7th element].
@@ -862,6 +1120,20 @@ def _generate_one(system: str, row: dict, max_cycles: int,
     # it as a hard failure or a drop candidate -- see the `hard_ok` branch
     # below and the terminal fallback after the loop.
     soft_fallback: tuple[str, list[str], int | None, int | None] | None = None
+    # [C1, #319] over_soft_at_accept must report the SOFT CAP alone. soft_fallback
+    # is now also set for a banned-dash draft (C1 routes it through the same
+    # never-drop repair path), so `soft_fallback is not None` would over-count the
+    # soft-cap telemetry with dash-only comments. This flag is set ONLY when the
+    # soft cap actually engaged, and is what the 7th return value carries.
+    over_soft_seen: bool = False
+    # [P120] Pool membership is taken from the FIRST attempt that declares it and
+    # kept, so a repair or regen cannot flip whether the move applies mid-ladder.
+    p120_pool_decl: bool | None = None
+    p120_wanted = bool(p120_request and p120_request[0])
+    p120_phrase = p120_request[1] if p120_wanted else None
+    p120_clause = (P120_REQUEST_CLAUSE.format(
+        conn=(P120_CONN_CLAUSE.format(phrase=p120_phrase) if p120_phrase else P120_NO_CONN_CLAUSE))
+        if p120_wanted else "")
     for attempt in range(max_cycles + 1):
         # [P77] D1: repair is contradiction-bound on a closer-type failure.
         # prompts/repair_system.md tells the repair pass to preserve the
@@ -923,13 +1195,28 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                 + ", ".join(f'"{s}..."' for s in avoid)
                 + ". Open your close a different way."
             ) if avoid else ""
-            # [#358] The first-attempt message is the shared contract; the avoid
-            # clause and the regen-feedback suffix are production-only and appended
-            # on top (the harnesses never retry, so they use build_generation_user's
-            # output unchanged).
-            user = build_generation_user(row) + avoid_clause + (
-                f"\n\nPrior draft failed mechanical checks: {feedback}. Fix those specifically."
-                if feedback else ""
+            # [B, #319] Report-only opener telemetry also supplies a negative
+            # avoid-list. It prevents a known saturated opener without turning
+            # the heuristic into a regeneration/drop gate.
+            opener_avoid = saturated_openers(opener_counts or {})[:15]
+            opener_avoid_clause = (
+                "\n\nAVOID opening the COMMENT with any of these over-used "
+                "recent opening bigrams [B, #319]: "
+                + ", ".join(f'"{stem}..."' for stem in opener_avoid)
+                + ". Choose a post-fitting opening mode instead."
+            ) if opener_avoid else ""
+            # [#358] The first-attempt message is the shared contract; dynamic
+            # negative memory, avoid clauses, and regen feedback are production-only.
+            user = (
+                build_generation_user(row)
+                + build_recent_style_memory(recent_style_comments or [])
+                + avoid_clause
+                + opener_avoid_clause
+                + p120_clause
+                + (
+                    f"\n\nPrior draft failed mechanical checks: {feedback}. Fix those specifically."
+                    if feedback else ""
+                )
             )
         try:
             result = complete_json(call_system, user, max_tokens=2000)
@@ -941,12 +1228,22 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             # for most of the batch, >50% dropped trips B4 after survivors
             # are queued: the systemic case stays loud with no new machinery.
             return (None, f"API failure: {type(exc).__name__}: {str(exc)[:120]}",
-                    [], None, None, retroactive_block_count, soft_fallback is not None)
+                    [], None, None, retroactive_block_count, over_soft_seen)
         comment = (result or {}).get("comment", "").strip() if isinstance(result, dict) else ""
+        # [C1/#319] Normalize em/en dashes deterministically before checks.
+        # This closes the measured dash leak without spending an extra model call
+        # or changing the regeneration/drop budget. The later dash gate remains a
+        # defensive fallback if another dash-like path is introduced.
+        if BANNED_DASH_RE.search(comment):
+            comment = BANNED_DASH_RE.sub("-", comment)
         mirrored = result.get("mirrored_terms", []) if isinstance(result, dict) else []
         mirrored = [m for m in mirrored if isinstance(m, str)]
         closer_move = _parse_closer_move(result if isinstance(result, dict) else {})
         value_prop = _parse_value_prop(result if isinstance(result, dict) else {})
+        if p120_pool_decl is None:
+            p120_pool_decl = _parse_p120_pool(result if isinstance(result, dict) else {})
+            if p120_pool_decl is not None and p120_stats is not None:
+                p120_stats["pool"] = p120_pool_decl
         vp_anchor = _parse_vp_anchor(result if isinstance(result, dict) else {})
         vp_why_not = _parse_vp_why_not(result if isinstance(result, dict) else {})
         # [P77] D2: 0 is a real declaration, not "undeclared". Family 0 means
@@ -1066,7 +1363,13 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         # [P74] The house thesis as vocabulary -- one layer beneath the value
         # proposition, because P73 moved the LABEL (VP1 100% -> 59%) and the
         # verifier's wording-reuse flag rate did not move with it (94%).
-        thesis = check_thesis_budget(comment, recent_thesis or [])
+        # [P120] A code-requested P120 closer MUST use the visibility vocabulary,
+        # so it is exempt from the P74 thesis budget (Derek 2026-09-26). It is
+        # still RECORDED in the thesis history by generate_comments, so it cannot
+        # flood the comments after it.
+        p120_effective = p120_wanted and p120_pool_decl is True
+        thesis = (CheckResult(ok=True, failures=[]) if p120_effective
+                  else check_thesis_budget(comment, recent_thesis or []))
         # [P101, #247] P59 closer-FAMILY concentration is ADVISORY: budget.ok is
         # deliberately NOT in hard_ok, so a draft whose only fault is a repeated
         # closer family is accepted (queued) rather than force-regenerated to
@@ -1102,22 +1405,53 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         hard_ok = (check.ok and novelty.ok and vp_budget.ok and thesis.ok
                    and anchor.ok and whynot.ok)
         soft = over_soft_length(comment)
-        if hard_ok and soft is None:
-            # short enough AND hard-clean -- accept fast path. [#223]
-            # soft_fallback is not None here iff an earlier attempt was
-            # over-soft and this attempt shortened it, which is exactly the
-            # over_soft_at_accept signal (a comment shortened by repair).
+        # [C1, #319] The em/en-dash rule-5 flag now GATES via the repair pass.
+        # It was report-only (rule5_flags), so dashes leaked to the live account
+        # (11.3% of the 2026-09-19 census). A dash is a trivially repairable
+        # cosmetic AI-tell (repair_system.md permits replacing it with a period,
+        # comma, or parentheses), so it routes a hard-clean draft through the SAME
+        # never-drop fallback path the soft cap uses -- NOT into hard_ok, NOT into
+        # the drop set. A dash that repair cannot strip is QUEUED with the dash,
+        # never dropped, so this adds no new B4 exposure at cap 45 >> supply.
+        has_dash = bool(BANNED_DASH_RE.search(comment))
+        # [P119] Verdict opener: a hard-clean draft whose FIRST sentence is a
+        # verdict about the post takes the SAME never-drop fallback path as the
+        # soft cap and the dash -- NOT hard_ok, NOT the drop set -- so it costs a
+        # repair call, never supply. Off (report-only downstream) when the
+        # verdict_opener_repair_enabled kill switch is FALSE.
+        verdict_shape = verdict_opener(comment) if verdict_repair else None
+        if verdict_shape and verdict_stats is not None:
+            verdict_stats["seen"] = True
+        # [P120] Connection language only where code put it, and the requested
+        # closer's structure -- routed through the SAME never-drop repair path.
+        p120c = check_p120(comment, p120_effective, p120_phrase if p120_effective else None)
+        if hard_ok and soft is None and not has_dash and not verdict_shape and p120c.ok:
+            # short enough, hard-clean, AND dash-free -- accept fast path. [#223]
+            # over_soft_seen is True here iff an earlier attempt was over the SOFT
+            # cap (the dash-only fallback does NOT set it -- [C1, #319]), which is
+            # exactly the over_soft_at_accept signal (a comment shortened by repair).
             return (comment, "", mirrored, closer_move, value_prop,
-                    retroactive_block_count, soft_fallback is not None)
+                    retroactive_block_count, over_soft_seen)
         if hard_ok:
-            # [#221, from #220] Over the SOFT cap but every HARD check passed.
-            # Do NOT accept yet and do NOT drop: record this hard-clean draft
-            # as a queueable fallback and route it through the ladder to try
-            # to shorten. A named shorten target drives the repair pass
-            # (#222). draft_needs_new_closer is False here (novelty/budget
-            # passed), so attempt 1 repairs.
+            # [#221, from #220 | C1, #319] Every HARD check passed but the draft
+            # is over the SOFT cap and/or carries a banned dash. Do NOT accept yet
+            # and do NOT drop: record this hard-clean draft as a queueable
+            # fallback and route it through the ladder to fix it minimally. A
+            # named target drives the repair pass (#222); draft_needs_new_closer
+            # is False here (novelty/budget passed), so attempt 1 repairs.
             soft_fallback = (comment, mirrored, closer_move, value_prop)
-            feedback = f"shorten to at most {COMMENT_SOFT_MAX_WORDS} words (currently {soft})"
+            fixes = []
+            if soft is not None:
+                over_soft_seen = True   # [C1] soft-cap telemetry: soft ONLY, not dash
+                fixes.append(f"shorten to at most {COMMENT_SOFT_MAX_WORDS} words (currently {soft})")
+            if has_dash:
+                fixes.append("replace the em dash or en dash with a period, comma, "
+                             "or parentheses (rule 5 -- no em/en dashes)")
+            if verdict_shape:
+                fixes.append(VERDICT_OPENER_FIX.format(shape=verdict_shape))
+            if not p120c.ok:
+                fixes.append(P120_FIX.format(fails="; ".join(p120c.failures)))
+            feedback = "; ".join(fixes)
             draft, draft_mirrored, draft_move, draft_vp = comment, mirrored, closer_move, value_prop
             draft_vp_anchor = vp_anchor
             draft_vp_why_not = vp_why_not
@@ -1150,7 +1484,7 @@ def _generate_one(system: str, row: dict, max_cycles: int,
     # (no fallback) drops.
     if soft_fallback is not None:
         c, m, mv, vp = soft_fallback
-        return c, "", m, mv, vp, retroactive_block_count, True
+        return c, "", m, mv, vp, retroactive_block_count, over_soft_seen
     return None, feedback, [], None, None, retroactive_block_count, False
 
 
@@ -1470,8 +1804,31 @@ def run(cfg: Config, limit: int | None = None) -> dict:
         held_back = len(workable) - limit
         workable = workable[:limit]
     prior_counts, prior_texts = read_prior_closers()
+    prior_openers: dict[str, int] = {}
+    for _, recent_comment in prior_texts:
+        for sig in opener_signature(recent_comment):
+            prior_openers[sig] = prior_openers.get(sig, 0) + 1
+    generate_args = [workable, cfg, prior_counts, prior_texts]
+    if "prior_openers" in generate_comments.__code__.co_varnames:
+        generate_args.append(prior_openers)
+    # [P120] Rotation state: loaded from the Config runtime key when the kill
+    # switch is ON (getattr: an offline fake cfg lacks it and stays off), saved
+    # back after the batch. A save failure is logged, never raised -- losing the
+    # counter costs rate accuracy for one cycle, not the cycle.
+    p120_rot = (load_p120_rotation(getattr(cfg, "raw", {}) or {})
+                if getattr(cfg, "p120_enabled", False) else None)
+    p120_before = dict(p120_rot) if p120_rot is not None else None
+    generate_kwargs = {}
+    if p120_rot is not None and "p120_rotation" in generate_comments.__code__.co_varnames:
+        generate_kwargs["p120_rotation"] = p120_rot
     entries, dropped, mirror_log, p36_note, family_note, vp_note = generate_comments(
-        workable, cfg, prior_counts, prior_texts)
+        *generate_args, **generate_kwargs)
+    if p120_rot is not None and p120_rot != p120_before:
+        try:
+            config_mod.set_value(P120_ROTATION_KEY, json.dumps(p120_rot, sort_keys=True),
+                                 note="P120 rotation counters (orchestrator-managed; do not hand-edit).")
+        except Exception as exc:  # noqa: BLE001 - counter loss must not fail the cycle
+            family_note += f" | P120 rotation save failed ({type(exc).__name__}: {exc})"
     written = write_queue(entries, cfg) if entries else 0
     # B4 AFTER the queue write, deliberately [P56]: the survivors passed the
     # same deterministic checks the failures flunked, so discarding them

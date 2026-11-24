@@ -39,6 +39,32 @@ class Config:
         return self.raw.get("autosend_connect", "FALSE").strip().upper() == "TRUE"
 
     @property
+    def campaign_accred_live(self) -> bool:
+        """"Accred Higher Ed Institution" campaign live send on/off
+        (src/campaign_*.py). Defaults FALSE -- fail CLOSED like autosend_connect:
+        a missing key means the campaign's three jobs only log what they would
+        send. Only the campaign's live paths read it."""
+        return self.raw.get("campaign_accred_live", "FALSE").strip().upper() == "TRUE"
+
+    @property
+    def auto_connect_nonreplier_days(self) -> int:
+        """Days after our comment before the auto ICP non-replier lane
+        (src/icp_autoconnect.py) drafts AND stamps a connection note for a
+        rank-1/2 non-replier on Derek's or Adam's account. 0 disables the lane.
+        Defaults to 4 when the key is absent -- Derek's explicit call
+        (2026-09-30), the deliberate opposite of autosend_connect's fail-closed
+        default; actual SENDING still needs autosend_connect TRUE. A blank cell
+        means the default, the same as every other key here; a malformed or
+        negative cell reads as 0 (off): an unreadable value must not start an
+        outbound lane."""
+        raw = str(self.raw.get("auto_connect_nonreplier_days", "") or "").strip() or "4"
+        try:
+            n = int(float(raw))
+        except ValueError:
+            return 0
+        return max(n, 0)
+
+    @property
     def autosend_reply(self) -> bool:
         """Auto-REPLY live send on/off (T2). Defaults FALSE -- fail-closed, same
         as autosend_connect: a missing key means 'do NOT auto-post replies'. Only
@@ -231,6 +257,21 @@ class Config:
         )
 
     @property
+    def connect_max_per_wake(self) -> int:
+        """Max auto-connect invites per ACCOUNT per wake (Config
+        `connect_max_per_wake`). Default 1 = the pre-2026-09-25 behaviour, so a
+        missing cell changes nothing. Clamped to 1..3 and fail-safe to 1 on a
+        blank or unparseable cell: a typo can only narrow, never widen, a burst.
+        Invites past the first in a wake go out in rounds with a 2-3 min pause
+        (auto_connect.WAKE_ROUND_PAUSE_SECONDS). Enforcement lives in
+        auto_connect.plan_rounds, which clamps again."""
+        try:
+            n = int(float(self.raw.get("connect_max_per_wake", "1")))
+        except (TypeError, ValueError):
+            return 1
+        return min(max(n, 1), 3)
+
+    @property
     def connect_spacing_minutes(self) -> tuple[int, int]:
         """Spacing between AUTO-CONNECT invites (minutes) -- SEPARATE from the
         poster's spacing_minutes. LinkedIn throttles connection invites far harder
@@ -278,6 +319,56 @@ class Config:
         break silently if the cap moved. A named on/off flag has no such coupling.
         """
         return self.raw.get("pacing_enabled", "TRUE").strip().upper() != "FALSE"
+
+    @property
+    def p120_enabled(self) -> bool:
+        """[P120] Kill switch for the code-requested "visible implementation"
+        closer. Default TRUE (Derek 2026-09-26: live on merge), parsed exactly
+        like pacing_enabled -- only the one word FALSE turns it off. When OFF,
+        code requests no P120 closers; the ban on unrequested connection
+        language (mechanical_checks.check_p120) stays in force regardless.
+
+        This code default is INERT once the Config tab defines the key: the
+        sheet wins, and no test can see the sheet."""
+        return self.raw.get("p120_enabled", "TRUE").strip().upper() != "FALSE"
+
+    @property
+    def author_window_days(self) -> int:
+        """[2026-09-26] Rolling window, in days, within which the SAME posting
+        account may not comment on the SAME author twice (measured from the
+        comment's Posted_At; per account -- see assignment.split_by_author_window
+        and poster.run). Default 7. 0 disables the rule. A blank or unparseable
+        cell falls back to 7 (the rule stays ON: a typo must not silently
+        switch it off); a negative value is treated as 0.
+
+        This code default is INERT once the Config tab defines the key: the
+        sheet wins, and no test can see the sheet."""
+        raw = str(self.raw.get("author_window_days", "7")).strip()
+        try:
+            n = int(float(raw))
+        except (TypeError, ValueError):
+            return 7
+        return max(n, 0)
+
+    @property
+    def verdict_opener_repair_enabled(self) -> bool:
+        """[P119] Kill switch for the verdict-opener repair route
+        (mechanical_checks.verdict_opener -> a never-drop first-sentence repair in
+        generation._generate_one). Default TRUE, parsed exactly like
+        pacing_enabled: only the one word FALSE in the Config cell turns it off;
+        blank, missing, or anything else leaves it ON. When OFF, the detector
+        still runs REPORT-ONLY on accepted comments (a VERDICT OPENER flag in the
+        run summary) but no draft is routed to repair.
+
+        Why a switch at all (Derek, 2026-09-25): the route rewrites posted text
+        and adds one Anthropic repair call per affected comment -- measured at
+        ~72% of v1.44 comments -- so an operator must be able to stop it with a
+        cell edit, without a deploy. The route never drops a comment, so turning
+        it OFF only stops the rewrite; it never changes supply.
+
+        This code default is INERT once the Config tab defines the key: the sheet
+        wins, and no test can see the sheet."""
+        return self.raw.get("verdict_opener_repair_enabled", "TRUE").strip().upper() != "FALSE"
 
     @property
     def urgency_days(self) -> int:
@@ -338,7 +429,7 @@ class Config:
         # own input did, and that is a prompt change like any other, so it gets
         # a version. Ships UN-RECALIBRATED while Stage 4's output posts nowhere
         # (daily_post_cap is 0); recalibration is a gate on un-pausing.
-        return self.raw.get("verifier_version", "verifier_v8")
+        return self.raw.get("verifier_version", "verifier_v9")
 
     # competitor_terms REMOVED 2026-07-22 (field_map v1.4): competitor
     # suppression retired per Derek; the Config competitor_list key is ignored.

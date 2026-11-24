@@ -161,29 +161,57 @@ Reconcile against `usageTotalUsd` across the whole run list, always.
 
 ---
 
-## 3. Keywords
+## 3. Scrape inputs
 
-**Live set: 122 queries** — lane A's 31 (`TIER1_QUERIES` 5 + `TIER2_QUERIES` 5 +
-`MANDATE_QUERIES` 8 + `CANDIDATE_QUERIES` 13, on trial since P86) plus the V2
-multi-topic arm's 71 (`V2_QUERIES`), active since #312 (2026-08-24) and pruned
-from 86 by #389 (15 measured wrong-population terms cut: 13 mode-2 + 2 borderline
-after an author re-check), plus the Profile Watchlist arm's 20 curated author
-URLs (`PW_AUTHOR_URLS`), active since #343 T6 — author URLs occupy the `queries`
-slot, so they count here. `src/apify_client.py`.
+**Live set: 165 scrape inputs** — lane A's 31 keyword queries
+(`TIER1_QUERIES` 5 + `TIER2_QUERIES` 5 + `MANDATE_QUERIES` 8 +
+`CANDIDATE_QUERIES` 13), the V2 multi-topic arm's 71 queries (28 P1+P2-non-lit
++ 43 Literacy+P3, now scraped across three lanes — see below — plus 5 new
+Strategic-Planning candidate strings, 2026-09-22), the PW profile lane's 50
+rural-education leaders (replaced 12 prior PW profiles on 2026-09-22), and the
+unchanged PWC lane's 8 educational-organization leaders. Author URLs occupy
+each profile lane's `queries` slot, so they count here. See
+`src/apify_client.py` and `docs/pw_watchlist_authors_seed.md`.
 
 **#388 split the 71 V2 terms across TWO lanes (query total unchanged):** the 28
-P1+P2-non-literacy terms (`V2_P1P2_QUERIES`) run in **`V2P_LANE`** at **codes
-`["67","69"]`, maxPosts 10** — measured pinning the depth-3 cap 75% of query-days
-at ~8.7 eligible/day (#388), with code 69 measured 12.2% US/CA-eligible and 93%
-of its eligibles in P1+P2 (#381 §8). The 43 Literacy+P3 terms
-(`V2_REMAINDER_QUERIES`) stay in **`V2_LANE`** at **code `["67"]`, maxPosts 3**.
-So `theoretical_max_records` is now **1089** (31×20 + 28×10 + 43×3 + 20×3), up
-from 893. Both lanes score on the V2 rubric and carry Discovery_Source "Topic
-Discovery"; the P1+P2 slice is recoverable from the Query column.
-<!-- count: live_queries=122 --><!-- count: tier1_queries=5 -->
+P1+P2-non-literacy terms (`V2_P1P2_QUERIES`) run in **`V2P_LANE`** at
+**codes `["67","69"]`, maxPosts 10**. The 43 Literacy+P3 terms
+(`V2_REMAINDER_QUERIES`) stay in **`V2_LANE`** at **code `["67"]`,
+maxPosts 3**. Both profile lanes use maxPosts 3.
+
+**2026-09-22, second split (Derek):** `V2P_LANE`'s 28 terms split again, by
+which ACTOR CALL scrapes them — `V2_P1P2_QUERIES` itself is unchanged, still
+the full 28-term taxonomy union. The 7 Accreditation terms move to their own
+**`V2PA_LANE`** at **codes `["67","68"]`** (Higher Education, `68` —
+`Education Management`, the originally-requested third code, does not exist
+in the actor's current industry taxonomy and was dropped rather than guessed
+at; both codes verified against `github.com/HarvestAPI/linkedin-industry-codes-v2`,
+the same source `docs/keyword_candidates_research_2026-08-11.md` cites for
+this actor). `V2P_LANE` keeps the remaining 21 terms at the original codes.
+A new, unmeasured **`V2PS_LANE`** (5 candidate strings — implementation-
+focused rephrasings of Strategic Planning, ON TRIAL, not a replacement of the
+ratified terms) runs at **codes `["67","11","102"]`** (Business Consulting
+and Services + Strategic Management Services, also verified against the same
+source). Both new lanes: **maxPosts 10**.
+
+**2026-09-22, second change (Derek, direct instruction, unmeasured):**
+`V2_LANE`'s maxPosts raised 3→10. This REOPENS the #388 decision to leave
+this remainder (Literacy + all P3) at depth 3 because "P3 was unprobed" —
+no saturation measurement exists for these 43 terms either before or after
+this change; unlike V2P's 2026-08 raise, this one has no #388-style
+measured justification behind it. See `V2_LANE`'s own comment in
+`src/apify_client.py`.
+
+Therefore `theoretical_max_records` is **1554**
+(31×20 + 21×10 + 7×10 + 5×10 + 43×10 + 58×3). The topic lanes carry
+Discovery_Source "Topic Discovery"; PW and PWC remain separately measurable as
+profile watchlists.
+<!-- count: live_queries=165 --><!-- count: tier1_queries=5 -->
 <!-- count: tier2_queries=5 --><!-- count: mandate_queries=8 -->
 <!-- count: candidate_queries=13 --><!-- count: v2_queries=71 -->
 <!-- count: v2p_queries=28 --><!-- count: v2_remainder_queries=43 -->
+<!-- count: v2p_accreditation_queries=7 --><!-- count: v2p_rest_queries=21 -->
+<!-- count: v2p_strategic_planning_candidate_queries=5 -->
 
 **This line said 18 until 2026-08-13** — it predated P86's 13 candidate
 strings and understated the live set by 42%, in the file CLAUDE.md and the

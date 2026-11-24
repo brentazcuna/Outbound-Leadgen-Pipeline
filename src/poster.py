@@ -60,8 +60,8 @@ from . import sheets
 from . import unipile
 from .config import Config
 from .core import (
-    CS_EXPIRED,
-    PS_FAILED_PREFIX, PS_POSTED, PS_POSTING, PS_SKIPPED_EXPIRED, QUEUE,
+    CS_EXPIRED, ET,
+    PS_FAILED_PREFIX, PS_POSTED, PS_POSTING, PS_SKIPPED_AUTHOR_WINDOW, PS_SKIPPED_EXPIRED, QUEUE,
     QUEUE_COLUMNS, SCORED, extract_activity_id, normalize_url, now_et,
     parse_date, rows_to_dicts,
 )
@@ -566,6 +566,12 @@ def _append_engagement_log(
         # 15 inbound columns fill during later detection/generation stages.
         "Posted_By_Account": posted_by_account,
         "Author_Provider_ID": author_provider_id,
+        # Discovery_Source [2026-09-22]: a pure carry from the queue row,
+        # which already has it (generation._plan_queue_rows carries it
+        # Scored Posts -> Queue, #347). .get() with a blank default, same
+        # fail-open discipline as that carry -- a legacy/backfilled queue
+        # row with no Discovery_Source leaves the cell blank, never KeyError.
+        "Discovery_Source": queue_row.get("Discovery_Source", ""),
     }
     # Join Author_LI_URL from Scored Posts (column F) by normalized URL.
     urls = sheets.get_values(SCORED.cols("Post_URL", "Author_LI_URL"))
@@ -619,6 +625,93 @@ def _author_mention(author_name: str, author_provider_id: str) -> list[dict] | N
         return None
     name = (author_name or "").strip() or pid
     return [{"name": name, "profile_id": pid}]
+
+
+def _parse_posted_at(raw: str) -> datetime | None:
+    """A queue Posted_At stamp -> aware datetime (naive assumed ET), or None
+    when blank/unparseable. The poster writes isoformat(timespec="seconds")."""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=ET)
+
+
+def _author_window_history(rows: list[dict], eng_schema, now: datetime,
+                           window_days: int) -> tuple[dict, dict[str, str], str]:
+    """[2026-09-26] Build the AUTHOR WINDOW history for this wake: returns
+    (history, li_by_url, note). See assignment's AUTHOR WINDOW block for the
+    rule and the identity proxy.
+
+    - Timestamps + account come from the QUEUE rows this wake already read
+      (`rows`): a row counts if ledger.counts_as_posted says so (status OR
+      evidence -- the union rule), it carries Posted_By_Account, and its
+      Posted_At falls inside the window.
+    - Identity comes from two lazy column reads: Scored Posts (Post_URL,
+      Author_LI_URL -- also the source of the TARGET's handle, returned as
+      li_by_url) and the Engagement Log (Post_URL, Author_LI_URL,
+      Author_Provider_ID -- the only place a past post's provider id lives).
+
+    FAILS OPEN (Derek 2026-09-26, option 5A): any read error returns an EMPTY
+    history plus a note naming it; the caller alerts and posting continues. A
+    sheet hiccup must not become a silent posting gap -- the cost of failing
+    open is at most one repeat within the window for this one wake."""
+    history: dict = {}
+    try:
+        sp_cols = sheets.batch_get_values([SCORED.col("Post_URL"), SCORED.col("Author_LI_URL")])
+        el_cols = sheets.batch_get_values([eng_schema.col("Post_URL"), eng_schema.col("Author_LI_URL"),
+                                           eng_schema.col("Author_Provider_ID")])
+    except Exception as exc:  # noqa: BLE001 - fail open, reported by the caller
+        return {}, {}, f"author window history unreadable ({type(exc).__name__}: {exc}); rule not applied this wake"
+
+    def _col(cols, i):
+        return [(r[0] if r else "") for r in (cols[i] if i < len(cols) else [])]
+
+    sp_url, sp_li = _col(sp_cols, 0), _col(sp_cols, 1)
+    li_by_url: dict[str, str] = {}
+    for i, url in enumerate(sp_url):
+        if url and i < len(sp_li) and sp_li[i]:
+            li_by_url.setdefault(normalize_url(url), sp_li[i])
+    el_url, el_li, el_pid = _col(el_cols, 0), _col(el_cols, 1), _col(el_cols, 2)
+    el_by_url: dict[str, tuple[str, str]] = {}
+    for i, url in enumerate(el_url):
+        if url:
+            el_by_url[normalize_url(url)] = (el_li[i] if i < len(el_li) else "",
+                                             el_pid[i] if i < len(el_pid) else "")
+    horizon = now - timedelta(days=window_days)
+    for r in rows:
+        account = (r.get("Posted_By_Account") or "").strip()
+        if not account or not ledger.counts_as_posted(r):
+            continue
+        stamp = _parse_posted_at(r.get("Posted_At", ""))
+        if stamp is None or stamp <= horizon:
+            continue
+        key = normalize_url(r.get("Post_URL", ""))
+        el_li_v, el_pid_v = el_by_url.get(key, ("", ""))
+        ids = assignment.author_identities(el_li_v or li_by_url.get(key, ""),
+                                           r.get("Author_Name", ""), el_pid_v)
+        assignment.record_author_post(history, account, ids, stamp)
+    return history, li_by_url, ""
+
+
+def _author_window_skip_marks(cand: dict, eb_entry, reopen: datetime) -> list[dict]:
+    """Marks for a target that cannot clear the author window before its
+    Engage_Before: the queue row gets PS_SKIPPED_AUTHOR_WINDOW and -- when the
+    Scored Posts row resolves -- Comment_Status=Expired with a reason naming
+    the window, mirroring the expiry sweep so the two tabs never disagree."""
+    marks = [{"range": QUEUE.cell("Posted_Status", cand["_sheet_row"]),
+              "values": [[PS_SKIPPED_AUTHOR_WINDOW]]}]
+    scored_row = eb_entry[1] if eb_entry is not None else None
+    if scored_row is not None:
+        marks.append({"range": SCORED.span("Comment_Status", "Suppression_Reason", scored_row),
+                      "values": [[CS_EXPIRED,
+                                  f"Author window: every account commented on this author "
+                                  f"recently; earliest reopening {reopen.isoformat(timespec='minutes')} "
+                                  f"is after Engage_Before"]]})
+    return marks
 
 
 def run(cfg: Config) -> dict:
@@ -758,6 +851,18 @@ def run(cfg: Config) -> dict:
     eb_index: dict | None = None
     window_start = _window_start(cfg, now)
 
+    # AUTHOR WINDOW [2026-09-26]: same account, same author, not twice inside
+    # author_window_days (0 = off). getattr: the real Config always defines it
+    # (default 7); only an offline fake cfg can lack it, and then the rule is
+    # off and no extra sheet reads happen -- older poster tests are unchanged.
+    # History is built LAZILY with eb_index (only on a wake with candidates)
+    # and updated after every post this wake. blocked_pairs holds (sheet_row,
+    # account_id) pairs the post-resolve provider-id guard found blocked.
+    author_window_days = int(getattr(cfg, "author_window_days", 0) or 0)
+    author_hist: dict | None = None
+    author_li_by_url: dict[str, str] = {}
+    blocked_pairs: set[tuple[int, str]] = set()
+
     # clients [2026-08-06]: one unipile.UnipileClient per account that
     # actually posts this wake, built LAZILY at point of use rather than one
     # per enabled account up front -- most wakes post from at most
@@ -886,6 +991,12 @@ def run(cfg: Config) -> dict:
         # the oldest fresh one.
         if eb_index is None:
             eb_index = _scored_eb_index()
+        if author_window_days > 0 and author_hist is None:
+            author_hist, author_li_by_url, _aw_note = _author_window_history(
+                rows, eng_schema, now, author_window_days)
+            if _aw_note:
+                summary["author_window_note"] = _aw_note
+                run_log.alert("Poster: author-window history unreadable", _aw_note)
         target, skip_marks = _select_fresh_target(candidates, eb_index, now.date(), cfg.urgency_days)
         if skip_marks:
             sheets.batch_update_values(skip_marks)
@@ -919,11 +1030,74 @@ def run(cfg: Config) -> dict:
                 summary["skipped_reason"] = "no FRESH approved rows (expired ones marked)"
             break
 
-        # Assignment [2026-08-06; rule 2 replaced 2026-08-14, stage 7d]: WHICH
-        # of the available accounts posts this target -- a priority waterfall
-        # (lowest Priority wins), not history-based any more, so no per-
-        # iteration ledger read is needed here.
-        chosen = assignment.pick_account(target, available)
+        # Assignment [2026-08-06; rule 2 replaced 2026-08-14 stage 7d;
+        # round-robin tier added 2026-09-23 stage 7g]: WHICH of the available
+        # accounts posts this target. The top Priority tier is still a
+        # waterfall (unchanged from 7d); a tier with more than one tied
+        # account round-robins by least-recently-posted, which is why
+        # `last_post_at` is rebuilt fresh every iteration here -- `led` is
+        # live and `led.record()` below updates it mid-wake, so back-to-back
+        # posts in the same wake still alternate instead of both landing on
+        # whichever account happened to sort first.
+        # AUTHOR WINDOW filter [2026-09-26] (option 1A): drop every account that
+        # commented on this target's author inside the window, then let
+        # pick_account apply its own pin/priority/round-robin rules to the rest,
+        # unchanged. A post blocked on EVERY eligible account is set aside for
+        # this wake and the loop CONTINUES -- it must never `break` the wake the
+        # way an Unavailable does, or one blocked post would stop all posting.
+        # The window OVERRIDES a pin (Derek 2026-09-26): a pinned post whose
+        # account is blocked waits for that account, it is not reassigned.
+        target_ids: frozenset[str] = frozenset()
+        candidates_for_target = available
+        if author_window_days > 0:
+            _aw_now = now_et()
+            target_ids = assignment.author_identities(
+                author_li_by_url.get(normalize_url(target["Post_URL"]), ""), target["Author_Name"])
+            _guard_blocked = frozenset(a for (r, a) in blocked_pairs if r == target["_sheet_row"])
+            candidates_for_target, _blocked = assignment.split_by_author_window(
+                available, author_hist or {}, target_ids, _aw_now, author_window_days, _guard_blocked)
+            _pinned = (target.get("Assigned_Account") or "").strip()
+            if not candidates_for_target or (_pinned and _pinned in _blocked):
+                # Earliest moment ANY account that could take this post reopens:
+                # a pin restricts that to the pinned account; otherwise every
+                # roster account counts (one pacing-blocked now but clear of the
+                # window reopens "now").
+                _pool = [_pinned] if _pinned else [a.account_id for a in accounts]
+                _reopens = []
+                for _aid in _pool:
+                    if _aid in _blocked:
+                        _reopens.append(_blocked[_aid])
+                    else:
+                        _r = assignment.author_window_reopens_at(
+                            author_hist or {}, _aid, target_ids, _aw_now, author_window_days)
+                        if _aid in _guard_blocked:
+                            _r = _r or (_aw_now + timedelta(days=author_window_days))
+                        _reopens.append(_r or _aw_now)
+                _earliest = min(_reopens) if _reopens else _aw_now
+                # Same dual-key resolution as _select_fresh_target (URL, then
+                # activity id), so a URL variant cannot hide the deadline.
+                _eb_entry = None
+                if eb_index:
+                    _eb_entry = eb_index.get(normalize_url(target["Post_URL"]))
+                    if _eb_entry is None:
+                        _aid = extract_activity_id(target["Post_URL"])
+                        _eb_entry = eb_index.get(f"aid:{_aid}") if _aid is not None else None
+                _eb = _eb_entry[0] if _eb_entry is not None else None
+                if _eb is not None and _earliest.date() > _eb:
+                    sheets.batch_update_values(_author_window_skip_marks(target, _eb_entry, _earliest))
+                    summary["author_window_skipped"] = summary.get("author_window_skipped", 0) + 1
+                else:
+                    summary["author_window_deferred"] = summary.get("author_window_deferred", 0) + 1
+                excluded_rows.add(target["_sheet_row"])
+                continue
+            if _blocked:
+                summary["author_window_filtered"] = summary.get("author_window_filtered", 0) + 1
+
+        last_post_at = {
+            _account.account_id: led.for_account(_account.account_id).last_post_at()
+            for _account in candidates_for_target
+        }
+        chosen = assignment.pick_account(target, candidates_for_target, last_post_at)
         if isinstance(chosen, assignment.Unavailable):
             if led.posts_this_wake_total() == 0:
                 summary["skipped_reason"] = chosen.reason
@@ -935,6 +1109,28 @@ def run(cfg: Config) -> dict:
         )
         try:
             social_id, count_before, author_provider_id = client.resolve_post(target["Post_URL"])
+            # AUTHOR WINDOW, second layer [2026-09-26]: the target's provider id
+            # is only known now. If THIS account commented on that provider id
+            # inside the window (a handle that changed, or a name-only row the
+            # handle filter could not match), stop BEFORE the sentinel -- nothing
+            # has been written -- block this (row, account) pair for the rest of
+            # the wake, and loop: the filter above then offers the post to
+            # another account, or sets it aside.
+            if author_window_days > 0 and (author_provider_id or "").strip():
+                _pid_ids = assignment.author_identities("", "", author_provider_id)
+                if assignment.author_window_reopens_at(
+                        author_hist or {}, chosen.account_id, _pid_ids, now_et(), author_window_days):
+                    # TERMINATION BACKSTOP: this `continue` relies on the filter
+                    # above excluding the pair on the next pass. If it ever did
+                    # not (a regression), the wake would re-pick the same account
+                    # forever, calling resolve_post each time. A repeat trip on an
+                    # already-blocked pair therefore sets the post aside for the
+                    # rest of the wake instead.
+                    if (sheet_row, chosen.account_id) in blocked_pairs:
+                        excluded_rows.add(sheet_row)
+                    blocked_pairs.add((sheet_row, chosen.account_id))
+                    summary["author_window_guard"] = summary.get("author_window_guard", 0) + 1
+                    continue
             sheets.update_values(QUEUE.cell("Posted_Status", sheet_row), [[PS_POSTING]])  # sentinel
             # #402: tag the author only when the flag is ON *and* we hold a
             # confident individual provider_id -- degrade-closed on both. The
@@ -1007,6 +1203,13 @@ def run(cfg: Config) -> dict:
             # queue_id list can never disagree about the same post.
             led.record(chosen.account_id, post_now)
             posted_ids.append(str(target["Queue_ID"]))
+            if author_window_days > 0 and author_hist is not None:
+                # Mid-wake update so a second post on this author in the SAME
+                # wake cannot clear the window (the ledger does the same for caps).
+                assignment.record_author_post(
+                    author_hist, chosen.account_id,
+                    target_ids | assignment.author_identities("", "", author_provider_id),
+                    post_now)
             lo, hi = cfg.spacing_minutes
             gap = max(random.randint(lo, hi), MIN_GAP_HARD_FLOOR_MIN)
             # Catch-up anchor [2026-08-03; per-account since 2026-08-06]:

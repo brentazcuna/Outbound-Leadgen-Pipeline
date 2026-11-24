@@ -767,14 +767,19 @@ check("F4_REASON_CAP is 2000 -- shared by F1/F2/F4_Reason, so widening it is "
 # would shift Comment_Status/Suppression_Reason out from under every reader)
 # fails here.
 check("SCORED_POSTS_COLUMNS ends with F1_Reason, F2_Reason, Query, the four V2 "
-      "dual-output fields, then Discovery_Source (#347), in order",
-      _asm_spc[-8:] == ["F1_Reason", "F2_Reason", "Query",
+      "dual-output fields, then Discovery_Source (#347), then ICP_Watchlist "
+      "(2026-09-22), in order",
+      _asm_spc[-9:] == ["F1_Reason", "F2_Reason", "Query",
                         "Scoring_Rubric_Version", "Conversation_Lane",
                         "Lane_Priority", "Qualification_Type",
-                        "Discovery_Source"], _asm_spc[-8:])
-check("Discovery_Source (#347) is APPENDED as the LAST Scored Posts column, "
-      "never inserted",
-      _asm_spc[-1] == "Discovery_Source", _asm_spc[-1])
+                        "Discovery_Source", "ICP_Watchlist"], _asm_spc[-9:])
+check("Discovery_Source (#347) is still APPENDED, never inserted -- now "
+      "second-to-last (ICP_Watchlist appended after it, 2026-09-22), but its "
+      "position relative to every column before it is unchanged",
+      _asm_spc[-2] == "Discovery_Source", _asm_spc[-2])
+check("ICP_Watchlist (2026-09-22) is APPENDED as the LAST Scored Posts "
+      "column, never inserted",
+      _asm_spc[-1] == "ICP_Watchlist", _asm_spc[-1])
 
 _asm_record = {
     "POST_DATE": "2026-07-20", "POST_URL": "https://x/asm/1",
@@ -1317,7 +1322,7 @@ check("pitch guard: 'our work' fails mid-sentence, not just leading",
 # reader tightening this regex further must not break it.
 _inclusive_we_work = ("We work in a system that rewards visible effort over "
                      "durable change. That gap is where most coaching investment "
-                     "quietly leaks out. Nobody names it out loud.")
+                     "slowly leaks out. Nobody names it out loud.")
 check("pitch guard: inclusive 'we work' (not vendor framing) still passes",
       check_comment(_inclusive_we_work).ok,
       "; ".join(check_comment(_inclusive_we_work).failures))
@@ -1415,7 +1420,7 @@ check("P70: post_text=None keeps the pre-P70 take-it-on-trust behavior, so "
 # whole suite until these two existed.
 _efficacy_txt = ("The efficacy question is the one nobody asks out loud here. Most "
                  "districts buy the program and never revisit it. That is the part "
-                 "worth sitting with, because the answer changes what you do next.")
+                 "to keep asking, because the answer changes what you do next.")
 check("P70 PROXY BOUNDARY: a post saying 'efficient' does NOT license 'efficacy'",
       not check_comment(_efficacy_txt, {"efficacy"},
                         post_text="We need a more efficient way to run this.").ok)
@@ -1426,7 +1431,7 @@ check("P70 PROXY BOUNDARY: 'efficacy' IS licensed when the post says it",
                               post_text="Nobody asks about efficacy after the purchase.").failures))
 _pedagogy_txt = ("The pedagogy question is the one nobody asks out loud here. Most "
                  "districts buy the program and never revisit it. That is the part "
-                 "worth sitting with, because the answer changes what you do next.")
+                 "to keep asking, because the answer changes what you do next.")
 check("P70 PROXY BOUNDARY: a post saying 'pedagogical' does NOT license 'pedagogy'",
       not check_comment(_pedagogy_txt, {"pedagogy"},
                         post_text="The pedagogical shift is the real story here.").ok)
@@ -2485,6 +2490,68 @@ try:
 finally:
     _ap.requests, _ap.time = _o_ap
     _ap.reset_retry_stats()
+
+# --- Apify credential travels in a HEADER, never the URL (2026-09-25) --------
+# The token used to go as ?token=..., and a requests HTTPError message embeds the
+# full URL -- so a 403 wrote the live token into Run_Log Notes (three cells,
+# redacted by hand 2026-09-25). Capture EVERY call the client makes (start, poll,
+# abort, dataset fetch) and assert the token is only in Authorization.
+_tok_calls = []
+def _aq_cap(queues):
+    def _pop(q):
+        def _call(*a, **kw):
+            _tok_calls.append((q, a, kw))
+            item = queues[q].pop(0)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+        return _call
+    return _NS(request=_pop("request"), get=_pop("get"), post=_pop("post"),
+               ConnectionError=_rq.ConnectionError, Timeout=_rq.Timeout,
+               HTTPError=_rq.HTTPError, RequestException=_rq.RequestException)
+_o_ap2 = (_ap.requests, _ap.time)
+try:
+    _ap.time = _ATime()
+    # start + poll to SUCCEEDED
+    _ap.requests = _aq_cap({"request": [_AResp(200, {"data": {"id": "r1", "status": "READY"}})],
+                            "get": [_AResp(200, {"data": {"id": "r1", "status": "SUCCEEDED",
+                                                          "defaultDatasetId": "d"}})],
+                            "post": []})
+    _ap._run_scrape(["q"])
+    # dataset fetch (one short page)
+    _ap.requests = _aq_cap({"request": [_AResp(200, [])], "get": [], "post": []})
+    _ap.fetch_items("d")
+    # deadline hit -> best-effort abort POST
+    _ap.requests = _aq_cap({"request": [_AResp(200, {"data": {"id": "r2", "status": "RUNNING"}})],
+                            "get": [], "post": [_AResp(200, {})]})
+    try:
+        _ap._run_scrape(["q"], timeout_s=0)
+    except RuntimeError:
+        pass
+finally:
+    _ap.requests, _ap.time = _o_ap2
+    _ap.reset_retry_stats()
+_tok_kinds = sorted({(q, (a[1] if q == "request" else a[0]).rsplit("/", 1)[-1]) for q, a, kw in _tok_calls})
+check("apify auth: the capture saw start, poll, dataset fetch AND abort (4 call shapes)",
+      len(_tok_calls) == 5  # 2 starts (the abort scenario starts its own run), poll, fetch, abort
+      and _tok_kinds == [("get", "r1"), ("post", "abort"), ("request", "items"), ("request", "runs")],
+      str(_tok_kinds))
+check("apify auth: EVERY call carries Authorization: Bearer <token>",
+      all((kw.get("headers") or {}).get("Authorization") == "Bearer test-token" for _, _, kw in _tok_calls),
+      str([kw.get("headers") for _, _, kw in _tok_calls]))
+check("apify auth: NO call puts the token in query params",
+      all("token" not in (kw.get("params") or {}) for _, _, kw in _tok_calls),
+      str([kw.get("params") for _, _, kw in _tok_calls]))
+check("apify auth: NO call puts the token value anywhere in the URL",
+      all("test-token" not in str(a) for _, a, _ in _tok_calls), str([a for _, a, _ in _tok_calls]))
+# Source guard: no `"token":` query-param literal may come back in the client or
+# the scripts that call Apify directly (a new call site would re-open the leak).
+import re as _re_tok
+_tok_src = {f: open(f, encoding="utf-8").read() for f in
+            ("src/apify_client.py", "pull_recent_runs.py", "scrape_probe.py", "rescore_sample.py")}
+check("apify auth: no `\"token\":` query param literal in the client or Apify scripts",
+      not [f for f, t in _tok_src.items() if _re_tok.search(r'["\']token["\']\s*:', t)],
+      str([f for f, t in _tok_src.items() if _re_tok.search(r'["\']token["\']\s*:', t)]))
 
 # --- P82: scrape_lane -- per-query empty-return detection + single retry.
 # Measured 2026-08-11: the actor intermittently returns ZERO rows for one
@@ -3549,6 +3616,102 @@ try:
           bool(_sum.get("prior_author_cap_note"))
           and "RuntimeError" in _sum["prior_author_cap_note"],
           repr(_sum.get("prior_author_cap_note")))
+
+    # PRE-SCORE GEOGRAPHY DROP [2026-10-05]. A V2 record with a present
+    # non-US/CA code never reaches score_batch; it is still written, as a geo
+    # Skip, through the REAL assemble_row (the stub is swapped back for this
+    # case). A US record and a blank-code record (GEO_UNKNOWN, default closed)
+    # still score. A V1 record with a foreign code is untouched -- the V2 gate
+    # is V2-only.
+    _iso_setup(["ok", "ok"])
+    _sc.assemble_row = _o_iso[3]
+    _geo_scored_urls = []
+    def _geo_sb(batch, st, sys, rubric_id=None):
+        _geo_scored_urls.extend(r["POST_URL"] for r in batch)
+        return [{"F1_Score": 30, "F2_Score": 20, "F3_Score": 16, "Auto_Skip_Reason": None}
+                for _ in batch]
+    _sc.score_batch = _geo_sb
+    def _geo_rec(url, loc, lane):
+        return {"POST_TEXT_FULL": "text", "POST_URL": url, "QUERY": "q", "TYPE": "post",
+                "LANE": lane, "AUTHOR_LOCATION": loc, "POST_DATE": "2026-07-21",
+                "AUTHOR_NAME": "N", "AUTHOR_HEADLINE": "H", "AUTHOR_LINKEDIN_URL": "u"}
+    _sum = _sc.run([_geo_rec("https://x/gb", "GB", "V2"), _geo_rec("https://x/us", "US", "V2"),
+                    _geo_rec("https://x/blank", "", "V2"), _geo_rec("https://x/v1gb", "GB", "")],
+                   _iso_t, _iso_cfg)
+    _geo_rows = {r["Post_URL"]: r for r in _sum["rows"]}
+    check("pre-score geo: the non-US/CA V2 record is NOT sent to the model; US, "
+          "blank-code and V1 records are",
+          sorted(_geo_scored_urls) == ["https://x/blank", "https://x/us", "https://x/v1gb"],
+          str(sorted(_geo_scored_urls)))
+    check("pre-score geo: the skipped record is still WRITTEN as a geo Skip (dedup "
+          "and telemetry keep working)",
+          "https://x/gb" in _geo_rows
+          and _geo_rows["https://x/gb"]["ACTION"] == "Skip"
+          and _geo_rows["https://x/gb"]["Auto_Skip_Reason"] == _at296.V2_GEO_DROP_REASON
+          and _sum["written"] == 4,
+          str((_geo_rows.get("https://x/gb", {}).get("Auto_Skip_Reason"), _sum["written"])))
+    check("pre-score geo: telemetry note counts it as a geo drop and as pre-score",
+          "1 dropped" in _sum["geo_scope"] and "1 before scoring" in _sum["geo_scope"],
+          _sum["geo_scope"])
+    # RUN_LOG COUNTS. daily() copies `scored` into Posts_Scored (col H) and
+    # `actions` into Engage/Usually_Engage/Monitor/Skip (cols I-L); Dashboard v2's
+    # funnel reads H, I and J. A pre-score row must count exactly as the
+    # model-scored geo row it replaces: in `scored` and under Skip.
+    check("pre-score geo: Run_Log Posts_Scored still counts the pre-score row "
+          "(same number Dashboard v2 col E shows)", _sum["scored"] == 4, _sum["scored"])
+    check("pre-score geo: Run_Log Skip count includes the pre-score row",
+          _sum["actions"]["Skip"] >= 1
+          and sum(_sum["actions"].values()) == 4, _sum["actions"])
+    check("pre-score geo: the pre-score row carries zero factor scores",
+          (_geo_rows["https://x/gb"]["F1_Score"], _geo_rows["https://x/gb"]["F2_Score"],
+           _geo_rows["https://x/gb"]["F3_Score"], _geo_rows["https://x/gb"]["Total_Score"]) == (0, 0, 0, 0),
+          str({k: _geo_rows["https://x/gb"].get(k) for k in ("F1_Score", "F2_Score", "F3_Score", "Total_Score")}))
+
+    # PARITY with the old path. Dashboard v2 reads Scored Posts ACTION (J),
+    # Engage_Before (K), Actioned (V) and Comment_Status (W) -- never a factor
+    # score. Build the SAME record the old way (model scores it high, then the
+    # geo gate overrides) and the new way (zeroed, no call): every written column
+    # except the factor scores and Total_Score must be identical.
+    _geo_r = _geo_rec("https://x/par", "GB", "V2")
+    _old_obj = {"F1_Score": 30, "F2_Score": 20, "F3_Score": 16, "Auto_Skip_Reason": None}
+    _sc._verify_scores(_old_obj, _ap.RUBRIC_V2, "GB", "")
+    _old_row = _o_iso[3](_geo_r, _old_obj, _iso_t, _ap.RUBRIC_V2)
+    _sc.write_rows = lambda rows: len(rows)
+    _new_row = _sc.run([_geo_r], _iso_t, _iso_cfg)["rows"][0]
+    _score_cols = {"F1_Score", "F2_Score", "F3_Score", "Total_Score"}
+    _diff = sorted(k for k in set(_old_row) | set(_new_row)
+                   if k not in _score_cols and _old_row.get(k) != _new_row.get(k))
+    check("pre-score geo: PARITY -- the pre-score row equals the old model-scored geo "
+          "row on every column except F1-F3/Total_Score (ACTION, Engage_Before, Actioned, "
+          "Comment_Status, Auto_Skip_*, rubric stamp all unchanged)", _diff == [], str(_diff))
+    check("pre-score geo: PARITY covers the four Dashboard v2 columns",
+          all(_old_row.get(k) == _new_row.get(k)
+              for k in ("ACTION", "Engage_Before", "Actioned", "Comment_Status")))
+
+    # WEEKLY AUTHOR CAP sees the pre-score rows, exactly as it saw their
+    # model-scored rows before (they join `rows` ahead of apply_weekly_cap).
+    _cap_seen = []
+    _sc.apply_weekly_cap = lambda rows, prior=None: (_cap_seen.extend(r["Post_URL"] for r in rows), 0)[1]
+    _sc.score_batch = _geo_sb
+    _sc.run([_geo_rec("https://x/capgb", "GB", "V2"), _geo_rec("https://x/capus", "US", "V2")],
+            _iso_t, _iso_cfg)
+    check("pre-score geo: apply_weekly_cap still receives the pre-score row",
+          sorted(_cap_seen) == ["https://x/capgb", "https://x/capus"], str(_cap_seen))
+    _sc.apply_weekly_cap = lambda rows, prior=None: 0
+
+    # ALL-GEO CYCLE: every record dropped pre-score -> zero model calls, no
+    # rubric file read, no FM-2 divide-by-zero, rows still written.
+    _geo_calls = []
+    _sc.score_batch = lambda *a, **k: (_geo_calls.append(1), [])[1]
+    _bsp_calls = []
+    _sc.build_system_prompt = lambda path=None: (_bsp_calls.append(path), "SYS")[1]
+    _sc.write_rows = lambda rows: len(rows)
+    _all = _sc.run([_geo_rec(f"https://x/all{i}", "IN", "V2") for i in range(3)], _iso_t, _iso_cfg)
+    check("pre-score geo: an all-foreign cycle makes ZERO model calls and builds no prompt",
+          _geo_calls == [] and _bsp_calls == [], str((_geo_calls, _bsp_calls)))
+    check("pre-score geo: an all-foreign cycle still writes every row and does not raise",
+          _all["written"] == 3 and _all["scored"] == 3 and _all["score_batches_failed"] == "",
+          str((_all["written"], _all["scored"], _all["score_batches_failed"])))
 finally:
     (_sc.read_existing_urls, _sc.build_system_prompt, _sc.score_batch,
      _sc.assemble_row, _sc.apply_weekly_cap, _sc.write_rows,
@@ -3910,7 +4073,7 @@ try:
     _p36_batch = [
         {"comment": f"{_STEM} Coaches notice drift early. Short one here."},
         {"comment": f"{_STEM} Data arrives far too late. Nobody tracks that."},
-        {"comment": f"{_STEM} Teachers adapt on their own. Momentum fades quietly."},
+        {"comment": f"{_STEM} Teachers adapt on their own. Momentum fades slowly."},
         {"comment": f"{_STEM} Systems rarely show the gap. November tells the truth."},
     ]
     _q36 = list(_p36_batch)
@@ -5680,15 +5843,19 @@ finally:
 # query gone, maxPosts still 20), which should only ever change deliberately.
 _lane_label, _lane_q, _lane_ov = _ap.LANES[0]
 
-check("lane: five lanes ship -- A (literacy/mandate) + V2P (P1+P2 depth, #388) "
-      "+ V2 (Literacy+P3 remainder, #312/#388) + PW (profile watchlist, #343 T6) "
-      "+ PWC (cluster ed-org leaders, T5-4)",
-      len(_ap.LANES) == 5
+check("lane: seven lanes ship -- A (literacy/mandate) + V2P (P1+P2 depth "
+      "minus Accreditation, #388/2026-09-22) + V2 (Literacy+P3 remainder, "
+      "#312/#388) + PW (profile watchlist, #343 T6) + PWC (cluster ed-org "
+      "leaders, T5-4) + V2PA (accreditation, 2026-09-22) + V2PS (strategic "
+      "planning candidates, 2026-09-22)",
+      len(_ap.LANES) == 7
       and _ap.lane_id_of(_ap.LANES[0][0]) == "A"
       and _ap.lane_id_of(_ap.LANES[1][0]) == "V2P"
       and _ap.lane_id_of(_ap.LANES[2][0]) == "V2"
       and _ap.lane_id_of(_ap.LANES[3][0]) == "PW"
-      and _ap.lane_id_of(_ap.LANES[4][0]) == "PWC",
+      and _ap.lane_id_of(_ap.LANES[4][0]) == "PWC"
+      and _ap.lane_id_of(_ap.LANES[5][0]) == "V2PA"
+      and _ap.lane_id_of(_ap.LANES[6][0]) == "V2PS",
       str([l[0] for l in _ap.LANES]))
 check("lane: override pins code 67", _lane_ov == {"authorsIndustryId": ["67"]}, str(_lane_ov))
 check("lane: 31 queries (18 shipped + P86's 13 candidates on trial)",
@@ -5746,10 +5913,14 @@ check("B7: ceiling exceeds the theoretical max",
       _ap.b7_ceiling() > _ap.theoretical_max_records(),
       f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
 check("B7: theoretical max sums each lane's own cap -- lane A (31 x 20) + V2P "
-      "(28 x 10, #388) + V2 (43 x 3) + PW (12 x 3) + PWC (8 x 3, T5-4)",
+      "(28 x 10 across V2P/V2PA post-2026-09-22 split, #388) + V2PS "
+      "candidates (5 x 10, 2026-09-22) + V2 (43 x 10, raised from x3 "
+      "2026-09-22, unmeasured) + PW + PWC (3 each)",
       _ap.theoretical_max_records()
       == len(_lane_q) * _ap.BASE_INPUT["maxPosts"]
-         + len(_ap.V2_P1P2_QUERIES) * 10 + len(_ap.V2_REMAINDER_QUERIES) * 3
+         + len(_ap.V2_P1P2_QUERIES) * 10
+         + len(_ap.V2P_STRATEGIC_PLANNING_CANDIDATE_QUERIES) * 10
+         + len(_ap.V2_REMAINDER_QUERIES) * 10
          + len(_ap.PW_AUTHOR_URLS) * 3 + len(_ap.PWC_AUTHOR_URLS) * 3,
       str(_ap.theoretical_max_records()))
 # A legitimately-large live cycle must sit under the ceiling -- otherwise B7
@@ -5845,19 +6016,21 @@ try:
           f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
 finally:
     _ap.LANES[:] = _o_lanes
-check("T4: live LANES restored after the probe -- PW active, bound back to 1089",
-      _ap.theoretical_max_records() == 1089 and _ap.PW_LANE in _ap.LANES,
+check("T4: live LANES restored after the probe -- PW active, bound back to 1554",
+      _ap.theoretical_max_records() == 1554 and _ap.PW_LANE in _ap.LANES,
       str(_ap.theoretical_max_records()))
-# The P94 count: markers read the LIVE config, now lane A + V2P + V2 + PW.
-# check_query_count_claims derives all three by CALLING the code (see its
-# docstring), so this also proves the markers were re-bumped to the active config.
+# The P94 count: markers read the LIVE config, now lane A + V2P + V2PA + V2PS
+# + V2 + PW + PWC. check_query_count_claims derives all three by CALLING the
+# code (see its docstring), so this also proves the markers were re-bumped to
+# the active config.
 from src import surface_preflight as _sp_t4
 check("T4: check_query_count_claims passes -- the count: markers track the live "
-      "active config (122 / 20 / 1089) with the #388 split on",
+      "active config (165 / 20 / 1554) with the #388 + 2026-09-22 splits on",
       _sp_t4.check_query_count_claims() == [], str(_sp_t4.check_query_count_claims()))
-check("B7: shipped bound restored after the override cases -- lane A 620 + V2P 280 "
-      "+ V2 129 + PW 60 = 1089",
-      _ap.theoretical_max_records() == 1089 and _ap.b7_ceiling() == 1470,
+check("B7: shipped bound restored after the override cases -- lane A 620 + "
+      "V2P-rest 210 + V2PA 70 + V2PS 50 + V2 430 (maxPosts 10, 2026-09-22) "
+      "+ PW/PWC 174 = 1554",
+      _ap.theoretical_max_records() == 1554 and _ap.b7_ceiling() == 2097,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
 # --- V2 MULTI-TOPIC LANE, ACTIVE [#298 wiring, #312 activation] -------------
@@ -5868,10 +6041,12 @@ check("B7: shipped bound restored after the override cases -- lane A 620 + V2P 2
 
 # ACTIVE: the live config is lane A + V2P + V2 + PW (#388/#343 T6). If V2_LANE is
 # ever re-commented, theoretical_max/live_queries drop back and these fail loudly.
-check("V2 active: V2_LANE IS in the live LANES list (5 lanes: A + V2P + V2 + PW + PWC)",
-      _ap.V2_LANE in _ap.LANES and len(_ap.LANES) == 5, str(len(_ap.LANES)))
-check("V2 active: the live query count and B7 bound include the V2P + V2 + PW + PWC arms",
-      _ap.theoretical_max_records() == 1089 and _ap.b7_ceiling() == 1470,
+check("V2 active: V2_LANE IS in the live LANES list (7 lanes: A + V2P + V2PA "
+      "+ V2PS + V2 + PW + PWC, 2026-09-22)",
+      _ap.V2_LANE in _ap.LANES and len(_ap.LANES) == 7, str(len(_ap.LANES)))
+check("V2 active: the live query count and B7 bound include the V2P + V2PA + "
+      "V2PS + V2 + PW + PWC arms",
+      _ap.theoretical_max_records() == 1554 and _ap.b7_ceiling() == 2097,
       f"{_ap.theoretical_max_records()} / {_ap.b7_ceiling()}")
 
 # BINDING: the lane id "V2" routes to the V2 rubric; the fail-safe still holds
@@ -5897,9 +6072,9 @@ check("A binding: Lane A's id is 'A' and routes to the V2 rubric (#385)",
 # "24h": it was "48h" (#298 intent) but "48h" is not a valid actor value and got
 # a 400 that crashed the daily cycle on the first live V2 scrape (2026-08-24).
 _v2_ov = _ap.V2_LANE[2]
-check("V2 overrides: postedLimit 24h (was 48h, invalid) + code 67 + maxPosts 3, "
-      "and NO actor geography key",
-      _v2_ov == {"authorsIndustryId": ["67"], "postedLimit": "24h", "maxPosts": 3},
+check("V2 overrides: postedLimit 24h (was 48h, invalid) + code 67 + maxPosts "
+      "10 (raised from 3, 2026-09-22), and NO actor geography key",
+      _v2_ov == {"authorsIndustryId": ["67"], "postedLimit": "24h", "maxPosts": 10},
       str(_v2_ov))
 # GUARD (2026-08-24): every lane override that sets postedLimit MUST use a value
 # the actor accepts -- an invalid one is a 400 that crashes the whole daily
@@ -5929,10 +6104,11 @@ check("PW active: PW_LANE is in the active LANES list",
       str([_ap.lane_id_of(l[0]) for l in _ap.LANES]))
 # ACTIVE ceiling: with PW in LANES it adds N_authors x maxPosts_pw to the derived
 # B7 bound (T4/#349 proves the per-lane derivation); the live ceiling is now
-# lane A + V2P + V2 + PW = 1089 (#388 split).
-check("PW active: theoretical_max_records includes the PW arm "
-      "(A + V2P + V2 + PW = 1089)",
-      _ap.theoretical_max_records() == 1089, str(_ap.theoretical_max_records()))
+# lane A + V2P + V2PA + V2PS + V2 + PW + PWC = 1554 (#388 + 2026-09-22 splits,
+# V2 maxPosts 3->10).
+check("PW active: theoretical_max_records includes both profile arms "
+      "(A + V2P + V2PA + V2PS + V2 + PW + PWC = 1554)",
+      _ap.theoretical_max_records() == 1554, str(_ap.theoretical_max_records()))
 
 # SHAPE + OVERRIDES: label id "PW", author URLs in the second slot (SAME tuple
 # shape a keyword lane uses, so T4 counts len(urls) x maxPosts with no special
@@ -6026,6 +6202,38 @@ try:
 finally:
     _ap._run_profile_scrape, _ap.scrape_lane = _o_route
 
+# PWC ROUTING (2026-09-25). PWC shipped (T5-4, 2026-09-18) with rubric + discovery
+# bindings but NOT in PROFILE_LANE_IDS, so it fell to the keyword path: its author
+# URLs were sent as searchQueries and every cycle returned 0. These pin the fix.
+check("PWC routing: is_profile_lane is True for 'PWC' (the cluster watchlist is a PROFILE lane)",
+      _ap.is_profile_lane("PWC"), str(_ap.PROFILE_LANE_IDS))
+_o_route2 = (_ap._run_profile_scrape, _ap.scrape_lane)
+try:
+    _routed2 = []
+    _ap._run_profile_scrape = lambda urls, overrides=None, timeout_s=1800: (
+        _routed2.append(("profile", list(urls))),
+        _ap.ProfileScrapeResult(items=(), finished_at=None, runs=()))[1]
+    _ap.scrape_lane = lambda queries, overrides=None, timeout_s=1800, raw=False: (
+        _routed2.append(("keyword", list(queries))),
+        _ap.ScrapeResult(items=(), finished_at=None, requested=(),
+                         first_call_counts={}, missing=(), retry_counts={},
+                         still_missing=(), runs=(), retried=False))[1]
+    _ap.scrape_lane_for(_ap.PWC_LANE[0], list(_ap.PWC_LANE[1]), overrides=dict(_ap.PWC_LANE[2]))
+    check("PWC routing: scrape_lane_for sends the LIVE PWC_LANE to _run_profile_scrape with "
+          "all its author URLs, NOT the keyword scrape_lane",
+          _routed2 == [("profile", list(_ap.PWC_AUTHOR_URLS))], str(_routed2))
+finally:
+    _ap._run_profile_scrape, _ap.scrape_lane = _o_route2
+# INVARIANT over every active lane: a lane whose tuple holds LinkedIn profile URLs
+# must be a profile lane. This is the check that would have caught PWC -- and any
+# future author-list lane added to LANES without a PROFILE_LANE_IDS entry.
+_url_lanes = [_ap.lane_id_of(l[0]) for l in _ap.LANES
+              if l[1] and all(str(q).startswith("https://www.linkedin.com/in/") for q in l[1])]
+check("PROFILE_LANE_IDS invariant: every active LANES entry made of /in/ profile URLs is a "
+      "profile lane (PW and PWC today)",
+      set(_url_lanes) >= {"PW", "PWC"} and all(_ap.is_profile_lane(i) for i in _url_lanes),
+      str([(i, _ap.is_profile_lane(i)) for i in _url_lanes]))
+
 # DISCOVERY STAMP through map_record: a PW-tagged record carries
 # DISCOVERY_SOURCE="Profile Watchlist" (the one extra key); a keyword record does
 # not (assemble_row defaults it), so map_record's keyword key set stays 18.
@@ -6041,6 +6249,57 @@ check("PW stamp: a keyword-lane record leaves DISCOVERY_SOURCE unset (assemble_r
       "supplies the Topic Discovery default; map_record's keyword key set stays 18)",
       "DISCOVERY_SOURCE" not in _kw_rec and len(_kw_rec) == 18,
       str(sorted(_kw_rec)))
+
+# ICP_Watchlist [2026-09-22]: identity, not lane -- is_icp_watchlist_author
+# fires on ANY lane, not just PW/PWC, which is the whole point (a watchlist
+# author's post surfaced by a keyword lane must still be findable). Nancy
+# Mangum is PW_AUTHOR_URLS[0]; Richard Culatta (rculatta) is PWC-only, used
+# below to prove the PW-only scope (Derek, 2026-09-22).
+def _icpw_item(pid, atype="profile"):
+    return {"author": None if pid is None else
+            {"publicIdentifier": pid, "type": atype, "name": "x"}}
+
+check("is_icp_watchlist_author: a real PW handle matches",
+      _ap.is_icp_watchlist_author(_icpw_item("nancy-mangum-lel")) is True)
+check("is_icp_watchlist_author: match is case- and trailing-slash-insensitive "
+      "(shares _norm_handle with is_own_profile_post, #354)",
+      _ap.is_icp_watchlist_author(_icpw_item("Nancy-Mangum-LEL/")) is True)
+check("is_icp_watchlist_author: a non-watchlist author does NOT match",
+      _ap.is_icp_watchlist_author(_icpw_item("someone-else-entirely")) is False)
+check("is_icp_watchlist_author: PWC-only author (rculatta) does NOT match -- "
+      "PW only, not PW+PWC (Derek, 2026-09-22)",
+      _ap.is_icp_watchlist_author(_icpw_item("rculatta")) is False)
+check("is_icp_watchlist_author: missing/None author -> False, never a guess "
+      "(default-closed)",
+      _ap.is_icp_watchlist_author(_icpw_item(None)) is False
+      and _ap.is_icp_watchlist_author({}) is False)
+check("is_icp_watchlist_author: blank publicIdentifier -> False (the frozenset "
+      "never contains '', so this can't accidentally match a malformed row)",
+      _ap.is_icp_watchlist_author(_icpw_item("")) is False)
+
+# map_record wiring: stamped only on a match, independent of lane_id -- a
+# keyword-lane item (lane_id="A") from a PW author still gets it.
+_icpw_pw_item = dict(_pw_item, author={"publicIdentifier": "nancy-mangum-lel",
+                                        "type": "profile", "name": "Nancy Mangum"})
+_icpw_kw_rec = _ap.map_record(_icpw_pw_item, "fallback", "A")
+check("map_record: ICP_WATCHLIST='Yes' stamped on a keyword-lane (A) item "
+      "from a PW author -- identity, not lane",
+      _icpw_kw_rec.get("ICP_WATCHLIST") == "Yes", _icpw_kw_rec.get("ICP_WATCHLIST"))
+check("map_record: a non-watchlist author's record has no ICP_WATCHLIST key "
+      "(assemble_row supplies the 'No' default; key set stays 18)",
+      "ICP_WATCHLIST" not in _kw_rec, str(sorted(_kw_rec)))
+
+# assemble_row default: "No" when unset, "Yes" when map_record set it --
+# never blank, matching ICP_Unverified/Auto_Skip_Triggered's own convention.
+_icpw_scored_stub = {"Total_Score": 10, "ACTION": "Skip"}
+_icpw_scrape_time = datetime(2026, 9, 22, 12, 0, tzinfo=timezone.utc)
+_icpw_row_no = _sc.assemble_row(_kw_rec, _icpw_scored_stub, _icpw_scrape_time)
+_icpw_row_yes = _sc.assemble_row(_icpw_kw_rec, _icpw_scored_stub, _icpw_scrape_time)
+check("assemble_row: ICP_Watchlist defaults to 'No' (never blank) when "
+      "map_record left the key unset",
+      _icpw_row_no["ICP_Watchlist"] == "No", _icpw_row_no["ICP_Watchlist"])
+check("assemble_row: ICP_Watchlist carries 'Yes' through when map_record set it",
+      _icpw_row_yes["ICP_Watchlist"] == "Yes", _icpw_row_yes["ICP_Watchlist"])
 
 # #354 Defect 2: is_own_profile_post -- profile-lane attribution guard. An
 # authorUrls scrape also returns the target's RESHARES (attributed to the ORIGINAL
@@ -6149,37 +6408,44 @@ check("V2 taxonomy: Other is the only Inactive lane",
       _by_pri.get(_ap.LANE_PRIORITY_INACTIVE) == {"Other"},
       str(_by_pri.get(_ap.LANE_PRIORITY_INACTIVE)))
 
-# ACTIVE-STATE + DEACTIVATION PROOF: the V2 lane is live at maxPosts 3, so the
+# ACTIVE-STATE + DEACTIVATION PROOF: the V2 lane is live at maxPosts 10
+# (raised from 3, 2026-09-22 -- UNMEASURED, see V2_LANE's own comment), so the
 # bound reads its per-lane override (this is #298's "B7 reads the V2 lane's
 # overrides" criterion, now realised live). Since #388 the V2 lane holds only the
-# 43 Literacy+P3 remainder (the 28 P1+P2 terms are on V2P at maxPosts 10), so the
-# live bound is 31x20 (lane A, inherits BASE 20) + 28x10 (V2P) + 43x3 (V2) + 20x3
-# (PW) = 1089, NOT (31+71)x20 = 2040. The remainder stays cost-fit at depth 3.
-check("V2 cost-fit: the V2 override carries maxPosts 3, applied lane-wide (#309/#312)",
-      _ap.V2_LANE[2].get("maxPosts") == 3, str(_ap.V2_LANE[2]))
-check("V2 active: theoretical_max is 31x20 + 28x10 + 43x3 + 12x3 + 8x3 = 1089 (lane A "
-      "at BASE maxPosts 20, V2P at 10, V2 + PW + PWC cost-fit at maxPosts 3; PW 12 + "
-      "PWC 8 = the pre-T5-4 20-author footprint)",
-      _ap.theoretical_max_records() == 31 * 20 + 28 * 10 + 43 * 3 + 12 * 3 + 8 * 3
-      and _ap.theoretical_max_records() == 1089,
+# 43 Literacy+P3 remainder (the 28 P1+P2 terms are on V2P/V2PA/V2PS, 2026-09-22
+# split, at maxPosts 10 each), so the live bound is 31x20 (lane A, inherits BASE
+# 20) + 21x10 (V2P) + 7x10 (V2PA) + 5x10 (V2PS) + 43x10 (V2) + 50x3 (PW)
+# + 8x3 (PWC) = 1554, NOT (31+71)x20 = 2040. Both profile lanes stay cost-fit
+# at depth 3; the topic remainder no longer is.
+check("V2 cost-fit: the V2 override carries maxPosts 10 (raised from 3, "
+      "2026-09-22, unmeasured -- see V2_LANE's own comment), applied "
+      "lane-wide (#309/#312 originally; this raise is a direct instruction)",
+      _ap.V2_LANE[2].get("maxPosts") == 10, str(_ap.V2_LANE[2]))
+check("V2 active: theoretical_max is 31x20 + 21x10 + 7x10 + 5x10 + 43x10 + "
+      "50x3 + 8x3 = 1554 (lane A at BASE maxPosts 20, V2P/V2PA/V2PS/V2 all "
+      "at 10, PW + PWC at maxPosts 3)",
+      _ap.theoretical_max_records()
+      == 31 * 20 + 21 * 10 + 7 * 10 + 5 * 10 + 43 * 10 + 50 * 3 + 8 * 3
+      and _ap.theoretical_max_records() == 1554,
       str(_ap.theoretical_max_records()))
 check("V2 active: B7 ceiling still clears the raised bound",
       _ap.b7_ceiling() > _ap.theoretical_max_records(),
       f"ceiling={_ap.b7_ceiling()} max={_ap.theoretical_max_records()}")
 # DEACTIVATION: re-commenting V2_LANE (removing it from LANES) drops the bound
-# by V2's 129 (43 x 3), leaving lane A (620) + V2P (280) + PW (36) + PWC (24) = 960
-# -- the one-line revert path, proven then restored. (V2P is a separate #388 line;
-# PW+PWC = the 60-record watchlist footprint since T5-4 split it 12/8.)
+# by V2's 430 (43 x 10), leaving lane A (620) + V2P (210) + V2PA (70) + V2PS
+# (50) + PW (150) + PWC (24) = 1124 -- the one-line revert path, proven then
+# restored.
 _o_lanes_v2 = list(_ap.LANES)
 try:
     _ap.LANES[:] = [_l for _l in _ap.LANES if _l is not _ap.V2_LANE]
-    check("V2 deactivation: removing V2_LANE drops its 129, leaving A + V2P + PW + PWC = 960",
-          len(_ap.LANES) == 4 and _ap.theoretical_max_records() == 960,
+    check("V2 deactivation: removing V2_LANE drops its 430, leaving A + V2P + "
+          "V2PA + V2PS + PW + PWC = 1124",
+          len(_ap.LANES) == 6 and _ap.theoretical_max_records() == 1124,
           str((len(_ap.LANES), _ap.theoretical_max_records())))
 finally:
     _ap.LANES[:] = _o_lanes_v2
-check("V2 active: LANES restored to all five lanes after the deactivation probe",
-      len(_ap.LANES) == 5 and _ap.theoretical_max_records() == 1089,
+check("V2 active: LANES restored to all seven lanes after the deactivation probe",
+      len(_ap.LANES) == 7 and _ap.theoretical_max_records() == 1554,
       str(len(_ap.LANES)))
 
 # --- V2P P1+P2 DEPTH LANE, ACTIVE [#388] ------------------------------------
@@ -6198,13 +6464,25 @@ check("V2P decision: override pairs codes 67+69 at maxPosts 10, postedLimit 24h"
       _v2p_ov == {"authorsIndustryId": ["67", "69"], "postedLimit": "24h",
                   "maxPosts": 10},
       str(_v2p_ov))
-check("V2P decision: 28 P1+P2-non-literacy queries, every one a P1/P2 lane term "
-      "that is NOT the Literacy lane",
-      _v2p_q is _ap.V2_P1P2_QUERIES and len(_v2p_q) == 28
-      and set(_v2p_q) == {t for _n, p, terms in _ap.V2_CONVERSATION_LANES
-                          if p in (_ap.LANE_PRIORITY_P1, _ap.LANE_PRIORITY_P2)
-                          and _n != _ap._LITERACY_LANE_NAME for t in terms},
+check("V2P decision [2026-09-22]: 21 P1+P2-non-literacy, non-Accreditation "
+      "queries -- V2P_LANE now holds V2P_REST_QUERIES, not the full 28-term "
+      "V2_P1P2_QUERIES (Accreditation split out to V2PA_LANE below)",
+      _v2p_q is _ap.V2P_REST_QUERIES and len(_v2p_q) == 21
+      and set(_v2p_q) == (
+          {t for _n, p, terms in _ap.V2_CONVERSATION_LANES
+           if p in (_ap.LANE_PRIORITY_P1, _ap.LANE_PRIORITY_P2)
+           and _n != _ap._LITERACY_LANE_NAME for t in terms}
+          - set(_ap.V2P_ACCREDITATION_QUERIES)),
       str(len(_v2p_q)))
+check("V2P/V2PA partition: V2P_REST_QUERIES + V2P_ACCREDITATION_QUERIES "
+      "reassemble V2_P1P2_QUERIES exactly (disjoint, union is the 28-term "
+      "pool) -- the 2026-09-22 split moved WHICH CALL scrapes each term, not "
+      "the taxonomy membership itself",
+      set(_ap.V2P_REST_QUERIES).isdisjoint(_ap.V2P_ACCREDITATION_QUERIES)
+      and set(_ap.V2P_REST_QUERIES) | set(_ap.V2P_ACCREDITATION_QUERIES)
+          == set(_ap.V2_P1P2_QUERIES),
+      str((len(_ap.V2P_REST_QUERIES), len(_ap.V2P_ACCREDITATION_QUERIES),
+           len(_ap.V2_P1P2_QUERIES))))
 check("V2P split: V2P + V2 query pools are DISJOINT and their union is V2_QUERIES "
       "(the 71-term marker source is unchanged by the split)",
       set(_ap.V2_P1P2_QUERIES).isdisjoint(_ap.V2_REMAINDER_QUERIES)
@@ -6226,6 +6504,76 @@ check("V2P routing: keyword lane (not profile), sources by Topic Discovery",
       _ap.discovery_source_for_lane("V2P"))
 check("V2P: its postedLimit is a valid actor value (not a 400-crashing string)",
       _v2p_ov["postedLimit"] in _ap.ACTOR_POSTED_LIMITS, _v2p_ov["postedLimit"])
+
+# --- V2PA (Accreditation) + V2PS (Strategic Planning candidates), ACTIVE
+# [2026-09-22, Derek] ---------------------------------------------------------
+# Same shape as the V2P block above: assert RELATIONSHIPS, plus the values
+# that ARE the decision. Industry codes verified against
+# github.com/HarvestAPI/linkedin-industry-codes-v2 (67=Primary and Secondary
+# Education, 68=Higher Education, 11=Business Consulting and Services,
+# 102=Strategic Management Services -- all cross-checked against this file's
+# own pre-existing 67/69 to confirm the source agrees with what was already
+# live).
+_v2pa_label, _v2pa_q, _v2pa_ov = _ap.V2PA_LANE
+_v2ps_label, _v2ps_q, _v2ps_ov = _ap.V2PS_LANE
+
+check("V2PA active: V2PA_LANE is in LANES, id 'V2PA'",
+      _ap.V2PA_LANE in _ap.LANES
+      and any(_ap.lane_id_of(l[0]) == "V2PA" for l in _ap.LANES),
+      str([_ap.lane_id_of(l[0]) for l in _ap.LANES]))
+check("V2PA decision: codes 67+68 (K-12 + Higher Ed, NOT a guessed third code "
+      "for 'Education Management' -- Derek declined it, 2026-09-22) at "
+      "maxPosts 10, postedLimit 24h",
+      _v2pa_ov == {"authorsIndustryId": ["67", "68"], "postedLimit": "24h",
+                  "maxPosts": 10},
+      str(_v2pa_ov))
+check("V2PA membership: exactly the 7 ratified Accreditation terms, derived "
+      "from V2_CONVERSATION_LANES via _v2_dedup_terms (not hand-copied)",
+      _v2pa_q == _ap._v2_dedup_terms(lambda name, _p: name == "Accreditation")
+      and len(_v2pa_q) == 7, str(_v2pa_q))
+check("V2PA binding: id 'V2PA' routes to the V2 rubric",
+      _ap.rubric_id_for_lane("V2PA") == _ap.RUBRIC_V2, str(_ap.LANE_RUBRICS))
+check("V2PA routing: keyword lane (not profile), sources by Topic Discovery",
+      not _ap.is_profile_lane("V2PA")
+      and _ap.discovery_source_for_lane("V2PA") == _ap.DISCOVERY_TOPIC_DISCOVERY,
+      _ap.discovery_source_for_lane("V2PA"))
+check("V2PA: its postedLimit is a valid actor value",
+      _v2pa_ov["postedLimit"] in _ap.ACTOR_POSTED_LIMITS, _v2pa_ov["postedLimit"])
+
+check("V2PS active: V2PS_LANE is in LANES, id 'V2PS'",
+      _ap.V2PS_LANE in _ap.LANES
+      and any(_ap.lane_id_of(l[0]) == "V2PS" for l in _ap.LANES),
+      str([_ap.lane_id_of(l[0]) for l in _ap.LANES]))
+check("V2PS decision: codes 67+11+102 (Business Consulting and Services + "
+      "Strategic Management Services -- code 1810 Professional Services "
+      "explicitly excluded by Derek as too broad) at maxPosts 10, "
+      "postedLimit 24h",
+      _v2ps_ov == {"authorsIndustryId": ["67", "11", "102"],
+                  "postedLimit": "24h", "maxPosts": 10},
+      str(_v2ps_ov))
+check("V2PS membership: exactly the 5 new candidate strings, and NONE of "
+      "them is a ratified V2_QUERIES term -- this is an ADDITION on trial, "
+      "never a silent replacement of the taxonomy",
+      len(_v2ps_q) == 5 and not (set(_v2ps_q) & set(_ap.V2_QUERIES)),
+      str(_v2ps_q))
+check("V2PS: the ratified Strategic Planning terms are UNTOUCHED -- still in "
+      "V2P_REST_QUERIES, not replaced by the candidates",
+      {"strategic plan", "strategic planning"} <= set(_ap.V2P_REST_QUERIES),
+      str(_ap.V2P_REST_QUERIES))
+check("V2PS overlap: 'school improvement plan' is DELIBERATELY duplicated "
+      "with Lane A's MANDATE_QUERIES (different industry codes test a "
+      "different population under the same string, not an oversight)",
+      "school improvement plan" in _v2ps_q
+      and "school improvement plan" in _ap.MANDATE_QUERIES,
+      str(_v2ps_q))
+check("V2PS binding: id 'V2PS' routes to the V2 rubric",
+      _ap.rubric_id_for_lane("V2PS") == _ap.RUBRIC_V2, str(_ap.LANE_RUBRICS))
+check("V2PS routing: keyword lane (not profile), sources by Topic Discovery",
+      not _ap.is_profile_lane("V2PS")
+      and _ap.discovery_source_for_lane("V2PS") == _ap.DISCOVERY_TOPIC_DISCOVERY,
+      _ap.discovery_source_for_lane("V2PS"))
+check("V2PS: its postedLimit is a valid actor value",
+      _v2ps_ov["postedLimit"] in _ap.ACTOR_POSTED_LIMITS, _v2ps_ov["postedLimit"])
 
 # The lane's overrides must reach the ACTOR PAYLOAD, and must not touch
 # BASE_INPUT. Driven through the REAL _run_scrape with the fake-requests harness,
@@ -7235,8 +7583,9 @@ check("col_letter: rejects negatives", _raises(lambda: _cl(-1), ValueError))
 # The two real call sites, so a schema change that crosses Z fails HERE.
 check("col_letter: the QUEUE's real width lands on AE", _cl(len(_QC)) == "AE",
       f"{len(_QC)} cols -> {_cl(len(_QC))}")
-check("col_letter: Scored Posts' real width lands on AF",
-      _cl(len(_SPC)) == "AF", f"{len(_SPC)} cols -> {_cl(len(_SPC))}")
+check("col_letter: Scored Posts' real width lands on AG "
+      "(AF + 2026-09-22 ICP_Watchlist append)",
+      _cl(len(_SPC)) == "AG", f"{len(_SPC)} cols -> {_cl(len(_SPC))}")
 
 # The pure function being right is not the same as main() USING it. A mutant
 # restoring chr(ord("A") + n - 1) at the call site survived every test above,
@@ -7255,8 +7604,8 @@ try:
     _asked.clear()
     _os.environ.update({"DUMP_TAB": _dr.SCORED_POSTS_TAB, "DUMP_FROM": "957", "DUMP_TO": "966"})
     _dr.main()
-    check("dump_rows.main asks for the SCORED POSTS range (32 cols -> AF)",
-          _asked == [f"'{_dr.SCORED_POSTS_TAB}'!A957:AF966"], str(_asked))
+    check("dump_rows.main asks for the SCORED POSTS range (33 cols -> AG)",
+          _asked == [f"'{_dr.SCORED_POSTS_TAB}'!A957:AG966"], str(_asked))
     # DUMP_FROM=1 used to succeed (row 1 IS the header, so 'Scored Posts'!A1:X10
     # was a real, if useless, request). Schema.rect refuses lo < 2 and raises
     # ValueError -- uncaught, that is a traceback and a nonzero exit from an
@@ -9089,10 +9438,13 @@ try:
     _qc = _derived_counts()
     check("surface_preflight query_count_claims: the derived counts are COMPUTED "
           "from the real lists, not mirrored arithmetic -- live_queries is what "
-          "LANES actually holds (lane A's four sublists + the V2 arm + the PW and "
-          "PWC arms' author URLs, #343 T6 / T5-4)",
+          "LANES actually holds (lane A's four sublists + the V2 arm + the "
+          "2026-09-22 V2PS candidates [NOT part of v2_queries -- they're "
+          "deliberately outside the ratified taxonomy] + the PW and PWC arms' "
+          "author URLs, #343 T6 / T5-4)",
           _qc["live_queries"] == _qc["tier1_queries"] + _qc["tier2_queries"]
           + _qc["mandate_queries"] + _qc["candidate_queries"] + _qc["v2_queries"]
+          + _qc["v2p_strategic_planning_candidate_queries"]
           + len(_qc_ap.PW_AUTHOR_URLS) + len(_qc_ap.PWC_AUTHOR_URLS),
           str(_qc))
 
@@ -9712,8 +10064,9 @@ except Exception as _sm_exc:  # noqa: BLE001
 # the SAME ranges the call sites currently hardcode by hand.
 from src.core import SCORED as _SCORED, QUEUE as _QUEUE, ENGAGEMENT as _ENGAGEMENT
 
-check("Schema: SCORED_POSTS_COLUMNS is the live 32-column width",
-      len(_SPC) == 32, len(_SPC))
+check("Schema: SCORED_POSTS_COLUMNS is the live 32-column width "
+      "(33 as of the 2026-09-22 ICP_Watchlist append)",
+      len(_SPC) == 33, len(_SPC))
 check("Schema: QUEUE_COLUMNS is the live 31-column width",
       len(_QC) == 31, len(_QC))
 
@@ -9736,8 +10089,11 @@ check("Schema: SCORED_POSTS_COLUMNS full order is exactly the live header row",
           "Auto_Skip_Triggered", "Auto_Skip_Reason", "Actioned", "Comment_Status",
           "Suppression_Reason", "F1_Reason", "F2_Reason", "Query",
           "Scoring_Rubric_Version", "Conversation_Lane", "Lane_Priority",
-          "Qualification_Type", "Discovery_Source",
+          "Qualification_Type", "Discovery_Source", "ICP_Watchlist",
       ], _SPC)
+check("2026-09-22: SCORED_POSTS_COLUMNS gained ICP_Watchlist, appended last "
+      "(position 33, column AG)",
+      _SPC[32] == "ICP_Watchlist" and len(_SPC) == 33, _SPC[32])
 check("Schema: QUEUE_COLUMNS full order is exactly the live header row",
       _QC == [
           "Queue_ID", "Post_URL", "Author_Name", "Author_Headline",
@@ -9760,6 +10116,7 @@ check("Schema: ENGAGEMENT_LOG_COLUMNS full order is exactly the live header row"
           "Strategy_Note", "Reply_Draft", "Reply_Status", "Reply_Sent_Date",
           "Connection_Draft", "Connection_Status", "Connection_Request_Sent_Date",
           "Connection_Accepted_Date", "DM_Draft", "DM_Status", "DM_Sent_Date",
+          "Discovery_Source",
       ], _ELC)
 check("2026-08-05: ENGAGEMENT_LOG_COLUMNS gained Posted_By last of the frozen 15 (column O)",
       _ELC[14] == "Posted_By", _ELC[14])
@@ -9767,8 +10124,9 @@ check("2026-08-05: ENGAGEMENT_LOG_COLUMNS gained Posted_By last of the frozen 15
 # columns appended at positions 16-32. The first 15 are FROZEN and must not
 # reorder; only two of the 17 new ones (Posted_By_Account, Author_Provider_ID)
 # are wired to a writer yet -- see _append_engagement_log in src/poster.py.
-check("Inbound Stage 2: ENGAGEMENT_LOG_COLUMNS widened to 32 columns",
-      len(_ELC) == 32, len(_ELC))
+check("Inbound Stage 2: ENGAGEMENT_LOG_COLUMNS widened to 32 columns "
+      "(33 as of the 2026-09-22 Discovery_Source append below)",
+      len(_ELC) == 33, len(_ELC))
 check("Inbound Stage 2: frozen first 15 columns unchanged",
       _ELC[:15] == [
           "Lead_ID", "Author_Name", "Author_LI_URL", "Post_URL",
@@ -9781,6 +10139,10 @@ check("Inbound Stage 2: positions 16-17 are Posted_By_Account, Author_Provider_I
       (_ELC[15], _ELC[16]))
 check("Inbound Stage 2: position 32 is DM_Sent_Date",
       _ELC[31] == "DM_Sent_Date", _ELC[31])
+check("2026-09-22: ENGAGEMENT_LOG_COLUMNS gained Discovery_Source, appended "
+      "last (position 33) -- carries the source Scored Posts row's scrape-"
+      "lane value one more hop, same name as Scored Posts/Queue (#347)",
+      _ELC[32] == "Discovery_Source" and len(_ELC) == 33, _ELC[32])
 
 # _append_engagement_log writes the two new post-time cells (Posted_By_Account,
 # Author_Provider_ID) at their real positions and leaves the rest of the
@@ -9819,8 +10181,9 @@ try:
           _ael_row[_ELC.index("Author_Provider_ID")] == "prov-9", _ael_row)
     check("Inbound Stage 2: _append_engagement_log leaves the remaining inbound columns blank",
           all(_ael_row[_ELC.index(c)] == "" for c in _ELC[17:]), _ael_row)
-    check("Inbound Stage 2: _append_engagement_log appends the full 32-wide row",
-          _ael_width == 32 and len(_ael_row) == 32, (_ael_width, len(_ael_row)))
+    check("Inbound Stage 2: _append_engagement_log appends the full 33-wide row "
+          "(32 + 2026-09-22 Discovery_Source append)",
+          _ael_width == 33 and len(_ael_row) == 33, (_ael_width, len(_ael_row)))
 finally:
     sheets.get_values, sheets.append_rows = _o_gv3, _o_ar3
 
@@ -9836,7 +10199,7 @@ from src.core import ENGAGEMENT_LOG_REQUIRED_COLUMNS as _ELRC
 import src.core as _core201
 check("issue #201: ENGAGEMENT_LOG_REQUIRED_COLUMNS excludes exactly "
       "'Comment_Draft' and nothing else",
-      _ELRC == [c for c in _ELC if c != "Comment_Draft"] and len(_ELRC) == 31,
+      _ELRC == [c for c in _ELC if c != "Comment_Draft"] and len(_ELRC) == 32,
       _ELRC)
 import re as _re201
 _201_KEY_ACCESS_RE = _re201.compile(r'''[\[\(]\s*["']Comment_Draft["']\s*[,\]\)]''')
@@ -9854,6 +10217,15 @@ check("issue #201: 'Comment_Draft' is never read or written by that exact "
 # "Comment_Draft (from model)". This is the fixture every test below in this
 # section uses, so what is proven here is proven against the actual incident,
 # not a synthetic stand-in for it.
+#
+# Discovery_Source APPENDED at the tail [2026-09-22] -- NOT part of the
+# 2026-08-15 incident capture (that column didn't exist yet), but this
+# fixture also has to satisfy today's ENGAGEMENT_LOG_REQUIRED_COLUMNS or the
+# "(a)"/"(b, negative)" checks below would wrongly assert that current code
+# accepts a header it should now reject. Appending it at the tail (not
+# interleaving it among the 5 historical insertions) keeps the actual
+# incident's drift shape undisturbed and honest about what's dated evidence
+# vs. what's a later, mechanical keep-current addition.
 _201_LIVE_HEADER = [
     "Lead_ID", "Author_Name", "Author_LI_URL", "Post_URL",
     "Actual post (only for B&D review)", "Initial_Engagement_Date",
@@ -9866,10 +10238,12 @@ _201_LIVE_HEADER = [
     "Strategy_Note", "Reply_Draft", "Reply_Status", "Reply_Sent_Date",
     "Connection_Draft", "Connection_Status", "Connection_Request_Sent_Date",
     "Connection_Accepted_Date", "DM_Draft", "DM_Status", "DM_Sent_Date",
+    "Discovery_Source",
 ]
 check("issue #201 fixture: the real live header is 37 columns (32 + 5 "
-      "inserted), matching the incident's own description",
-      len(_201_LIVE_HEADER) == 37, len(_201_LIVE_HEADER))
+      "inserted), matching the incident's own description (38 as of the "
+      "2026-09-22 Discovery_Source tail-append -- see comment above)",
+      len(_201_LIVE_HEADER) == 38, len(_201_LIVE_HEADER))
 
 # (a) sheets.load_engagement_schema() against the REAL live header: every
 # required name resolves to its correct PHYSICAL position, including one that
@@ -9882,9 +10256,9 @@ try:
     check("issue #201 (a): load_engagement_schema succeeds against the real "
           "drifted live header (does not raise)",
           _201a_schema.tab == "Engagement Log")
-    check("issue #201 (a): the returned Schema's width is the LIVE width (37), "
-          "not the frozen 32",
-          len(_201a_schema.columns) == 37, len(_201a_schema.columns))
+    check("issue #201 (a): the returned Schema's width is the LIVE width "
+          "(38), not the frozen 32",
+          len(_201a_schema.columns) == 38, len(_201a_schema.columns))
     check("issue #201 (a): Posted_By_Account resolves to its REAL physical "
           "column (U, index 21) -- 4 human columns sit before it",
           _201a_schema.cell("Posted_By_Account", 5) == "'Engagement Log'!U5",
@@ -9923,9 +10297,9 @@ try:
     )
     _201b_tab, _201b_rows, _201b_width = _201b_written[0]
     _201b_row = _201b_rows[0]
-    check("issue #201 (c): the append is sized to the LIVE header width (37), "
+    check("issue #201 (c): the append is sized to the LIVE header width (38), "
           "not the frozen 32",
-          _201b_width == 37 and len(_201b_row) == 37, (_201b_width, len(_201b_row)))
+          _201b_width == 38 and len(_201b_row) == 38, (_201b_width, len(_201b_row)))
     check("issue #201 (c): Posted_By_Account/Author_Provider_ID land at their "
           "REAL physical index, correctly shifted past the human columns",
           _201b_row[_201_LIVE_HEADER.index("Posted_By_Account")] == "acct-9"
@@ -10154,7 +10528,7 @@ check("Schema: ENGAGEMENT_LOG_COLUMNS has no duplicate names",
 # assert the implementation against itself and prove nothing. If Schema ever
 # disagrees with one of these, the fix is almost certainly to Schema, not to
 # the literal: the literal is frozen to what the live sheet actually is.
-check("Schema: SCORED.all()", _SCORED.all() == "'Scored Posts'!A2:AF")
+check("Schema: SCORED.all()", _SCORED.all() == "'Scored Posts'!A2:AG")
 check("Schema: SCORED.cell(Comment_Status, 12)",
       _SCORED.cell("Comment_Status", 12) == "'Scored Posts'!W12")
 check("Schema: SCORED.cell(Suppression_Reason, 12)",
@@ -10216,7 +10590,7 @@ check("Schema: QUEUE.letter(Human_Review_Notes) -- the past-Z case",
 check("Schema: QUEUE.rect(215, 234) -- the exact dump_rows.py range",
       _QUEUE.rect(215, 234) == "'Comment_Review_Queue'!A215:AE234")
 check("Schema: SCORED.rect(957, 966)",
-      _SCORED.rect(957, 966) == "'Scored Posts'!A957:AF966")
+      _SCORED.rect(957, 966) == "'Scored Posts'!A957:AG966")
 
 # ---- Schema validation: every bad call raises, nothing silently clamps ----
 check("Schema: unknown column via cell() raises",
@@ -10519,6 +10893,11 @@ KNOWN_A1_LITERALS = frozenset({
     # grid at the anchor -- is legitimately positional.
     "connection_queue_log.py::'{TAB}'!A2:::1",   # clear_values(): the data region A2:<lastcol>
     "connection_queue_log.py::'{TAB}'!A2::1",    # batch_update_values(): grid anchor
+    # -- refresh_li_status.py: writes Q:V of the Rural K-12 LEAD sheet, a
+    # different spreadsheet with no Schema. Q:V is the operator's fixed layout
+    # (A-P are theirs, untouched); the script checks H's header and that Q1:V1 is
+    # blank or ours before writing. Read of Q1:V + write/read-back of Q1:V<n>.
+    "refresh_li_status.py::'{TAB}'!Q1:V::2",
 })
 
 _a1_actual = _scan_a1_literals(_A1_SCAN_PATHS)
@@ -12203,6 +12582,71 @@ check("pick_account: an empty accounts list -> Unavailable",
       isinstance(_as_empty, assignment.Unavailable)
       and "no account is available" in _as_empty.reason, str(_as_empty))
 
+# pick_account: round-robin tier [stage 7g, 2026-09-23] --------------------
+# Derek stays priority=1 (a tier of one -> outright waterfall winner,
+# unchanged from 7d). Everyone else is left at the documented blank-Priority
+# default, which already ties them into one `float("inf")` tier under the
+# existing None-safe sort key -- no Priority-cell edit needed to form the
+# rotation.
+_AS_DEREK_P1 = PostingAccount(account_id="derek", display_name="", public_identifier="",
+                               enabled=True, daily_cap=None, weekend_cap=None, priority=1)
+_AS_BRENT = PostingAccount(account_id="brent", display_name="", public_identifier="",
+                            enabled=True, daily_cap=None, weekend_cap=None)
+_AS_ADAM = PostingAccount(account_id="adam", display_name="", public_identifier="",
+                           enabled=True, daily_cap=None, weekend_cap=None)
+
+_as_derek_still_outright = assignment.pick_account(
+    _as_unpinned_row, [_AS_DEREK_P1, _AS_BRENT, _AS_ADAM], {},
+)
+check("pick_account: the sole top-priority account (derek) still wins "
+      "outright even with round-robin tier members present -- the "
+      "round-robin tier never overrides the waterfall",
+      _as_derek_still_outright.account_id == "derek", str(_as_derek_still_outright))
+
+_AS_RR_NOW = datetime(2026, 9, 23, 12, 0, 0)
+
+_as_rr_picks_older = assignment.pick_account(
+    _as_unpinned_row, [_AS_BRENT, _AS_ADAM],
+    {"brent": _AS_RR_NOW - timedelta(hours=1), "adam": _AS_RR_NOW - timedelta(hours=3)},
+)
+check("pick_account: once derek is out of `accounts`, the tied brent/adam "
+      "tier round-robins to whichever posted LONGER ago (adam, 3h vs "
+      "brent's 1h), not the alphabetically- or priority-first account",
+      _as_rr_picks_older.account_id == "adam", str(_as_rr_picks_older))
+
+_as_rr_alternates = assignment.pick_account(
+    _as_unpinned_row, [_AS_BRENT, _AS_ADAM],
+    {"brent": _AS_RR_NOW - timedelta(hours=1), "adam": _AS_RR_NOW},
+)
+check("pick_account: after adam posts (its last_post_at advances to now), "
+      "the same two-account tier alternates back to brent -- this is what "
+      "makes the tier a rotation rather than a one-time tiebreak",
+      _as_rr_alternates.account_id == "brent", str(_as_rr_alternates))
+
+_AS_CASEY = PostingAccount(account_id="casey", display_name="", public_identifier="",
+                            enabled=True, daily_cap=None, weekend_cap=None)
+_as_rr_new_account_goes_first = assignment.pick_account(
+    _as_unpinned_row, [_AS_BRENT, _AS_ADAM, _AS_CASEY],
+    {"brent": _AS_RR_NOW - timedelta(days=5), "adam": _AS_RR_NOW - timedelta(days=5)},
+    # casey has no entry at all -- the extensibility case: a newly enabled
+    # account with a blank Priority cell joins the tier with no code change
+    # and no last_post_at history.
+)
+check("pick_account: a brand-new rotation account absent from "
+      "last_post_at (never posted) is treated as oldest and goes first -- "
+      "this is the whole extensibility story: enabling casey with a blank "
+      "Priority cell is a sheet edit, not a code change",
+      _as_rr_new_account_goes_first.account_id == "casey", str(_as_rr_new_account_goes_first))
+
+_as_rr_equal_stamps_tiebreak = assignment.pick_account(
+    _as_unpinned_row, [_AS_BRENT, _AS_ADAM],
+    {"brent": _AS_RR_NOW, "adam": _AS_RR_NOW},
+)
+check("pick_account: equal last_post_at within the round-robin tier falls "
+      "back to the same account_id tiebreak the waterfall tier already used "
+      "(adam before brent)",
+      _as_rr_equal_stamps_tiebreak.account_id == "adam", str(_as_rr_equal_stamps_tiebreak))
+
 # --- last_post_at, now on ledger.AccountLedger [2026-08-13] -----------------------------------------------------------
 def _as_row(posted_by_account="", posted_status=_PS_POSTED2, posted_at=""):
     return {"Posted_By_Account": posted_by_account, "Posted_Status": posted_status,
@@ -13564,6 +14008,31 @@ check("ran_today_utc: empty tab -> False", _rl.ran_today_utc() is False)
 # Trailing blank rows are skipped to reach the real newest run_date.
 sheets.get_values = lambda rng: [[_rtu_today, "OK", "A", "65"], []]
 check("ran_today_utc: trailing blank row skipped, real newest row wins -> True",
+      _rl.ran_today_utc() is True)
+
+# [2026-09-26] TRIAGE rows are NOT cycles. The trap: a triage note appended after
+# 00:00 UTC but before that day's cycle made the guard skip the day's ONLY cycle.
+sheets.get_values = lambda rng: [
+    [_rtu_yesterday, "OK", "A", "70"], [_rtu_today, "TRIAGE", "", ""]]
+check("ran_today_utc: a TRIAGE row dated today does NOT block -- the newest CYCLE row (yesterday) decides -> False",
+      _rl.ran_today_utc() is False)
+sheets.get_values = lambda rng: [
+    [_rtu_yesterday, "OK", "A", "70"], [_rtu_today, " triage ", "", ""], [_rtu_today, "Triage", "", ""]]
+check("ran_today_utc: TRIAGE is matched case/space-insensitively, and several are all skipped -> False",
+      _rl.ran_today_utc() is False)
+sheets.get_values = lambda rng: [
+    [_rtu_today, "OK", "A", "65"], [_rtu_today, "TRIAGE", "", ""]]
+check("ran_today_utc: today's real cycle BELOW a TRIAGE row still blocks the 2nd fire -> True",
+      _rl.ran_today_utc() is True)
+sheets.get_values = lambda rng: [
+    [_rtu_yesterday, "OK", "A", "70"], [_rtu_today, "FAILED", "A", ""]]
+check("ran_today_utc: a same-day FAILED cycle still blocks (only TRIAGE is excluded) -> True",
+      _rl.ran_today_utc() is True)
+sheets.get_values = lambda rng: [[_rtu_today, "TRIAGE", "", ""]]
+check("ran_today_utc: a tab holding ONLY a TRIAGE row -> False (nothing has run)",
+      _rl.ran_today_utc() is False)
+sheets.get_values = lambda rng: [[_rtu_yesterday, "OK", "A", "70"], [_rtu_today]]
+check("ran_today_utc: a today row with no status column is still a cycle row (short row safe) -> True",
       _rl.ran_today_utc() is True)
 
 # FAIL-OPEN on transport error: a Sheets outage must let the day PROCEED, not
@@ -16627,15 +17096,19 @@ check("ledger stage 2: the wake-start daily-cap gate returns BEFORE B2, so a "
       _lg_m5_breakers == [] and _lg_m5_sum["skipped_reason"] == "daily cap 1 reached",
       str((_lg_m5_breakers, _lg_m5_sum)))
 
-# 7. [stage 7d, 2026-08-14] Assignment no longer reads posting history at
-#    all -- it reads Priority. acct-a posted 50 minutes ago and acct-b never
-#    has; under the OLD least-recently-posted rule that would have sent this
-#    row to acct-b (see the superseded assertion this replaces, in git
-#    history). Under the priority waterfall, with both accounts left at a
-#    blank Priority, they tie and the tiebreak is account_id -- acct-a wins,
-#    regardless of either account's posting history. This is the
-#    discriminator that would catch a stray reintroduction of
-#    last_post_at/last_posts into assignment.
+# 7. [stage 7d, 2026-08-14; round-robin tier added stage 7g, 2026-09-23]
+#    Both accounts are left at a blank Priority, so they tie for lowest
+#    priority. Under the stage 7d waterfall (no round-robin tier), a tie
+#    broke on account_id alone -- acct-a always won here, regardless of
+#    posting history, which is what the original version of this test
+#    asserted (see git history for the superseded assertion). Stage 7g gives
+#    a tied tier a round-robin: within the tie, poster.py now passes
+#    pick_account each account's last_post_at from the Ledger, and the
+#    account with the OLDEST last post (or none at all) goes next. acct-a
+#    posted 50 minutes ago; acct-b never has -- so acct-b, not acct-a, gets
+#    this row. This is the discriminator that would catch either a stray
+#    reintroduction of the old account_id-only tiebreak, or poster.py
+#    failing to actually wire last_post_at through to pick_account.
 _lg_m7_rows = [
     _lg_pw_row(9, 20, posted_status=_PS_POSTED,
                posted_at=(_PW_NOW - timedelta(minutes=50)).isoformat(timespec="seconds"),
@@ -16644,11 +17117,11 @@ _lg_m7_rows = [
 ]
 _lg_m7_sum, _lg_m7_writes, *_ = _pw_run_multi(
     _lg_multi_cfg(), _lg_m7_rows, [_LG_PW_ACCT_A, _LG_PW_ACCT_B], gap=30)
-check("ledger stage 2: assignment ignores posting history now -- both "
-      "accounts carry a blank Priority so they tie, and the tiebreak "
-      "(account_id) sends the row to acct-a even though it posted 50 "
-      "minutes ago and acct-b never has",
-      _lg_posted_by_accounts(_lg_m7_writes) == ["acct-a"],
+check("ledger stage 2: a tied (blank-Priority) tier round-robins by "
+      "posting history -- acct-b gets the row because it has never posted, "
+      "even though acct-a would have won the old account_id-only tiebreak "
+      "and posted 50 minutes ago",
+      _lg_posted_by_accounts(_lg_m7_writes) == ["acct-b"],
       str((_lg_m7_sum, _lg_posted_by_accounts(_lg_m7_writes))))
 
 # 7b. And when Priority actually differs, it wins over both history and list
@@ -17251,6 +17724,127 @@ else:
     check("census guard: ...and the instruction text is pinned statically "
           "instead", "must all be on the SAME ref" in _CD_SRC)
 
+# --- lane_yield_census.py: per-lane eligible breakdown [2026-09-22] --------
+# Same shape as the census_discrepancies.py block above: SAFETY first
+# (read-only at the code level, workflow credential guard), then BEHAVIOUR
+# (the Lane A / V2P / V2 attribution logic, which is the one genuinely
+# fallible piece here -- Discovery_Source alone is exact for PW/PWC/Topic
+# Discovery-as-a-whole).
+_LYC_SRC = _cd_path.Path("lane_yield_census.py").read_text(encoding="utf-8")
+_LYC_WF = _cd_path.Path(".github/workflows/lane-yield-census.yml").read_text(encoding="utf-8")
+
+_LYC_WRITERS = ("update_values", "batch_update_values", "append_rows", "set_value",
+                "trip_breaker", "ensure_tab", "ensure_columns")
+check("lane_yield_census: calls no write function -- read-only is enforced in "
+      "the code, not only by the workflow's secrets",
+      not [w for w in _LYC_WRITERS if w in _LYC_SRC],
+      str([w for w in _LYC_WRITERS if w in _LYC_SRC]))
+
+_LYC_WF_CODE = "\n".join(l for l in _LYC_WF.splitlines() if not l.lstrip().startswith("#"))
+_LYC_FORBIDDEN = ("ANTHROPIC_API_KEY", "APIFY_TOKEN", "UNIPILE")
+check("lane_yield_census workflow: passes GOOGLE_SERVICE_ACCOUNT_JSON and "
+      "nothing else, so no billed call, no scrape and no POST are possible "
+      "by construction",
+      "GOOGLE_SERVICE_ACCOUNT_JSON" in _LYC_WF_CODE
+      and not [k for k in _LYC_FORBIDDEN if k in _LYC_WF_CODE],
+      str([k for k in _LYC_FORBIDDEN if k in _LYC_WF_CODE]))
+check("lane_yield_census workflow: the comment DOES still name the absent "
+      "credentials -- stripping comments must not become an excuse to stop "
+      "documenting why",
+      all(k in _LYC_WF for k in _LYC_FORBIDDEN))
+
+import lane_yield_census as _lyc
+
+check("lane_yield_census: a Lane-A-only query (mandate topic) attributes to "
+      "Lane A",
+      _lyc._lane_for_topic_discovery_row("chronic absenteeism district") == "Lane A")
+check("lane_yield_census: a V2P-only term (Accreditation lane) attributes to V2P",
+      _lyc._lane_for_topic_discovery_row("accreditation") == "V2P")
+check("lane_yield_census: a V2-only term (Literacy lane) attributes to V2",
+      _lyc._lane_for_topic_discovery_row("Science of Reading") == "V2")
+check("lane_yield_census: 'literacy coaching' -- verbatim in BOTH Lane A's "
+      "TIER2_QUERIES and V2's Literacy lane -- is AMBIGUOUS, never guessed "
+      "into one lane",
+      _lyc._lane_for_topic_discovery_row("literacy coaching") == _lyc.AMBIGUOUS,
+      _lyc._lane_for_topic_discovery_row("literacy coaching"))
+check("lane_yield_census: a dedup-merged cell naming a Lane-A term AND a "
+      "V2-only term is ambiguous too (semicolon-joined, #347 dedup shape)",
+      _lyc._lane_for_topic_discovery_row("dyslexia screening; Science of Reading")
+      == _lyc.AMBIGUOUS)
+check("lane_yield_census: blank Query -> UNATTRIBUTED, not guessed",
+      _lyc._lane_for_topic_discovery_row("") == _lyc.UNATTRIBUTED)
+check("lane_yield_census: the apify_client lane-fallback marker -> "
+      "UNATTRIBUTED (matches no real lane's query set)",
+      _lyc._lane_for_topic_discovery_row("lane:A (unattributed, 3 queries)")
+      == _lyc.UNATTRIBUTED)
+
+check("lane_yield_census: _bucket_for reads Discovery_Source='Profile "
+      "Watchlist' exactly, ignoring Query entirely",
+      _lyc._bucket_for({"Discovery_Source": "Profile Watchlist",
+                        "Query": "literacy coaching"}) == "PW (Profile Watchlist)")
+check("lane_yield_census: _bucket_for reads Discovery_Source='Watchlist "
+      "Cluster' exactly",
+      _lyc._bucket_for({"Discovery_Source": "Watchlist Cluster", "Query": ""})
+      == "PWC (Watchlist Cluster)")
+check("lane_yield_census: a BLANK Discovery_Source is treated as Topic "
+      "Discovery, mirroring assemble_row's own default -- not a 4th bucket",
+      _lyc._bucket_for({"Discovery_Source": "", "Query": "accreditation"}) == "V2P")
+
+# main() end-to-end: stubbed sheets, real window/partition/eligibility logic.
+def _lyc_row(scrape_date, query, source, action):
+    d = {c: "" for c in _SPC}
+    d.update(Scrape_Date=scrape_date, Query=query, Discovery_Source=source, ACTION=action)
+    return d
+
+_lyc_today = _lyc.now_et().date()
+def _lyc_d(n):
+    return (_lyc_today - timedelta(days=n)).isoformat()
+
+_LYC_ROWS = [
+    _lyc_row(_lyc_d(1), "chronic absenteeism district", "", "Engage"),        # Lane A, eligible
+    _lyc_row(_lyc_d(2), "accreditation", "Topic Discovery", "Skip"),          # V2P, not eligible
+    _lyc_row(_lyc_d(3), "Science of Reading", "Topic Discovery", "Usually Engage"),  # V2, eligible
+    _lyc_row(_lyc_d(1), "literacy coaching", "Topic Discovery", "Engage"),    # ambiguous, eligible
+    _lyc_row(_lyc_d(0), "", "Topic Discovery", "Skip"),                       # unattributed
+    _lyc_row(_lyc_d(2), "", "Profile Watchlist", "Engage"),                   # PW, eligible
+    _lyc_row(_lyc_d(4), "", "Watchlist Cluster", "Usually Engage"),           # PWC, eligible
+    _lyc_row(_lyc_d(10), "Science of Reading", "Topic Discovery", "Engage"),  # OUT of window
+    _lyc_row("not-a-date", "Science of Reading", "Topic Discovery", "Engage"),  # unparseable
+]
+
+def _lyc_run_main():
+    _o_gv, _o_vs = sheets.get_values, sheets.verify_schemas
+    _asked = []
+    import io as _lyc_io, contextlib as _lyc_ctx
+    buf = _lyc_io.StringIO()
+    try:
+        sheets.verify_schemas = lambda *a: _asked.append("verify")
+        sheets.get_values = lambda rng: (
+            _asked.append(rng) or [[r.get(c, "") for c in _SPC] for r in _LYC_ROWS])
+        with _lyc_ctx.redirect_stdout(buf):
+            rc = _lyc.main()
+    finally:
+        sheets.get_values, sheets.verify_schemas = _o_gv, _o_vs
+    return rc, buf.getvalue(), _asked
+
+_LYC_RC, _LYC_OUT, _LYC_ASKED = _lyc_run_main()
+
+check("lane_yield_census main(): verifies the schema BEFORE reading -- a "
+      "drifted header must not silently produce a fabricated breakdown",
+      _LYC_ASKED[0] == "verify", _LYC_ASKED[:2])
+check("lane_yield_census main(): exits 0", _LYC_RC == 0, _LYC_RC)
+check("lane_yield_census main(): the out-of-window row (10 days back) and the "
+      "unparseable-date row are both EXCLUDED from the 7-day count",
+      "9 total rows -- 7 in window, 1 outside it, 1 with an unparseable"
+      in _LYC_OUT, _LYC_OUT[:400])
+check("lane_yield_census main(): partition check passes (buckets sum to "
+      "exactly the in-window rows)",
+      "Partition check OK: buckets sum to exactly the 7 in-window rows"
+      in _LYC_OUT, _LYC_OUT)
+check("lane_yield_census main(): grand TOTAL is 7 rows / 5 eligible (71%)",
+      "TOTAL                                                 7          5      71%"
+      in _LYC_OUT, _LYC_OUT)
+
 # === Inbound Stage 4: reply detection (wayfinder #170) ======================
 from src import detection as _det
 from src.core import ENGAGEMENT as _det_ENG
@@ -17629,6 +18223,13 @@ check("get_user: params carry exactly account_id",
 check("get_user: returns the parsed body dict",
       _acp_ut1_result == {"is_relationship": True, "connected_at": "2026-08-01T00:00:00Z"},
       _acp_ut1_result)
+
+# notify (2026-09-25): the default above stays silent (no notify key -- the
+# acceptance-watch path is unchanged); notify=True is the post-invite visit.
+_acp_utn = _uft([_ur(200, {"is_relationship": False}, "")])
+_uc("acct-e", transport=_acp_utn, base="https://x", api_key="k").get_user("ACoAAA-some-id", notify=True)
+check("get_user(notify=True): params carry account_id + notify=true (a notified profile visit)",
+      _acp_utn.calls[0]["params"] == {"account_id": "acct-e", "notify": "true"}, _acp_utn.calls[0]["params"])
 
 _acp_ut2 = _uft([_ur(200, {"is_relationship": True}, "")])
 _uc("acct-e", transport=_acp_ut2, base="https://x", api_key="k").get_user("id with spaces/slash")
@@ -19284,12 +19885,24 @@ check("auto_connect.is_send_ready: a non-blank draft WITHOUT ready is NOT sendab
       _isr({**_ready_row, "Connection_Status": ""}) is False, "sent an unstamped draft")
 check("auto_connect.is_send_ready: already invited (AF set) -> False",
       _isr({**_ready_row, "Connection_Request_Sent_Date": "2026-09-08T10:00:00-04:00"}) is False, "sent twice")
-check("auto_connect.is_send_ready: over the free cap (>=200 chars) -> False even if ready",
-      _isr({**_ready_row, "Connection_Draft": "x" * 205}) is False, "sent over-cap")
+# 2026-09-25: free accounts send NO note, so the draft no longer gates a free
+# row -- the draft-length / blank-draft guards now bind on PREMIUM rows only.
+# (These three checks used a Brent row before; the tier change is deliberate.)
+_prem_row = {**_ready_row, "Posted_By": "Derek Luebbe"}
+check("auto_connect.is_send_ready: premium over its cap (>=300 chars) -> False even if ready",
+      _isr({**_prem_row, "Connection_Draft": "x" * 305}) is False, "sent over-cap")
 check("auto_connect.is_send_ready: a 205-char note IS ok on Derek (premium <300)",
-      _isr({**_ready_row, "Connection_Draft": "x" * 205, "Posted_By": "Derek Luebbe"}) is True, "premium rejected")
-check("auto_connect.is_send_ready: blank draft -> False",
-      _isr({**_ready_row, "Connection_Draft": ""}) is False, "sent blank")
+      _isr({**_prem_row, "Connection_Draft": "x" * 205}) is True, "premium rejected")
+check("auto_connect.is_send_ready: premium blank draft -> False",
+      _isr({**_prem_row, "Connection_Draft": ""}) is False, "sent blank")
+check("auto_connect.is_send_ready: FREE blank draft + ready -> True (free sends no note)",
+      _isr({**_ready_row, "Connection_Draft": ""}) is True, "free row blocked on blank draft")
+check("auto_connect.is_send_ready: FREE over-long draft + ready -> True (draft is never read)",
+      _isr({**_ready_row, "Connection_Draft": "x" * 205}) is True, "free row blocked on draft length")
+check("auto_connect.is_send_ready: FREE still needs the ready stamp (approval gate on every tier)",
+      _isr({**_ready_row, "Connection_Draft": "", "Connection_Status": ""}) is False, "free sent unstamped")
+check("auto_connect.is_send_ready: FREE already invited -> False",
+      _isr({**_ready_row, "Connection_Request_Sent_Date": "2026-09-08T10:00:00-04:00"}) is False, "free sent twice")
 
 # is_already_invited_error + ALREADY_INVITED_STATUS (#446): a cannot_resend_yet
 # 422 is terminal (mark skipped), not a retry-forever error (#442). LinkedIn truth.
@@ -19422,6 +20035,142 @@ check("auto_connect.is_spaced_out: now BEFORE not-before -> False (hold the send
       _iso(_dt3(2026, 9, 8, 20, 30, 0, tzinfo=_ET3), _nowsp) is False, "sent too early")
 check("auto_connect.is_spaced_out: now AT/AFTER not-before -> True",
       _iso(_dt3(2026, 9, 8, 19, 30, 0, tzinfo=_ET3), _nowsp) is True, "blocked wrongly")
+
+# === auto_connect tier + per-wake rounds + stale-spacing fix (2026-09-25) ===
+from src.auto_connect import (
+    is_premium_account as _ipa, invite_message as _imsg, plan_rounds as _plr,
+    _execute_sends as _xs, WAKE_ROUND_PAUSE_SECONDS as _WRP, next_connect_key as _nck2,
+)
+_BRENT_A, _DEREK_A, _ADAM_A = "rQIliTedRbOpg93c7373TA", "eKQKCexvSMGP3V5ss9GbQQ", "jdyHpu_eTqeQbQWoQoaUaA"
+check("auto_connect.is_premium_account: Derek by id -> True", _ipa("", _DEREK_A) is True, True)
+check("auto_connect.is_premium_account: Brent / Adam -> False (free)",
+      (_ipa("Brent Azcuna", _BRENT_A), _ipa("Adam Spencer", _ADAM_A)) == (False, False), "free read as premium")
+check("auto_connect.is_premium_account: unknown -> False (fail-closed to no note)", _ipa("", "") is False, True)
+check("auto_connect.invite_message: premium -> its stripped draft",
+      _imsg({"Posted_By_Account": _DEREK_A, "Connection_Draft": "  Hi Ann, note.  "}) == "Hi Ann, note.", "premium note lost")
+check("auto_connect.invite_message: FREE with a draft present -> None (always blank, Derek 2026-09-25)",
+      _imsg({"Posted_By_Account": _ADAM_A, "Posted_By": "Adam Spencer", "Connection_Draft": "Hi Ann, note."}) is None,
+      "free account sent a note")
+check("auto_connect.invite_message: FREE blank draft -> None",
+      _imsg({"Posted_By_Account": _BRENT_A, "Connection_Draft": ""}) is None, "free non-None")
+
+def _pk(r, acct):
+    return {"_sheet_row": r, "Posted_By_Account": acct, "Author_Provider_ID": f"P{r}", "Author_Name": f"N{r}",
+            "Posted_By": "Derek Luebbe" if acct == _DEREK_A else "", "Connection_Draft": f"Hi N{r}, note."}
+_prs = [_pk(2, "A"), _pk(3, "A"), _pk(4, "B"), _pk(5, "A"), _pk(6, "B")]
+_rows_of = lambda rs: [[p["_sheet_row"] for p in r] for r in rs]
+check("auto_connect.plan_rounds: max 1 -> one round, first pick per account",
+      _rows_of(_plr(_prs, 1)) == [[2, 4]], _rows_of(_plr(_prs, 1)))
+check("auto_connect.plan_rounds: max 2 -> round 1 = each account's 1st, round 2 = each's 2nd; 3rd A dropped",
+      _rows_of(_plr(_prs, 2)) == [[2, 4], [3, 6]], _rows_of(_plr(_prs, 2)))
+check("auto_connect.plan_rounds: a huge max is clamped to 3 rounds",
+      len(_plr([_pk(i, "A") for i in range(2, 12)], 99)) == 3, len(_plr([_pk(i, "A") for i in range(2, 12)], 99)))
+check("auto_connect.plan_rounds: 0 / negative clamps UP to 1 (never zero, never wider)",
+      _rows_of(_plr(_prs, 0)) == [[2, 4]], _rows_of(_plr(_prs, 0)))
+check("auto_connect.plan_rounds: no empty trailing rounds",
+      _rows_of(_plr([_pk(2, "A")], 3)) == [[2]], _rows_of(_plr([_pk(2, "A")], 3)))
+
+from src.config import Config as _CfgMW
+check("Config.connect_max_per_wake: missing -> 1 (nothing changes until set)",
+      _CfgMW(raw={}).connect_max_per_wake == 1, _CfgMW(raw={}).connect_max_per_wake)
+check("Config.connect_max_per_wake: '2' -> 2", _CfgMW(raw={"connect_max_per_wake": "2"}).connect_max_per_wake == 2, True)
+check("Config.connect_max_per_wake: '9' clamps to 3", _CfgMW(raw={"connect_max_per_wake": "9"}).connect_max_per_wake == 3, True)
+check("Config.connect_max_per_wake: garbage / blank -> 1 (fail-safe narrow)",
+      (_CfgMW(raw={"connect_max_per_wake": "two"}).connect_max_per_wake,
+       _CfgMW(raw={"connect_max_per_wake": ""}).connect_max_per_wake) == (1, 1), True)
+
+class _FakeInviteClient:
+    def __init__(self, log, acct, fail_send=(), fail_visit=False):
+        self.log, self.acct, self.fail_send, self.fail_visit = log, acct, fail_send, fail_visit
+    def send_invite(self, provider, message=None):
+        if provider in self.fail_send:
+            raise RuntimeError(self.fail_send[provider])
+        self.log.append(("invite", self.acct, provider, message))
+    def get_user(self, provider, *, notify=False):
+        if self.fail_visit:
+            raise RuntimeError("visit boom")
+        self.log.append(("visit", self.acct, provider, notify))
+
+def _run_xs(picks, *, max_per_wake=1, raw=None, fail_send=None, fail_visit=False):
+    from datetime import timedelta as _td
+    log, sent, stamps, sleeps, ai = [], [], [], [], []
+    t = {"now": _dt3(2026, 9, 25, 10, 0, 0, tzinfo=_ET3)}
+    def clock():
+        return t["now"]
+    def sleep(sec):
+        sleeps.append(sec)
+        t["now"] = t["now"] + _td(seconds=sec)
+    class _Rng:
+        def uniform(self, a, b):
+            return a
+    raw = {} if raw is None else raw
+    summ = {"sent": 0, "errors": []}
+    _xs(picks, summ, raw=raw, spacing=(60, 90), max_per_wake=max_per_wake,
+        client_factory=lambda a: _FakeInviteClient(log, a, fail_send or {}, fail_visit),
+        write_sent=lambda p, st: sent.append((p["_sheet_row"], st)),
+        write_already_invited=lambda p: ai.append(p["_sheet_row"]),
+        set_stamp=lambda k, v: stamps.append((k, v)),
+        clock=clock, sleep=sleep, rng=_Rng())
+    return {"log": log, "sent": sent, "stamps": stamps, "sleeps": sleeps, "summary": summ, "raw": raw, "ai": ai}
+
+# Default (max 1): today's behaviour -- one per account, NO pause.
+_x1 = _run_xs([_pk(2, _BRENT_A), _pk(3, _BRENT_A), _pk(4, _DEREK_A)])
+check("auto_connect._execute_sends: max 1 -> one invite per account, no pause",
+      ([e[2] for e in _x1["log"] if e[0] == "invite"], _x1["sleeps"]) == (["P2", "P4"], []),
+      (_x1["log"], _x1["sleeps"]))
+check("auto_connect._execute_sends: extra pick beyond the per-wake quota counts as skipped_spacing",
+      _x1["summary"]["skipped_spacing"] == 1, _x1["summary"])
+# Tier: free sends message=None + visits with notify=True; premium sends the note, no visit.
+_inv = {e[2]: e[3] for e in _x1["log"] if e[0] == "invite"}
+check("auto_connect._execute_sends: FREE (Brent) invite carries NO message even though a draft exists",
+      _inv.get("P2", "missing") is None, _inv)
+check("auto_connect._execute_sends: PREMIUM (Derek) invite carries its note",
+      _inv.get("P4") == "Hi N4, note.", _inv)
+check("auto_connect._execute_sends: FREE send is followed by a notify=True profile visit; premium is not visited",
+      [e[1:] for e in _x1["log"] if e[0] == "visit"] == [(_BRENT_A, "P2", True)], _x1["log"])
+check("auto_connect._execute_sends: visit happens AFTER the invite, not before",
+      [e[0] for e in _x1["log"]][:2] == ["invite", "visit"], _x1["log"])
+check("auto_connect._execute_sends: tier counters",
+      (_x1["summary"]["sent_no_note"], _x1["summary"]["sent_with_note"], _x1["summary"]["profile_visits"]) == (1, 1, 1),
+      _x1["summary"])
+# max 2 -> exactly ONE pause (per round, not per invite), within WAKE_ROUND_PAUSE_SECONDS.
+_x2 = _run_xs([_pk(2, _BRENT_A), _pk(3, _BRENT_A), _pk(4, _ADAM_A), _pk(5, _ADAM_A), _pk(6, _BRENT_A)], max_per_wake=2)
+check("auto_connect._execute_sends: max 2 -> two per account, in rounds, 3rd Brent pick held",
+      [e[2] for e in _x2["log"] if e[0] == "invite"] == ["P2", "P4", "P3", "P5"], _x2["log"])
+check("auto_connect._execute_sends: max 2 -> exactly one pause, inside the 2-3 min window",
+      len(_x2["sleeps"]) == 1 and _WRP[0] <= _x2["sleeps"][0] <= _WRP[1], _x2["sleeps"])
+# Stale-check fix: stamps use a FRESH clock (round 2 is after the pause) and the
+# in-memory raw is updated after every send.
+_r1_stamp = dict(_x2["sent"])[2]
+_r2_stamp = dict(_x2["sent"])[3]
+check("auto_connect._execute_sends: round-2 send date is taken AFTER the pause (fresh clock)",
+      _r2_stamp > _r1_stamp, (_r1_stamp, _r2_stamp))
+check("auto_connect._execute_sends: in-memory raw carries the latest next_connect_not_before per account",
+      _x2["raw"].get(_nck2(_BRENT_A)) == _x2["stamps"][-2][1] and _x2["raw"].get(_nck2(_ADAM_A)) == _x2["stamps"][-1][1],
+      (_x2["raw"], _x2["stamps"]))
+check("auto_connect._execute_sends: a stamp is written to the sheet after EVERY send",
+      len(_x2["stamps"]) == 4, _x2["stamps"])
+# Between-wakes gate at wake start: an account still inside its spacing sends NOTHING, even at max 2.
+_x3 = _run_xs([_pk(2, _BRENT_A), _pk(3, _BRENT_A), _pk(4, _DEREK_A)], max_per_wake=2,
+              raw={_nck2(_BRENT_A): "2026-09-25T11:00:00-04:00"})
+check("auto_connect._execute_sends: account inside its spacing window sends nothing this wake (even at max 2)",
+      [e[2] for e in _x3["log"] if e[0] == "invite"] == ["P4"] and _x3["summary"]["skipped_spacing"] == 2,
+      (_x3["log"], _x3["summary"]))
+check("auto_connect._execute_sends: only ONE account left after the gate -> no pause for a lone round",
+      _x3["sleeps"] == [], _x3["sleeps"])
+# A failed visit is counted, never an error, and never undoes the send.
+_x4 = _run_xs([_pk(2, _ADAM_A)], fail_visit=True)
+check("auto_connect._execute_sends: failed profile visit -> counted, send still recorded, NO error/alert",
+      (_x4["summary"]["profile_visit_errors"], _x4["summary"]["sent"], len(_x4["sent"]), _x4["summary"]["errors"]) == (1, 1, 1, []),
+      _x4["summary"])
+# Already-invited 422 stays terminal; a generic failure is recorded; neither is visited or stamped.
+_x5 = _run_xs([_pk(2, _BRENT_A), _pk(3, _ADAM_A)],
+              fail_send={"P2": "422 cannot_resend_yet", "P3": "500 boom"})
+check("auto_connect._execute_sends: cannot_resend_yet -> marked terminal, no error",
+      _x5["ai"] == [2] and _x5["summary"].get("skipped_already_invited") == 1, _x5)
+check("auto_connect._execute_sends: generic send failure -> recorded error, no visit, no stamp",
+      [r for r, _ in _x5["summary"]["errors"]] == [3] and not [e for e in _x5["log"] if e[0] == "visit"]
+      and _x5["stamps"] == [], _x5)
 
 # === T2 auto_reply + connect recalibration ===
 from src.auto_reply import (
@@ -19695,6 +20444,53 @@ except RuntimeError as _cqe:
     _cq_raised = "401" in str(_cqe)
 check("unipile list_invitations_sent: non-2xx raises RuntimeError with the status", _cq_raised is True)
 
+# UnipileClient.list_relations: cursor walk, and a cap hit with a cursor still
+# set RAISES -- a partial list would silently read connections as not-connected.
+_rlft = _UFake()
+_rlft.queue(_UResp(status=200, body={"items": [{"member_id": "M1"}], "cursor": "C1"}, text=""))
+_rlft.queue(_UResp(status=200, body={"items": [{"member_id": "M2"}], "cursor": None}, text=""))
+_rl = _UC("acct123", base="https://x", api_key="k", transport=_rlft).list_relations()
+check("unipile list_relations: follows cursor across pages -> flat items",
+      [r["member_id"] for r in _rl] == ["M1", "M2"])
+check("unipile list_relations: hits /users/relations with account_id, limit 100, page-2 cursor",
+      _rlft.calls[0]["url"].endswith("/api/v1/users/relations")
+      and _rlft.calls[0]["params"] == {"account_id": "acct123", "limit": 100}
+      and _rlft.calls[1]["params"].get("cursor") == "C1")
+_rlft_cap = _UFake()
+_rlft_cap.set_responder(lambda *a, **k: _UResp(status=200, body={"items": [{"member_id": "M"}], "cursor": "MORE"}, text=""))
+try:
+    _UC("acct123", base="https://x", api_key="k", transport=_rlft_cap).list_relations(max_pages=3)
+    _rl_raised = False
+except RuntimeError as _rle:
+    _rl_raised = "3 pages" in str(_rle)
+check("unipile list_relations: cursor still set at max_pages raises instead of truncating", _rl_raised is True)
+
+# refresh_li_status.classify: slug match, provider-id fallback, no-URL rows.
+import refresh_li_status as _rls
+_rls_rows = [["h"] * 16,
+             [""] * 7 + ["https://www.linkedin.com/in/Conn-A/"] + [""] * 8,
+             [""] * 7 + ["https://linkedin.com/in/pend-b?x=1"] + [""] * 8,
+             [""] * 7 + ["https://www.linkedin.com/in/old-slug"] + [""] * 8,
+             [""] * 16,
+             [""] * 7 + ["https://www.linkedin.com/in/gone"] + [""] * 8]
+_rls_rel = [{"public_identifier": "conn-a", "member_id": "PA", "created_at": 1790000000000},
+            {"public_identifier": "new-slug", "member_id": "PC", "created_at": 1790000000000}]
+_rls_inv = [{"invited_user_public_id": "pend-b", "invited_user_id": "PB",
+             "parsed_datetime": "2026-09-28T15:00:00.000Z", "date": "Sent 2 weeks ago"}]
+check("refresh_li_status.unmatched_slugs: only slugs in neither list are read individually",
+      _rls.unmatched_slugs(_rls_rows, _rls_rel, _rls_inv) == ["old-slug", "gone"])
+_rls_out = _rls.classify(_rls_rows, _rls_rel, _rls_inv,
+                         {"old-slug": {"provider_id": "PC"}, "gone": {"error": "Unipile returned 422 ..."}},
+                         "T", existing=[[], [], ["Pending", "2026-09-20"]])
+check("refresh_li_status.classify: header row is the six Q:V headers", _rls_out[0] == _rls.OUT_HEADERS)
+check("refresh_li_status.classify: statuses by slug, provider-id fallback, blank URL, 422",
+      [r[0] for r in _rls_out[1:]] == ["Connected", "Pending", "Connected", "No LinkedIn URL", "Not Invited"])
+check("refresh_li_status.classify: profile id from the matching list",
+      [r[3] for r in _rls_out[1:4]] == ["PA", "PB", "PC"])
+check("refresh_li_status.classify: an existing Invite Sent Date is kept over a fresh estimate",
+      _rls_out[2][1] == "2026-09-20")
+check("refresh_li_status.classify: a 422 lookup is noted as unresolvable", "422" in _rls_out[5][5])
+
 # ---- Do_Not_Comment denylist (T2) ----
 from src import denylist as _dl
 from src.core import CS_SUPPRESSED_DENYLIST as _CS_DNC
@@ -19801,19 +20597,27 @@ check("t5 incumbent watchlist discovery parity still holds",
 check("t5 PWC scores on v2", _ac.LANE_RUBRICS.get("PWC") == "v2")
 check("t5 PWC discovery tag", _ac.LANE_DISCOVERY.get("PWC") == "Watchlist Cluster")
 check("t5 PWC lane id parses", _ac.lane_id_of(_ac.PWC_LANE[0]) == "PWC")
-# T5-4: the cluster lane is now ACTIVE (8 verified leaders) and PW is trimmed.
-check("t5-4 PWC lane ACTIVE (in LANES)", _ac.PWC_LANE in _ac.LANES)
-check("t5-4 PWC has 8 cluster leaders", len(_ac.PWC_AUTHOR_URLS) == 8, str(len(_ac.PWC_AUTHOR_URLS)))
-check("t5-4 PW trimmed to 12 (8 hard-zeros dropped)", len(_ac.PW_AUTHOR_URLS) == 12, str(len(_ac.PW_AUTHOR_URLS)))
-check("t5-4 watchlist footprint unchanged (12 PW + 8 PWC = 20)",
-      len(_ac.PW_AUTHOR_URLS) + len(_ac.PWC_AUTHOR_URLS) == 20)
-check("t5-4 dropped hard-zeros gone from PW",
-      not any(("sean-elgut" in u or "dr-chris-hobbs" in u or "jonathan-schoenwald" in u
-               or "krishna-r-d" in u or "craig-davis" in u or "michel-lafrance" in u
-               or "sarah-wright-sims" in u or "wbhackl" in u) for u in _ac.PW_AUTHOR_URLS))
-check("t5-4 proven converters kept in PW (Angel, Westerfield)",
-      any("dr-nick-angel" in u for u in _ac.PW_AUTHOR_URLS)
-      and any("jackie-westerfield" in u for u in _ac.PW_AUTHOR_URLS))
+# 2026-09-22: PWC stays at 8 leaders; PW is replaced with 50 rural leaders.
+check("rural PW: PWC lane remains ACTIVE", _ac.PWC_LANE in _ac.LANES)
+check("rural PW: PWC remains the same 8 cluster leaders",
+      len(_ac.PWC_AUTHOR_URLS) == 8, str(len(_ac.PWC_AUTHOR_URLS)))
+check("rural PW: active list contains 50 leaders",
+      len(_ac.PW_AUTHOR_URLS) == 50, str(len(_ac.PW_AUTHOR_URLS)))
+check("rural PW: combined profile footprint is 58 (50 PW + 8 PWC)",
+      len(_ac.PW_AUTHOR_URLS) + len(_ac.PWC_AUTHOR_URLS) == 58)
+check("rural PW: URLs are unique canonical HTTPS LinkedIn profiles",
+      len(set(_ac.PW_AUTHOR_URLS)) == 50
+      and all(u.startswith("https://www.linkedin.com/in/") for u in _ac.PW_AUTHOR_URLS))
+_retired_pw_slugs = (
+    "kristylundstrom", "shawn-joseph-7217b32b", "amycatherinefoley",
+    "josephcarver", "dr-nick-angel-879a583b1", "bmosbacker",
+    "jackie-westerfield-544b0821", "kevin-lewis-1b73b822",
+    "dr-cinde-lock-014275112", "emmanuel-texier-a54846b9",
+    "joshua-j-clark-635581173", "brian-graham-ed-d",
+)
+check("rural PW: all 12 prior PW profiles are removed",
+      not any(slug in url for slug in _retired_pw_slugs for url in _ac.PW_AUTHOR_URLS))
+
 check("t5-4 Spraggins uses the correct VSTE slug, not the -087890130 same-name",
       any("craig-spraggins-86b142256" in u for u in _ac.PWC_AUTHOR_URLS)
       and not any("087890130" in u for u in _ac.PWC_AUTHOR_URLS))

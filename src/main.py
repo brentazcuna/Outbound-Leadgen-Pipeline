@@ -41,7 +41,7 @@ import os
 import sys
 from datetime import datetime
 
-from . import account_monitor, apify_client, scrape_backend, auto_connect, auto_reply, claude_api, config as config_mod, core, detection, generation, inbound_generation, poster, pricing, queue_sync, run_log, scoring, sheets, verifier
+from . import account_monitor, apify_client, scrape_backend, auto_connect, auto_reply, claude_api, config as config_mod, core, detection, generation, icp_autoconnect, inbound_generation, poster, pricing, queue_sync, run_log, scoring, sheets, verifier
 
 
 def preflight(cfg) -> None:
@@ -440,6 +440,21 @@ def daily() -> None:
         # scrolling the sheet.
         if sync_summary.get("undecided"):
             notes.append(f"queue undecided: {sync_summary['undecided']}")
+
+        # Auto ICP non-replier connect lane (Derek 2026-09-30): drafts AND stamps
+        # ready a connection note for rank-1/2 non-repliers on Derek/Adam rows
+        # after auto_connect_nonreplier_days. Last, and fully fail-soft: an
+        # outbound-prep lane must never fail or delay the posting cycle, so any
+        # top-level error alerts (non-latching) and the cycle carries on.
+        _snap = claude_api.snapshot_cache_stats()
+        try:
+            icp_summary = icp_autoconnect.run(cfg)
+            icp_note = icp_autoconnect.summary_note(icp_summary, _stage_cost(_snap))
+            if icp_note:
+                notes.append(icp_note)
+        except Exception as exc:  # noqa: BLE001 - fail-soft by design, see above
+            notes.append(f"icp auto-connect FAILED: {type(exc).__name__}: {exc}")
+            run_log.alert("ICP auto-connect lane FAILED", f"{type(exc).__name__}: {exc}")
     except SystemExit:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -711,9 +726,30 @@ def auto_reply_live() -> None:
     print(summary)
 
 
+def _campaign(module_name: str, *, live: bool) -> None:
+    """Accreditation campaign wake (src/campaign_*.py). Dry-run logs only;
+    live sends only when Config campaign_accred_live is TRUE (detect sends
+    nothing either way). Fail-soft per contact inside run(); a top-level
+    failure alerts and fails the run loudly."""
+    import importlib
+    module = importlib.import_module(f"src.{module_name}")
+    cfg = config_mod.load()
+    try:
+        module.run(cfg, dry_run=not live)
+    except Exception as exc:  # noqa: BLE001 - alert, then fail the run loudly
+        run_log.alert(f"{module_name} ({'live' if live else 'dry-run'}) ABORTED", f"{type(exc).__name__}: {exc}")
+        raise
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "daily"
     {"daily": daily, "post": post, "detect": detect,
      "generate-replies": generate_replies, "monitor": monitor,
      "auto-connect": auto_connect_run, "auto-connect-live": auto_connect_live,
-     "auto-reply": auto_reply_run, "auto-reply-live": auto_reply_live}[mode]()
+     "auto-reply": auto_reply_run, "auto-reply-live": auto_reply_live,
+     "campaign-connect": lambda: _campaign("campaign_connect", live=False),
+     "campaign-connect-live": lambda: _campaign("campaign_connect", live=True),
+     "campaign-detect": lambda: _campaign("campaign_detect", live=False),
+     "campaign-detect-live": lambda: _campaign("campaign_detect", live=True),
+     "campaign-followup": lambda: _campaign("campaign_followup", live=False),
+     "campaign-followup-live": lambda: _campaign("campaign_followup", live=True)}[mode]()

@@ -246,6 +246,21 @@ SCORED_POSTS_COLUMNS = [
     # assemble_row writes), "Profile Watchlist" for the #348 PW lane. This is the
     # isolation key the #291 net-new measurement slices on.
     "Discovery_Source",
+    # ICP_Watchlist (AG) APPENDED 2026-09-22, same append-never-insert rule.
+    # IDENTITY, not lane -- see apify_client.is_icp_watchlist_author's
+    # docstring. Discovery_Source names how a row was SCRAPED (the PW lane
+    # targets these authors directly); this names WHO the author IS,
+    # independent of lane, so a PW-watchlist author's post that arrives via a
+    # keyword lane (or that dedup() collapses in favor of a keyword-lane
+    # copy) is still findable. Values: "Yes" when the row's author matched
+    # the PW watchlist at scrape time (src.apify_client.PW_AUTHOR_URLS,
+    # PW-only per Derek 2026-09-22 -- PWC is intentionally excluded, its
+    # yield is measured separately), "No" otherwise -- never blank, same
+    # default-write convention as ICP_Unverified/Auto_Skip_Triggered. Lets
+    # Scored Posts be filtered for ICP authors whose post scored too low to
+    # reach Engage/Usually Engage, which Total_Score/ACTION alone cannot
+    # answer once a row has been auto-skipped or Total_Score-capped.
+    "ICP_Watchlist",
 ]
 # F1_Reason (Y) and F2_Reason (Z) APPENDED 2026-08-06, obeying the same
 # append-never-insert rule as QUEUE_COLUMNS below: every A1 range for this
@@ -409,6 +424,30 @@ QUEUE_COLUMNS = [
 # cell instead of its own. Renamed to "Connection_Request_Sent_Date" here to
 # keep the invariant real (see the "no duplicate names" check below) while
 # preserving position, order and total column count exactly as specified.
+#
+# Discovery_Source [2026-09-22] -- APPENDED, NOT INSERTED, same rule as
+# above. Carries the source Scored Posts row's scrape-lane value
+# ("Topic Discovery" / "Profile Watchlist" / "Watchlist Cluster", see
+# action_tier.V2_WATCHLIST_DISCOVERY_SOURCES) forward one more hop, the same
+# way generation._plan_queue_rows already carries it Scored Posts -> Queue
+# (#347). _append_engagement_log reads it off queue_row, which already has
+# it, so this is a pure carry -- no new vocabulary. It is NOT the same axis
+# as "which drafting command touched this row" (/icp-worklist vs
+# /draft-inbound); that's a distinct, not-yet-built field and "ICP-worklist"
+# is deliberately not a value here, because no scrape lane produces it --
+# /icp-worklist never creates a Scored Posts row (see .claude/commands/
+# icp-worklist.md), so it could never legitimately set this cell.
+#
+# DEPLOY ORDER, hard dependency (same shape as the P80/AA1 Query column):
+# this name must exist in the LIVE Engagement Log header BEFORE this code
+# ships. _append_engagement_log resolves every name via
+# eng_schema.columns.index(name); a name absent from the live header raises
+# there, but load_engagement_schema() (poster.run, called before any row is
+# read) fails first and loud because this name is also added to
+# ENGAGEMENT_LOG_REQUIRED_COLUMNS below -- an early, clean abort ("aborts
+# having written nothing") instead of a mid-write crash after a comment has
+# already posted to LinkedIn. Add the sheet column, confirm the header
+# read-back, THEN deploy this.
 ENGAGEMENT_LOG_COLUMNS = [
     "Lead_ID", "Author_Name", "Author_LI_URL", "Post_URL",
     "Initial_Engagement_Date", "Comment_Draft", "Comment_Final",
@@ -419,6 +458,7 @@ ENGAGEMENT_LOG_COLUMNS = [
     "Strategy_Note", "Reply_Draft", "Reply_Status", "Reply_Sent_Date",
     "Connection_Draft", "Connection_Status", "Connection_Request_Sent_Date",
     "Connection_Accepted_Date", "DM_Draft", "DM_Status", "DM_Sent_Date",
+    "Discovery_Source",
 ]
 
 # ENGAGEMENT_LOG_REQUIRED_COLUMNS -- issue #201 (2026-08-15, ACTIVE INCIDENT).
@@ -534,6 +574,7 @@ PS_POSTING = "posting"                # sentinel written BEFORE the Unipile call
 PS_POSTED = "Posted"
 PS_FAILED_PREFIX = "Failed: "
 PS_SKIPPED_EXPIRED = "Skipped: expired before posting"  # Phase B guard
+PS_SKIPPED_AUTHOR_WINDOW = "Skipped: author window"  # every account blocked past Engage_Before [2026-09-26]
                                       # [2026-07-22]: an APPROVED queue row
                                       # whose post passed Engage_Before before
                                       # it ever posted. Terminal for candidacy
@@ -572,7 +613,7 @@ def is_benign_post_not_found(status: str) -> bool:
         return False
     return "invalid_post" in s or "post cannot be found" in s
 
-RUBRIC_VERSION = "v1.43"
+RUBRIC_VERSION = "v1.48"
 SCORING_RUBRIC_VERSION = "v7_patched59"
 # The V2 multi-topic scoring rubric is a SEPARATE line from the literacy
 # v7_patched* rubric (3 factors / 100, not 5 / 80). It versions independently

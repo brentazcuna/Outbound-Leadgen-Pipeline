@@ -1,0 +1,76 @@
+name: Compare scoring arms (manual, billed)
+# Side-by-side rescore of a fixed sample of recent V2 posts: Opus 4.8 on the
+# pre-patch schema (twice: the noise floor), Opus 4.8 on V2 Patch 2's compact
+# schema, Sonnet 5.5 on the compact schema (and optionally Sonnet on the
+# pre-patch schema). See compare_scoring.py's docstring for the arm design and
+# the PRE-DECLARED reading of the result.
+#
+# LIVE, BILLED ANTHROPIC CALLS only when confirm=yes. The default is a dry run
+# that builds the exact sample, prints the per-arm cost estimate, and exits
+# having made ZERO Anthropic calls. A confirmed run refuses to start when the
+# estimate exceeds max_usd. NEVER WRITES TO THE SHEET (test_compare_scoring.py
+# scans the source). APIFY_TOKEN is used for GETs only: listing past runs and
+# reading their existing datasets; the script cannot start a scrape.
+#
+# fetch-depth: 0 because the pre-patch rubric is read from git at a pinned
+# commit (compare_scoring.BASELINE_RUBRIC_REF).
+on:
+  workflow_dispatch:
+    inputs:
+      rows:
+        description: "Sample size (COMPARE_N). 60 default, 120 max."
+        required: false
+        default: "60"
+      days:
+        description: "Use scraper datasets from the last N days (Apify retains ~7)."
+        required: false
+        default: "5"
+      arms:
+        description: "Comma list from A1,A2,B,C,D. A1 and A2 are mandatory."
+        required: false
+        default: "A1,A2,B,C"
+      max_usd:
+        description: "Refuse to run if the estimate exceeds this."
+        required: false
+        default: "6"
+      confirm:
+        description: 'Type "yes" to actually spend. Anything else is a dry run.'
+        required: false
+        default: "no"
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      # Inputs go through env, never ${{ }} interpolated into the shell.
+      - name: Compare scoring arms
+        run: python compare_scoring.py
+        env:
+          COMPARE_N: ${{ inputs.rows }}
+          COMPARE_DAYS: ${{ inputs.days }}
+          COMPARE_ARMS: ${{ inputs.arms }}
+          COMPARE_MAX_USD: ${{ inputs.max_usd }}
+          COMPARE_CONFIRM: ${{ inputs.confirm }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          D1_TABS: ${{ vars.D1_TABS }}
+          D1_ACCOUNT_ID: ${{ secrets.D1_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.D1_API_TOKEN }}
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compare-scoring-report
+          path: |
+            compare_scoring_report.md
+            compare_scoring_report.raw.json
+          if-no-files-found: warn

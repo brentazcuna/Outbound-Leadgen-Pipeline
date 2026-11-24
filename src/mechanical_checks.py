@@ -307,6 +307,9 @@ def check_comment(text: str, mirrored_terms: set[str] | None = None,
         fails.append(f"more than {MAX_QUESTIONS} questions")
     if SYCOPHANT_OPENER_RE.match(text):
         fails.append("sycophantic opener")
+    for label, pat in COMMENT_FINGERPRINT_RES:
+        if pat.search(text):
+            fails.append(f"P117 comment fingerprint: {label}")
     # [C7a] Hard Rule 3 / Step 4 targets researcher-register "model" ("the
     # model of instruction", "an MTSS model"), not ordinary praise. Excluded
     # compounds, each a plain-English use of "model" that is not the register
@@ -389,6 +392,113 @@ def count_dash_separators(text: str) -> int:
 # (which includes the hyphen used as a clause separator and never gates): rule 5
 # re-bans the specific AI-tell glyphs, not Derek's own hyphen usage.
 
+# [P117 / issue #186] Measured cross-post comment fingerprints. This is a
+# NARROW deterministic backstop for the exact constructions repeated in Derek's
+# 91-comment audit; the governing rule remains construction-level in the rubric.
+# It knowingly misses synonym migration and broader rhetorical sameness, which
+# recent-style memory handles at generation time. Exact phrases are hard because
+# every occurrence in the triggering corpus was the defect, not legitimate
+# domain vocabulary. Keep this list synchronized with the generation and repair
+# surfaces.
+COMMENT_FINGERPRINT_RES: list[tuple[str, re.Pattern]] = [
+    ("put your finger on", re.compile(r"\b(?:you(?:'|’)ve?\s+)?put your finger on\b", re.IGNORECASE)),
+    ("the part I'd add", re.compile(r"\bthe part i(?:'|’)d add\b", re.IGNORECASE)),
+    ("what I'd add", re.compile(r"\bwhat i(?:'|’)d add\b", re.IGNORECASE)),
+    ("you're naming the part", re.compile(r"\byou(?:'|’)re naming the part\b", re.IGNORECASE)),
+    ("you've named the part", re.compile(r"\byou(?:'|’)ve named the part\b", re.IGNORECASE)),
+    ("what lands for me", re.compile(r"\bwhat lands for me\b", re.IGNORECASE)),
+    ("keep coming back to", re.compile(r"\bkeep coming back to\b", re.IGNORECASE)),
+    # [P118] The two "worth" phrases were stated as hard-banned at P117 but were
+    # only caught by P55's closer check (final sentence STARTING "Worth ...ing"),
+    # so mid-sentence uses posted (queue row 1022, 2026-09-20).
+    ("worth sitting with", re.compile(r"\bworth sitting with\b", re.IGNORECASE)),
+    ("worth staying with", re.compile(r"\bworth staying with\b", re.IGNORECASE)),
+    # [P118, Derek 2026-09-25] "stands out" as a verdict about the post/author:
+    # 42 posted comments, 8 of 89 at v1.44, every one the verdict usage. A PROXY
+    # for "a verdict about what matters": it also rejects a non-verdict use ("a
+    # student who stands out") -- accepted; the exception defaults closed and a
+    # false positive is regenerated, never posted.
+    ("stands out", re.compile(r"\b(?:stands?|stood|standing)\s+out\b", re.IGNORECASE)),
+    # [P120, Derek 2026-09-26] Account-wide hard bans: the literal "connect"
+    # asks the P120 connection language must never collapse into (too literal,
+    # too repetitive). Only the approved P120_CONNECTION_PHRASES may invite
+    # further contact, and only when code requested one.
+    ("I'd love to connect", re.compile(r"\bi(?:'|\u2019)d love to connect\b", re.IGNORECASE)),
+    ("hope we can connect", re.compile(r"\bhope we can connect\b", re.IGNORECASE)),
+    # [P121, Derek 2026-10-05] Voice bans from his edits on the Oct 1-4 reply
+    # drafts, account-wide for comments AND replies (auto_reply.REPLY_BANNED_LABELS
+    # names the subset its send-time guard applies). Measured in posted comments:
+    # "quietly" 165 lifetime / 17 of 208 at v1.47, "keep turning over" 26 / 5,
+    # "what's the read" 6, "cabinet" 4 / 1. "I keep coming back to" is already
+    # covered by the P117 "keep coming back to" entry above.
+    # PROXY: "cabinet" bans the WORD, also a legitimate K-12 noun (a district's
+    # leadership cabinet) with no mirror exception -- Derek's explicit call; a
+    # comment on a post about a cabinet must say it another way. Defaults closed.
+    ("quietly", re.compile(r"\bquietly\b", re.IGNORECASE)),
+    ("cabinet", re.compile(r"\bcabinets?\b", re.IGNORECASE)),
+    ("what's the read", re.compile(r"\bwhat(?:'|’)?s the read\b|\bwhat is the read\b", re.IGNORECASE)),
+    ("keep turning over", re.compile(
+        r"\b(?:keep|keeps|kept|keeping)\s+turning(?:\s+(?:it|that|this|them))?\s+over\b", re.IGNORECASE)),
+]
+
+
+# [P120] The "visible implementation" closer's CONNECTION LANGUAGE: the closed,
+# Derek-approved set (2026-09-26). This tuple is the SOURCE OF TRUTH; rubric
+# §3e, generation_system.md and repair_system.md must list exactly these, which
+# surface_preflight.check_p120_phrase_parity enforces. Code -- not the model --
+# picks which phrase a comment uses (generation's P120 rotation), so none repeats
+# back to back. A named, explicit exception to Hard Rule 2 ("never pitch a
+# meeting"): allowed ONLY when code requested it for that comment.
+P120_CONNECTION_PHRASES: tuple[str, ...] = (
+    "I'd love to swap ideas on that if you're open to it.",
+    "I'd be interested in finding out how you're approaching it.",
+    "I'd love to find out how you're trying to solve that.",
+    "I'd be interested in learning more about how you're thinking about it, if you're open to it.",
+)
+
+
+def _p120_norm(text: str) -> str:
+    """Lowercase, curly->straight apostrophes, collapse whitespace, drop a
+    trailing period -- so a phrase matches however the model punctuates the end."""
+    t = re.sub(r"\s+", " ", (text or "").replace("\u2019", "'").lower()).strip()
+    return t[:-1] if t.endswith(".") else t
+
+
+def p120_phrases_present(text: str) -> list[str]:
+    """PURE [P120]. The approved connection phrases that appear in `text`."""
+    norm = _p120_norm(text)
+    return [p for p in P120_CONNECTION_PHRASES if _p120_norm(p) in norm]
+
+
+def check_p120(text: str, requested: bool, phrase: str | None = None) -> CheckResult:
+    """PURE [P120]. The mechanical half of the P120 closer, used by the
+    never-drop repair route in generation._generate_one.
+
+    - requested (code asked for P120 AND the generator declared the post in the
+      pool): the closing must carry a genuine question -- a '?' in the last three
+      sentences (the structure is statement -> question -> optional connection);
+      and when `phrase` is given, that EXACT approved phrase must appear.
+    - on EVERY comment: no approved connection phrase may appear except the one
+      code requested -- connection language lives only where code put it.
+
+    PROXY, stated: "a '?' in the closing" stands in for "a genuine curiosity
+    question"; whether it is genuine (not rhetorical, not gap-probing where the
+    post named no gap) is the generator's call under §3e, not this check's."""
+    fails: list[str] = []
+    present = p120_phrases_present(text)
+    wanted = phrase if requested else None
+    for p in present:
+        if p != wanted:
+            fails.append(f'P120 connection phrase not requested for this comment: "{p}"')
+    if requested:
+        tail = " ".join(_sentences(text)[-3:])
+        if "?" not in tail:
+            fails.append("P120 closer missing its curiosity question")
+        if phrase and phrase not in present:
+            fails.append(f'P120 requested connection phrase missing: "{phrase}"')
+    return CheckResult(ok=not fails, failures=fails)
+
+
 # [#217, Arm B+ rule 5] Named AI-tells. A PROXY, and written down as one:
 # these are the concrete, regex-expressible members of the prompt's rule-5
 # list. What it knowingly MISSES (not mechanically detectable here, left to the
@@ -437,7 +547,10 @@ def rule5_flags(text: str) -> list[str]:
     the generator should have caught, which is the opposite of what a
     review-time signal is for."""
     flags: list[str] = []
-    if BANNED_DASH_RE.search(text):
+    if BANNED_DASH_RE.search(text) or re.search(r"\s-\s", text):
+        # C1 normalizes em/en glyphs to a spaced ASCII separator before queueing.
+        # Preserve the existing telemetry label so live before/after counts and
+        # historical tests remain comparable.
         flags.append("em/en dash")
     for label, pat in _AI_TELL_RES:
         if pat.search(text):
@@ -605,6 +718,156 @@ def saturated_closers(prior_counts: dict[str, int],
     caller that caps the list shows the WORST offenders first. Returns the bare
     bigrams ('what have', 'curious what'); the generation surface is where they
     are wrapped into the avoid-instruction (build_generation_user's caller)."""
+    return [sig for sig, n in sorted(prior_counts.items(),
+                                     key=lambda kv: (-kv[1], kv[0]))
+            if n >= max_reuse]
+
+
+# --- Opener novelty [B, #319] -----------------------------------------------
+# The closer axis has had a novelty census + gate since P57; the OPENER (first
+# sentence) had none -- and the 2026-09-19 census (docs/opener_census_2026-09-19.md)
+# found the opening bigram "you put" at 28% of the last 150 posted comments, the
+# #210 monoculture relocated one clause up, where nothing enforced novelty.
+# check_opener_novelty / saturated_openers mirror check_closer_novelty /
+# saturated_closers EXACTLY, pointed at the first sentence, and reuse the same
+# opening-bigram tokenizer so opener and closer stems are directly comparable.
+OPENER_MAX_REUSE = 10  # PROXY, and stated as one: this approximates ">~10% of
+                       # the recent 100-comment census is one opening bigram."
+                       # DELIBERATELY looser than CLOSER_MAX_REUSE (2): a closer
+                       # scaffold repeating is always a tell, but the you-first
+                       # opener FORM is WANTED (Hard Rule 19 / §3f) and
+                       # legitimately spreads across many opening bigrams ("you
+                       # put", "you named", "you drew"...), so a low cap would
+                       # flag the whole wanted form. Only an EXTREME outlier
+                       # bigram is a monoculture -- "you put" ran 28% of a
+                       # 100-window while a healthy you-first spread tops near
+                       # 10%. What it knowingly MISSES: two openers that share a
+                       # FORM but not the first two words read as distinct here,
+                       # exactly as the closer bigram misses a reworded scaffold.
+                       # Calibrate from the report-only hit rate before this
+                       # becomes a gate.
+
+
+# [P119] VERDICT-OPENER detector -- rubric §3f(2)'s banned construction made
+# checkable: the first sentence delivers a verdict about a fragment of the post
+# ("[X] is the part/one/line...", "[X] is what makes...", "[X] is a sharp way
+# to...", "...stays with me"). It feeds a NEVER-DROP repair route in
+# generation._generate_one (the C1 dash pattern), never hard_ok and never a drop.
+#
+# STATED AS A PROXY. It approximates "the first sentence assesses which part of
+# the post matters" with six surface shapes found in the v1.44 corpus, checked
+# only in the FIRST sentence and only in its first 28 words. It catches the
+# you-subject form ("You naming X is the part I'd build on") on purpose -- same
+# verdict, different subject. It KNOWINGLY MISSES: "is where this connects...",
+# "is one I don't see..." (excluded: the same shape opens legitimate
+# personal-experience lines, "is one I've watched break down"), and any verdict
+# without a copula. It EXCLUDES a match inside a subordinate clause (after a
+# break, "because/that/since/..."), which is a claim about an idea, not the post.
+# Measured 2026-09-25 against a hand-labelled v1.44 corpus (89 posted first
+# sentences: 67 verdict / 16 not / 6 borderline): recall 64/67, 0/16 false
+# positives; 51 of 281 v1.41-v1.43 first sentences flagged, ~49 clear verdicts.
+_VO_COP = r"\b(?:is|are|was|were|'s)\s+"
+_VO_ASSESS_NOUN = (r"(?:part|parts|piece|line|one|bit|detail|thing|word|number|item|point|move|"
+                   r"question|distinction|premise|idea|reframe|pivot|shift|heart|choice|signal|"
+                   r"cost|game|ballgame|kind of thing|framing|cut|lens)")
+VERDICT_OPENER_SHAPES: list[tuple[str, re.Pattern]] = [
+    ("is the [assessment]", re.compile(
+        _VO_COP + r"the\s+(?:\w+[\s-]+){0,2}?" + _VO_ASSESS_NOUN + r"\b", re.IGNORECASE)),
+    ("is what [verb]s", re.compile(
+        _VO_COP + r"what\s+(?:makes?|reframes?|gives?|keeps?|turns?|changes?|matters|lands|shifts?)\b",
+        re.IGNORECASE)),
+    ("graded move", re.compile(
+        _VO_COP + r"(?:a|an|the)\s+(?:\w+\s+)?(?:sharp|sharper|clean|cleaner|clever|smart|rare|useful|"
+        r"right|honest|elegant|nice)\s+(?:way|cut|move|call|reframe|forcing function|name|lens|framing|"
+        r"one|part|sign)\b", re.IGNORECASE)),
+    ("reflective tag", re.compile(
+        r"\b(?:stays? with me|stops? me|i keep turning over|i(?:'|\u2019)d (?:want to )?sit (?:with|on|in on)|"
+        r"(?:what|the one|the part|the line) i(?:'|\u2019)d point|reframes this for me|"
+        r"worth (?:holding onto|naming)|i want to sit with)\b", re.IGNORECASE)),
+    ("does a lot of work", re.compile(
+        r"\bdoes\s+(?:a lot of|real|the heavy|most of the)\s+(?:work|lifting)\b", re.IGNORECASE)),
+    ("is the whole game", re.compile(
+        _VO_COP + r"the\s+(?:whole|real)\s+(?:game|ballgame|heart|story)\b", re.IGNORECASE)),
+]
+_VO_GRADE_VERB = re.compile(r"\b(?:rings true|cuts through|is spot on)\b", re.IGNORECASE)
+_VO_SUBORD = re.compile(
+    r"^\s*(?:because|since|that|so|if|when|while|although|though|which means)\b", re.IGNORECASE)
+VERDICT_OPENER_HEAD_WORDS = 28
+
+
+def _vo_in_subordinate(head: str, start: int) -> bool:
+    """True if the match sits in a clause that opens with a subordinator AFTER a
+    break (, ; :). A sentence-initial "That/This" is a DETERMINER ("That 25/75
+    split is the honest reframe"), never a subordinator, so it never excludes."""
+    cut = max(head.rfind(c, 0, start) for c in ",;:")
+    return cut >= 0 and bool(_VO_SUBORD.match(head[cut + 1:start]))
+
+
+def verdict_opener(text: str) -> str | None:
+    """PURE [P119]: the shape label when the comment's FIRST sentence is a
+    verdict about a fragment of the post, else None. See the block comment
+    above for what this is a proxy for and what it knowingly misses."""
+    sents = _sentences(text or "")
+    if not sents:
+        return None
+    head = " ".join(sents[0].split()[:VERDICT_OPENER_HEAD_WORDS])
+    for label, pat in VERDICT_OPENER_SHAPES:
+        for m in pat.finditer(head):
+            if not _vo_in_subordinate(head, m.start()):
+                return label
+    if _VO_GRADE_VERB.search(head) and re.match(r"^\s*(?:the|that|this)\b", head, re.IGNORECASE):
+        return "graded verb"
+    return None
+
+
+def opener_signature(text: str) -> tuple[str, ...]:
+    """PURE [B, #319]: structural fingerprint of a comment's OPENER -- the
+    opening bigram of its FIRST sentence. Mirror of closer_signature (which
+    fingerprints the LAST/penultimate sentences); the tokenizer is identical
+    (letters and apostrophes, lowercased, first two words) so opener and closer
+    stems line up and a future opener gate matches the census that measured it.
+    Returns () for empty text or a text with no word characters."""
+    sents = _sentences(text)
+    if not sents:
+        return ()
+    words = re.findall(r"[a-z']+", sents[0].lower())
+    stem = " ".join(words[:2])
+    return (stem,) if stem else ()
+
+
+def check_opener_novelty(text: str, prior_counts: dict[str, int],
+                         max_reuse: int = OPENER_MAX_REUSE) -> CheckResult:
+    """Fail when this comment's opener bigram has already been used max_reuse
+    times across the recent approved/posted census plus the current batch --
+    exact mirror of check_closer_novelty, pointed at the first sentence.
+
+    REPORT-ONLY on its first live cycle [B, #319]: it is deliberately NOT in
+    generation._generate_one's hard_ok, so a hit is surfaced (generate_comments'
+    OPENER NOVELTY block) and fed to the prompt as an avoid-list, never
+    regenerated. The closer version's false positives cost a regen, which is how
+    B4 comes back at cap 45 >> supply -- so the hit rate is measured before this
+    is promoted to a gate."""
+    for sig in opener_signature(text):
+        used = prior_counts.get(sig, 0)
+        if used >= max_reuse:
+            return CheckResult(
+                ok=False,
+                failures=[f"opener bigram reuse: \"{sig}...\" already used "
+                          f"{used} times in recent comments"],
+            )
+    return CheckResult(ok=True)
+
+
+def saturated_openers(prior_counts: dict[str, int],
+                      max_reuse: int = OPENER_MAX_REUSE) -> list[str]:
+    """PURE [B, #319]: the opener bigrams that have ALREADY hit the reuse cap in
+    the current census -- exactly the set check_opener_novelty would reject.
+    Mirror of saturated_closers: fed to the generation prompt up front as a
+    P61-safe avoid-list (a NEGATIVE list, never an example to copy) so the
+    generator dodges the monoculture opening on attempt 0 instead of the
+    pipeline learning it only after the fact. Sorted worst-first (descending
+    count, then bigram) so a caller that caps the list keeps the most over-used
+    openers."""
     return [sig for sig, n in sorted(prior_counts.items(),
                                      key=lambda kv: (-kv[1], kv[0]))
             if n >= max_reuse]
