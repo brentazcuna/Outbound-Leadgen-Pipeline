@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { csvCell, handle, toCsv } from "../src/worker.js";
 import { AUD, NOW_S, TEAM, claims, makeD1, makeSigner, seed } from "./helpers.mjs";
@@ -10,7 +11,8 @@ const deps = { getKeys: async () => [signer.jwk], nowS: NOW_S };
 function env(over = {}) {
   const db = makeD1();
   seed(db, "Scored Posts", [["Post_URL", "Comment_Status", "Actioned"], ["https://p/1", "Queued", "FALSE"]]);
-  return { DB: db, ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, EDITORS: "editor@example.com", ...over };
+  seed(db, "Comment_Review_Queue", [["Post_URL", "Human_Review_Notes"], ["https://p/1", "old note"]]);
+  return { DB: db, ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, EDITORS: "editor@example.com", D1_TABS: "Run_Log, Scored Posts", ...over };
 }
 
 async function req(path, { method = "GET", token, body, headers = {} } = {}) {
@@ -65,10 +67,19 @@ test("/api/me reports the verified email and edit right", async () => {
 
 test("/api/tabs, /api/tab and /api/tab.csv", async () => {
   const e = env();
-  assert.deepEqual(await (await handle(await req("/api/tabs"), e, deps)).json(), { tabs: [{ tab: "Scored Posts", rows: 1 }] });
+  assert.deepEqual(await (await handle(await req("/api/tabs"), e, deps)).json(), {
+    tabs: [
+      { tab: "Comment_Review_Queue", rows: 1, routed: false },
+      { tab: "Scored Posts", rows: 1, routed: true },
+    ],
+  });
   const tab = await (await handle(await req("/api/tab?tab=Scored%20Posts"), e, deps)).json();
   assert.equal(tab.total, 1);
-  assert.deepEqual(Object.keys(tab.editable).sort(), ["Actioned", "Comment_Status"]);
+  assert.equal(tab.routed, true);
+  // Actioned is held back: the Engagement Log is not routed in this env.
+  assert.deepEqual(Object.keys(tab.editable), ["Comment_Status"]);
+  const both = await (await handle(await req("/api/tab?tab=Scored%20Posts"), env({ D1_TABS: "Scored Posts,Engagement Log" }), deps)).json();
+  assert.deepEqual(Object.keys(both.editable).sort(), ["Actioned", "Comment_Status"]);
   assert.equal((await handle(await req("/api/tab"), e, deps)).status, 400);
   assert.equal((await handle(await req("/api/tab?tab=Nope"), e, deps)).status, 404);
   const csv = await handle(await req("/api/tab.csv?tab=Scored%20Posts"), e, deps);
@@ -125,4 +136,33 @@ test("CSV export neutralises formula-looking cells", () => {
   assert.equal(csvCell("line\nbreak"), '"line\nbreak"');
   assert.equal(csvCell(null), "");
   assert.equal(toCsv([{ vals: ["a", "b"] }]), "a,b\r\n");
+});
+
+test("snapshot tabs are served read-only and refuse edits", async () => {
+  const e = env();
+  const snap = await (await handle(await req("/api/tab?tab=Comment_Review_Queue"), e, deps)).json();
+  assert.equal(snap.routed, false);
+  assert.deepEqual(snap.editable, {});
+  assert.equal(snap.total, 1);
+  const note = { tab: "Comment_Review_Queue", r: 2, col: "Human_Review_Notes", old: "old note", new: "new note" };
+  const res = await handle(await post(note), e, deps);
+  assert.equal(res.status, 409);
+  assert.match((await res.json()).error, /snapshot copy/);
+  // D1_TABS unset: nothing is editable, not even a tab the page can show.
+  for (const off of [env({ D1_TABS: "" }), env({ D1_TABS: undefined })]) {
+    assert.equal((await handle(await post(CELL), off, deps)).status, 409);
+    const t = await (await handle(await req("/api/tab?tab=Scored%20Posts"), off, deps)).json();
+    assert.deepEqual(t.editable, {});
+  }
+  // Routing it makes the same edit land.
+  const ok = await handle(await post(note), env({ D1_TABS: "Comment_Review_Queue" }), deps);
+  assert.equal(ok.status, 200);
+});
+
+test("the deploy passes the pipeline's D1_TABS to the Worker", () => {
+  // Without this --var the page deploys with nothing editable (fail closed),
+  // and nothing else would notice.
+  const wf = readFileSync(new URL("../../.github/workflows/deploy-d1-view.yml", import.meta.url), "utf8");
+  const cmd = wf.slice(wf.indexOf("command:"));
+  assert.match(cmd, /--var "D1_TABS:\$\{\{ vars\.D1_TABS \}\}"/);
 });

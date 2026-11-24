@@ -18,10 +18,10 @@
 // pipeline does not write, which keeps that rare; it is a known gap, not a
 // guarantee.
 
-import { editRule, valueProblem } from "./policy.js";
+import { ENGAGEMENT_LOG, editRule, isRouted, valueProblem } from "./policy.js";
 
 export const SCORED_POSTS_TAB = "Scored Posts";
-export const ENGAGEMENT_LOG_TAB = "Engagement Log";
+export const ENGAGEMENT_LOG_TAB = ENGAGEMENT_LOG;
 export const MAX_PAGE_ROWS = 500;
 export const MAX_EXPORT_ROWS = 50000;
 
@@ -166,9 +166,17 @@ export async function recentAudit(db, limit = 50) {
 // ------------------------------------------------------------------ writes
 
 // One cell, compare-and-set, audited. `oldValue` is what the editor saw.
-export async function editCell(db, { tab, r, col, oldValue, newValue, email, now = new Date() }) {
+// `routed` is policy.routedTabs(env): edits land only on routed tabs, and a
+// missing set refuses everything (see policy.js, routing).
+export async function editCell(db, { tab, r, col, oldValue, newValue, email, routed, now = new Date() }) {
   const rule = editRule(tab, col);
   if (!rule) throw new GridError(403, `${tab} / ${col} is not editable on this page`);
+  if (!isRouted(routed, tab)) {
+    throw new GridError(
+      409,
+      `${tab} is a snapshot copy in D1: the pipeline still writes it in Google Sheets. Edit it in the sheet.`,
+    );
+  }
   if (typeof oldValue !== "string") throw new GridError(400, "old value missing");
   const problem = valueProblem(rule, newValue);
   if (problem) throw new GridError(400, problem);
@@ -176,6 +184,13 @@ export async function editCell(db, { tab, r, col, oldValue, newValue, email, now
   if (newValue === oldValue) return { ok: true, changed: false };
 
   const actioned = tab === SCORED_POSTS_TAB && col === "Actioned";
+  if (actioned && isTrue(newValue) && !isRouted(routed, ENGAGEMENT_LOG_TAB)) {
+    throw new GridError(
+      409,
+      "Actioned can be ticked here only once the Engagement Log is routed to D1; " +
+        "until then tick it in the sheet, where the Apps Script logs it.",
+    );
+  }
   const reads = [
     db.prepare("SELECT 1 AS n FROM grid_tabs WHERE tab = ?1").bind(tab),
     db.prepare("SELECT vals FROM grid_rows WHERE tab = ?1 AND r = 1").bind(tab),

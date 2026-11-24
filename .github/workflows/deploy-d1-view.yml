@@ -11,6 +11,11 @@ name: Deploy D1 view page (Cloudflare Worker)
 #   vars.D1_VIEW_ACCESS_TEAM_DOMAIN https://<team>.cloudflareaccess.com
 #   vars.D1_VIEW_ACCESS_AUD         the Access application's AUD tag
 #   vars.D1_VIEW_EDITORS            comma-separated emails allowed to edit
+#   vars.D1_TABS                    the pipeline's own routing list (already set).
+#                                   Only these tabs are editable on the page;
+#                                   every other tab in D1 is a read-only snapshot.
+#                                   The page reads it at deploy time: REDEPLOY
+#                                   after changing D1_TABS (un-routing especially).
 # Missing Access vars do not fail the deploy; they deploy a page that serves
 # nothing (503). Fail-closed is the intended default.
 
@@ -52,3 +57,4 @@ jobs:
             --var "ACCESS_TEAM_DOMAIN:${{ vars.D1_VIEW_ACCESS_TEAM_DOMAIN }}"
             --var "ACCESS_AUD:${{ vars.D1_VIEW_ACCESS_AUD }}"
             --var "EDITORS:${{ vars.D1_VIEW_EDITORS }}"
+            --var "D1_TABS:${{ vars.D1_TABS }}"

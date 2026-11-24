@@ -6,8 +6,11 @@
 // Routes (all behind identify(); nothing is served unauthenticated):
 //   GET  /               the page          GET /app.js, /app.css
 //   GET  /api/me         { email, canEdit }
-//   GET  /api/tabs       tabs in D1 with data-row counts
+//   GET  /api/tabs       tabs in D1 with data-row counts, and which are routed
 //   GET  /api/tab        ?tab=&offset=&limit=&q=  one page of rows
+//
+// Only tabs in D1_TABS (routed: the pipeline writes them in D1) are editable.
+// Every other tab in D1 is a snapshot and is served read-only (policy.js).
 //   GET  /api/tab.csv    ?tab=  the whole tab as CSV
 //   GET  /api/audit      ?limit=  recent edits made here
 //   POST /api/cell       { tab, r, col, old, new }  one compare-and-set edit
@@ -15,7 +18,7 @@
 import { AuthError, identify } from "./auth.js";
 import { GridError, editCell, exportTab, listTabs, readTab, recentAudit } from "./grid.js";
 import { CSS, HTML, JS } from "./page.js";
-import { editableColumns } from "./policy.js";
+import { editableFor, isRouted, routedTabs } from "./policy.js";
 
 const SECURITY_HEADERS = {
   "content-security-policy":
@@ -57,6 +60,7 @@ async function route(request, env, who) {
   const url = new URL(request.url);
   const path = url.pathname;
   const db = env.DB;
+  const routed = routedTabs(env);
 
   if (request.method === "GET" || request.method === "HEAD") {
     switch (path) {
@@ -69,7 +73,7 @@ async function route(request, env, who) {
       case "/api/me":
         return json(who);
       case "/api/tabs":
-        return json({ tabs: await listTabs(db) });
+        return json({ tabs: (await listTabs(db)).map((t) => ({ ...t, routed: isRouted(routed, t.tab) })) });
       case "/api/tab": {
         const tab = tabParam(url);
         const page = await readTab(db, tab, {
@@ -77,7 +81,7 @@ async function route(request, env, who) {
           limit: url.searchParams.get("limit"),
           q: url.searchParams.get("q"),
         });
-        return json({ ...page, editable: editableColumns(tab) });
+        return json({ ...page, routed: isRouted(routed, tab), editable: editableFor(tab, routed) });
       }
       case "/api/tab.csv": {
         const tab = tabParam(url);
@@ -115,6 +119,7 @@ async function route(request, env, who) {
       oldValue: body.old,
       newValue: body.new,
       email: who.email,
+      routed,
     });
     return json(result);
   }

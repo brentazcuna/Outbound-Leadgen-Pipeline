@@ -176,7 +176,7 @@ export const JS = `"use strict";
     const tabs = await api("/api/tabs");
     const sel = $("tab");
     for (const t of tabs.tabs) {
-      const o = el("option", null, t.tab + " (" + t.rows + ")");
+      const o = el("option", null, t.tab + " (" + t.rows + ")" + (t.routed ? "" : " · snapshot"));
       o.value = t.tab;
       sel.appendChild(o);
     }
@@ -212,7 +212,9 @@ export const JS = `"use strict";
     $("next").disabled = d.offset + d.rows.length >= d.total;
     status("");
     const editable = Object.keys(d.editable || {});
-    $("note").textContent = !editable.length
+    $("note").textContent = !d.routed
+      ? "Snapshot copy: the pipeline still writes this tab in Google Sheets, so it is read-only here."
+      : !editable.length
       ? "This tab is read-only here."
       : (st.me.canEdit ? "Shaded columns are editable: " : "Editable columns (you are read-only): ") + editable.join(", ") + ".";
   }
