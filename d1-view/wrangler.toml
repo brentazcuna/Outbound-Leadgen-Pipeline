@@ -1,0 +1,15 @@
+name = "huddleup-d1-view"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+# A read/edit page over the D1 grid store (docs/d1_migration_plan.md phase 4).
+# Separate from dispatcher/ on purpose: a UI bug must not touch the scheduler.
+#
+# NO IDs OR SECRETS IN THIS FILE. The deploy workflow (deploy-d1-view.yml)
+# replaces the placeholder below with secrets.D1_DATABASE_ID and passes the
+# Access settings as --var from repo variables. Deployed without them, the
+# page answers 503 to everything (auth.js fails closed).
+[[d1_databases]]
+binding = "DB"
+database_id = "__D1_DATABASE_ID__"

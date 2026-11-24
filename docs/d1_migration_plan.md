@@ -170,7 +170,14 @@ only thing that changes.
    it carries the cap ledger, see `ledger.counts_as_posted`). Discrepancy census
    and the posted-count check must read D1 before Queue moves.
 4. **Human views.** A read-only export or Worker page for the queue; only then
-   consider Config.
+   consider Config. **Built 2026-11-24, not yet deployed:** `d1-view/` (a
+   separate Worker, `huddleup-d1-view`). It reads every D1 tab, edits a short
+   per-tab list of human-owned columns behind Cloudflare Access plus an
+   `EDITORS` list, and audits each edit. It also ports the Apps Script
+   `Actioned` → Engagement Log append (an approximation; see its README). It
+   edits only what is already in D1, so Scored Posts, Comment_Review_Queue and
+   Engagement Log still have to be migrated before they can be edited there.
+   Config stays in Sheets.
 5. **Normalise.** Replace the grid table with real tables per tab (typed
    columns, indexes on Queue_ID / Post_URL). Callers move off A1 ranges one
    module at a time. Not before phase 3 is stable.

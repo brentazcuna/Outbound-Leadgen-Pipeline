@@ -35,6 +35,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
+      # tests_d1_view.py runs the d1-view Worker tests with node --test; their
+      # D1 stand-in is node:sqlite (Node 22.13+). Without node it FAILS, not skips.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
       - name: Offline suites (exit code AND coverage floors)
         run: python run_suites.py
       - name: Dev-loop offline suite (exit code AND coverage floors)
