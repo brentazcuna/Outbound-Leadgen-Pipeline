@@ -39,6 +39,15 @@ draft-only — they never post autonomously:
   connection requests for acceptance.
 - **`generate-replies`** — drafts replies / DMs for captured inbound. Drafts
   only; never calls Unipile.
+
+**Daily reply routine.** `detect` captures author replies and
+`generate-replies` drafts some of them overnight (both on the Worker's
+detection tick, 0/8/16 UTC). Each morning, run the `/process-replies` Claude
+Code command: it drafts new captures, re-checks the overnight drafts from the
+last 14 days, stamps Brent's and Adam's `ready`, holds Derek's for his approval,
+and marks replies older than 14 days `skip (stale)`. The auto-reply and
+auto-connect senders post only `ready` rows, each from the row's own account.
+`/reply-prep` is kept for one-off cleanups.
 - **`monitor`** — checks each enabled posting account against Unipile's
   account-status endpoint and alerts if one is restricted.
 
@@ -95,7 +104,7 @@ unchecked fifth copy is how the pipeline drifts.
 
 | Surface | Reaches the model as |
 |---|---|
-| `rubrics/comment_rubric_v1_43.md` | embedded verbatim into the generation prompt |
+| `rubrics/comment_rubric_v1_48.md` | embedded verbatim into the generation prompt |
 | `prompts/generation_system.md` | the generator's system prompt |
 | `prompts/repair_system.md` | the mechanical-repair pass |
 | `prompts/verifier_system.md` | the verifier's system prompt |

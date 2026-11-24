@@ -283,9 +283,13 @@ TIER2_QUERIES = [
 # count: tier2_queries = 5
 # count: candidate_queries = 13
 # LIVE_QUERIES is the WHOLE-CONFIG sum across LANES, not lane A alone: with the
-# V2 arm (#312) and the PW arm (#343 T6) now active it is lane A's 31 + V2's 71
-# + PW's 20 author URLs = 122.
-# count: live_queries = 122
+# V2 arm (#312), the V2P Accreditation/Strategic-Planning-candidate split
+# (2026-09-22), and both profile watchlists active, it is lane A's 31 + V2's
+# 71 (28 P1+P2-non-lit + 43 Literacy+P3, now scraped across V2P/V2PA/V2 --
+# see the #388 LANE SPLIT and V2PA_LANE/V2PS_LANE blocks) + V2PS's 5 new
+# candidate strings + PW's 50 rural-leader URLs + PWC's 8 organization-leader
+# URLs = 165.
+# count: live_queries = 165
 # `cell phone policy school district` is still excluded and is now one of FOUR
 # mandate topics that are not queried -- it was excluded on measurement before
 # ever shipping, the other three on measurement after. It was FIVE until P84
@@ -693,13 +697,18 @@ V2_QUERIES = _v2_query_pool()
 #     eligible -- 2nd-densest after 67; 93% of its 14 eligibles land in P1+P2;
 #     cross-code dup with 67 = ZERO by construction -> a ["67","69"] union is
 #     cleanly additive, only the existing post-id dedup needed).
-#   * Literacy + all P3 (43 terms) -> V2_LANE, UNCHANGED: code ["67"], maxPosts 3.
-#     Two SEPARATE reasons, one per lever (do not conflate them): the CODE stays
-#     ["67"] because code 69 adds no LITERACY supply (the industry-code-lanes-add-
-#     no-eligible finding still holds for that population) and P3 was never
-#     probed; the DEPTH stays 3 because Literacy is already scraped at maxPosts 20
-#     by Lane A (code 67), so raising it here would be redundant, and P3 has no
-#     measured pin. So neither lever moves on this remainder.
+#   * Literacy + all P3 (43 terms) -> V2_LANE: code ["67"] UNCHANGED, maxPosts
+#     raised 3->10 [2026-09-22, Derek, see V2_LANE's own comment -- UNMEASURED,
+#     reopens the #388 "P3 was unprobed" call on instruction, not evidence].
+#     The CODE stays ["67"] because code 69 adds no LITERACY supply (the
+#     industry-code-lanes-add-no-eligible finding still holds for that
+#     population) and P3 was never probed for it either. The DEPTH originally
+#     stayed 3 because Literacy is already scraped at maxPosts 20 by Lane A
+#     (code 67), so more depth here was redundant FOR LITERACY specifically,
+#     and P3 had no measured saturation pin (unlike V2P's P1+P2 terms, which
+#     #388 measured pinning the cap 75% of query-days before raising it).
+#     Neither reason has been re-examined by a measurement -- the 2026-09-22
+#     raise is a direct instruction, not a #388-style measured finding.
 # Population-breadth (67+69) and depth (maxPosts) are ORTHOGONAL levers that
 # STACK (#388): 69 feeds exactly the P1+P2 lanes V2P deepens. This is the
 # ticket's preferred "dedicated P1+P2 lane" cut, NOT a lane-wide maxPosts bump
@@ -760,16 +769,27 @@ V2_REMAINDER_QUERIES = _v2_query_subpool(False)  # Literacy + P3 -> V2_LANE
 # to add on the actor side.
 V2_LANE = ("V2: multi-topic Topic Discovery",
            V2_REMAINDER_QUERIES,
-           # maxPosts 3 is the cost-fit (#309, raised 2->3 on activation by
-           # Brent's call, 2026-08-24): the 43 remainder terms (Literacy + P3)
-           # still fire every day, only at reduced depth, so spend stays within
-           # the Apify cap. #388 measured the P1+P2 terms pinning this cap 75% of
-           # query-days and moved THEM to V2P_LANE at depth 10; the remainder is
-           # kept at 3 because Literacy-code-69 adds nothing and P3 was unprobed.
+           # maxPosts 10 [2026-09-22, Derek, explicit instruction]. Was 3, the
+           # #309 cost-fit (raised 2->3 on activation, 2026-08-24). THIS
+           # REOPENS A DELIBERATE, CITED PRIOR DECISION WITH NO NEW
+           # MEASUREMENT: #388 raised ONLY V2P's depth to 10 because it had
+           # MEASURED the P1+P2 terms pinning the maxPosts=3 cap 75% of
+           # query-days (i.e. saturating); it explicitly left this remainder
+           # (Literacy + all P3) at 3 because "P3 was unprobed" -- no
+           # equivalent saturation measurement exists for these 43 terms.
+           # Nothing has been measured since to say whether they saturate at
+           # 3 either. Flagged, not blocking, per direct instruction to ship
+           # it. Cost: worst case (full saturation at the new cap on every
+           # query) is +7 posts x 43 queries x ~$0.004/post =~ $1.20/cycle
+           # (~$36/mo) over the old cap; if these queries are NOT currently
+           # saturating at 3, the realized cost rises less than that and
+           # yield does not rise at all -- unmeasured either way. Re-measure
+           # (live Scored Posts, Query column, cap-saturation rate) before
+           # citing this as an intentional depth decision the way #388's is.
            # Applied LANE-WIDE -- one key on the lane's overrides -- and
            # _run_scrape + theoretical_max_records both honour a lane's own
            # maxPosts, so B7's ceiling recomputes automatically, no hand edit.
-           {"authorsIndustryId": ["67"], "postedLimit": "24h", "maxPosts": 3})
+           {"authorsIndustryId": ["67"], "postedLimit": "24h", "maxPosts": 10})
 
 # The #388 P1+P2 DEPTH lane. Same actor/rubric/discovery axis as V2_LANE (it is a
 # keyword lane, scores on the V2 rubric, sources by Topic Discovery), differing
@@ -781,10 +801,86 @@ V2_LANE = ("V2: multi-topic Topic Discovery",
 # fine (we only needed arms separate to MEASURE). postedLimit "24h" matches
 # lane A / V2. maxPosts 10 = the probe-saturated depth (#381: 36/43 P1+P2 queries
 # filled at cap 10), a bounded ~+$21/mo of Apify at ~$0.004/returned post.
-V2P_LANE = ("V2P: P1+P2 depth (codes 67+69)",
-            V2_P1P2_QUERIES,
+#
+# SECOND SPLIT [2026-09-22, Derek]: the Accreditation terms carry their OWN
+# industry-code treatment now (V2PA_LANE, below) -- codes 67+69 excluded real
+# ICP supply once before (this exact file's BASE_INPUT comment: "69" alone
+# was live for a month and produced 1 eligible post), so Accreditation moved
+# to 67+68 (Higher Ed, verified against the actor's own live taxonomy -- see
+# V2PA_LANE) instead of guessing wider. V2P_LANE keeps the REMAINDER of the
+# P1+P2-non-lit pool (Strategic Planning + School Improvement + Curriculum,
+# 21 of the 28 terms) at the original 67+69. V2_P1P2_QUERIES itself is
+# UNCHANGED -- still the full 28-term taxonomy union; only which ACTOR CALL
+# each term is scraped through moved.
+V2P_ACCREDITATION_QUERIES: list[str] = _v2_dedup_terms(
+    lambda name, _priority: name == "Accreditation")
+# count: v2p_accreditation_queries = 7
+
+V2P_REST_QUERIES: list[str] = [
+    q for q in V2_P1P2_QUERIES if q not in V2P_ACCREDITATION_QUERIES]
+# count: v2p_rest_queries = 21
+
+V2P_LANE = ("V2P: P1+P2 depth minus Accreditation (codes 67+69)",
+            V2P_REST_QUERIES,
             {"authorsIndustryId": ["67", "69"], "postedLimit": "24h",
              "maxPosts": 10})
+
+# Accreditation's own lane [2026-09-22, Derek]. Codes 67 (Primary/Secondary)
+# + 68 (Higher Education) -- BOTH verified 2026-09-22 against the actor's
+# live industry taxonomy (github.com/HarvestAPI/linkedin-industry-codes-v2,
+# the same source docs/keyword_candidates_research_2026-08-11.md already
+# cites for this actor; cross-checked against this file's own documented 67
+# and 69 to confirm the source agrees with what's already live). Derek
+# explicitly declined a third code standing in for "Education Management" --
+# that name does not exist in the current taxonomy at all (it is a pre-2023
+# LinkedIn category the 2023 taxonomy refresh split into several current
+# ones, none of them a clean match), so this stays 67+68, not a guess.
+V2PA_LANE = ("V2PA: accreditation (codes 67+68)",
+             V2P_ACCREDITATION_QUERIES,
+             {"authorsIndustryId": ["67", "68"], "postedLimit": "24h",
+              "maxPosts": 10})
+
+# Strategic Planning CANDIDATES [2026-09-22, Derek] -- ON TRIAL, same posture
+# as Lane A's CANDIDATE_QUERIES (P86): these 5 strings are new, unmeasured
+# phrasing, deliberately NOT added to V2_CONVERSATION_LANES / V2_P1P2_QUERIES
+# / V2_QUERIES. Folding untested strings into the ratified taxonomy is a
+# #389-style move that needs MEASURED evidence first; this list is how that
+# evidence gets produced, not a substitute for it. The ratified Strategic
+# Planning terms ("strategic plan", "strategic planning", "institutional
+# priorities", ...) are UNCHANGED and keep running in V2P_REST_QUERIES above
+# -- this is an ADDITION, not a replacement.
+#
+# HYPOTHESIS: the ratified terms are too generic to isolate people ACTIVELY
+# doing plan-implementation work (vs. anyone who mentions strategy), so these
+# substitute more specific, implementation-focused phrasing. Run at a
+# BROADER industry pool than the rest of V2P to also test whether consultants
+# doing this work (not just K-12 staff) are reachable this way -- codes 67 +
+# 11 (Business Consulting and Services) + 102 (Strategic Management Services,
+# a CHILD of 11 whose name is a near-literal match for this topic), both
+# verified 2026-09-22 against the same live taxonomy as V2PA_LANE above.
+# Derek explicitly excluded code 1810 (Professional Services, the broad
+# top-level umbrella -- legal/accounting/engineering/advertising/etc., not
+# just consulting) as too wide.
+#
+# "school improvement plan" DUPLICATES Lane A's MANDATE_QUERIES entry
+# verbatim -- DELIBERATE, not an oversight (matching this file's own
+# "DUPLICATION IS INTENTIONAL" precedent, TIER1_QUERIES section above): Lane
+# A scrapes it at code 67 only; this lane scrapes it at 67+11+102, so the two
+# calls reach genuinely different populations despite the identical string.
+# Sheet-level dedup collapses any actual duplicate POST; it does not collapse
+# the Query-column attribution, so a post either call finds will show both
+# entries there.
+V2P_STRATEGIC_PLANNING_CANDIDATE_QUERIES: list[str] = [
+    "school improvement plan", "action plan implementation",
+    "strategic facilitation", "district strategic plan",
+    "improvement planning process",
+]
+# count: v2p_strategic_planning_candidate_queries = 5
+
+V2PS_LANE = ("V2PS: strategic planning candidates (codes 67+11+102)",
+             V2P_STRATEGIC_PLANNING_CANDIDATE_QUERIES,
+             {"authorsIndustryId": ["67", "11", "102"], "postedLimit": "24h",
+              "maxPosts": 10})
 # === end V2 wiring =========================================================
 
 # Scrape lanes as DATA, so main.py's control flow does not change when a lane is
@@ -806,7 +902,7 @@ V2P_LANE = ("V2P: P1+P2 depth (codes 67+69)",
 # and scoring stamps every row V2. Since #388 the V2 topic terms are SPLIT across
 # two lanes -- V2P (28 P1+P2-non-lit terms, codes 67+69, maxPosts 10) and V2 (43
 # Literacy+P3 terms, code 67, maxPosts 3) -- so theoretical_max_records is now
-# 31x20 + 28x10 + 43x3 + 20x3 = 1089 and B7's ceiling recomputes automatically
+# 31x20 + 28x10 + 43x3 + 58x3 = 1203 and B7's ceiling recomputes automatically
 # (no hand-edited threshold).
 #
 # TO REVERT: re-comment the `V2_LANE,` line below -- a one-line, control-flow-free
@@ -839,36 +935,65 @@ V2P_LANE = ("V2P: P1+P2 depth (codes 67+69)",
 # depth (#309). No authorsIndustryId/searchQueries here -- _run_profile_scrape
 # deletes them (a keyword+industry filter is meaningless for a fixed author list).
 #
-# CURATED LIST (T5/#262). Originally 20 confirmed handles; TRIMMED to 12 at T5-4
-# (2026-09-18) -- see the removal note inside the list. 18 of the original 20 were
-# transcribed from #262's seed table (all eligible
-# content in the 123-author #260 probe came from this ~19-author tail); the last
-# two (Carver, Graham) were the #262 gaps, resolved for free from the 08-27
-# main-mode run datasets -- Carver's #260 "org/null id" is superseded by his real
-# /in/josephcarver profile, and Graham (08-27 net-new eligible) resolved to
-# /in/brian-graham-ed-d. Source artifact + provenance: docs/pw_watchlist_authors_seed.md.
-# The lane is ACTIVE (#343 T6) against this list. Changing the list size re-bumps
-# the count: markers further down (live_queries, theoretical_max_records).
+# RURAL EDUCATION LEADERS (2026-09-22). The prior 12-person PW list was
+# replaced in full with the 50 LinkedIn profiles supplied by Derek from
+# "Rural K-12 Education Association 110 email verified Prospects sept 6 2025".
+# URLs are canonicalised to HTTPS and preserved by profile slug. Source artifact
+# and the complete active list: docs/pw_watchlist_authors_seed.md.
+# The lane remains ACTIVE (#343 T6). It now runs in five author batches because
+# the actor accepts at most 10 authorUrls per call. PWC_AUTHOR_URLS remains a
+# separate, unchanged eight-person educational-organization leader cohort.
 PW_AUTHOR_URLS: list[str] = [
-    "https://www.linkedin.com/in/kristylundstrom",          # Kristy Lundström
-    "https://www.linkedin.com/in/shawn-joseph-7217b32b",    # Shawn Joseph (PGCPS)
-    "https://www.linkedin.com/in/amycatherinefoley",        # Amy Foley
-    "https://www.linkedin.com/in/josephcarver",             # Joseph Carver (Academy of the Sacred Heart)
-    "https://www.linkedin.com/in/dr-nick-angel-879a583b1",  # Dr. Nick Angel [converter: reply + connection]
-    "https://www.linkedin.com/in/bmosbacker",               # Dr. Barrett Mosbacker
-    "https://www.linkedin.com/in/jackie-westerfield-544b0821",  # Jackie Westerfield [converter: reply + connection]
-    "https://www.linkedin.com/in/kevin-lewis-1b73b822",     # Kevin Lewis
-    "https://www.linkedin.com/in/dr-cinde-lock-014275112",  # Dr. Cinde Lock
-    "https://www.linkedin.com/in/emmanuel-texier-a54846b9", # Emmanuel Texier
-    "https://www.linkedin.com/in/joshua-j-clark-635581173", # Joshua J. Clark
-    "https://www.linkedin.com/in/brian-graham-ed-d",        # Brian Graham (Grand Island Central SD)
-    # T5-4 (2026-09-18): 8 hard-zero non-producers REMOVED per the T6 yield
-    # readout (never landed a comment + zero inbound over the lane's life): Sean
-    # Elgut, Dr. Chris Hobbs, Jonathan Schoenwald, Krishna R. D., Craig Davis,
-    # Michel Lafrance, Sarah (Wright) Sims, Wade Hackl. The two proven inbound
-    # converters (Angel, Westerfield) are kept. 20 -> 12; the freed slots are
-    # taken by the PWC cluster lane (PWC_AUTHOR_URLS), so the ~20-author,
-    # 60-record watchlist footprint (and theoretical_max_records) is unchanged.
+    "https://www.linkedin.com/in/nancy-mangum-lel",  # Nancy Mangum
+    "https://www.linkedin.com/in/edward-albert-ed-d-8b769733",  # Edward Albert, Ed.D.
+    "https://www.linkedin.com/in/christopher-lagoni-81812820",  # Christopher Lagoni
+    "https://www.linkedin.com/in/bill-tarleton-399b3a70",  # Bill Tarleton
+    "https://www.linkedin.com/in/bonniemillswalker",  # Bonnie Walker
+    "https://www.linkedin.com/in/jason-marshall-26802a1b",  # Jason Marshall
+    "https://www.linkedin.com/in/greg-wyman-ba114b34",  # Greg Wyman
+    "https://www.linkedin.com/in/jaime-festa-daigle",  # Jaime Festa-Daigle
+    "https://www.linkedin.com/in/jen-rehse-84188b111",  # Jen Rehse
+    "https://www.linkedin.com/in/aaron-fischer-25974414",  # Aaron Fischer
+    "https://www.linkedin.com/in/amanda-cisar",  # Amanda Cisar
+    "https://www.linkedin.com/in/kaylaschoenberg",  # Kayla Schoenberg
+    "https://www.linkedin.com/in/ray-patrick-669b0840",  # Ray Patrick
+    "https://www.linkedin.com/in/jeff-eide-841517134",  # Jeff Eide
+    "https://www.linkedin.com/in/brandon-robinson-educleader",  # Brandon Robinson
+    "https://www.linkedin.com/in/piper-riddle",  # Piper Riddle, Ed.S.
+    "https://www.linkedin.com/in/hailey-winkleman",  # Hailey Winkleman
+    "https://www.linkedin.com/in/jaleesacjones",  # Dr. Jaleesa Jones-Thompson
+    "https://www.linkedin.com/in/patti-permenter-ed-d-2942a569",  # Dr. Patti Permenter
+    "https://www.linkedin.com/in/michelle-boyle",  # Michelle Boyle
+    "https://www.linkedin.com/in/erin-lafary-6b7210196",  # Erin Lafary
+    "https://www.linkedin.com/in/jennyceesay",  # Jenny Ceesay
+    "https://www.linkedin.com/in/margo-lababdeh-roberston",  # Margo Lababdeh-Harris
+    "https://www.linkedin.com/in/rebecca-tucker-pri",  # Rebecca Tucker
+    "https://www.linkedin.com/in/dreamagentry",  # Dreama Gentry
+    "https://www.linkedin.com/in/johnarodgersgpc",  # Johna Rodgers
+    "https://www.linkedin.com/in/bob-moore-lexington",  # Bob Moore
+    "https://www.linkedin.com/in/ameliamm",  # Amelia Maniscalco
+    "https://www.linkedin.com/in/alixandracarter",  # Alixandra Carter
+    "https://www.linkedin.com/in/jane-hodgdon",  # Jane Hodgdon
+    "https://www.linkedin.com/in/cearraselbrade",  # Cearra Sears
+    "https://www.linkedin.com/in/megan-cremeans-867763b3",  # Megan Cremeans
+    "https://www.linkedin.com/in/stephen-kostyo-48989238",  # Stephen Kostyo
+    "https://www.linkedin.com/in/angie-boggs",  # Angie Boggs
+    "https://www.linkedin.com/in/shane-garver-51458064",  # Shane Garver
+    "https://www.linkedin.com/in/allen-pratt-5913688b",  # Allen Pratt
+    "https://www.linkedin.com/in/velaeducationalconsultants",  # Melissa Sadorf
+    "https://www.linkedin.com/in/kelli-moore5",  # Kelli Moore
+    "https://www.linkedin.com/in/shondranise-rhine-lpc-phr-835b52116",  # Shondranise Rhine
+    "https://www.linkedin.com/in/gary-funk-97428678",  # Gary Funk
+    "https://www.linkedin.com/in/mcornettmedia",  # Michael Cornett
+    "https://www.linkedin.com/in/tevinshouse",  # Tevin Shouse
+    "https://www.linkedin.com/in/meautivation1221",  # Meau Jones
+    "https://www.linkedin.com/in/ismaila-ceesay-jd-mpa",  # Ismaila Ceesay
+    "https://www.linkedin.com/in/cici-clanton",  # Courtney Clanton
+    "https://www.linkedin.com/in/sarahehakes",  # Sarah Hakes
+    "https://www.linkedin.com/in/megan-parker-sutton-550954151",  # Megan Sutton
+    "https://www.linkedin.com/in/taylor-mccabe-juhnke",  # Taylor McCabe-Juhnke
+    "https://www.linkedin.com/in/dr-regina-washington-arthur-drph-85b0581b",  # Regina Washington-Arthur
+    "https://www.linkedin.com/in/darryl-k-lester-437b64332",  # Darryl Lester
 ]
 PW_LANE = ("PW: profile watchlist ed-leaders",
            PW_AUTHOR_URLS,
@@ -902,10 +1027,14 @@ LANES = [
     ("A: code 67, literacy + mandate",
      TIER1_QUERIES + TIER2_QUERIES + MANDATE_QUERIES + CANDIDATE_QUERIES,
      {"authorsIndustryId": ["67"]}),
-    V2P_LANE,  # <-- ACTIVE (#388). P1+P2 depth lane, codes 67+69, maxPosts 10. Re-comment to turn off.
+    V2P_LANE,  # <-- ACTIVE (#388). P1+P2 depth minus Accreditation, codes 67+69, maxPosts 10. Re-comment to turn off.
     V2_LANE,   # <-- ACTIVE (#312). Now the Literacy+P3 remainder (#388). Re-comment to turn the V2 arm off.
     PW_LANE,   # <-- ACTIVE (#343 T6). Re-comment this line to turn the Profile Watchlist arm off.
     PWC_LANE,  # <-- ACTIVE (T5-4, 2026-09-18). Cluster ed-org leaders. Re-comment to turn the cluster arm off.
+    # APPENDED, not inserted, so every LANES[i]-indexed test above stays valid
+    # (T4's "V2P at index 1" etc.) -- these two are the 2026-09-22 V2P split.
+    V2PA_LANE,  # <-- ACTIVE. Accreditation, codes 67+68, maxPosts 10.
+    V2PS_LANE,  # <-- ACTIVE. Strategic planning CANDIDATES (on trial), codes 67+11+102, maxPosts 10.
 ]
 
 
@@ -965,6 +1094,8 @@ LANE_RUBRICS: dict[str, str] = {
     "A": RUBRIC_V2,   # #385: repointed from RUBRIC_V1 (V1 literacy scorer retired)
     "V2": RUBRIC_V2,
     "V2P": RUBRIC_V2,  # #388: P1+P2 depth lane -- same V2 rubric as V2_LANE
+    "V2PA": RUBRIC_V2,  # 2026-09-22: Accreditation split of V2P -- same V2 rubric
+    "V2PS": RUBRIC_V2,  # 2026-09-22: Strategic Planning candidates -- same V2 rubric
     "PWC": RUBRIC_V2,  # T5: cluster watchlist scores on V2, same as PW. Present
                        # while PWC_LANE is commented out of LANES (harmless when
                        # no record carries LANE "PWC"), so T5-4 stays one flip.
@@ -1019,10 +1150,13 @@ def discovery_source_for_lane(lane_id: str) -> str:
 # LANE_RUBRICS/LANE_DISCOVERY) so scrape_lane_for dispatches without main.py
 # branching on lane id. FAIL-SAFE: an unmapped lane is a KEYWORD lane -- a wiring
 # slip scrapes by keyword (the live, trusted path), never silently by author URL.
-# The flip side of that fail-safe: a NEW author-URL lane must be added here, or
-# its URLs run as keyword searchQueries. PWC was activated at T5-4 without this
-# entry and scraped the wrong axis until 2026-11-24; tests_logic's "lane path
-# parity" check now fails any active lane whose path disagrees with its keys.
+#
+# That fail-safe is also how PWC shipped broken: T5-4 (2026-09-18) activated
+# PWC_LANE and gave it LANE_RUBRICS + LANE_DISCOVERY entries but never added it
+# here, so its 8 author URLs went out as keyword `searchQueries` (industry 67, no
+# `authorUrls`) and returned 0 every cycle -- read as routine empty-query noise.
+# A lane whose tuple holds author URLs MUST be listed here; tests_logic.py pins
+# that invariant over every active LANES entry.
 PROFILE_LANE_IDS = frozenset({"PW", "PWC"})
 
 
@@ -1033,8 +1167,10 @@ def is_profile_lane(lane_id: str) -> bool:
 
 # B7 (volume anomaly) ceiling, DERIVED from the configuration it bounds rather
 # than written down. A literal just moves the trap: the live config is now lane A
-# (31 queries x 20) + the V2P arm (28 queries x 10, #388) + the V2 arm (43
-# queries x 3) + the PW arm (20 authors x 3) = 1089, so a literal tuned to a
+# (31 queries x 20) + the V2P split (21 queries x 10 + 7 Accreditation x 10 +
+# 5 Strategic-Planning-candidates x 10, 2026-09-22) + the V2 arm (43
+# queries x 10, raised from x3 2026-09-22 -- see V2_LANE's own comment) + the
+# profile arms (58 authors x 3) = 1554, so a literal tuned to a
 # prior total would trip on the first run, and any literal trips again the
 # moment someone changes a lane -- and whoever changes it will not be thinking
 # about B7.
@@ -1046,16 +1182,16 @@ def is_profile_lane(lane_id: str) -> bool:
 # markers below are what P94 checks; see
 # surface_preflight.check_query_count_claims.
 #
-# THESE READ THE LIVE, ACTIVE CONFIG (lane A + V2 + PW). The Profile Watchlist
-# arm (#343 T6) is now ACTIVE -- its 20 curated author URLs occupy the `queries`
+# THESE READ THE LIVE, ACTIVE CONFIG (lane A + V2 + PW + PWC). Both profile
+# watchlist arms are ACTIVE -- its 20 curated author URLs occupy the `queries`
 # slot, so it adds N_authors (20) to live_queries and N_authors x maxPosts_pw
 # (20 x 3 = 60) to theoretical_max_records, exactly as T4/#349 derived. max_posts
 # is unchanged: it reads BASE_INPUT["maxPosts"], not the lanes, and PW's maxPosts
 # 3 is below lane A's 20 anyway. check_query_count_claims derives all three by
 # CALLING the code, so a stale marker fails the build.
-# count: live_queries = 122
+# count: live_queries = 165
 # count: max_posts = 20
-# count: theoretical_max_records = 1089
+# count: theoretical_max_records = 1554
 #
 # Derived, B7 is structurally untrippable by any legitimate config change, while
 # still catching exactly what it was built for: the actor returning far more than
@@ -1073,9 +1209,13 @@ B7_HEADROOM = 1.35   # judgment margin for benign over-delivery, not a measureme
 
 def theoretical_max_records() -> int:
     """The most records one cycle can legitimately return: every query in every
-    lane saturating that LANE'S maxPosts cap. Lane A (31 x 20) + V2P (28 x 10,
-    #388) + V2 (43 x 3) + PW (20 x 3) = 1089 today, with the V2P + V2 arms (the
-    #388 split of the #312/#389 topic pool) and the PW arm (#343 T6) active.
+    lane saturating that LANE'S maxPosts cap. Lane A (31 x 20) + V2P-rest
+    (21 x 10) + V2PA Accreditation (7 x 10) + V2PS Strategic-Planning
+    candidates (5 x 10, 2026-09-22) + V2 (43 x 10, raised from x3
+    2026-09-22 -- unmeasured, see V2_LANE's own comment) + profile watchlists
+    (58 x 3) = 1554 today, with the V2P/V2PA/V2PS/V2 arms (the #388 split of
+    the #312/#389 topic pool, further split 2026-09-22) and both PW/PWC
+    profile arms active.
 
     Per-lane, not BASE_INPUT-wide, because maxPosts is an overridable key and
     _run_scrape applies each lane's overrides to the payload (scrape_probe's arm A
@@ -1108,6 +1248,17 @@ def b7_ceiling() -> int:
 
 def _token() -> str:
     return os.environ["APIFY_TOKEN"]
+
+
+def _auth_headers() -> dict:
+    """The Apify credential as an `Authorization: Bearer` HEADER (Apify supports
+    both this and a `?token=` query param). NEVER send it as a query param: a
+    requests HTTPError's message embeds the full request URL, main.py writes that
+    message into Run_Log Notes, and run_log.alert can put it in a GitHub issue.
+    That is how the live token sat in plain text in three Run_Log cells
+    (2026-08-24, 09-17, 09-25) until redacted by hand on 2026-09-25. A header
+    never appears in the URL, so an error message cannot carry it."""
+    return {"Authorization": f"Bearer {_token()}"}
 
 
 _TERMINAL = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT")
@@ -1154,7 +1305,7 @@ def _run_scrape(queries: list[str], timeout_s: int = 1800,
     resp = _request_with_retry(
         "POST", f"{APIFY_BASE}/acts/{ACTOR_ID}/runs",
         max_retries=START_RETRIES,
-        params={"token": _token()},
+        headers=_auth_headers(),
         json=payload,
         timeout=60,
     )
@@ -1166,7 +1317,7 @@ def _run_scrape(queries: list[str], timeout_s: int = 1800,
     while time.time() < deadline:
         try:
             r = requests.get(
-                f"{APIFY_BASE}/actor-runs/{run_id}", params={"token": _token()}, timeout=60
+                f"{APIFY_BASE}/actor-runs/{run_id}", headers=_auth_headers(), timeout=60
             )
             if r.status_code in _RETRYABLE_STATUS:
                 raise requests.HTTPError(f"{r.status_code} on poll", response=r)
@@ -1197,7 +1348,7 @@ def _run_scrape(queries: list[str], timeout_s: int = 1800,
         # abort failing must not mask the timeout error itself.
         try:
             requests.post(f"{APIFY_BASE}/actor-runs/{run_id}/abort",
-                          params={"token": _token()}, timeout=30)
+                          headers=_auth_headers(), timeout=30)
         except requests.RequestException:
             pass
         raise RuntimeError(
@@ -1216,8 +1367,8 @@ def fetch_items(dataset_id: str) -> list[dict]:
         r = _request_with_retry(
             "GET", f"{APIFY_BASE}/datasets/{dataset_id}/items",
             max_retries=MAX_RETRIES,
+            headers=_auth_headers(),
             params={
-                "token": _token(),
                 "format": "json",
                 "clean": "true",
                 "offset": offset,
@@ -1283,6 +1434,47 @@ def is_own_profile_post(item: dict) -> bool:
     author = item.get("author")
     pid = _norm_handle(author.get("publicIdentifier")) if isinstance(author, dict) else ""
     return pid == target_handle
+
+
+# ICP_Watchlist [2026-09-22]. IDENTITY, not lane. DISCOVERY_SOURCE (defined
+# above, PW_LANE/PWC_LANE section) names how a post was SCRAPED -- the PW/PWC
+# lanes target these URLs directly. It says nothing about a post that reaches
+# Scored Posts some OTHER way: same person, same topic, but surfaced by a
+# keyword lane (A/V2/V2P) instead. That post carries
+# Discovery_Source="Topic Discovery" today, and if the PW lane ALSO caught it
+# the same cycle, dedup() keeps whichever copy sorts first in LANES (Lane A
+# precedes PW), so the watchlist identity can be lost entirely -- a PW
+# author's post that scores too low to Engage becomes invisible with no way
+# to filter it back into view. is_icp_watchlist_author answers "is this
+# author on the list", independent of lane, so map_record can stamp it
+# regardless of which lane's copy survives.
+#
+# PW ONLY, not PW+PWC (Derek, 2026-09-22): PWC is a deliberately separate
+# cohort whose yield T5-1 exists to measure apart from PW; folding it into
+# one combined flag would blur that split. Extend the frozenset below (not a
+# second flag) if that scope ever changes.
+#
+# Reuses _profile_handle/_norm_handle (#354, both defined above) so an
+# author's publicIdentifier and a watchlist URL are compared after the exact
+# same normalisation is_own_profile_post already relies on -- one
+# canonicalisation, not two.
+_PW_WATCHLIST_HANDLES: frozenset[str] = frozenset(
+    _profile_handle(u) for u in PW_AUTHOR_URLS)
+
+
+def is_icp_watchlist_author(item: dict) -> bool:
+    """True when `item`'s author is on the PW watchlist, by publicIdentifier
+    -- independent of which lane `item` was actually scraped through (a
+    keyword-lane item can match this just as a PW-lane item can). Reads
+    `item["author"]["publicIdentifier"]` directly rather than a pre-built
+    author_fields dict so this has no ordering dependency on map_record's
+    other author-field construction. Default-CLOSED: a missing/malformed
+    author or publicIdentifier normalises to "", which cannot match any real
+    watchlist handle (the frozenset never contains ""), so this only ever
+    returns True on a positive, exact handle match -- never a guess."""
+    author = item.get("author")
+    pid = _norm_handle(author.get("publicIdentifier")) if isinstance(author, dict) else ""
+    return bool(pid) and pid in _PW_WATCHLIST_HANDLES
 
 
 def _parse_finished_at(finished: str) -> datetime:
@@ -1793,6 +1985,13 @@ def map_record(item: dict, query_fallback: str = "", lane_id: str = "") -> dict:
     discovery = discovery_source_for_lane(lane_id)
     if discovery != DISCOVERY_TOPIC_DISCOVERY:
         record["DISCOVERY_SOURCE"] = discovery
+    # ICP_WATCHLIST (2026-09-22): identity, not lane -- see
+    # is_icp_watchlist_author's docstring. Same conditional-stamp pattern as
+    # DISCOVERY_SOURCE just above and for the same reason: only a True match
+    # sets the key, so every non-watchlist record's key set is unchanged
+    # byte-for-byte and assemble_row supplies the single "No" default.
+    if is_icp_watchlist_author(item):
+        record["ICP_WATCHLIST"] = "Yes"
     return record
 
 

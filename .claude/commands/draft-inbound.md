@@ -11,6 +11,8 @@ row that is waiting on one. This runs on **plan usage**, not the billed API: it
 better drafts because it follows the current **V2 reply methodology** and can
 pull the **live Drive KB**, neither of which the billed path had.
 
+> **Free-tier accounts send no note (Patch 4, 2026-09-25).** Brent and Adam's invites go out bare plus a profile visit; only premium (Derek) sends the note. Keep drafting and stamping as below on every account; see `docs/connection_note_templates.md` "Which accounts actually SEND the note".
+
 ## Non-negotiables
 
 - **DRAFTS ONLY. You never send anything.** No Unipile calls, no posting. The
@@ -21,9 +23,8 @@ pull the **live Drive KB**, neither of which the billed path had.
   `*_Status`, `*_Sent_Date`, `*_Accepted_Date`, or any posting/queue cell.
 - **Idempotent: only ever fill a BLANK draft cell.** Never overwrite a draft a
   human may have edited. If the target draft cell is non-blank, skip that draft.
-- **Account caveat:** posting/sending lands on **Brent's testing account**
-  (`unipile_account_id`), so this measures funnel *mechanics*, not Derek's real
-  leads. Don't imply otherwise in the digest.
+- **Sending account:** each reply and invite sends from the row's own account
+  (`Posted_By_Account`), so voice and caps follow `Posted_By`.
 
 ## Step 1 — Load the governors (read these fresh each run)
 
@@ -35,19 +36,21 @@ pull the **live Drive KB**, neither of which the billed path had.
   **earned by real B/C overlap, not forced on every reply** (rule 9). No
   affirm-then-correct. **Keep the reply ~= the length of their comment, never
   >~1.5x** (rule 10).
-- Connection note: **the approved STATIC template, per `docs/connection_note_templates.md`**
-  (Derek's approved wording). **NOT V2** — V2 governs the reply only. **Static for
-  ALL connection requests, replier or not (Derek 2026-09-11)** — the earlier
-  two-tier rule and the KB-14.5 personalized bridge are RETIRED.
-  - Fill `{first_name}` only; route by `Posted_By_Account` (Brent sending into
-    Derek's network → template 3; else the prospect note 1/2, same text either
-    sender). This is Derek's own wording — **do not rewrite it and do not
-    personalize from the exchange.** The greeting takes a **comma, no em dash**
-    (`Hi {first_name}, …`) — Brent's call 2026-09-12.
+- Connection note: **the approved contextual rules in
+  `docs/connection_note_templates.md`**. **NOT V2** — V2 governs the reply only.
+  - For a replier, name one brief, factual topic grounded in the reply and the
+    exchange it continues. Use an approved short shape such as `Hi
+    {first_name}, I appreciated our exchange about {brief_topic}. I'd like to
+    connect and learn more about your work.` A shorter ending is allowed. If the
+    topic cannot be grounded, leave the draft blank for human review.
+  - A reliable Brent-in-Derek's-network row uses the warm-via-Derek shape. Never
+    infer that signal from network distance. The greeting takes a comma, with
+    no em/en dash.
   - Under the account's invite-note cap (free <200 chars, Premium <300 —
     LinkedIn-enforced, T1-verified 2026-09-09: a 275-char note got a live 400
-    too_many_characters on the free account; Brent's FREE testing account → **<200
-    now**), NO pitch, NO link, HuddleUp never named. **Qualification is
+    too_many_characters on a free account; the free accounts (Brent, Adam) → **<200**;
+    prefer <200 for every account), NO pitch, question, sign-off, link, or
+    HuddleUp mention. **Qualification is
     account-conditional (Derek 2026-09-16):** `Posted_By` Brent/Adam → draft on
     ANY reply; `Posted_By` Derek → only on a **substantive** reply, defaults closed
     (empty when not substantive or unclear). See `docs/connection_note_templates.md`.
@@ -111,10 +114,9 @@ escalation state / voice cautions) for the human reviewer.
 
 - **No em/en dashes** (`—` / `–`). Use periods, commas, or split into a
   question. (The V2 examples use `—` for readability only — strip them.) This
-  applies to the connection templates too: the greeting is `Hi {first_name}, …`
+  applies to contextual connection notes too: the greeting is `Hi {first_name}, …`
   (comma, no em dash) per Brent 2026-09-12 — the former em-dash exception is
-  retired. Strip em dashes from every reply, DM, personalized note, and the
-  connection note.
+  retired. Strip em/en dashes from every reply, DM, and connection note.
 - **No markdown** — LinkedIn renders `**bold**` / `*italic*` as literal
   asterisks. Spell out `→` and `+`.
 - **Voice follows `Posted_By_Account`:**

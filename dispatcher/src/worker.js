@@ -303,6 +303,17 @@ export default {
       if (env.THESISCENSUS_WORKFLOW && h === 13 && day === 1) {
         ctx.waitUntil(dispatch(env, token, env.THESISCENSUS_WORKFLOW)); // was 0 13 Mon
       }
+      // Accreditation campaign (Derek's account): detect, then connect, then
+      // follow-up, one per day each. No-op in code until campaign_accred_live.
+      if (env.CAMPAIGN_DETECT_WORKFLOW && h === 13) {
+        ctx.waitUntil(dispatch(env, token, env.CAMPAIGN_DETECT_WORKFLOW));
+      }
+      if (env.CAMPAIGN_CONNECT_WORKFLOW && h === 14) {
+        ctx.waitUntil(dispatch(env, token, env.CAMPAIGN_CONNECT_WORKFLOW));
+      }
+      if (env.CAMPAIGN_FOLLOWUP_WORKFLOW && h === 15) {
+        ctx.waitUntil(dispatch(env, token, env.CAMPAIGN_FOLLOWUP_WORKFLOW));
+      }
     }
   },
 

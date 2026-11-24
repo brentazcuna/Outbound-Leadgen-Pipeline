@@ -59,6 +59,9 @@ _RUN_DATE_IDX, _SCRAPED_IDX = 0, 3
 # the single source and a reorder there moves both.
 _GENERATED_RANGE = "A2:O"
 _STATUS_IDX, _GENERATED_IDX = 1, 14
+# Cycle_Status of a hand-written triage note (breaker-triage skill). Not a cycle:
+# ran_today_utc skips it. Compared upper-cased, so "triage"/"Triage" also match.
+TRIAGE_STATUS = "TRIAGE"
 
 # Trailing OK cycles the survivor median is taken over, and the minimum usable
 # history before pacing engages at all. Same fail-open convention as the scrape
@@ -330,6 +333,9 @@ def ran_today_utc() -> bool:
     CI) day. Guards main.daily() against a SECOND same-day cycle when the
     Cloudflare dispatcher and daily_cycle.yml's GitHub-cron backstop both fire.
 
+    TRIAGE rows are skipped: a hand-written triage note is not a cycle and must
+    never make the guard think today's cycle already ran [2026-09-26].
+
     Compares column A (run_date), which append() writes as datetime.now().date()
     -- the runner's UTC day on CI -- against date.today(), the SAME clock, so
     guard and write never disagree by timezone. Both daily fires land on one UTC
@@ -350,8 +356,19 @@ def ran_today_utc() -> bool:
     today = date.today().isoformat()
     for row in reversed(rows):
         run_date = str(row[_RUN_DATE_IDX]).strip() if row and row[_RUN_DATE_IDX:] else ""
-        if run_date:
-            return run_date == today
+        if not run_date:
+            continue
+        # [2026-09-26] A hand-written TRIAGE row is NOT a cycle. Counting it made
+        # the guard read "already ran today" whenever a triage note was logged
+        # after 00:00 UTC but before that day's cycle -- silently skipping the
+        # only cycle of the day (the breaker-triage skill tells every session to
+        # append one). Skip it and keep scanning to the newest CYCLE row. Only
+        # TRIAGE is excluded: main.daily writes OK/FAILED, and a same-day FAILED
+        # cycle still blocks a second fire, exactly as before.
+        status = str(row[_STATUS_IDX]).strip().upper() if len(row) > _STATUS_IDX else ""
+        if status == TRIAGE_STATUS:
+            continue
+        return run_date == today
     return False
 
 

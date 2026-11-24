@@ -2,10 +2,14 @@ name: Auto-connect LIVE (T3 step 4 - SENDS invites)
 # SENDS real LinkedIn connection requests from the selected ready pool. Gated by
 # TWO fail-closed checks inside auto_connect.run(dry_run=False):
 #   1. the `autosend_connect` Config flag must be TRUE (defaults FALSE), and
-#   2. each pick's account must be in ALLOWED_LIVE_ACCOUNTS (Brent testing only;
-#      Derek's real account is held back until decided).
-# With the flag OFF (its default) this is a no-op. daily_cap comes from the input
-# (start at 1 = the vertical slice), then raise to 5. Manual dispatch only.
+#   2. each pick's account must be in ALLOWED_LIVE_ACCOUNTS (Brent testing,
+#      Derek, Adam -- see src/auto_connect.py).
+# With the flag OFF (its default) this is a no-op. Per-account caps come from the
+# Accounts tab's Connect_Daily_Cap; the daily_cap input is only the blank-cell
+# fallback. Dispatched by the Cloudflare Worker (even UTC hours) or by hand.
+# Free-tier accounts send no note and visit the profile; up to
+# connect_max_per_wake invites/account/wake (Config, default 1) with a 2-3 min
+# pause between rounds -- keep timeout-minutes above that pause.
 on:
   workflow_dispatch:
     inputs:
@@ -42,7 +46,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # AUTOSEND_CAP is the GLOBAL DEFAULT (3) for an account with no
           # per-account override; per-account invite ceilings live on the Accounts
-          # tab (Connect_Daily_Cap: Brent 9, Derek 3, Adam 5) and are resolved in
+          # tab (Connect_Daily_Cap -- read the tab for live values) and are resolved in
           # auto_connect.run. Scheduled runs supply no input -> 3; manual dispatch
           # uses the input (also 3).
           AUTOSEND_CAP: ${{ inputs.daily_cap || '3' }}

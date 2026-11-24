@@ -71,7 +71,7 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
                          ver_enabled=True, undecided=0, pipeline_on=True,
                          breaker="", gen_summary=None,
                          inject_scoring=None, inject_generation=None,
-                         raw_items=None):
+                         raw_items=None, icp_run=None):
     """Run main.daily() with all stages mocked. `inject` (or None) is called
     inside a mocked stage to simulate Sheets retry pressure. `b1=True` makes the
     mocked verifier trip B1 (a breaker that latches without crashing).
@@ -116,6 +116,8 @@ def run_daily_capturing(inject, *, b1=False, lanes=None, gen_enabled=True,
     main.config_mod.load = lambda: _Cfg()
     main.queue_sync.run = lambda: {"unresolved": [], "consistency_flags": [],
                                    "scored_updated": 0, "undecided": undecided}
+    # Auto ICP non-replier lane: off unless a test supplies its own run().
+    main.icp_autoconnect.run = icp_run or (lambda cfg: {"disabled": True})
 
     # Lanes are data now: patch LANES, not TIER1/TIER2. b7_ceiling() derives from
     # whatever we put here, so a 1-query lane at maxPosts 20 gives a ceiling of
@@ -957,6 +959,34 @@ check("R #282: the diagnostic notes are still present (truncated), not "
       "replaced by the marker",
       "P35 mirror exceptions:" in _r_notes
       and not _r_notes.startswith("cost_per_post partial"), _r_notes[:40])
+
+# --- Auto ICP non-replier connect lane inside daily() (Derek 2026-09-30) -----
+# The lane must be fail-soft: a top-level raise alerts and notes, and the cycle
+# still logs OK and exits normally. And a lane that stamped rows reports them.
+def _icp_raises(cfg):
+    raise RuntimeError("sheets outage in icp lane")
+
+
+_ia, _ialerts, _iexit = run_daily_capturing(inject=None, icp_run=_icp_raises)
+check("ICP lane: a top-level raise does NOT fail the cycle (status OK)",
+      _ia.get("cycle_status") == "OK", str(_ia.get("cycle_status")))
+check("ICP lane: a top-level raise does NOT make daily() exit non-zero", _iexit is None, str(_iexit))
+check("ICP lane: a top-level raise alerts with its own subject",
+      any(s == "ICP auto-connect lane FAILED" for s, _ in _ialerts), str(_ialerts))
+check("ICP lane: a top-level raise is written to the Run_Log notes",
+      "icp auto-connect FAILED: RuntimeError" in _ia.get("notes", ""), _ia.get("notes", ""))
+
+_ib, _ibalerts, _ = run_daily_capturing(inject=None, icp_run=lambda cfg: {
+    "days": 4, "stamped": 2, "by_rank": main.icp_autoconnect.Counter({1: 1, 2: 1}),
+    "by_account": main.icp_autoconnect.Counter({"Derek Luebbe": 2}), "errors": [], "stamped_rows": [540, 413]})
+check("ICP lane: stamped rows are reported in the Run_Log notes",
+      "icp auto-connect: 2 stamped ready (r1 x1, r2 x1; Derek x2) rows [540, 413]" in _ib.get("notes", ""),
+      _ib.get("notes", ""))
+check("ICP lane: a clean stamping run raises no ICP alert",
+      not any("ICP" in s for s, _ in _ibalerts), str(_ibalerts))
+_ic, _, _ = run_daily_capturing(inject=None)
+check("ICP lane: a disabled/idle lane adds nothing to the notes",
+      "icp auto-connect" not in _ic.get("notes", ""), _ic.get("notes", ""))
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

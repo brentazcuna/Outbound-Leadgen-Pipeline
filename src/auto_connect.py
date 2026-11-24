@@ -16,6 +16,9 @@ ticket T3):
     from a V2 bridge. So a row is send-ready only once a PLAN pass has verified it
     (current KB-14.5, trimmed <cap, ranked) and stamped Connection_Status="ready".
     Old drafts are never stamped ready, so they can never be auto-sent.
+    ONE deliberate exception (Derek 2026-09-30): src/icp_autoconnect.py stamps
+    rank-1/2 non-repliers on Derek/Adam rows from a code-assembled template whose
+    only model output (the topic) is checked in code. See that module.
 
   * ONE INVITE PER PERSON. An author holds several rows (Justin is L-0453 AND
     L-0514, same provider_id); dedup is by Author_Provider_ID, and a provider
@@ -25,11 +28,18 @@ ticket T3):
     (275 chars 400'd too_many_characters on the free testing account). Free tier
     <200, Premium <300.
 
-  * 5 INVITES / ACCOUNT / ET DAY, best-ICP first.
+  * PER-ACCOUNT DAILY CAP, best-ICP first. The cap is the Accounts tab's
+    Connect_Daily_Cap per account (DAILY_INVITE_CAP is only the blank-cell
+    fallback) -- read the tab for live values; they have changed repeatedly.
+
+  * TIER DECIDES THE NOTE (2026-09-25). Premium (Derek) sends its plan-verified
+    note; free (Brent, Adam) sends NO note -- even if a draft exists -- and then
+    visits the profile. See is_premium_account / invite_message.
 """
 from __future__ import annotations
 
 import random
+import time
 from datetime import date, datetime, timedelta
 
 from . import denylist as denylist_mod
@@ -39,14 +49,16 @@ FREE_NOTE_CAP = 200
 PREMIUM_NOTE_CAP = 300
 # GLOBAL DEFAULT invite cap -- the fallback for an account with a blank
 # Connect_Daily_Cap on the Accounts tab. Per-account caps are set THERE (col L),
-# read via posting_account.load_roster() in run() and passed as caps_by_account;
-# Brent=9, Derek=3, Adam=5 as of 2026-09-12. This constant only governs an
+# read via posting_account.load_roster() in run() and passed as caps_by_account
+# (read the tab for live values -- do not restate them here; a copy here went
+# stale within two weeks). This constant only governs an
 # account with no override. Kept conservative at 3 (the 2026-09-09 value): the
 # cut to 3 was itself a misdiagnosis -- the 422 was cannot_resend_yet, a
 # per-person RESEND cooldown from sheet<->LinkedIn drift (fixed by PRs #451/#446),
 # NOT a volume throttle -- but 3 is a fine floor for an un-tuned new account.
 # Realized rate is bounded below the cap by supply, connect_spacing_minutes
-# (60-90), and <=1/account/wake x 9 piggyback wakes/day.
+# (60-90), and connect_max_per_wake per account per wake (default 1) x ~9
+# piggyback wakes/day (the Worker dispatches on even UTC hours only).
 DAILY_INVITE_CAP = 3
 READY_STATUS = "ready"
 
@@ -113,36 +125,63 @@ PREMIUM_POSTED_BY = {"derek luebbe"}
 PREMIUM_ACCOUNT_IDS: set[str] = {"eKQKCexvSMGP3V5ss9GbQQ"}
 
 
+def is_premium_account(posted_by: str, posted_by_account: str) -> bool:
+    """PURE. True for a known-premium sender (by account id, or the Posted_By
+    display-name PROXY -- see the PREMIUM_* note above). Unknown -> False (free).
+    This decides BOTH the note cap and whether a note is sent at all: premium
+    sends its plan-verified note, free sends NO note (Derek 2026-09-25). Unknown
+    resolving to free means an unclassified account sends a bare invite, never an
+    unreviewed note -- the fail-closed direction for what reaches LinkedIn."""
+    acct = (posted_by_account or "").strip()
+    name = (posted_by or "").strip().lower()
+    return acct in PREMIUM_ACCOUNT_IDS or name in PREMIUM_POSTED_BY
+
+
 def account_note_cap(posted_by: str, posted_by_account: str) -> int:
     """PURE. The connection-note character cap for the account that posted this
     row: PREMIUM_NOTE_CAP for a known-premium account, else FREE_NOTE_CAP. See
-    the PREMIUM_* proxy note above for why this keys on the display name today."""
-    acct = (posted_by_account or "").strip()
-    name = (posted_by or "").strip().lower()
-    if acct in PREMIUM_ACCOUNT_IDS or name in PREMIUM_POSTED_BY:
+    the PREMIUM_* proxy note above for why this keys on the display name today.
+    (Free accounts no longer send a note at all -- see invite_message -- so the
+    free cap now only bounds what a drafter may leave in the cell.)"""
+    if is_premium_account(posted_by, posted_by_account):
         return PREMIUM_NOTE_CAP
     return FREE_NOTE_CAP
+
+
+def invite_message(row: dict) -> str | None:
+    """PURE. The note to send with this row's invite, or None for no note.
+    Premium -> the stripped Connection_Draft. Free -> ALWAYS None, even when a
+    draft exists in the cell (Derek 2026-09-25: free accounts send blank
+    regardless). This is the ONE place the tier decides the note; the send loop
+    passes its result straight to send_invite."""
+    if not is_premium_account(row.get("Posted_By", ""), row.get("Posted_By_Account", "")):
+        return None
+    return str(row.get("Connection_Draft", "")).strip() or None
 
 
 def is_send_ready(row: dict) -> bool:
     """PURE. True iff the auto-connector may send this row's connection request:
       1. a plan pass stamped Connection_Status == "ready" (case-insensitive) --
-         THE old-draft safeguard; a bare non-blank Connection_Draft is NOT enough;
-      2. Connection_Request_Sent_Date is blank (not already invited);
-      3. Connection_Draft is non-blank; and
-      4. its length is under the account's cap.
-    (4) is a belt-and-suspenders re-check of what the plan pass should already
+         THE plan-approval safeguard, on EVERY tier; a bare non-blank
+         Connection_Draft is NOT enough;
+      2. Connection_Request_Sent_Date is blank (not already invited); and
+      3. PREMIUM ONLY: Connection_Draft is non-blank and under the premium cap.
+    Free accounts send no note (invite_message), so for them the draft is not
+    read at all -- a blank, short or over-long cell neither blocks nor sends.
+    (3) is a belt-and-suspenders re-check of what the plan pass should already
     have trimmed -- the workflow refuses to send an over-cap note even if one were
     wrongly stamped ready, since LinkedIn 400s it (T1)."""
     if str(row.get("Connection_Status", "")).strip().lower() != READY_STATUS:
         return False
     if str(row.get("Connection_Request_Sent_Date", "")).strip():
         return False
+    posted_by, acct = row.get("Posted_By", ""), row.get("Posted_By_Account", "")
+    if not is_premium_account(posted_by, acct):
+        return True
     draft = str(row.get("Connection_Draft", "")).strip()
     if not draft:
         return False
-    cap = account_note_cap(row.get("Posted_By", ""), row.get("Posted_By_Account", ""))
-    return len(draft) < cap
+    return len(draft) < account_note_cap(posted_by, acct)
 
 
 def dedup_by_provider(candidates: list[dict], invited_providers: set[str]) -> list[dict]:
@@ -228,7 +267,7 @@ def pick_batch(ordered_candidates: list[dict], sent_today: dict[str, int],
 
     The cap for an account is `caps_by_account[acct]` when present (its Accounts-
     tab Connect_Daily_Cap override), else `daily_cap` (the global default). This
-    is what makes per-account ceilings -- Brent 9, Derek 3, Adam 5 -- work off one
+    is what makes per-account ceilings (a different cap per account) work off one
     selection pass; an account absent from `caps_by_account` falls to the global
     default, so the mechanism is fail-open to the default, never to zero."""
     caps = caps_by_account or {}
@@ -288,13 +327,42 @@ def live_allowed(picks: list[dict], allowed_accounts: set[str]) -> tuple[list[di
 
 
 # ---- Spacing (mirror the poster's next_post_not_before pacing) ----
-# The daily cap bounds the DAY; spacing bounds the RATE. The live path sends at
-# most ONE invite per account per wake, and only once the account's
-# next_connect_not_before has passed, then advances that stamp by a random
-# min..max_spacing_minutes draw. So even at daily_cap=5 a single wake never
-# bursts -- 5 invites can only go out across 5 spaced wakes. Separate Config key
-# from the poster's next_post_not_before so connecting and posting pace
-# independently.
+# The daily cap bounds the DAY; two gates bound the RATE:
+#   * BETWEEN wakes -- next_connect_not_before, checked ONCE per account at the
+#     START of the wake. An account whose stamp has not passed sends nothing
+#     this wake; one whose stamp has passed may send its per-wake quota.
+#   * WITHIN a wake -- connect_max_per_wake (Config, default 1, clamped 1..3)
+#     caps sends per account, sent in ROUNDS (each account's 1st pick, then
+#     each account's 2nd, ...) with one random WAKE_ROUND_PAUSE_SECONDS pause
+#     between rounds. One pause per round, not per invite, so 3 accounts x 2
+#     rounds is a single ~2-3 min pause, well inside the job's 15-min timeout.
+# After every send the stamp is advanced by a random connect-spacing draw, in
+# the sheet AND in the in-memory Config (see _execute_sends). Before 2026-09-25
+# the in-memory copy was never updated, so the between-wakes check read a
+# start-of-wake value and the `sent_accounts` set was the ONLY in-wake brake --
+# a stale check that would have let a whole day's cap burst in seconds had that
+# set been removed. Separate Config key from the poster's next_post_not_before
+# so connecting and posting pace independently.
+WAKE_ROUND_PAUSE_SECONDS = (120, 180)
+MAX_PER_WAKE_CEILING = 3
+
+
+def plan_rounds(picks: list[dict], max_per_wake: int) -> list[list[dict]]:
+    """PURE. Split `picks` (best-first) into send ROUNDS: round k holds each
+    account's k-th pick, in `picks` order, for k < max_per_wake. Picks beyond an
+    account's quota are dropped (they wait for a later wake). max_per_wake is
+    clamped to 1..MAX_PER_WAKE_CEILING here too, so a bad caller value can never
+    widen a burst. Empty rounds are never returned."""
+    quota = min(max(int(max_per_wake), 1), MAX_PER_WAKE_CEILING)
+    rounds: list[list[dict]] = [[] for _ in range(quota)]
+    taken: dict[str, int] = {}
+    for p in picks:
+        acct = str(p.get("Posted_By_Account", "")).strip()
+        k = taken.get(acct, 0)
+        if k < quota:
+            rounds[k].append(p)
+            taken[acct] = k + 1
+    return [r for r in rounds if r]
 def next_connect_key(account_id: str) -> str:
     """PURE. The Config key holding an account's next-invite-not-before stamp.
     Always suffixed by account (no bare-key fallback -- the auto-connector is new,
@@ -325,6 +393,100 @@ def is_spaced_out(nnb: datetime | None, now: datetime) -> bool:
     return nnb is None or now >= nnb
 
 
+def _execute_sends(to_send: list[dict], summary: dict, *, raw: dict,
+                   spacing: tuple[int, int], max_per_wake: int,
+                   client_factory, write_sent, write_already_invited, set_stamp,
+                   clock, sleep, rng) -> None:
+    """The LIVE send loop, with every side effect injected so it is testable
+    without Unipile or the sheet (run() wires the real ones). Mutates `summary`.
+
+    1. BETWEEN-WAKES GATE, once per account, at wake start: an account whose
+       next_connect_not_before (read from `raw`) has not passed sends nothing.
+    2. ROUNDS (plan_rounds): up to `max_per_wake` per account; one random
+       WAKE_ROUND_PAUSE_SECONDS `sleep` before each round after the first.
+    3. Per pick: send_invite with invite_message(p) -- the note on premium,
+       None on free. On success: write the send date + status, then advance the
+       spacing stamp from a FRESH clock() in the sheet AND in `raw` (the
+       stale-check fix). Then, FREE ONLY, visit the profile (get_user
+       notify=True); a visit failure is counted and printed, never alerted and
+       never undoes the send.
+    Fail-soft per pick, exactly as before: an already-invited 422 marks the row
+    terminal; any other exception is recorded in summary["errors"]."""
+    summary.setdefault("skipped_spacing", 0)
+    for k in ("sent_with_note", "sent_no_note", "profile_visits", "profile_visit_errors"):
+        summary.setdefault(k, 0)
+    start = clock()
+    gate_open: dict[str, bool] = {}
+    eligible: list[dict] = []
+    for p in to_send:
+        acct = str(p.get("Posted_By_Account", "")).strip()
+        if acct not in gate_open:
+            nnb = parse_not_before(raw.get(next_connect_key(acct), ""))
+            gate_open[acct] = is_spaced_out(nnb, start)
+            if not gate_open[acct]:
+                print(f"SPACED (not before {nnb}) acct={acct}: nothing from this account this wake")
+        if gate_open[acct]:
+            eligible.append(p)
+        else:
+            summary["skipped_spacing"] += 1
+    rounds = plan_rounds(eligible, max_per_wake)
+    summary["skipped_spacing"] += len(eligible) - sum(len(r) for r in rounds)
+    min_min, max_min = spacing
+    for i, rnd in enumerate(rounds):
+        if i > 0:
+            pause = rng.uniform(*WAKE_ROUND_PAUSE_SECONDS)
+            print(f"PAUSE {pause:.0f}s before round {i + 1} of {len(rounds)}")
+            sleep(pause)
+        for p in rnd:
+            acct = str(p.get("Posted_By_Account", "")).strip()
+            provider = str(p.get("Author_Provider_ID", "")).strip()
+            note = invite_message(p)
+            try:
+                client = client_factory(acct)
+                client.send_invite(provider, message=note)
+                sent_at = clock()
+                stamp = sent_at.isoformat(timespec="seconds")
+                write_sent(p, stamp)
+                nxt = (sent_at + timedelta(minutes=rng.uniform(min_min, max_min))).isoformat(timespec="seconds")
+                key = next_connect_key(acct)
+                set_stamp(key, nxt)
+                raw[key] = nxt  # keep the in-memory Config truthful (stale-check fix)
+                summary["sent"] += 1
+                summary["sent_with_note" if note else "sent_no_note"] += 1
+                print(f"SENT row {p['_sheet_row']} {p.get('Author_Name','')!r} acct={acct} at {stamp} "
+                      f"({'note ' + str(len(note)) + 'ch' if note else 'no note'}); next not before {nxt}")
+            except Exception as exc:  # noqa: BLE001 - fail-soft per pick, must never halt the batch
+                # LinkedIn as truth (#446): a cannot_resend_yet is TERMINAL, not an
+                # error to retry. Mark the row skipped so is_send_ready drops it --
+                # otherwise it stays `ready`, is re-picked every wake, 422s forever,
+                # alerts every run, and burns this account's daily slot (#442). No
+                # send date is written (cannot_resend_yet is a cooldown, not proof of
+                # a currently-pending invite). If the mark-skipped write itself fails,
+                # fall through to the normal error path so nothing is lost silently.
+                if is_already_invited_error(str(exc)):
+                    try:
+                        write_already_invited(p)
+                        summary["skipped_already_invited"] = summary.get("skipped_already_invited", 0) + 1
+                        print(f"SKIPPED (cannot_resend_yet, terminal) row {p['_sheet_row']} "
+                              f"{p.get('Author_Name','')!r} acct={acct}")
+                        continue
+                    except Exception as exc2:  # noqa: BLE001 - the mark failed; report both, never lose it
+                        exc = RuntimeError(f"cannot_resend_yet, and failed to mark row skipped: {exc2}")
+                summary["errors"].append((p["_sheet_row"], f"{type(exc).__name__}: {exc}"))
+                print(f"ERROR row {p['_sheet_row']}: {exc}")
+                continue
+            # Profile visit AFTER a successful free-tier send (Derek 2026-09-25).
+            # Separate try: the invite is already sent and logged, so a visit
+            # failure is counted + printed only -- no alert, no rollback.
+            if note is None:
+                try:
+                    client.get_user(provider, notify=True)
+                    summary["profile_visits"] += 1
+                except Exception as vexc:  # noqa: BLE001 - a missed visit must never fail the send
+                    summary["profile_visit_errors"] += 1
+                    print(f"VISIT FAILED row {p['_sheet_row']} acct={acct}: {vexc}")
+
+
 def run(cfg=None, *, dry_run: bool = True, daily_cap: int = DAILY_INVITE_CAP) -> dict:
     """I/O orchestrator. Reads the Engagement Log, runs `select`, and either
     LOGS the picks (dry_run, the default) or SENDS them (dry_run=False).
@@ -335,8 +497,10 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = DAILY_INVITE_CAP) ->
 
     LIVE (dry_run=False): TWO independent gates, both fail-closed --
       1. `cfg.autosend_connect` must be TRUE (Config flag, defaults FALSE); and
-      2. each pick's account must be in ALLOWED_LIVE_ACCOUNTS (Brent testing +
-         Derek, both cleared for connection requests as of 2026-09-10).
+      2. each pick's account must be in ALLOWED_LIVE_ACCOUNTS (Brent testing,
+         Derek, and Adam are cleared for connection requests).
+    Sends go through _execute_sends: tier-based note, rounds of up to
+    connect_max_per_wake per account, fresh-clock stamps.
     A pick that clears both is sent via `send_invite` and its
     Connection_Request_Sent_Date + Connection_Status logged. Fail-soft per pick
     (one bad invite is caught, recorded, alerted; the loop continues), same
@@ -378,10 +542,11 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = DAILY_INVITE_CAP) ->
               f"{sel['after_dedup']} after dedup, sent_today={sel['sent_today']}, "
               f"would send {len(picks)} (cap {daily_cap}/account/ET-day):")
         for p in picks:
-            note = str(p.get("Connection_Draft", "")).strip()
+            note = invite_message(p)
             print(f"  row {p['_sheet_row']} {p.get('Author_Name','')!r} "
                   f"acct={p.get('Posted_By_Account','')} "
-                  f"provider={p.get('Author_Provider_ID','')} note={len(note)}ch")
+                  f"provider={p.get('Author_Provider_ID','')} "
+                  f"{'note=' + str(len(note)) + 'ch' if note else 'no note + profile visit'}")
         return {
             "dry_run": True, "ready_candidates": sel["ready_candidates"],
             "after_dedup": sel["after_dedup"], "sent_today": sel["sent_today"],
@@ -407,63 +572,34 @@ def run(cfg=None, *, dry_run: bool = True, daily_cap: int = DAILY_INVITE_CAP) ->
 
     from . import config as _config_mod
     from .unipile import UnipileClient
-    min_min, max_min = cfg.connect_spacing_minutes if cfg is not None else (120, 240)
-    raw = getattr(cfg, "raw", {}) or {}
-    sent_accounts: set[str] = set()  # SPACING gate A: at most ONE invite/account/wake
-    for p in to_send:
-        acct = str(p.get("Posted_By_Account", "")).strip()
-        if acct in sent_accounts:
-            summary["skipped_spacing"] += 1
-            print(f"SPACED (already sent 1 this wake) row {p['_sheet_row']} acct={acct}")
-            continue
-        # SPACING gate B: this account's next-invite-not-before must have passed.
-        nnb = parse_not_before(raw.get(next_connect_key(acct), ""))
-        if not is_spaced_out(nnb, now):
-            summary["skipped_spacing"] += 1
-            print(f"SPACED (not before {nnb}) row {p['_sheet_row']} acct={acct}")
-            continue
-        provider = str(p.get("Author_Provider_ID", "")).strip()
-        note = str(p.get("Connection_Draft", "")).strip() or None
-        try:
-            UnipileClient(acct).send_invite(provider, message=note)
-            sheets.verify_engagement_schema_fresh(eng_schema)
-            stamp = now.isoformat(timespec="seconds")
-            sheets.update_values(eng_schema.cell("Connection_Request_Sent_Date", p["_sheet_row"]), [[stamp]])
-            sheets.update_values(eng_schema.cell("Connection_Status", p["_sheet_row"]), [["Request sent (auto)"]])
-            # Advance the spacing stamp: next invite from THIS account not before
-            # now + a random min..max_spacing_minutes draw (reuses the poster's
-            # min/max_spacing_minutes Config keys).
-            nxt = now + timedelta(minutes=random.uniform(min_min, max_min))
-            _config_mod.set_value(
-                next_connect_key(acct), nxt.isoformat(timespec="seconds"),
-                note="Auto-connect spacing: next invite not before (orchestrator-managed).",
-            )
-            sent_accounts.add(acct)
-            summary["sent"] += 1
-            print(f"SENT row {p['_sheet_row']} {p.get('Author_Name','')!r} acct={acct} at {stamp}; "
-                  f"next not before {nxt.isoformat(timespec='seconds')}")
-        except Exception as exc:  # noqa: BLE001 - fail-soft per pick, must never halt the batch
-            # LinkedIn as truth (#446): a cannot_resend_yet is TERMINAL, not an
-            # error to retry. Mark the row skipped so is_send_ready drops it --
-            # otherwise it stays `ready`, is re-picked every wake, 422s forever,
-            # alerts every run, and burns this account's daily slot (#442). No
-            # send date is written (cannot_resend_yet is a cooldown, not proof of
-            # a currently-pending invite). If the mark-skipped write itself fails,
-            # fall through to the normal error path so nothing is lost silently.
-            if is_already_invited_error(str(exc)):
-                try:
-                    sheets.verify_engagement_schema_fresh(eng_schema)
-                    sheets.update_values(
-                        eng_schema.cell("Connection_Status", p["_sheet_row"]),
-                        [[ALREADY_INVITED_STATUS]])
-                    summary["skipped_already_invited"] = summary.get("skipped_already_invited", 0) + 1
-                    print(f"SKIPPED (cannot_resend_yet, terminal) row {p['_sheet_row']} "
-                          f"{p.get('Author_Name','')!r} acct={acct}")
-                    continue
-                except Exception as exc2:  # noqa: BLE001 - the mark failed; report both, never lose it
-                    exc = RuntimeError(f"cannot_resend_yet, and failed to mark row skipped: {exc2}")
-            summary["errors"].append((p["_sheet_row"], f"{type(exc).__name__}: {exc}"))
-            print(f"ERROR row {p['_sheet_row']}: {exc}")
+    spacing = cfg.connect_spacing_minutes if cfg is not None else (120, 240)
+    max_per_wake = cfg.connect_max_per_wake if cfg is not None else 1
+    raw = getattr(cfg, "raw", None)
+    if raw is None:
+        raw = {}
+
+    def _write_sent(p: dict, stamp: str) -> None:
+        sheets.verify_engagement_schema_fresh(eng_schema)
+        sheets.update_values(eng_schema.cell("Connection_Request_Sent_Date", p["_sheet_row"]), [[stamp]])
+        sheets.update_values(eng_schema.cell("Connection_Status", p["_sheet_row"]), [["Request sent (auto)"]])
+
+    def _write_already_invited(p: dict) -> None:
+        sheets.verify_engagement_schema_fresh(eng_schema)
+        sheets.update_values(eng_schema.cell("Connection_Status", p["_sheet_row"]),
+                             [[ALREADY_INVITED_STATUS]])
+
+    def _set_stamp(key: str, value: str) -> None:
+        _config_mod.set_value(
+            key, value,
+            note="Auto-connect spacing: next invite not before (orchestrator-managed).",
+        )
+
+    _execute_sends(
+        to_send, summary, raw=raw, spacing=spacing, max_per_wake=max_per_wake,
+        client_factory=UnipileClient, write_sent=_write_sent,
+        write_already_invited=_write_already_invited, set_stamp=_set_stamp,
+        clock=now_et, sleep=time.sleep, rng=random,
+    )
 
     if summary["errors"]:
         run_log.alert(

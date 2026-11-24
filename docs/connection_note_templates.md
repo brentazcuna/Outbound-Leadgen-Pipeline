@@ -1,35 +1,59 @@
-# Connection-note templates (static, Derek-approved 2026-09-10; greeting punctuation per Brent 2026-09-12)
+# Contextual connection-note rules (Derek-approved 2026-09-22)
 
-Static connection notes for the auto-connect lane. **Fully static:** the only
-fill is `{first_name}`. The wording is **Derek's own** (supplied 2026-09-10).
-Note 3 is his text trimmed only to fit Brent's free-account cap (see Caps). We
-are never cold at the connect step -- we were already exchanging comments -- so
-the notes lead with that.
+Connection notes are short, factual continuations of a real post, comment, or
+reply. Personalize each note with **one brief topic drawn from the row's actual
+context**. Do not summarize the entire exchange, invent common ground, or turn
+the note into a pitch.
 
-**No sign-off.** Derek's `— Brent` / `— Derek` at the end of each message was
-just his label to tell Brent which version was which (2026-09-10); it is NOT
-part of the note and is not included. With the sign-off gone, the prospect note
-is the SAME text whether Brent or Derek sends it (the sign-off was the only
-difference), so there is one prospect note (1/2) plus the Brent->Derek's-network
-note (3).
+## Approved message shapes
 
-## Which note to use — static template for ALL (Derek 2026-09-11)
+### Replier lane
 
-**Use the matching static template below for every connection request** — whether
-or not the person replied to our comment. Fill `{first_name}` only and route by
-`Posted_By` (see Routing).
+Use one of these shapes when the author replied to our comment:
 
-Derek decided (2026-09-11, via Brent) that he wants his static wording used across
-the board, so the earlier **two-tier rule is RETIRED**: do NOT personalize the
-connection note from the exchange or from their post, even on a strong reply. The
-KB-14.5 personalized bridge is no longer a connection-note path.
+> Hi {first_name}, I enjoyed our exchange about {brief_topic}. I'd like to connect.
 
-(The *reply* is still personalized per V2/V2.1 — this rule governs only the
-connection-request message.)
+> Hi {first_name}, I appreciated our exchange about {brief_topic}. I'd like to connect and learn more about your work.
+
+When the reply describes how a practice developed, this concise variation is
+also allowed:
+
+> Hi {first_name}, I enjoyed hearing how {brief_detail}. I'd like to connect and learn more about your work.
+
+### Proactive non-replier ICP lane
+
+Use the source post as the grounding context:
+
+> Hi {first_name}, I appreciated your post about {brief_topic}. I'd like to connect and learn more about your work.
+
+The shorter ending, `I'd like to connect.`, is also allowed.
+
+### Warm via Derek
+
+Use only when the row carries a reliable Derek-network signal:
+
+> Hi {first_name}, I appreciated your exchange with Derek about {brief_topic}. I work with Derek and would like to connect.
+
+## Context rules
+
+- `{brief_topic}` should normally be **3-8 words** and name one factual idea
+  present in the source context.
+- Replier lane: ground it in the author's reply and the exchange it continues.
+- Non-replier lane: ground it in the author's source post.
+- Warm-via-Derek lane: ground it in the documented exchange with Derek.
+- Use `enjoyed` or `appreciated` naturally. Do not cycle synonyms to manufacture
+  variety.
+- Do not claim that we share challenges, goals, or problems unless the source
+  context explicitly supports that claim.
+- **Defaults closed:** if the topic cannot be grounded reliably, leave
+  `Connection_Draft` blank for human review rather than guessing.
+
+The reply itself remains personalized per V2/V2.1. These rules govern only the
+connection-request message.
 
 ## When to draft — qualification is ACCOUNT-CONDITIONAL (Derek 2026-09-16)
 
-The above decides *which* template. This decides *whether* a connection note is
+The above decides *how* to draft. This decides *whether* a connection note is
 drafted at all in the **repliers lane** (a row where the author replied to our
 comment, `Author_Reply_ID` non-blank). It is keyed on `Posted_By`:
 
@@ -42,8 +66,8 @@ comment, `Author_Reply_ID` non-blank). It is keyed on `Posted_By`:
   reply is not substantive or the call is unclear.
 
 Scope: this governs the **repliers lane only**. The proactive non-replier lane
-(`/icp-worklist`) is unchanged (it qualifies on ICP fit). Routing, wording,
-dedup-per-person, caps, and the comma greeting are all unchanged. The send-time
+(`/icp-worklist`) still qualifies on ICP fit. Routing, dedup-per-person, caps,
+and the comma greeting are unchanged. The send-time
 stamp gate (`/connect-prep`) applies the SAME account-conditional basis, so a
 Brent/Adam row with any reply is stampable and a Derek row still needs a
 substantive reply (or an ICP basis).
@@ -56,15 +80,72 @@ there, while holding his own real identity to the higher engagement bar.
 invite volume; the per-account `Connect_Daily_Cap` (Adam = 5) and the sender's
 2–4h spacing still bound actual sends.
 
+## Which accounts actually SEND the note — tier-conditional (Derek 2026-09-25)
+
+**Only premium accounts send the note.** The auto-connector
+(`src/auto_connect.invite_message`) sends the plan-verified `Connection_Draft`
+on a **premium** account (Derek) and sends **no note at all** on a **free**
+account (Brent, Adam), even when a draft exists, then visits the author's
+profile (`get_user notify=True`). Tier is `auto_connect.is_premium_account`;
+an unknown account counts as free, so it sends a bare invite, never an
+unreviewed note.
+
+**Drafters still draft for every account.** The draft stays the record of the
+grounded topic and of the qualification decision, and the plan path depends on
+it: `/connect-prep` selects rows with a non-blank `Connection_Draft`, and
+`/icp-worklist` uses a blank draft as its "not yet handled" marker. Stopping
+drafts on free rows would strand them un-stamped. So: draft and stamp exactly
+as below on every account; know that on free accounts the text is not sent.
+(Dropping free-tier drafting would need `/connect-prep` and `/icp-worklist` to
+select on qualification instead of on the draft; not done.)
+
+## Automated non-replier lane — code drafts AND stamps (Derek 2026-09-30)
+
+`src/icp_autoconnect.py` runs at the end of every `main.daily` cycle and is the
+ONE place a connection note is stamped `ready` without a plan pass. It covers a
+deliberately narrow population:
+
+- `Posted_By_Account` is Derek's or Adam's account id. **Brent's account is
+  excluded** (by id, in `ELIGIBLE_ACCOUNT_IDS`).
+- Our comment is `auto_connect_nonreplier_days`+ ET days old (Config, default 4,
+  `0` = off), the author has NOT replied, and the row has no connection draft,
+  status, or send date.
+- The person has no connection draft, status, send date, or captured reply on
+  ANY row, and is not on the Do_Not_Comment denylist. One row per person.
+- **Rank 1 or 2 ICP fit, decided in code (no model):** the scoring stage's top
+  F1 tier for the rubric that scored the post (V2: 45 or 30; v7: 20; a blank
+  version is a pre-column v7 row) with `ICP_Unverified = No`, AND a headline
+  keyword match. Rank 1: superintendent, head of school, headmaster/mistress,
+  (executive) headteacher. Rank 2: an assistant/deputy/area/community version
+  of those, principal, chief academic officer, directors of curriculum /
+  instruction / teaching and learning / literacy / academics / professional
+  learning / school improvement, or an executive director with a district
+  marker. Any vendor or consulting term in the headline, or a
+  former/retired/aspiring qualifier attached to the title, excludes it. This is
+  a PROXY for "senior leader employed by a school or district" and knowingly
+  misses leaders whose headline doesn't name the role.
+
+The note is the **proactive non-replier shape above, assembled by code**; a
+model call supplies only `{brief_topic}` (3–8 words) and code rejects the row
+unless the topic passes the mechanical rules here (no dash, question, link,
+HuddleUp, markdown) and shares at least one content word with the post (a
+grounding proxy, not a proof). A row that fails any check is skipped, never
+rewritten. The account-conditional reply rules above do not apply: this lane
+only ever sees non-repliers. On Adam's (free) account the invite still goes out
+without the note.
+
+The plan passes (`/icp-worklist`, `/connect-prep`) must not re-draft or re-stamp
+rows this lane stamped; their `Strategy_Note` carries an "Auto ICP lane" tag.
+
 ## Caps (LinkedIn-enforced, T1-verified)
 
 - Brent = **free** account -> note must be **<200 chars**.
 - Derek = **Premium** -> **<300 chars**.
-- The prospect note (1/2) is ~158 as written. Note 3 as Derek first wrote it was
-  **214** -> over the 200 cap -> a live 422 (the T1 failure mode), so it is
-  trimmed to ~185 with headroom for long first names. Beyond that `/connect-prep`
-  trims under cap, never mid-sentence. (Counts are ~1 char lower than the
-  original em-dash wording; see the change log.)
+- Prefer **<200 chars for every account** so the same draft remains safe if
+  routing changes. Derek's Premium account permits <300, but that is headroom,
+  not a target.
+- If a grounded draft exceeds its account cap, shorten the topic or use the
+  shorter approved ending. Never truncate mid-sentence.
 
 ## No em dash in the greeting (Brent 2026-09-12)
 
@@ -75,50 +156,125 @@ This realigns the notes with our standard `no-ai-tells` habit
 (`core.BANNED_DASH_RE`) — AI overuses em dashes, so they read as a tell.
 
 `/connect-prep` and the drafters (`/draft-inbound`, `/icp-worklist`,
-`/process-replies`) must **NOT** re-introduce the em dash; a comma follows the
+`/process-replies`) must **NOT** introduce an em or en dash; a comma follows the
 first name. (The auto-connect send path applies no dash guard, so whatever the
-template says here is what goes out — the punctuation lives here, not in code.)
+draft says here is what goes out.)
 
-## Mechanical (all three)
+## Mechanical (all shapes)
 
 No markdown (LinkedIn renders literally), no pitch, no link, **HuddleUp never
-named**. No em dash — the greeting takes a comma (above). Wording is Derek's
-(greeting punctuation per Brent 2026-09-12); do not otherwise "improve" it.
+named**. No question, sign-off, or meeting ask. No em/en dash. The greeting is
+`Hi {first_name}, ...`. Keep the note to two short sentences when practical.
 
-## The templates ({first_name} is the only fill)
-
-### 1 / 2. Prospect note -- Brent OR Derek sending  (free <200 / Premium <300)  [verbatim, same text either sender]
-
-> Hi {first_name}, we were exchanging comments, and I thought I'd reach out here and connect since it seems like we're trying to solve some of the same problems.
-
-### 3. Brent -> a connection of Derek's  (free, <200)  [trimmed to fit cap]
-
-> Hi {first_name}, I saw your exchange with Derek Luebbe in the comments and thought I'd connect. I work with Derek, and it seems like we're all thinking about some of the same challenges.
-
-_Derek's original note 3 (214 chars with the em-dash greeting, over cap) for
-reference:_ "Hi {first_name} — I saw the exchange you were having with Derek
-Luebbe in the comments and thought I'd reach out and connect. I work with Derek.
-It seems like we're all thinking about some of the same challenges."
-
-## Routing (which template for a row)
+## Routing (which shape for a row)
 
 - `Posted_By` is Brent AND the row carries a reliable **Derek's-network** signal
-  (a warm-via-Derek row) -> template **3**.
-- Otherwise (Brent or Derek sending to their own prospect) -> the **prospect
-  note (1/2)** -- same text either way.
+  (a warm-via-Derek row) -> use **Warm via Derek**.
+- An author replied to our comment -> use **Replier lane**.
+- An ICP-qualified author has not replied -> use **Proactive non-replier ICP
+  lane**.
 
 **Fallback:** network distance in the sheet is relative to the SENDING account,
-not Derek's, so "in Derek's network" is not knowable from distance alone. Absent
-an explicit Derek's-network signal on the row, **default to the prospect note
-(1/2)** -- never guess membership to reach for template 3.
+not Derek's, so "in Derek's network" is not knowable from distance alone. Never
+guess membership to use the warm-via-Derek shape.
 
 ## Wiring note
 
-`{first_name}` is the only fill key -- align it to whatever `/connect-prep` /
-`/draft-inbound` actually substitute (the fill key, not the display) at wiring
-time.
+`{first_name}`, `{brief_topic}`, and `{brief_detail}` describe drafting inputs;
+they are not literal tokens to send. The plan-usage drafter writes the completed
+note to `Connection_Draft`, and `/connect-prep` verifies it before stamping it
+ready.
 
 ## Change log
+
+### Patch 5 — automated rank-1/2 non-replier lane stamps without a plan pass (2026-09-30)
+
+**Gap identified:** Owner-directed change. Derek asked that ICP rank-1/2
+authors we commented on from his or Adam's account, who have not replied after
+4 days, get a connection note drafted and stamped ready automatically each
+daily cycle. Triggering case: the 2026-09-29/30 manual passes left rank-1
+superintendents unreached for weeks (e.g. Engagement Log rows 540 Tony
+Watlington, 413 Brian Graham, 539 Krish Mohip, commented 2026-09-04..10)
+because only a manual `/icp-worklist` run could reach them.
+**Resolution:** New section "Automated non-replier lane" above; code in
+`src/icp_autoconnect.py`, wired as the last, fail-soft step of `main.daily`;
+Config `auto_connect_nonreplier_days` (default 4, 0 disables, malformed = off).
+**Rejected alternatives:** (a) a model call to judge ICP fit: rejected by Derek
+in favour of the scoring F1 tier plus a headline keyword rule, which is free
+and deterministic; (b) let the model write the whole note: rejected, the note
+is a fixed template and the model supplies only the topic, checked in code;
+(c) run in the `generate-replies` wake so a paused pipeline doesn't stop it:
+Derek chose the daily cycle, so this lane pauses with `pipeline_enabled`;
+(d) include Brent: excluded by Derek.
+**Verified blast radius:** Class 3 for outreach, none for scoring/comments.
+It narrows `auto_connect`'s "send only plan-verified notes" safeguard for
+exactly this population. Read-only preview against the live sheet on
+2026-09-30: the first cycle after merge would stamp 19 people (8 rank 1,
+11 rank 2; 17 Derek, 2 Adam), all commented 20–47 days earlier; each was
+checked by hand and two rule fixes came out of that preview (a "Principal
+School Counselor" brand false positive excluded; blank-version v7 rows
+admitted). Sending is still bounded by `autosend_connect`, the account
+allowlist, and each account's `Connect_Daily_Cap`.
+**Location:** new section "Automated non-replier lane"; this entry. Code:
+`src/icp_autoconnect.py`, `src/config.py`, `src/main.py`,
+`prompts/icp_connect_topic_system.md`; tests `test_icp_autoconnect.py`,
+`tests_main_integration.py`; docstring in `src/auto_connect.py`; commands
+`/icp-worklist`, `/connect-prep`.
+**Deployment status:** Documentation and code on branch
+`feat/auto-icp-nonreplier-connect` — NOT deployed.
+
+### Patch 4 — free-tier accounts send no note; profile visit after the invite (2026-09-25)
+
+**Gap identified:** Owner-directed change, not a defect fix. Derek asked that
+free-tier accounts (Brent, Adam) send connection requests with no personalized
+note and visit the profile after sending, while premium (Derek) keeps sending
+its note. Context: a free LinkedIn seat may drop invite notes or cap them
+monthly, and nothing in the pipeline can see whether a note attached
+(`src/unipile.py send_invite` docstring; the T1 "does the note attach?" check
+has no recorded result).
+**Resolution:** Tier decides the note at SEND time, in one place
+(`auto_connect.invite_message`): premium sends the draft, free sends none, even
+if a draft exists, and a free-tier send is followed by a notified profile
+visit. `is_send_ready` still requires the `ready` stamp on every tier; the
+draft/length guard now binds on premium only. The drafting and stamping rules
+in this doc are unchanged, for the reason in the "Which accounts actually SEND
+the note" section.
+**Rejected alternatives:** (a) stop drafting on free rows: rejected for now,
+because `/connect-prep` and `/icp-worklist` key on the draft cell, so free rows
+would never be stamped; (b) drop the `ready` gate for free rows since there is
+no note to verify: rejected, because the stamp is also the qualification and
+dedup approval, not only a note check.
+**Verified blast radius:** Changes what reaches LinkedIn on Brent and Adam:
+their invites go out bare from the first live wake after merge. No scoring,
+comment rubric, or verifier surface is touched. Existing free-row drafts stay
+in the sheet unused.
+**Location:** new section "Which accounts actually SEND the note"; this entry.
+Code: `src/auto_connect.py` (is_premium_account, invite_message,
+is_send_ready, _execute_sends), `src/unipile.py` (get_user notify).
+**Cross-surface sync:** the four plan-usage command files gain a one-line
+pointer to this section (drafting behaviour unchanged). Not a model-facing
+surface: no `check_surfaces()` dependency, no rescore, no verifier
+recalibration.
+**Deployed:** Documentation + code in the PR — NOT deployed until merged; takes
+effect on the first auto-connect wake after merge.
+
+### Patch 3 — short contextual notes replace static wording (2026-09-22)
+
+**Decision:** Replace the one-size-fits-all connection text with a short,
+source-grounded note. Replier notes name one topic from the exchange; proactive
+ICP notes name one topic from the post; reliable warm-via-Derek notes name one
+topic from that exchange. If no topic can be grounded, leave the draft blank.
+**Preserved:** account-conditional qualification, ICP qualification, sender
+routing, dedup-per-person, daily caps, ready-status gating, send spacing, and
+automation schedules are unchanged.
+**Mechanical:** no pitch, link, question, sign-off, HuddleUp mention, or em/en
+dash. Prefer <200 chars for every sender; LinkedIn's existing account-specific
+caps remain binding.
+**Cross-surface sync:** `/connect-prep`, `/icp-worklist`, `/draft-inbound`, and
+`/process-replies` now draft or validate contextual notes. The disabled billed
+pass still returns an empty `connection_draft` and cannot overwrite this path.
+**Existing drafts:** this patch governs new drafts only. It does not rewrite or
+stamp any existing sheet row.
 
 ### Patch 1 — greeting em dash -> comma (2026-09-12)
 
