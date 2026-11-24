@@ -45,7 +45,7 @@ because each one returned all 2,661 full rows. The pipeline does read Queue
 columns on their own (`QUEUE.col(...)` in auto_reply, inbound_generation,
 generation), and a `batch_get_values` of N columns paid for N full copies.
 
-**Fix (PR after #461): column projection.** A read of at most
+**Fix (PR #462): column projection.** A read of at most
 `PROJECT_MAX_COLS` (4) columns now asks D1 for just those cells
 (`json_extract(vals, '$[i]')` per column) instead of whole rows. Rows *read*
 (the billed unit) are unchanged; only the payload shrinks. Wider reads, such as
