@@ -1019,7 +1019,11 @@ def discovery_source_for_lane(lane_id: str) -> str:
 # LANE_RUBRICS/LANE_DISCOVERY) so scrape_lane_for dispatches without main.py
 # branching on lane id. FAIL-SAFE: an unmapped lane is a KEYWORD lane -- a wiring
 # slip scrapes by keyword (the live, trusted path), never silently by author URL.
-PROFILE_LANE_IDS = frozenset({"PW"})
+# The flip side of that fail-safe: a NEW author-URL lane must be added here, or
+# its URLs run as keyword searchQueries. PWC was activated at T5-4 without this
+# entry and scraped the wrong axis until 2026-11-24; tests_logic's "lane path
+# parity" check now fails any active lane whose path disagrees with its keys.
+PROFILE_LANE_IDS = frozenset({"PW", "PWC"})
 
 
 def is_profile_lane(lane_id: str) -> bool:

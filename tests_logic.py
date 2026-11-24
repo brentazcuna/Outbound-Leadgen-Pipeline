@@ -19572,6 +19572,43 @@ check("t5-4 Spraggins uses the correct VSTE slug, not the -087890130 same-name",
 check("t5 PWC lane mirrors PW mechanics (main mode, maxPosts 3)",
       _ac.PWC_LANE[2].get("profileScraperMode") == "main" and _ac.PWC_LANE[2].get("maxPosts") == 3)
 
+# PWC SCRAPE PATH [2026-11-24]. T5-4 activated PWC but PROFILE_LANE_IDS still
+# held only "PW", so is_profile_lane("PWC") was False and the lane's 8 author
+# URLs went to the KEYWORD scrape as searchQueries -- main mode and maxPosts
+# applied to a keyword search for a URL string, no own-post filter. Every
+# PWC check above was true while the lane scraped the wrong axis.
+check("PWC routing: is_profile_lane('PWC') is True (author-URL lane, not keyword)",
+      _ac.is_profile_lane("PWC"), str(_ac.PROFILE_LANE_IDS))
+# STRUCTURAL GUARD for the whole class: a lane's scrape path must agree with
+# what its second tuple element holds. A lane of LinkedIn /in/ URLs that routes
+# as keyword (this bug), or a keyword lane that routes as profile, fails here by
+# lane id -- the next watchlist arm cannot repeat it by forgetting the set.
+_path_mismatch = [
+    _ac.lane_id_of(_l) for _l, _keys, _ov in _ac.LANES
+    if _ac.is_profile_lane(_ac.lane_id_of(_l))
+    != (bool(_keys) and all("linkedin.com/in/" in str(_k) for _k in _keys))]
+check("lane path parity: every active lane of /in/ URLs is a profile lane, and "
+      "every profile lane holds /in/ URLs (no lane scrapes the wrong axis)",
+      _path_mismatch == [], str(_path_mismatch))
+_o_pwc_route = (_ac._run_profile_scrape, _ac.scrape_lane)
+try:
+    _pwc_routed = []
+    _ac._run_profile_scrape = lambda urls, overrides=None, timeout_s=1800: (
+        _pwc_routed.append(("profile", list(urls))),
+        _ac.ProfileScrapeResult(items=(), finished_at=None, runs=()))[1]
+    _ac.scrape_lane = lambda queries, overrides=None, timeout_s=1800, raw=False: (
+        _pwc_routed.append(("keyword", list(queries))),
+        _ac.ScrapeResult(items=(), finished_at=None, requested=(),
+                         first_call_counts={}, missing=(), retry_counts={},
+                         still_missing=(), runs=(), retried=False))[1]
+    _ac.scrape_lane_for(_ac.PWC_LANE[0], list(_ac.PWC_LANE[1]),
+                        overrides=dict(_ac.PWC_LANE[2]))
+    check("PWC routing: scrape_lane_for sends the live PWC lane to "
+          "_run_profile_scrape with its 8 author URLs, NOT the keyword scrape_lane",
+          _pwc_routed == [("profile", list(_ac.PWC_AUTHOR_URLS))], str(_pwc_routed))
+finally:
+    _ac._run_profile_scrape, _ac.scrape_lane = _o_pwc_route
+
 # T5-2 is_watchlist_source recognizes BOTH tags; default-closed otherwise.
 check("t5 is_watchlist_source: Watchlist Cluster -> True", _at.is_watchlist_source("Watchlist Cluster"))
 check("t5 is_watchlist_source: Profile Watchlist -> True", _at.is_watchlist_source("Profile Watchlist"))
