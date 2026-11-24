@@ -17,7 +17,9 @@ name: Sheet maintenance (manual)
 # alongside (which is what stops them drifting from what shipped), so running it
 # from a branch behind live would otherwise regress the sheet. _is_downgrade()
 # blocks any verifier_version write older than what the sheet already has, and
-# reports why instead of doing it silently.
+# reports why instead of doing it silently. The one way past it is the
+# correct_version_from input, which must name the sheet's exact current value;
+# the value written is still derived from the code (see _is_downgrade).
 #
 # The script ALSO refuses, in both modes, to touch
 # pipeline_enabled, generation_enabled, verifier_enabled, daily_post_cap or
@@ -35,6 +37,11 @@ on:
         options:
           - report
           - apply
+      correct_version_from:
+        description: "Blank normally. To CORRECT a wrong verifier_version on the sheet (a downgrade the script otherwise refuses), type the sheet's exact current value. The value written is still the code's."
+        required: false
+        default: ""
+        type: string
 jobs:
   maintain:
     runs-on: ubuntu-latest
@@ -49,6 +56,7 @@ jobs:
         run: python sheet_maintenance.py
         env:
           SHEET_MAINT_MODE: ${{ inputs.mode }}
+          SHEET_MAINT_CORRECT_VERSION_FROM: ${{ inputs.correct_version_from }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           D1_TABS: ${{ vars.D1_TABS }}
           D1_ACCOUNT_ID: ${{ secrets.D1_ACCOUNT_ID }}

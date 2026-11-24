@@ -7321,6 +7321,36 @@ try:
           == _SmConfig(raw={}).verifier_version,
           str(_sm._managed_config_targets()))
 
+    # [2026-11-25] correct_from: the one deliberate way past the downgrade
+    # guard (the sheet held verifier_v10, a version that never existed, while
+    # the code shipped v9). It must name the live value EXACTLY, and the value
+    # written is still the code-derived target.
+    _tgt = _sm._managed_config_targets()["verifier_version"]
+    check("sheet_maintenance: correct_from naming the exact live value lets a "
+          "verifier_version downgrade through",
+          not _sm._is_downgrade("verifier_version", "verifier_v10", "verifier_v9",
+                                correct_from="verifier_v10"))
+    check("sheet_maintenance: correct_from naming a DIFFERENT value still blocks "
+          "(a stale or guessed value changes nothing)",
+          _sm._is_downgrade("verifier_version", "verifier_v10", "verifier_v9",
+                            correct_from="verifier_v11")
+          and _sm._is_downgrade("verifier_version", "verifier_v10", "verifier_v9",
+                                correct_from="  "))
+    _fix_diff = _sm.report_config({"verifier_version": "verifier_v99"},
+                                  correct_from="verifier_v99")
+    check("sheet_maintenance: a named correction IS in the diff apply writes, and "
+          "the value is the CODE target, not the dispatch input",
+          _fix_diff.get("verifier_version") == _tgt, str(_fix_diff))
+    _nofix_diff = _sm.report_config({"verifier_version": "verifier_v99"},
+                                    correct_from="verifier_v98")
+    check("sheet_maintenance: a mis-named correction stays EXCLUDED from the diff",
+          "verifier_version" not in _nofix_diff, str(_nofix_diff))
+    _wf_sm = open(".github/workflows/sheet-maintenance.yml", encoding="utf-8").read()
+    check("sheet_maintenance: the workflow passes correct_version_from to the "
+          "script (an input that never reaches the env is inert)",
+          "SHEET_MAINT_CORRECT_VERSION_FROM: ${{ inputs.correct_version_from }}"
+          in _wf_sm)
+
     # --- version-scan precision. Fixtures are the ACTUAL cells from the first
     # live run (Actions run 30735485062), not invented text: 3 real declarations
     # against 14 changelog rows. The scan's whole job is telling them apart.
