@@ -264,25 +264,34 @@ class V2Api:
         return str(post_id), int(data.get("comments_counter") or 0), author_id
 
     def list_comment_replies(self, post_id: str, comment_id: str) -> list[dict]:
-        """Offset-paginated (the v2 comment routes paginate by `offset` only).
-        Stops on an empty or short page; capped at _MAX_PAGES."""
+        """CURSOR-paginated (`next_cursor`), like the other v2 lists.
+        [2026-11-24] This was offset-paginated at first, on the docs' generic
+        "use next_cursor if supported, else offset" note; the live API REJECTS
+        `offset` on this route with 400 api/invalid_parameters, "This feature
+        uses cursor for pagination" (account-health run 45382520534). Stops
+        when there is no next_cursor or a page is empty; capped at
+        _MAX_PAGES."""
         url = (f"{self._acct()}/posts/{urllib.parse.quote(post_id, safe='')}"
                f"/comments/{urllib.parse.quote(comment_id, safe='')}/replies")
-        limit, offset, out = 50, 0, []
+        out: list[dict] = []
+        cursor = None
         for _ in range(_MAX_PAGES):
-            resp = self._get(url, params={"limit": limit, "offset": offset})
+            params = {"limit": 50}
+            if cursor:
+                params["cursor"] = cursor
+            resp = self._get(url, params=params)
             if not self._ok(resp):
                 raise RuntimeError(
                     f"Unipile v2 returned {resp.status} listing replies for comment "
                     f"{comment_id} on {post_id}: {resp.text[:300]}"
                 )
-            page = _d(resp.body).get("data")
-            if not isinstance(page, list) or not page:
+            body = _d(resp.body)
+            page = body.get("data")
+            if isinstance(page, list):
+                out.extend(comment_to_v1(c) for c in page if isinstance(c, dict))
+            cursor = body.get("next_cursor") or None
+            if not cursor or not page:
                 break
-            out.extend(comment_to_v1(c) for c in page if isinstance(c, dict))
-            if len(page) < limit:
-                break
-            offset += len(page)
         return out
 
     def get_user(self, identifier: str) -> dict:

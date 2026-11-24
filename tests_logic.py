@@ -19918,20 +19918,31 @@ except RuntimeError:
     _v2_raised = True
 check("v2 resolve_post: a 200 with no id raises (never posts against a blank id)", _v2_raised)
 
-# list_comment_replies: offset pagination + conversion to the shape detection reads.
+# list_comment_replies: cursor pagination + conversion to the shape detection reads.
+# [2026-11-24] Was offset; the live API 400s on `offset` for this route
+# ("This feature uses cursor for pagination", account-health run 45382520534).
 def _v2_reply(i, author_id="ACoR", nd="FIRST_DEGREE"):
     return {"id": f"c{i}", "text": f"t{i}", "created_at": "2026-11-24T15:00:00Z",
             "author": {"id": author_id, "display_name": "Rae Plier", "profile_url": "https://li/in/rae",
                        "public_identifier": "rae", "specifics": {"network_distance": nd}}}
 _v2_pages = [[_v2_reply(i) for i in range(50)], [_v2_reply(50, author_id="ACoAUTHOR", nd="SECOND_DEGREE")]]
-_v2c, _v2t = _v2_client(_V2R(200, {"data": _v2_pages[0]}, ""), _V2R(200, {"data": _v2_pages[1]}, ""))
+_v2c, _v2t = _v2_client(_V2R(200, {"data": _v2_pages[0], "next_cursor": "CUR2"}, ""),
+                        _V2R(200, {"data": _v2_pages[1], "next_cursor": None}, ""))
 _v2reps = _v2c.list_comment_replies("POST/B64=", "CMT=1")
 check("v2 list_comment_replies: URL encodes ids under /posts/{pid}/comments/{cid}/replies",
       _v2t.calls[0]["url"] == "https://v2.test/v2/acc_TEST01/posts/POST%2FB64%3D/comments/CMT%3D1/replies",
       _v2t.calls[0]["url"])
-check("v2 list_comment_replies: offset pagination 0 then 50, stops on the short page",
-      [c["params"]["offset"] for c in _v2t.calls] == [0, 50] and len(_v2reps) == 51,
+check("v2 list_comment_replies: cursor pagination -- no cursor, then next_cursor; stops when it is absent",
+      [c["params"].get("cursor") for c in _v2t.calls] == [None, "CUR2"] and len(_v2reps) == 51,
       [c["params"] for c in _v2t.calls])
+check("v2 list_comment_replies: never sends `offset` (the live route 400s on it)",
+      all("offset" not in (c["params"] or {}) for c in _v2t.calls), [c["params"] for c in _v2t.calls])
+_v2c, _v2t = _v2_client(_V2R(200, {"data": [_v2_reply(0)], "next_cursor": "MORE"}, ""),
+                        _V2R(200, {"data": [], "next_cursor": "STILL"}, ""),
+                        _V2R(200, {"data": [], "next_cursor": None}, ""))  # spare: a loop that ignores the empty page reads it and fails BY NAME, not by stub exhaustion
+_v2reps_e = _v2c.list_comment_replies("P", "C")
+check("v2 list_comment_replies: an empty page stops the loop even if a cursor comes back",
+      len(_v2t.calls) == 2 and len(_v2reps_e) == 1, (len(_v2t.calls), len(_v2reps_e)))
 check("v2 list_comment_replies: detection.match_author_reply finds the author on the converted shape",
       (_v2_det.match_author_reply(_v2reps, "ACoAUTHOR", "") or {}).get("id") == "c50")
 _v2cap = _v2_det.capture_fields(_v2reps[50])
