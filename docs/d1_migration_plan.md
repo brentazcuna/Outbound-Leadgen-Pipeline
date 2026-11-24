@@ -1,7 +1,7 @@
 # Google Sheets → Cloudflare D1: migration plan
 
-Written 2026-11-24. Status: **phase 1 built and live-verified (Parts A and B).**
-Offline: `tests_d1_store.py` (107 PASS, 18 mutants all killed by a named FAIL).
+Written 2026-11-24. Status: **phase 1 built and live-verified (Parts A and B, on Run_Log and Queue); column projection added.**
+Offline: `tests_d1_store.py` (131 PASS; 18 + 6 mutants, each killed by a named FAIL).
 
 **First live run, 2026-11-24 (tab `VT 20261124T202642`): PASS, exit 0.**
 Against D1 database `huddleup-d1-vertical` (location hint ENAM), token scoped to
@@ -24,6 +24,57 @@ because a column read still scans and returns every full row (`vals` is one
 JSON blob per row; 204 rows read for one column). Fine at Run_Log's size; on
 Queue (2,659 rows) it should be measured before cutover, and if it matters the
 fix is server-side `json_extract` for column ranges, not a schema change.
+
+**Third live run, 2026-11-24 (tab `VT 20261124T213831`): PASS, exit 0, Part B
+on the real Queue** (`Comment_Review_Queue`, 2,661 rows × 34 cols, read-only on
+Sheets, pipeline paused). Part A 17/17 again. The copy-in took 12.7 s over 14
+requests (5,324 rows written: each row counts twice, table + primary-key
+index). All six ranges cell-for-cell equal. Latency, Sheets vs D1:
+
+| Range | Sheets | D1 (whole rows) |
+|---|---|---|
+| whole tab | 1074 ms | 2453 ms |
+| `1:1` | 782 ms | 309 ms |
+| `A:A` | 440 ms | 2017 ms |
+| `A2:C20` | 352 ms | 301 ms |
+| last 50 rows | 479 ms | 402 ms |
+| `B:B` | 474 ms | 1895 ms |
+
+Bounded reads are at parity or faster; **column reads were ~4× slower**,
+because each one returned all 2,661 full rows. The pipeline does read Queue
+columns on their own (`QUEUE.col(...)` in auto_reply, inbound_generation,
+generation), and a `batch_get_values` of N columns paid for N full copies.
+
+**Fix (PR #462): column projection.** A read of at most
+`PROJECT_MAX_COLS` (4) columns now asks D1 for just those cells
+(`json_extract(vals, '$[i]')` per column) instead of whole rows. Rows *read*
+(the billed unit) are unchanged; only the payload shrinks. Wider reads, such as
+`QUEUE.all()` (32 columns) and whole-tab reads, still fetch whole rows, so the
+whole-tab gap (~2.3×) remains. That is a payload cost that a 32-column read
+cannot avoid; if it matters at cutover, phase 3's Worker binding or phase 5's
+real tables are the levers, not this grid.
+
+**Fourth live run, 2026-11-24 (tab `VT 20261124T215146`), with projection: PASS,
+exit 0.** Part A 17/17; Queue copy-in 12.0 s; all six ranges cell-for-cell equal.
+
+| Range | Sheets | D1 before | D1 projected |
+|---|---|---|---|
+| whole tab | 1140 ms | 2453 ms | 2058 ms |
+| `1:1` | 425 ms | 309 ms | 325 ms |
+| `A:A` (Queue_ID) | 439 ms | 2017 ms | **430 ms** |
+| `A2:C20` | 448 ms | 301 ms | 333 ms |
+| last 50 rows | 430 ms | 402 ms | 421 ms |
+| `B:B` (Post_URL) | 477 ms | 1895 ms | **1360 ms** |
+
+`A:A` is now at parity. `B:B` improved by about 30% but is still ~3× Sheets,
+because Post_URL is a long string on every row: the payload is the column
+itself, which projection cannot shrink further. Rows read are unchanged (2,662
+for a column, as before). The whole-tab gap is unchanged, as expected; the
+move between runs is noise. Each figure is one run, so treat it as indicative.
+
+Write budget, measured: copying the Queue once wrote 5,324 rows against a
+100,000/day free-tier cap. Daily pipeline writes are a few hundred rows, so the
+cap is not a constraint, but a whole-tab rewrite loop would be.
 
 Measured cost implication: a cycle's worth of whole-tab reads is cheap against
 the 5M rows-read/day free tier, but latency is per *request*, not per row —
