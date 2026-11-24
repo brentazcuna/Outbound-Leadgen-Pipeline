@@ -1,0 +1,79 @@
+name: D1 tab (check / tail / copy-in / rollback copy-out / append)
+# Operates one tab's move between Google Sheets and Cloudflare D1. See
+# d1_tab.py and docs/d1_migration_plan.md ("Run_Log cutover").
+#
+#   check     read-only: Sheets rows must be an exact prefix of the D1 rows.
+#   tail      read-only: last N D1 rows, labelled by header ("latest Run_Log row").
+#   copy-in   writes D1: Sheets -> D1, verified cell for cell. Refuses while the
+#             tab is in D1_TABS (D1 is then the live copy).
+#   copy-out  writes Sheets: rollback, appends the D1-only rows below the Sheets
+#             rows. Refuses while the tab is still in D1_TABS.
+#   append    writes ONE row where the tab is routed (D1 once it is in D1_TABS).
+#             `cells` is a JSON object of Header: value. This is how a
+#             breaker-triage TRIAGE row reaches Run_Log after the cutover.
+#
+# Write modes need `confirm` = the tab name. Nothing here can make a model
+# call, scrape or post: no ANTHROPIC_API_KEY, APIFY_TOKEN or UNIPILE_* in env.
+#
+#   gh workflow run d1-tab.yml --ref master -f mode=check -f tab=Run_Log
+#   gh workflow run d1-tab.yml --ref master -f mode=append -f tab=Run_Log #     -f confirm=Run_Log -f cells='{"Cycle_Status": "TRIAGE", "<header>": "..."}'
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check | tail | copy-in | copy-out | append"
+        type: choice
+        options: [check, tail, copy-in, copy-out, append]
+        default: check
+      tab:
+        description: "Tab name"
+        default: Run_Log
+      confirm:
+        description: "For copy-in / copy-out / append: type the tab name again"
+        default: ""
+      replace:
+        description: "copy-in only: overwrite rows D1 already holds for the tab"
+        type: boolean
+        default: false
+      rows:
+        description: "tail only: how many rows"
+        default: "5"
+      cells:
+        description: 'append only: JSON object {"Header": "value", ...}'
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: d1-tab
+  cancel-in-progress: false
+
+jobs:
+  d1-tab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: d1_tab
+        # Inputs go through env, never inline into the shell line.
+        run: |
+          args=("$D1T_MODE" --tab "$D1T_TAB" --confirm "$D1T_CONFIRM" -n "$D1T_ROWS" --cells-json "$D1T_CELLS")
+          if [ "$D1T_REPLACE" = "true" ]; then args+=(--replace); fi
+          python d1_tab.py "${args[@]}"
+        env:
+          D1T_MODE: ${{ inputs.mode }}
+          D1T_TAB: ${{ inputs.tab }}
+          D1T_CONFIRM: ${{ inputs.confirm }}
+          D1T_REPLACE: ${{ inputs.replace }}
+          D1T_ROWS: ${{ inputs.rows }}
+          D1T_CELLS: ${{ inputs.cells }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          D1_TABS: ${{ vars.D1_TABS }}
+          D1_ACCOUNT_ID: ${{ secrets.D1_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.D1_API_TOKEN }}

@@ -496,5 +496,227 @@ check("http: persistent 5xx gives up after MAX_RETRIES",
       raises(lambda: hx.execute([("x", [])], idempotent=True), d1.D1Error)
       and len(sess.calls) == d1.MAX_RETRIES + 1, len(sess.calls))
 
+# ---------------------------------------------------------------- d1_tab.py
+# The cutover tool (copy-in / check / tail / rollback copy-out). Sheets is a
+# list in memory; D1 is the in-memory sqlite store.
+import d1_tab  # noqa: E402
+
+H = ["Run_ID", "Status", "Count"]
+base = [H, ["r1", "ok", "3"], ["r2", "ok", ""], ["r3", "fail", "0"]]
+more = base + [["r4", "ok", "7"], ["r5", "ok", "1"]]
+
+c = d1_tab.compare(base, base)
+check("d1_tab compare: identical tabs are identical",
+      d1_tab.identical(c) and c.first_mismatch is None, c)
+c = d1_tab.compare(base, more)
+check("d1_tab compare: D1 longer = healthy, d1_only counted, not identical",
+      d1_tab.healthy_after_cutover(c) and not d1_tab.identical(c)
+      and c.d1_only == 2 and c.sheets_only == 0, c)
+c = d1_tab.compare(more, base)
+check("d1_tab compare: rows only in Sheets = NOT healthy (split brain)",
+      not d1_tab.healthy_after_cutover(c) and c.sheets_only == 2, c)
+c = d1_tab.compare(base, [H, ["r1", "ok", "3"], ["r2", "ok", "X"], ["r3", "fail", "0"]])
+check("d1_tab compare: an interior cell difference is found at its sheet row",
+      c.first_mismatch == 3 and not d1_tab.healthy_after_cutover(c), c)
+c = d1_tab.compare([["a", "", ""], ["b"]], [["a"], ["b", None]])
+check("d1_tab compare: trailing blanks / None are not differences",
+      d1_tab.identical(c), c)
+check("d1_tab copy_out_rows: returns exactly the D1-only tail",
+      d1_tab.copy_out_rows(base, more) == [["r4", "ok", "7"], ["r5", "ok", "1"]])
+check("d1_tab copy_out_rows: refuses when Sheets has rows D1 lacks",
+      raises(lambda: d1_tab.copy_out_rows(more, base), ValueError))
+check("d1_tab copy_out_rows: refuses on an interior mismatch",
+      raises(lambda: d1_tab.copy_out_rows(base, [H, ["r1", "BAD", "3"]] + more[2:]), ValueError))
+
+# read_sheets must take the Sheets path even when the tab is routed, and put
+# D1_TABS back afterwards.
+_seen = {}
+_real_get = sheets.get_values
+sheets.get_values = lambda rng: (_seen.update(rng=rng, tabs=os.environ.get("D1_TABS")), [["x"]])[1]
+os.environ["D1_TABS"] = "Run_Log"
+got = d1_tab.read_sheets("Run_Log")
+check("d1_tab read_sheets: forces the Sheets path (D1_TABS empty during the read)",
+      _seen.get("tabs") == "" and got == [["x"]], _seen)
+check("d1_tab read_sheets: restores D1_TABS afterwards",
+      os.environ.get("D1_TABS") == "Run_Log")
+check("d1_tab read_sheets: quotes the tab name", _seen.get("rng") == "'Run_Log'", _seen)
+os.environ.pop("D1_TABS", None)
+d1_tab.read_sheets("Run_Log")
+check("d1_tab read_sheets: leaves D1_TABS unset when it was unset",
+      "D1_TABS" not in os.environ)
+sheets.get_values = _real_get
+
+# Modes, against a fake Sheets list and the sqlite store.
+_sheet = {"rows": []}
+_real_rs, _real_wb = d1_tab.read_sheets, d1_tab.write_sheets_below
+d1_tab.read_sheets = lambda tab: [list(r) for r in _sheet["rows"]]
+
+
+def _write_below(tab, start_row, rows):
+    if start_row != len(_sheet["rows"]) + 1:   # recorded, not asserted: a
+        _sheet["bad_start"] = start_row         # mutant must FAIL BY NAME
+    _sheet["rows"].extend(rows)
+
+
+d1_tab.write_sheets_below = _write_below
+
+fresh()
+_sheet["rows"] = [list(r) for r in base]
+check("d1_tab copy-in: copies and verifies (exit 0)", d1_tab.mode_copy_in("Run_Log", False) == 0)
+check("d1_tab copy-in: D1 now equals the Sheets tab",
+      d1_tab.identical(d1_tab.compare(base, d1.get_values("'Run_Log'"))))
+check("d1_tab check: exit 0 right after copy-in", d1_tab.mode_check("Run_Log") == 0)
+d1.append_rows("Run_Log", [["r4", "ok", "7"]], expected_width=3)
+check("d1_tab copy-in: refuses when D1 already holds rows (no --replace)",
+      d1_tab.mode_copy_in("Run_Log", False) == 1
+      and len(d1.get_values("'Run_Log'")) == 5)
+os.environ["D1_TABS"] = "Run_Log"
+check("d1_tab copy-in: refuses while the tab is routed, even with --replace",
+      d1_tab.mode_copy_in("Run_Log", True) == 1
+      and len(d1.get_values("'Run_Log'")) == 5)
+check("d1_tab check: D1 ahead of frozen Sheets is healthy (exit 0)",
+      d1_tab.mode_check("Run_Log") == 0)
+_sheet["rows"].append(["stray", "sheets-only"])
+check("d1_tab check: a Sheets-only row is a problem (exit 1)",
+      d1_tab.mode_check("Run_Log") == 1)
+_sheet["rows"].pop()
+check("d1_tab copy-out: refuses while the tab is routed",
+      d1_tab.mode_copy_out("Run_Log") == 1 and len(_sheet["rows"]) == 4)
+os.environ.pop("D1_TABS", None)
+check("d1_tab copy-out: appends the D1-only rows and ends identical (exit 0)",
+      d1_tab.mode_copy_out("Run_Log") == 0
+      and _sheet["rows"] == base + [["r4", "ok", "7"]] and "bad_start" not in _sheet,
+      _sheet)
+check("d1_tab copy-out: second run is a no-op",
+      d1_tab.mode_copy_out("Run_Log") == 0 and len(_sheet["rows"]) == 5)
+_sheet["rows"][2] = ["r2", "EDITED"]
+check("d1_tab copy-out: refuses onto a diverged Sheets tab",
+      d1_tab.mode_copy_out("Run_Log") == 1 and len(_sheet["rows"]) == 5)
+fresh()
+_sheet["rows"] = [list(r) for r in base]
+d1_tab.mode_copy_in("Run_Log", False)
+d1.append_rows("Run_Log", [["r4", "ok", "7"]], expected_width=3)
+check("d1_tab copy-in --replace: overwrites D1 with the Sheets rows",
+      d1_tab.mode_copy_in("Run_Log", True) == 0
+      and d1_tab.identical(d1_tab.compare(base, d1.get_values("'Run_Log'"))))
+check("d1_tab main: write modes need --confirm TAB",
+      d1_tab.main(["copy-in", "--tab", "Run_Log", "--confirm", "Run_Lo"]) == 1)
+d1_tab.read_sheets, d1_tab.write_sheets_below = _real_rs, _real_wb
+
+# append: one hand-written row (a breaker-triage TRIAGE row) through the
+# router, so after the cutover it lands in D1, not in the frozen Sheets tab.
+check("d1_tab build_row: places cells by header, blanks elsewhere",
+      d1_tab.build_row(H, {"Count": "4", "Run_ID": "t1"}) == ["t1", "", "4"])
+check("d1_tab build_row: refuses an unknown header",
+      raises(lambda: d1_tab.build_row(H, {"Nope": "x"}), ValueError))
+check("d1_tab build_row: refuses an empty cell set",
+      raises(lambda: d1_tab.build_row(H, {}), ValueError))
+check("d1_tab build_row: refuses a value starting with '=' (formula on Sheets)",
+      raises(lambda: d1_tab.build_row(H, {"Status": "=1+1"}), ValueError))
+check("d1_tab build_row: refuses a header name that appears twice",
+      raises(lambda: d1_tab.build_row(["A", "A"], {"A": "x"}), ValueError))
+check("d1_tab parse_cells: splits on the first '=' only",
+      d1_tab.parse_cells(["Status=a=b", " Run_ID =t1"]) == {"Status": "a=b", "Run_ID": "t1"})
+check("d1_tab parse_cells: refuses a pair with no '='",
+      raises(lambda: d1_tab.parse_cells(["Status"]), ValueError))
+check("d1_tab cells_from_args: merges pairs and JSON",
+      d1_tab.cells_from_args(["Run_ID=t1"], '{"Status": "TRIAGE", "Count": 2}')
+      == {"Run_ID": "t1", "Status": "TRIAGE", "Count": "2"})
+check("d1_tab cells_from_args: a header in both is refused, not overwritten",
+      raises(lambda: d1_tab.cells_from_args(["Status=a"], '{"Status": "b"}'), ValueError))
+check("d1_tab cells_from_args: refuses JSON that is not an object",
+      raises(lambda: d1_tab.cells_from_args([], '["Status", "b"]'), ValueError))
+check("d1_tab cells_from_args: refuses JSON that does not parse",
+      raises(lambda: d1_tab.cells_from_args([], '{"Status": '), ValueError))
+
+fresh()
+d1.copy_rows_in("Run_Log", [list(r) for r in base])
+os.environ["D1_TABS"] = "Run_Log"
+_real_append = sheets.append_rows
+_sheets_appends = []
+check("d1_tab append (routed): exit 0",
+      attempt(lambda: d1_tab.mode_append("Run_Log", {"Run_ID": "t1", "Status": "TRIAGE"})) == 0)
+got = d1.get_values("'Run_Log'")
+check("d1_tab append (routed): the row is the last D1 row, in header order",
+      len(got) == 5 and d1_tab._norm(got[-1]) == ["t1", "TRIAGE"], got)
+check("d1_tab append (routed): frozen Sheets is still an exact prefix of D1",
+      d1_tab.healthy_after_cutover(d1_tab.compare(base, got)))
+check("d1_tab append: refuses an unknown header and writes nothing",
+      d1_tab.mode_append("Run_Log", {"Bogus": "x"}) == 1
+      and len(d1.get_values("'Run_Log'")) == 5)
+os.environ.pop("D1_TABS", None)
+_fake_sheet = [list(r) for r in base]
+_real_get = sheets.get_values
+sheets.get_values = lambda rng: [list(r) for r in _fake_sheet]
+sheets.append_rows = lambda tab, rows, expected_width: (
+    _sheets_appends.append((tab, rows, expected_width)), _fake_sheet.extend(rows))[1]
+check("d1_tab append (not routed): goes to Sheets, exit 0",
+      attempt(lambda: d1_tab.mode_append("Run_Log", {"Status": "TRIAGE"})) == 0
+      and _sheets_appends == [("Run_Log", [["", "TRIAGE", ""]], 3)], _sheets_appends)
+check("d1_tab append (not routed): D1 untouched",
+      len(d1.get_values("'Run_Log'")) == 5)
+sheets.append_rows = lambda tab, rows, expected_width: None   # write lost
+check("d1_tab append: a row count that did not grow is exit 1, not OK",
+      d1_tab.mode_append("Run_Log", {"Status": "TRIAGE"}) == 1)
+sheets.get_values, sheets.append_rows = _real_get, _real_append
+_n = len(d1.get_values("'Run_Log'"))
+os.environ["D1_TABS"] = "Run_Log"
+_env_set = [k for k in ("D1_ACCOUNT_ID", "D1_DATABASE_ID", "CLOUDFLARE_API_TOKEN",
+                        "GOOGLE_SERVICE_ACCOUNT_JSON") if k not in os.environ]
+for _k in _env_set:
+    os.environ[_k] = "test-only"   # main's env gate; the store is sqlite
+check("d1_tab main: append needs --confirm TAB and writes nothing without it",
+      d1_tab.main(["append", "--tab", "Run_Log", "--cell", "Status=TRIAGE"]) == 1
+      and len(d1.get_values("'Run_Log'")) == _n)
+check("d1_tab main: append --cells-json reaches the routed store",
+      attempt(lambda: d1_tab.main(["append", "--tab", "Run_Log", "--confirm", "Run_Log",
+                                   "--cells-json", '{"Run_ID": "t2"}'])) == 0
+      and d1_tab._norm(d1.get_values("'Run_Log'")[-1]) == ["t2"])
+check("d1_tab main: a bad --cells-json is refused (exit 1), nothing written",
+      d1_tab.main(["append", "--tab", "Run_Log", "--confirm", "Run_Log",
+                   "--cells-json", "not json"]) == 1
+      and len(d1.get_values("'Run_Log'")) == _n + 1)
+os.environ.pop("D1_TABS", None)
+for _k in _env_set:
+    os.environ.pop(_k, None)
+
+# ------------------------------------------------- workflow wiring (D1 env)
+# Once D1_TABS names a tab, any job that reaches the Sheets store without the
+# D1 credentials fails on that tab (routing never falls back to Sheets). So
+# every env block that carries the Sheets key must carry the D1 four with it.
+import pathlib  # noqa: E402
+
+_GSA = "GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}"
+_D1 = ["D1_TABS: ${{ vars.D1_TABS }}",
+       "D1_ACCOUNT_ID: ${{ secrets.D1_ACCOUNT_ID }}",
+       "D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}",
+       "CLOUDFLARE_API_TOKEN: ${{ secrets.D1_API_TOKEN }}"]
+
+
+def wiring_problems(text: str) -> list[str]:
+    lines = text.split("\n")
+    out = []
+    for i, ln in enumerate(lines):
+        if ln.strip() == _GSA:
+            ind = ln[:len(ln) - len(ln.lstrip())]
+            got = [x.rstrip("\r") for x in lines[i + 1:i + 1 + len(_D1)]]
+            if got != [ind + d for d in _D1]:
+                out.append(f"line {i + 1}")
+    return out
+
+
+_wf = sorted(pathlib.Path(".github/workflows").glob("*.yml"))
+_bad = {p.name: wiring_problems(p.read_text(encoding="utf-8")) for p in _wf}
+_bad = {k: v for k, v in _bad.items() if v}
+_n = sum(p.read_text(encoding="utf-8").count(_GSA) for p in _wf)
+check("wiring: every Sheets-key env line is followed by the four D1 lines",
+      not _bad and _n >= 40, f"{_bad} ({_n} GSA lines)")
+check("wiring: the checker flags a missing D1 block",
+      wiring_problems(f"    env:\n      {_GSA}\n      OTHER: x\n") == ["line 2"])
+check("wiring: the checker flags a wrong indent",
+      wiring_problems(f"  {_GSA}\n" + "".join(f"    {d}\n" for d in _D1)) == ["line 1"])
+check("wiring: the checker accepts a correct block (CRLF too)",
+      wiring_problems(f"  {_GSA}\r\n" + "".join(f"  {d}\r\n" for d in _D1)) == [])
+
 print(f"\n{len(fails)} FAIL")
 sys.exit(1 if fails else 0)

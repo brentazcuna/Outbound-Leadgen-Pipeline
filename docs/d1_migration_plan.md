@@ -1,7 +1,7 @@
 # Google Sheets → Cloudflare D1: migration plan
 
-Written 2026-11-24. Status: **phase 1 built and live-verified (Parts A and B, on Run_Log and Queue); column projection added.**
-Offline: `tests_d1_store.py` (131 PASS; 18 + 6 mutants, each killed by a named FAIL).
+Written 2026-11-24. Status: **phase 1 built and live-verified (Parts A and B, on Run_Log and Queue); column projection added; Run_Log cutover tooling built (see "Run_Log cutover").**
+Offline: `tests_d1_store.py` (181 PASS; 18 + 6 + 14 + 13 mutants, each killed by a named FAIL).
 
 **First live run, 2026-11-24 (tab `VT 20261124T202642`): PASS, exit 0.**
 Against D1 database `huddleup-d1-vertical` (location hint ENAM), token scoped to
@@ -174,6 +174,85 @@ only thing that changes.
 5. **Normalise.** Replace the grid table with real tables per tab (typed
    columns, indexes on Queue_ID / Post_URL). Callers move off A1 ranges one
    module at a time. Not before phase 3 is stable.
+
+## Run_Log cutover (2026-11-24)
+
+**Deviation from phase 2, stated on purpose.** Phase 2 above says "shadow
+(write both), 7 days, zero diff". Run_Log went straight to routing instead,
+with no dual write, because:
+
+- The pipeline's cycle workflows (daily_cycle, poster and the rest) were
+  `disabled_manually` at the time (last daily_cycle run 2026-09-21), so seven
+  shadow days would have compared zero new rows. The gate could not measure
+  anything.
+- The parity the shadow would have proved was already measured directly: the
+  real Run_Log and Queue were copied into D1 and read back cell for cell
+  (live runs 2 to 4 above).
+- Run_Log has one code writer (`run_log.append` in `src/main.py`, daily_cycle
+  only) and three code readers (`src/run_log.py`, `refresh_health.py`,
+  `measure_replenishment.py`), all inside workflows. It also has one *manual*
+  writer: breaker-triage sessions append a `Cycle_Status = TRIAGE` row by hand
+  (see "Hand-written rows" below).
+- Routing is one repo variable, so rollback is one command plus a copy-out
+  (below).
+
+What this gives up: a real cycle's append into D1 has **not** been observed.
+It will be on the first daily_cycle run after the workflows are re-enabled;
+run `check` and `tail` right after that run.
+
+**Wiring.** Every workflow env block that carries
+`GOOGLE_SERVICE_ACCOUNT_JSON` also carries `D1_TABS` (the repo *variable*) and
+the three D1 secrets. `tests_d1_store.py` fails if any block is missing them.
+That matters because a routed tab never falls back to Sheets, so a job without
+the D1 secrets would fail on Run_Log instead of silently reading the frozen
+Sheets copy.
+
+**Procedure** (`d1-tab.yml`, which runs `d1_tab.py`):
+
+1. `gh workflow run d1-tab.yml --ref master -f mode=copy-in -f tab=Run_Log -f confirm=Run_Log`
+   copies the Sheets tab into D1 and verifies it cell for cell. It refuses if
+   the tab is already routed, or if D1 already holds rows for it.
+2. `-f mode=check`: expect `RESULT: OK`, with identical row counts.
+3. `gh variable set D1_TABS --body Run_Log --repo brentazcuna/huddleup-pipeline`.
+   This is the cutover. From now on, the Sheets Run_Log tab is **frozen** at
+   the copy.
+4. `-f mode=check` again. It should still report OK and now say
+   `routed ... True`.
+
+**Reading Run_Log after cutover:** `-f mode=tail -f rows=5` prints the last
+rows. The Sheets tab is a frozen snapshot, so reading it by eye, or from a
+local run without `D1_TABS`, shows the state at cutover, not the latest
+cycle. `check` exits 1 if a row ever lands in Sheets and not in D1, which
+means some run appended without `D1_TABS`.
+
+**Hand-written rows (breaker-triage `TRIAGE` rows).** Before the cutover a
+triage session typed its TRIAGE row straight into the Sheets tab. After it,
+that row would be invisible to every reader (they read D1) and would make
+`check` exit 1. Use `append`, which goes through the same router as the
+pipeline, so the row lands in D1 once Run_Log is routed, and in Sheets before
+that or after a rollback:
+
+```
+gh workflow run d1-tab.yml --ref master -f mode=append -f tab=Run_Log -f confirm=Run_Log -f cells='{"Cycle_Status": "TRIAGE", "<notes header>": "what was done"}'
+```
+
+`cells` is a JSON object keyed by the tab's own header names; run `tail`
+first, which labels every cell by its header, and copy the names from there. Unknown headers
+and values starting with `=` are refused. If the run reports the row count did
+not grow by exactly one, run `tail` before re-running: the append may already
+have landed.
+
+**Rollback:**
+
+1. `gh variable delete D1_TABS --repo brentazcuna/huddleup-pipeline`. Every
+   workflow reads and writes Sheets again.
+2. `-f mode=copy-out -f tab=Run_Log -f confirm=Run_Log` appends the rows D1
+   gained since cutover below the Sheets rows. It refuses while the tab is
+   still routed, and refuses unless the Sheets rows are an exact prefix of
+   the D1 rows.
+
+The D1 copy is left in place. Re-routing later starts again at step 1, using
+`replace` once you have confirmed the D1 rows are disposable.
 
 ## What this does not change
 

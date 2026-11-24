@@ -12,6 +12,8 @@ name: V2 observation census (rollup tab, read-mostly)
 # workflow WRITES one tab: the write is scoped to the rollup tab by name inside
 # census_v2.py, so the queue and Scored Posts are never touched and the Apps
 # Script onEdit trigger (which fires only on the queue) cannot be involved.
+# The D1_* entries are not an extra capability: they are the same data store,
+# reached in Cloudflare D1 for any tab listed in the D1_TABS repo variable.
 #
 # DISPATCH: every piece must be on the SAME ref. GitHub reads the workflow file
 # from the ref you dispatch -- not from the default branch -- so this file,
@@ -37,3 +39,7 @@ jobs:
         run: python census_v2.py
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          D1_TABS: ${{ vars.D1_TABS }}
+          D1_ACCOUNT_ID: ${{ secrets.D1_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.D1_API_TOKEN }}

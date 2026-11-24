@@ -10,6 +10,8 @@ name: Quote census (read-only)
 # quote_census.py and src/quote_detect.py import no write function -- the
 # read-only property holds at the code level too, not just by which credentials
 # are present. Same discipline as discrepancy-census.yml and poster-canary.yml.
+# The D1_* entries are not an extra capability: they are the same data store,
+# reached in Cloudflare D1 for any tab listed in the D1_TABS repo variable.
 #
 # NOT A GATE and NOT AN ALERTER. It prints a report. Issue-based alerting on a
 # high rate is a separate follow-up (#234), deliberately deferred until the
@@ -38,3 +40,7 @@ jobs:
         run: python quote_census.py
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          D1_TABS: ${{ vars.D1_TABS }}
+          D1_ACCOUNT_ID: ${{ secrets.D1_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.D1_API_TOKEN }}

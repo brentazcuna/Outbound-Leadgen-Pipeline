@@ -7,6 +7,8 @@ name: Smoke test (live Sheets client)
 # smoke can never spend credits. Reads are free; the single write targets an
 # isolated _smoke scratch tab (auto-skipped until that tab exists) and never
 # touches real pipeline state.
+# The D1_* entries are not an extra capability: they are the same data store,
+# reached in Cloudflare D1 for any tab listed in the D1_TABS repo variable.
 on:
   workflow_dispatch: {}
 jobs:
@@ -23,3 +25,7 @@ jobs:
         run: python smoke_sheets.py
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          D1_TABS: ${{ vars.D1_TABS }}
+          D1_ACCOUNT_ID: ${{ secrets.D1_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.D1_API_TOKEN }}

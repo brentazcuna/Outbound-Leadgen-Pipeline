@@ -34,7 +34,11 @@ action* (posting, next cycle), not bookkeeping.
 1. Read the `breaker_tripped` cell (Config tab). It names the breaker, a
    timestamp, and the detail string the code wrote.
 2. Read the newest Run_Log row: counts, breakers column, Notes (reject
-   details, dropped reasons, unresolved syncs all land there).
+   details, dropped reasons, unresolved syncs all land there). **If the
+   `D1_TABS` repo variable lists `Run_Log`** (`gh variable get D1_TABS`), the
+   live Run_Log is in Cloudflare D1 and the Sheets tab is a frozen snapshot:
+   read it with `d1-tab.yml mode=tail` (docs/d1_migration_plan.md, "Run_Log
+   cutover").
 3. Read the specific state the breaker points at (queue rows for posting
    breakers, Scored Posts for sync/scoring ones).
 4. Open `references/breaker_runbook.md` at that breaker's section and follow
@@ -43,6 +47,9 @@ action* (posting, next cycle), not bookkeeping.
 5. Resolve state → clear the latch → log the resolution by appending a
    Run_Log row with `Cycle_Status = TRIAGE` and what was done in Notes.
    An unlogged manual fix is invisible to the next session and to Derek.
+   Append it with `d1-tab.yml mode=append`, never by typing into the Sheets
+   tab: the workflow writes wherever Run_Log is routed, and a row typed into
+   a frozen Sheets tab is invisible to every reader and fails `mode=check`.
 
 ## The dangerous case, stated up front: the `posting` sentinel
 
