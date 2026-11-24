@@ -1,11 +1,22 @@
 # Google Sheets → Cloudflare D1: migration plan
 
-Written 2026-11-24. Status: **phase 1 built.** Offline: `tests_d1_store.py`
-(107 PASS, 18 mutants all killed by a named FAIL). Live: `d1_vertical_test.py`
-is written and dry-run clean (local vs local, and it catches a corrupting
-backend), but **has not yet been run against a real D1 database** — that needs
-a Cloudflare API token only the account owner can create. Record the first
-live result here when it runs.
+Written 2026-11-24. Status: **phase 1 built and live-verified (Part A).**
+Offline: `tests_d1_store.py` (107 PASS, 18 mutants all killed by a named FAIL).
+
+**First live run, 2026-11-24 (tab `VT 20261124T202642`): PASS, exit 0.**
+Against D1 database `huddleup-d1-vertical` (location hint ENAM), token scoped to
+Account · D1 · Edit on the one account. Part A matched local SQLite on all 17
+steps; 11.3 s live over the scenario, 365 rows read, 103 written. Per-step
+latency is ~300 ms per HTTP request (a write step is 2–3 requests because of
+the read-back echo, so ~600–900 ms); the first `ensure_tab` was 2.7 s (cold
+start). **Part B (Sheets → D1 parity on a real tab) was skipped** —
+`GOOGLE_SERVICE_ACCOUNT_JSON` was not set in that shell — so parity against
+real production rows is still unmeasured. Run it with that variable set before
+routing any production tab.
+
+Measured cost implication: a cycle's worth of whole-tab reads is cheap against
+the 5M rows-read/day free tier, but latency is per *request*, not per row —
+callers that loop row-by-row would be slow; batch reads/writes as today.
 
 Run it (PowerShell, from the repo root, token never pasted into chat):
 
