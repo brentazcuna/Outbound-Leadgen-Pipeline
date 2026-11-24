@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { editCell, etDate, exportTab, listTabs, normalizeUrl, pyDumps, readTab, recentAudit, trimRow } from "../src/grid.js";
-import { editRule, valueProblem } from "../src/policy.js";
+import { editRule, editableFor, routedTabs, valueProblem } from "../src/policy.js";
 import { auditRows, makeD1, rowOf, seed } from "./helpers.mjs";
 
 const SP_HEADER = ["Post_URL", "Author_Name", "Author_LI_URL", "Score", "Discovery_Source", "Comment_Status", "Actioned"];
@@ -9,6 +9,7 @@ const EL_HEADER = ["Lead_ID", "Author_Name", "Author_LI_URL", "Post_URL", "Initi
   "Current_Status", "Posted_By", "Notes", "Discovery_Source"];
 const NOW = new Date("2026-11-25T03:30:00Z"); // 22:30 ET on 11-24
 const EMAIL = "editor@example.com";
+const ROUTED = new Set(["Scored Posts", "Engagement Log", "Comment_Review_Queue"]);
 
 function fixture({ elog = true, elogRows = [] } = {}) {
   const db = makeD1();
@@ -29,7 +30,7 @@ function fixture({ elog = true, elogRows = [] } = {}) {
   return db;
 }
 const edit = (db, over) =>
-  editCell(db, { tab: "Scored Posts", r: 2, col: "Comment_Status", oldValue: "Queued", newValue: "Not_Queued", email: EMAIL, now: NOW, ...over });
+  editCell(db, { tab: "Scored Posts", r: 2, col: "Comment_Status", oldValue: "Queued", newValue: "Not_Queued", email: EMAIL, now: NOW, routed: ROUTED, ...over });
 const parsed = (db, tab, r) => JSON.parse(rowOf(db, tab, r));
 const count = (db, tab) => db.raw.prepare("SELECT COUNT(*) AS n FROM grid_rows WHERE tab = ?").get(tab).n;
 
@@ -299,4 +300,47 @@ test("Actioned race: if the Scored Posts write loses, nothing is appended or aud
   await assert.rejects(flip(db), (e) => e.status === 409);
   assert.equal(count(db, "Engagement Log"), 1);
   assert.equal(auditRows(db).length, 0);
+});
+
+// ------------------------------------------------ routing (snapshot guard)
+
+test("routedTabs parses D1_TABS like src/sheets._d1_tabs, and fails closed", () => {
+  assert.deepEqual([...routedTabs({ D1_TABS: " Run_Log , ,Scored Posts,," })], ["Run_Log", "Scored Posts"]);
+  assert.equal(routedTabs({ D1_TABS: "" }).size, 0);
+  assert.equal(routedTabs({}).size, 0);
+  assert.equal(routedTabs(undefined).size, 0);
+});
+
+test("editableFor: snapshot tabs offer nothing; Actioned needs the Engagement Log routed", () => {
+  assert.deepEqual(editableFor("Scored Posts", new Set()), {});
+  assert.deepEqual(editableFor("Scored Posts", undefined), {});
+  assert.deepEqual(Object.keys(editableFor("Scored Posts", new Set(["Scored Posts"]))), ["Comment_Status"]);
+  assert.deepEqual(Object.keys(editableFor("Scored Posts", ROUTED)).sort(), ["Actioned", "Comment_Status"]);
+  assert.deepEqual(Object.keys(editableFor("Engagement Log", new Set(["Scored Posts"]))), []);
+  assert.ok(editableFor("Engagement Log", ROUTED).Derek_Feedback);
+});
+
+test("an edit to a snapshot tab (in D1, not routed) is refused and writes nothing", async () => {
+  for (const routed of [new Set(["Engagement Log"]), new Set(), undefined]) {
+    const db = fixture();
+    const before = rowOf(db, "Scored Posts", 2);
+    await assert.rejects(edit(db, { routed }), (e) => e.status === 409 && /snapshot copy/.test(e.message));
+    assert.equal(rowOf(db, "Scored Posts", 2), before);
+    assert.equal(auditRows(db).length, 0);
+  }
+});
+
+test("ticking Actioned is refused while the Engagement Log is only a snapshot", async () => {
+  const db = fixture(); // the Engagement Log IS in D1, as a snapshot
+  const before = rowOf(db, "Scored Posts", 2);
+  const logRows = count(db, "Engagement Log");
+  await assert.rejects(
+    flip(db, { routed: new Set(["Scored Posts"]) }),
+    (e) => e.status === 409 && /Engagement Log is routed/.test(e.message),
+  );
+  assert.equal(rowOf(db, "Scored Posts", 2), before);
+  assert.equal(count(db, "Engagement Log"), logRows);
+  assert.equal(auditRows(db).length, 0);
+  // Other Scored Posts edits still land with only Scored Posts routed.
+  assert.deepEqual(await edit(db, { routed: new Set(["Scored Posts"]) }), { ok: true, changed: true });
 });

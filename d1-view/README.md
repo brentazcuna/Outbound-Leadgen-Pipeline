@@ -17,7 +17,7 @@ scheduling.
 |---|---|
 | `GET /` (`/app.js`, `/app.css`) | the page |
 | `GET /api/me` | the verified email, and whether it can edit |
-| `GET /api/tabs` | tabs in D1 and their data-row counts |
+| `GET /api/tabs` | tabs in D1, their data-row counts, and whether each is routed |
 | `GET /api/tab?tab=&offset=&limit=&q=` | one page of rows, plus the editable columns |
 | `GET /api/tab.csv?tab=` | the whole tab as CSV (formula-looking cells prefixed with `'`) |
 | `GET /api/audit` | the latest changes made through this page |
@@ -34,6 +34,28 @@ scheduling.
 - **Edits need the email to be in `EDITORS`** (comma-separated, case-insensitive).
   Everyone else Access lets in can only read.
 - A POST also has to be `application/json` and come from the page's own origin.
+
+## Routed tabs only (`D1_TABS`)
+
+**Only tabs in the `D1_TABS` repo variable can be edited.** Those are the tabs the
+pipeline itself writes in D1. Every other tab in D1 is a **snapshot**: a copy
+made by `d1-tab.yml mode=copy-all` while the pipeline still writes that tab in
+Google Sheets. An edit to a snapshot would never be read, and the next
+`copy-all replace=true` would overwrite it, so snapshots are read-only here: the
+tab picker marks them `· snapshot`, `/api/tab` returns no editable columns for
+them, and `POST /api/cell` answers 409.
+
+- **It fails closed.** `D1_TABS` unset or empty means nothing is editable.
+- **Ticking `Actioned` also needs the Engagement Log routed**, because it appends
+  a row there. With only Scored Posts routed, `Comment_Status` is editable and
+  `Actioned` is not.
+- **The page reads `D1_TABS` at deploy time.** After changing the variable,
+  redeploy. Routing a tab without redeploying leaves it read-only here (safe).
+  Un-routing a tab without redeploying would leave a now-stale copy editable,
+  so redeploy straight after un-routing.
+
+As of 2026-11-25 none of the three tabs below is routed, so the page is
+read-only for every tab until one of them moves.
 
 ## What can be edited (`src/policy.js`)
 
@@ -70,8 +92,9 @@ someone ticked `Actioned` on Scored Posts. This page does the same when
 - **No duplicate.** If a row with the same normalised `Post_URL` already exists,
   nothing is appended. Normalising strips the query, the fragment and any
   trailing `/`.
-- **Refused while the Engagement Log is not in D1.** Ticking `Actioned` then
-  answers 409, so a tick here can never silently skip the append.
+- **Refused while the Engagement Log is not routed.** Ticking `Actioned` then
+  answers 409, so a tick here can never silently skip the append or land it in a
+  snapshot.
 - `FALSE`, blank, or re-saving an already-true cell appends nothing.
 
 **This is an approximation.** The Apps Script source could not be read (403), so
@@ -95,6 +118,8 @@ before relying on it.
    - `D1_VIEW_ACCESS_TEAM_DOMAIN`: `https://<team>.cloudflareaccess.com`
    - `D1_VIEW_ACCESS_AUD`: the AUD tag from step 2
    - `D1_VIEW_EDITORS`: comma-separated emails that may edit
+   - `D1_TABS` is the pipeline's routing variable and is already set; the
+     deploy passes it through.
 4. **Dispatch `deploy-d1-view.yml`.** It runs the offline tests first, then
    deploys. It never runs on merge.
 

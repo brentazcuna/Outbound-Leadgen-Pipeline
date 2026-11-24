@@ -66,3 +66,41 @@ export function valueProblem(rule, value) {
 export function editableColumns(tab) {
   return Object.prototype.hasOwnProperty.call(EDITABLE, tab) ? EDITABLE[tab] : {};
 }
+
+// ------------------------------------------------------------ routing
+//
+// A tab is editable here only if the pipeline writes it in D1, i.e. it is in
+// the D1_TABS repo variable (passed to this Worker by deploy-d1-view.yml).
+// Any other tab in D1 is a SNAPSHOT (d1_tab.py copy-all, 2026-11-24): the
+// pipeline still writes it in Google Sheets, so an edit to the D1 copy would
+// never be read and would be lost on the next copy-all refresh. Snapshots
+// are read-only here.
+//
+// Same parsing as src/sheets._d1_tabs: comma-separated, names trimmed, blanks
+// dropped. FAILS CLOSED: D1_TABS unset or empty means no tab is editable.
+//
+// The Worker reads D1_TABS only at deploy time. After changing the repo
+// variable, redeploy this page. Routing a tab without redeploying leaves it
+// read-only here (safe). Un-routing a tab without redeploying would leave a
+// now-stale copy editable, so redeploy straight after un-routing.
+
+export const ENGAGEMENT_LOG = "Engagement Log";
+
+export function routedTabs(env) {
+  const raw = env && env.D1_TABS != null ? String(env.D1_TABS) : "";
+  return new Set(raw.split(",").map((t) => t.trim()).filter(Boolean));
+}
+
+export function isRouted(routed, tab) {
+  return routed instanceof Set && routed.has(tab);
+}
+
+// The columns the page should offer on this tab, given routing. Actioned on
+// Scored Posts also needs the Engagement Log routed, because ticking it
+// appends a row there (grid.js actionedAppend).
+export function editableFor(tab, routed) {
+  if (!isRouted(routed, tab)) return {};
+  const cols = { ...editableColumns(tab) };
+  if (tab === "Scored Posts" && !isRouted(routed, ENGAGEMENT_LOG)) delete cols.Actioned;
+  return cols;
+}
