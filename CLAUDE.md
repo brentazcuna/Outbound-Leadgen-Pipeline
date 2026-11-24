@@ -33,6 +33,9 @@ file for live values:**
   (whose account posts) — a measurement, not an inference.
 - **`discrepancy-census.yml`** gives the posted-today / per-ET-day counts.
 - The latest Run_Log row (or newest `daily_cycle` run) gives last-cycle status.
+  If the `D1_TABS` repo variable lists `Run_Log`, that row is in Cloudflare D1,
+  not the (frozen) Sheets tab: `d1-tab.yml mode=tail`. See
+  `docs/d1_migration_plan.md` ("Run_Log cutover").
 
 That sequence is the whole picture in ~three read-only dispatches; reading the
 Config tab cell-by-cell is a fallback, not the primary path.

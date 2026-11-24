@@ -12,6 +12,8 @@ name: Measure visibility frames (read-only)
 # refresh-health.yml have. measure_frames.py's only external call is one
 # Sheets read against the 'Stem_Ablation' tab; it never imports src.claude_api
 # or src.generation, never starts a scrape, and never writes to any tab.
+# The D1_* entries are not an extra capability: they are the same data store,
+# reached in Cloudflare D1 for any tab listed in the D1_TABS repo variable.
 #
 # WHEN TO RUN IT. After test_stem_ablation.py has logged its 20 blind rows to
 # 'Stem_Ablation' and before drawing any conclusion from them -- this un-blinds
@@ -32,3 +34,7 @@ jobs:
         run: python measure_frames.py
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          D1_TABS: ${{ vars.D1_TABS }}
+          D1_ACCOUNT_ID: ${{ secrets.D1_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.D1_API_TOKEN }}

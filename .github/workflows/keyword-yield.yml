@@ -20,6 +20,8 @@ name: Keyword yield study (measure, do not change production)
 # APIFY_TOKEN and GOOGLE_SERVICE_ACCOUNT_JSON are the only secrets in env.
 # ANTHROPIC_API_KEY is deliberately ABSENT, so a billed scoring call is
 # impossible by construction.
+# The D1_* entries are not an extra capability: they are the same data store,
+# reached in Cloudflare D1 for any tab listed in the D1_TABS repo variable.
 #
 # COST. Step 1 (pre-check) is $0 -- a GET against an already-billed dataset.
 # Pass 1 (gated on confirm=yes) costs N * max_posts * $0.004/post, where N is
@@ -83,6 +85,10 @@ jobs:
         env:
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          D1_TABS: ${{ vars.D1_TABS }}
+          D1_ACCOUNT_ID: ${{ secrets.D1_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.D1_API_TOKEN }}
           KEYWORD_YIELD_MAX_POSTS: ${{ inputs.max_posts }}
           KEYWORD_YIELD_DEEP_MAX_POSTS: ${{ inputs.deep_max_posts }}
           KEYWORD_YIELD_POSTED_LIMIT: ${{ inputs.posted_limit }}

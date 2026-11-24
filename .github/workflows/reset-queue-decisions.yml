@@ -9,6 +9,8 @@ name: Reset queue Reviewer_Decision (manual)
 # and no APIFY_TOKEN, so this cannot bill or scrape by construction. It DOES
 # write to the live sheet -- two columns, Q and AA -- which is why apply is a
 # separate explicit choice and the default is a dry run.
+# The D1_* entries are not an extra capability: they are the same data store,
+# reached in Cloudflare D1 for any tab listed in the D1_TABS repo variable.
 #
 # It does NOT touch Comment_Status, so no post is re-opened for regeneration,
 # and it does NOT touch breaker_tripped -- clearing the latch is the resume
@@ -55,3 +57,7 @@ jobs:
           RESET_REASON: ${{ inputs.reason }}
           RESET_APPLY: ${{ inputs.mode == 'apply' && '1' || '' }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          D1_TABS: ${{ vars.D1_TABS }}
+          D1_ACCOUNT_ID: ${{ secrets.D1_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.D1_API_TOKEN }}
