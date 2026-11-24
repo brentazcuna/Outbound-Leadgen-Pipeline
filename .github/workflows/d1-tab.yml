@@ -6,6 +6,10 @@ name: D1 tab (check / tail / copy-in / rollback copy-out / append)
 #   tail      read-only: last N D1 rows, labelled by header ("latest Run_Log row").
 #   copy-in   writes D1: Sheets -> D1, verified cell for cell. Refuses while the
 #             tab is in D1_TABS (D1 is then the live copy).
+#   tabs      read-only: every tab in the spreadsheet, its row count, and
+#             whether D1 holds it / it is routed.
+#   copy-all  writes D1: copy-in for every unrouted tab (confirm = ALL). With
+#             replace, refreshes copies D1 already holds. Routes nothing.
 #   copy-out  writes Sheets: rollback, appends the D1-only rows below the Sheets
 #             rows. Refuses while the tab is still in D1_TABS.
 #   append    writes ONE row where the tab is routed (D1 once it is in D1_TABS).
@@ -21,18 +25,18 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "check | tail | copy-in | copy-out | append"
+        description: "check | tail | tabs | copy-in | copy-all | copy-out | append"
         type: choice
-        options: [check, tail, copy-in, copy-out, append]
+        options: [check, tail, tabs, copy-in, copy-all, copy-out, append]
         default: check
       tab:
         description: "Tab name"
         default: Run_Log
       confirm:
-        description: "For copy-in / copy-out / append: type the tab name again"
+        description: "For copy-in / copy-out / append: type the tab name again. copy-all: ALL"
         default: ""
       replace:
-        description: "copy-in only: overwrite rows D1 already holds for the tab"
+        description: "copy-in / copy-all: overwrite rows D1 already holds (never a routed tab)"
         type: boolean
         default: false
       rows:
@@ -52,7 +56,9 @@ concurrency:
 jobs:
   d1-tab:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # copy-all moves every unrouted tab (Scored Posts alone is ~31k rows),
+    # and a run cut off mid-tab leaves a partial copy that only --replace fixes.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
