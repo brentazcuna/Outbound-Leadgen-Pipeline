@@ -152,7 +152,65 @@ def _execute(request, *, idempotent: bool):
             time.sleep(wait)
 
 
+# ------------------------------------------------------------ D1 routing
+# Phase 1 of docs/d1_migration_plan.md. A tab listed in D1_TABS (comma-separated)
+# is served by src/d1_store.py instead of the Sheets API; every caller keeps its
+# A1 ranges. D1_TABS unset or empty = every call below takes its original Sheets
+# path, byte for byte. Read per call (not cached) so a run can be re-pointed by
+# its environment alone, and so tests can toggle it.
+
+def _d1_tabs() -> frozenset:
+    raw = os.environ.get("D1_TABS", "")
+    return frozenset(t.strip() for t in raw.split(",") if t.strip())
+
+
+def _d1_tab(tab) -> bool:
+    tabs = _d1_tabs()
+    return bool(tabs) and tab in tabs
+
+
+def _d1_range(range_a1: str) -> bool:
+    tabs = _d1_tabs()
+    if not tabs:
+        return False
+    from . import d1_store
+    return d1_store.tab_of(range_a1) in tabs
+
+
+def _tab_exists(tab: str) -> bool:
+    if _d1_tab(tab):
+        from . import d1_store
+        return d1_store.tab_exists(tab)
+    meta = _execute(
+        _service().spreadsheets().get(
+            spreadsheetId=SPREADSHEET_ID, fields="sheets.properties.title"
+        ),
+        idempotent=True,
+    )
+    return tab in {s["properties"]["title"] for s in meta.get("sheets", [])}
+
+
+def _add_tab(tab: str) -> None:
+    if _d1_tab(tab):
+        from . import d1_store
+        d1_store.add_tab(tab)
+        return
+    # addSheet is NOT idempotent -- a retried request that already succeeded
+    # returns 400 "already exists" rather than a duplicate tab, but we do not
+    # rely on that: idempotent=False keeps _execute from retrying it at all.
+    _execute(
+        _service().spreadsheets().batchUpdate(
+            spreadsheetId=SPREADSHEET_ID,
+            body={"requests": [{"addSheet": {"properties": {"title": tab}}}]},
+        ),
+        idempotent=False,
+    )
+
+
 def get_values(range_a1: str) -> list[list]:
+    if _d1_range(range_a1):
+        from . import d1_store
+        return d1_store.get_values(range_a1)
     req = _service().spreadsheets().values().get(
         spreadsheetId=SPREADSHEET_ID, range=range_a1,
     )
@@ -160,6 +218,10 @@ def get_values(range_a1: str) -> list[list]:
 
 
 def update_values(range_a1: str, values: list[list], raw: bool = True) -> None:
+    if _d1_range(range_a1):
+        from . import d1_store
+        d1_store.update_values(range_a1, values, raw=raw)
+        return
     req = _service().spreadsheets().values().update(
         spreadsheetId=SPREADSHEET_ID,
         range=range_a1,
@@ -180,6 +242,10 @@ def clear_values(range_a1: str) -> None:
     open-ended data range first -- e.g. 'Tab'!A2:Z -- removes that tail. Scope it
     to ONE tab's range at the call site; this function does not, and must not,
     reach across tabs."""
+    if _d1_range(range_a1):
+        from . import d1_store
+        d1_store.clear_values(range_a1)
+        return
     req = _service().spreadsheets().values().clear(
         spreadsheetId=SPREADSHEET_ID,
         range=range_a1,
@@ -200,6 +266,9 @@ def append_rows(tab: str, rows: list[list], expected_width: int) -> int:
                 f"Row {i} has {len(row)} columns, expected {expected_width}. "
                 "Refusing to write: width mismatch shifts data silently."
             )
+    if _d1_tab(tab):
+        from . import d1_store
+        return d1_store.append_rows(tab, rows, expected_width)
     written = 0
     for start in range(0, len(rows), WRITE_BATCH_ROWS):
         batch = rows[start : start + WRITE_BATCH_ROWS]
@@ -366,14 +435,7 @@ def ensure_tab(tab: str, header: list[str]) -> bool:
 
     Idempotent: safe to call every run. When the tab exists it delegates to
     verify_header, so a drifted header still aborts before any write."""
-    meta = _execute(
-        _service().spreadsheets().get(
-            spreadsheetId=SPREADSHEET_ID, fields="sheets.properties.title"
-        ),
-        idempotent=True,
-    )
-    titles = {s["properties"]["title"] for s in meta.get("sheets", [])}
-    if tab in titles:
+    if _tab_exists(tab):
         actual = [c.strip() for c in ((get_values(f"'{tab}'!1:1") or [[]])[0])]
         if actual == header:
             return False
@@ -398,16 +460,7 @@ def ensure_tab(tab: str, header: list[str]) -> bool:
             return False
         verify_header(tab, header)  # not a prefix -> raises, with its own diff
         return False
-    # addSheet is NOT idempotent -- a retried request that already succeeded
-    # returns 400 "already exists" rather than a duplicate tab, but we do not
-    # rely on that: idempotent=False keeps _execute from retrying it at all.
-    _execute(
-        _service().spreadsheets().batchUpdate(
-            spreadsheetId=SPREADSHEET_ID,
-            body={"requests": [{"addSheet": {"properties": {"title": tab}}}]},
-        ),
-        idempotent=False,
-    )
+    _add_tab(tab)
     update_values(f"'{tab}'!A1", [header])
     verify_header(tab, header)  # read back: never trust the write
     return True
@@ -441,14 +494,7 @@ def ensure_columns(tab: str, required: list[str]) -> list[str]:
 
     If the tab does not exist yet, it is created with `required` as its
     header (reuses `ensure_tab`'s creation path)."""
-    meta = _execute(
-        _service().spreadsheets().get(
-            spreadsheetId=SPREADSHEET_ID, fields="sheets.properties.title"
-        ),
-        idempotent=True,
-    )
-    titles = {s["properties"]["title"] for s in meta.get("sheets", [])}
-    if tab not in titles:
+    if not _tab_exists(tab):
         ensure_tab(tab, required)
         actual = [c.strip() for c in ((get_values(f"'{tab}'!1:1") or [[]])[0])]
         return actual
@@ -484,6 +530,26 @@ def batch_update_values(data: list[dict], *, echo: bool = False, raw: bool = Tru
     echo, responses[].updatedData.values). Empty data is a no-op, no request."""
     if not data:
         return {"totalUpdatedCells": 0, "responses": []}
+    if _d1_tabs():
+        to_d1 = [i for i, d in enumerate(data) if _d1_range(d["range"])]
+        if to_d1:
+            # Split by backend, run each, reassemble responses in request order.
+            # A mixed batch is NOT atomic across the two stores; callers that
+            # need all-or-nothing must keep a batch on one backend.
+            from . import d1_store
+            d1_idx = set(to_d1)
+            rest = [d for i, d in enumerate(data) if i not in d1_idx]
+            d1_resp = d1_store.batch_update_values(
+                [data[i] for i in to_d1], echo=echo, raw=raw)
+            sh_resp = (batch_update_values(rest, echo=echo, raw=raw) if rest
+                       else {"totalUpdatedCells": 0, "responses": []})
+            d1_it = iter(d1_resp.get("responses") or [])
+            sh_it = iter(sh_resp.get("responses") or [])
+            responses = [next(d1_it, {}) if i in d1_idx else next(sh_it, {})
+                         for i in range(len(data))]
+            return {"totalUpdatedCells": (d1_resp.get("totalUpdatedCells", 0)
+                                          + sh_resp.get("totalUpdatedCells", 0)),
+                    "responses": responses}
     req = _service().spreadsheets().values().batchUpdate(
         spreadsheetId=SPREADSHEET_ID,
         body={
@@ -502,6 +568,16 @@ def batch_get_values(ranges: list[str]) -> list[list]:
     range is empty. Empty ranges input is a no-op, no request."""
     if not ranges:
         return []
+    if _d1_tabs():
+        to_d1 = [i for i, r in enumerate(ranges) if _d1_range(r)]
+        if to_d1:
+            from . import d1_store
+            d1_idx = set(to_d1)
+            rest = [r for i, r in enumerate(ranges) if i not in d1_idx]
+            d1_vals = iter(d1_store.batch_get_values([ranges[i] for i in to_d1]))
+            sh_vals = iter(batch_get_values(rest) if rest else [])
+            return [next(d1_vals) if i in d1_idx else next(sh_vals, [])
+                    for i in range(len(ranges))]
     req = _service().spreadsheets().values().batchGet(
         spreadsheetId=SPREADSHEET_ID, ranges=ranges,
     )
