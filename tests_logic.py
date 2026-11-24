@@ -11099,6 +11099,10 @@ def _cah_run_main(status=200, body=_CAH_DEFAULT, env_missing=None, queue_rows=No
                 return _cah_ret(resolve)
             def list_comment_replies(self, social_id, comment_id):
                 _CAH_CALLS.append(("list_comment_replies", (social_id, comment_id)))
+                # A dict maps comment_id -> result (default []), so the
+                # walk-back and control-read tests can vary it per comment.
+                if isinstance(replies, dict):
+                    return _cah_ret(replies.get(comment_id, []))
                 return _cah_ret(replies)
             def get_user(self, identifier):
                 _CAH_CALLS.append(("get_user", (identifier,)))
@@ -11297,6 +11301,84 @@ check("main checks 8-10: account not retrievable -> all three SKIP, none attempt
 _cah_e7 = _cah_run_main(env_missing="UNIPILE_API_KEY")
 check("main checks 8-10: missing Unipile credential -> the early return SKIPs all three",
       all(f"SKIP  {n}" in _cah_e7[1] for n in _cah.EXTRA_READS), _cah_e7[1])
+
+# ---- check 8 walk-back + control read [2026-11-24]. The first live run read
+# ONE comment with 0 replies: route proven, reply shape never seen, and no way
+# to tell whether a v1-era stored id was even recognised. ----
+
+_cah_pc_rows = [_cah_qrow(str(q), f"https://x/u{q}", f"c{q}", posted="Posted") for q in (3, 11, 7, 1, 9)]
+check("_posted_comments: newest Queue_ID first, numerically (11 before 9, not lexically)",
+      [c for _u, c in _cah._posted_comments(_cah_pc_rows)] == ["c11", "c9", "c7", "c3", "c1"],
+      _cah._posted_comments(_cah_pc_rows))
+check("_posted_comments: capped at `limit`",
+      [c for _u, c in _cah._posted_comments(_cah_pc_rows, 2)] == ["c11", "c9"])
+check("_posted_comments: empty when nothing has posted",
+      _cah._posted_comments([_cah_qrow("4", "https://x/4")]) == [])
+
+def _cah_list_calls():
+    return [a[1] for n, a in _CAH_CALLS if n == "list_comment_replies"]
+
+# The newest two have no replies; the third does -> walk stops THERE, PASS,
+# and the detail says the shape was seen live. No control read is made.
+_cah_w1 = _cah_run_main(
+    queue_rows=[_cah_qrow("9", "https://x/u9", "c9", posted="Posted"),
+                _cah_qrow("7", "https://x/u7", "c7", posted="Posted"),
+                _cah_qrow("5", "https://x/u5", "c5", posted="Posted"),
+                _cah_qrow("2", "https://x/u2", "c2", posted="Posted")],
+    resolve=("sid-w", 1, "ACoAauthor"),
+    replies={"c5": [_cah_good_reply]})
+_cah_w1_lists = _cah_list_calls()
+check("check 8 walk: walks newest-first past empty comments and stops at the first with replies",
+      _cah_w1_lists == ["c9", "c7", "c5"], repr(_cah_w1_lists))
+check("check 8 walk: a found reply PASSes and says the shape was seen live",
+      _cah_w1[0] == 0 and f"PASS  {_cah.REPLIES_READ}" in _cah_w1[1]
+      and "reply shape seen live" in _cah_w1[1] and "comment c5" in _cah_w1[1], _cah_w1[1])
+check("check 8 walk: no control read once a reply was found",
+      _cah.CONTROL_COMMENT_ID not in _cah_w1_lists, repr(_cah_w1_lists))
+
+# All empty, control REJECTED -> PASS, says shape NOT observed, and the INFO
+# line reads the rejection as "stored ids were recognised". Exit stays 0.
+_cah_w2 = _cah_run_main(
+    queue_rows=[_cah_qrow(str(q), f"https://x/u{q}", f"c{q}", posted="Posted") for q in range(1, 9)],
+    resolve=("sid-w2", 1, "ACoAauthor"),
+    replies={_cah.CONTROL_COMMENT_ID: RuntimeError("Unipile v2 returned 404 listing replies")})
+_cah_w2_lists = _cah_list_calls()
+check("check 8 walk: bounded -- at most REPLY_WALK_MAX comments read, then ONE control read",
+      _cah_w2_lists == [f"c{q}" for q in range(8, 8 - _cah.REPLY_WALK_MAX, -1)] + [_cah.CONTROL_COMMENT_ID],
+      repr(_cah_w2_lists))
+check("check 8 walk: all empty -> PASS, but says the reply shape was NOT observed",
+      _cah_w2[0] == 0 and f"PASS  {_cah.REPLIES_READ}" in _cah_w2[1]
+      and "reply shape NOT observed live" in _cah_w2[1], _cah_w2[1])
+check("check 8 control: a rejected made-up id is reported as INFO 'recognised', never a FAIL",
+      "control: a made-up comment id is REJECTED" in _cah_w2[1] and "ESCAPED" not in _cah_w2[1]
+      and "FAIL" not in _cah_w2[1], _cah_w2[1])
+
+# All empty, control ALSO empty -> the INFO line says the route cannot tell.
+_cah_w3 = _cah_run_main(
+    queue_rows=[_cah_qrow("4", "https://x/u4", "c4", posted="Posted")],
+    resolve=("sid-w3", 1, "ACoAauthor"))
+check("check 8 control: a made-up id that ALSO returns [] is reported as indistinguishable",
+      _cah_w3[0] == 0 and "control: a made-up comment id ALSO returns []" in _cah_w3[1], _cah_w3[1])
+
+# One URL shared by several comments is resolved once, not per comment.
+_cah_w4 = _cah_run_main(
+    queue_rows=[_cah_qrow(str(q), "https://x/same", f"c{q}", posted="Posted") for q in (1, 2, 3)],
+    resolve=("sid-w4", 1, "ACoAauthor"))
+# (check 7 resolves one queue URL itself, so the total is at most 1 + 1; an
+# uncached walk would make 1 + 3.)
+check("check 8 walk: a post URL shared by several comments is resolved once by the walk",
+      [a for n, a in _CAH_CALLS if n == "resolve_post"].count(("https://x/same",)) <= 2
+      and _cah_list_calls()[:3] == ["c3", "c2", "c1"],
+      repr(_CAH_CALLS))
+
+# A malformed reply on a LATER comment still FAILs (every read is assessed).
+_cah_w5 = _cah_run_main(
+    queue_rows=[_cah_qrow("6", "https://x/u6", "c6", posted="Posted"),
+                _cah_qrow("4", "https://x/u4", "c4", posted="Posted")],
+    resolve=("sid-w5", 1, "ACoAauthor"),
+    replies={"c4": [{"id": "r9", "author_details": {"id": ""}}]})
+check("check 8 walk: a malformed reply on a later comment FAILs the check",
+      _cah_w5[0] == 1 and f"FAIL  {_cah.REPLIES_READ}" in _cah_w5[1] and "comment_id=c4" in _cah_w5[1], _cah_w5[1])
 
 # ---- poster.run(): catch-up scheduling + up-to-MAX_POSTS_PER_WAKE loop
 # [2026-08-03] ---------------------------------------------------------
@@ -19883,6 +19965,14 @@ check("v2 get_account: an UNKNOWN v2 status fails closed (never maps to OK)",
       _v2_status_verdict(status="weird_new_state") is False)
 check("v2 get_account: is_locked overrides running -> sources FAIL",
       _v2_status_verdict(is_locked=True) is False)
+# [2026-11-24] im.username is the HANDLE (as in v1), never the display name --
+# the live identity line read "(@Brent Azcuna)" while it was the display name.
+_v2_im = _v2m.account_to_v1({"status": "running"},
+                            {"display_name": "Test Person", "public_identifier": "test-person"})["connection_params"]["im"]
+check("v2 account_to_v1: im.username is the public_identifier handle, not the display name",
+      _v2_im["username"] == "test-person" and _v2_im["publicIdentifier"] == "test-person", _v2_im)
+check("v2 get_account: identity line shows @<handle>, never @<display name with spaces>",
+      "(@test-person)" in _v2_assess["identity"][1], _v2_assess["identity"])
 check("v2 account_to_v1: status mapping pinned (running->OK, disconnected->CREDENTIALS)",
       _v2m.account_to_v1({"status": "running"}, None)["sources"][0]["status"] == "OK"
       and _v2m.account_to_v1({"status": "disconnected"}, None)["sources"][0]["status"] == "CREDENTIALS")

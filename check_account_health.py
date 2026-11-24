@@ -203,24 +203,43 @@ def _pick_queue_url(rows: list[dict]) -> str | None:
     return None
 
 
-def _pick_posted_comment(rows: list[dict]) -> tuple[str, str] | None:
-    """(Post_URL, Posted_Comment_ID) of the NEWEST queue row (highest Queue_ID)
-    that carries both, else None. This is exactly the pair detection feeds to
-    list_comment_replies (src/detection.py: resolve_post(Post_URL), then
-    list_comment_replies(social_id, comment_id)), so the check exercises a
-    comment id as it is actually stored -- including ids written through an
-    EARLIER API version, which is the cutover question. Newest first because
-    detection only watches recent comments (the reply-watch horizon)."""
+# [2026-11-24] How many posted comments check 8 walks back through looking for
+# one that HAS replies. The first live run read a single comment with 0
+# replies: the route was proven, the reply SHAPE never seen. Bounded because
+# every step is two live reads (resolve + list) on the account under test.
+REPLY_WALK_MAX = 6
+
+# A well-formed comment id that belongs to nothing. Read once, only when every
+# walked comment came back empty, to tell "the stored ids were recognised and
+# simply have no replies" from "this route returns [] for ANY id" -- the open
+# question for ids written through the v1 API. Informational, never a FAIL.
+CONTROL_COMMENT_ID = "7000000000000000000"
+
+
+def _posted_comments(rows: list[dict], limit: int = REPLY_WALK_MAX) -> list[tuple[str, str]]:
+    """(Post_URL, Posted_Comment_ID) pairs of queue rows carrying both, NEWEST
+    Queue_ID first, at most `limit`. These are exactly the pairs detection
+    feeds to list_comment_replies (src/detection.py: resolve_post(Post_URL),
+    then list_comment_replies(social_id, comment_id)), so the check exercises
+    comment ids as they are actually stored -- including ids written through
+    an EARLIER API version, which is the cutover question. Newest first
+    because detection only watches recent comments (the reply-watch horizon).
+    Rows with an unparseable Queue_ID are skipped, never raised on."""
     posted = [
         r for r in rows
         if str(r.get("Posted_Comment_ID", "")).strip()
         and str(r.get("Post_URL", "")).strip()
         and _qid(r.get("Queue_ID")) is not None
     ]
-    if not posted:
-        return None
-    newest = max(posted, key=lambda r: _qid(r["Queue_ID"]))
-    return str(newest["Post_URL"]).strip(), str(newest["Posted_Comment_ID"]).strip()
+    posted.sort(key=lambda r: _qid(r["Queue_ID"]), reverse=True)
+    return [(str(r["Post_URL"]).strip(), str(r["Posted_Comment_ID"]).strip())
+            for r in posted[:max(0, limit)]]
+
+
+def _pick_posted_comment(rows: list[dict]) -> tuple[str, str] | None:
+    """The newest pair _posted_comments returns, else None."""
+    pairs = _posted_comments(rows, 1)
+    return pairs[0] if pairs else None
 
 
 def assess_replies(replies) -> tuple[bool, str]:
@@ -436,19 +455,60 @@ def _extra_reads(account_id: str, rows: list[dict], author_provider_id: str) -> 
     client = unipile.UnipileClient(account_id)
 
     # 8. Replies: detection's own pair -- resolve_post(Post_URL), then
-    # list_comment_replies(social_id, Posted_Comment_ID) on the newest posted
-    # row. SKIP when no row has posted yet (a fresh queue).
-    picked = _pick_posted_comment(rows)
-    if picked is None:
+    # list_comment_replies(social_id, Posted_Comment_ID) -- walked newest
+    # first until a comment HAS replies, so the reply shape is actually seen.
+    # Every listing read is assessed; a malformed one or a raise FAILS. SKIP
+    # when no row has posted yet (a fresh queue).
+    pairs = _posted_comments(rows)
+    if not pairs:
         skip(REPLIES_READ, "no queue row carries Post_URL + Posted_Comment_ID")
     else:
-        url, comment_id = picked
-        try:
-            social_id, _count, _author = client.resolve_post(url)
-            _report(REPLIES_READ, assess_replies(client.list_comment_replies(social_id, comment_id)))
-        except Exception as exc:  # noqa: BLE001
-            check(REPLIES_READ, False, f"url={url} comment_id={comment_id}: {type(exc).__name__}: {exc}")
+        _replies_walk(client, pairs)
+    _profile_and_invites(client, author_provider_id)
 
+
+def _replies_walk(client, pairs: list[tuple[str, str]]) -> None:
+    social_ids: dict[str, str] = {}
+    url = comment_id = ""
+    scanned = 0
+    try:
+        for url, comment_id in pairs:
+            if url not in social_ids:
+                social_ids[url] = client.resolve_post(url)[0]
+            replies = client.list_comment_replies(social_ids[url], comment_id)
+            scanned += 1
+            ok, detail = assess_replies(replies)
+            if not ok:
+                check(REPLIES_READ, False, f"comment_id={comment_id}: {detail}")
+                return
+            if replies:
+                _report(REPLIES_READ, (True,
+                        f"comment {comment_id}: {detail} -- reply shape seen live "
+                        f"({scanned} of {len(pairs)} posted comment(s) read)"))
+                return
+    except Exception as exc:  # noqa: BLE001
+        check(REPLIES_READ, False, f"url={url} comment_id={comment_id}: {type(exc).__name__}: {exc}")
+        return
+    _report(REPLIES_READ, (True,
+            f"0 replies on all {scanned} newest posted comment(s) -- route OK, "
+            f"reply shape NOT observed live"))
+    # The control read: informational only, so it can neither pass nor fail
+    # the check. Its result is what makes the empty lists above mean something.
+    first_sid = social_ids[pairs[0][0]]
+    try:
+        ctl = client.list_comment_replies(first_sid, CONTROL_COMMENT_ID)
+        if isinstance(ctl, list) and not ctl:
+            print("INFO    control: a made-up comment id ALSO returns [] -- this route "
+                  "cannot tell a recognised stored id from an unknown one")
+        else:
+            print(f"INFO    control: a made-up comment id returned {type(ctl).__name__} "
+                  f"len={len(ctl) if isinstance(ctl, list) else '?'} -- unexpected; read by hand")
+    except Exception as exc:  # noqa: BLE001
+        print(f"INFO    control: a made-up comment id is REJECTED ({type(exc).__name__}: "
+              f"{str(exc)[:160]}) -- so the stored ids above were recognised")
+
+
+def _profile_and_invites(client, author_provider_id: str) -> None:
     # 9. Profile: get_user on the author id check 7's resolve returned --
     # the same kind of id detection's acceptance watch passes. SKIP when
     # check 7 did not resolve a post (empty queue or its own failure).

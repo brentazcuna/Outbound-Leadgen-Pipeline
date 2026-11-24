@@ -117,7 +117,10 @@ def account_to_v1(account: dict, me: dict | None) -> dict:
         "sources": [{"id": acc.get("id", "?"), "status": status}],
         "connection_params": {"im": {
             "id": me.get("id", ""),
-            "username": me.get("display_name", ""),
+            # v1's im.username was the LinkedIn HANDLE, not the display name
+            # (account-health printed "@Brent Azcuna" until 2026-11-24). v2's
+            # /me carries the handle only as public_identifier.
+            "username": me.get("public_identifier", ""),
             "publicIdentifier": me.get("public_identifier", ""),
         }},
         "v2": {"account": acc, "me": me},
