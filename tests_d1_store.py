@@ -601,6 +601,52 @@ check("d1_tab copy-in --replace: overwrites D1 with the Sheets rows",
       and d1_tab.identical(d1_tab.compare(base, d1.get_values("'Run_Log'"))))
 check("d1_tab main: write modes need --confirm TAB",
       d1_tab.main(["copy-in", "--tab", "Run_Log", "--confirm", "Run_Lo"]) == 1)
+# copy-all: every unrouted tab, never a routed one, verified per tab.
+P = d1_tab.plan_copy_all(["A", "Run_Log", "B", "C"], {"Run_Log"}, {"B"}, False)
+check("d1_tab plan_copy_all: routed skipped, held skipped, new copied, sheet order",
+      [(t, a) for t, a, _ in P] == [("A", "copy"), ("Run_Log", "skip"), ("B", "skip"), ("C", "copy")], P)
+P = d1_tab.plan_copy_all(["Run_Log", "B"], {"Run_Log"}, {"Run_Log", "B"}, True)
+check("d1_tab plan_copy_all: replace refreshes held copies but NEVER a routed tab",
+      [(t, a, w) for t, a, w in P][0][1] == "skip" and P[1][1:] == ("copy", "refresh"), P)
+check("d1_tab main: copy-all needs --confirm ALL",
+      d1_tab.main(["copy-all", "--confirm", "all"]) == 1)
+
+_tabs = {"Run_Log": [list(r) for r in base], "Config": [["Key", "Value"], ["k", "v"]],
+         "Boom": [["x"]], "Empty": []}
+_real_titles = d1_tab.sheet_tab_titles
+d1_tab.sheet_tab_titles = lambda: list(_tabs)
+d1_tab.read_sheets = lambda tab: [list(r) for r in _tabs[tab]]
+_real_cri = d1.copy_rows_in
+
+
+def _copy_boom(tab, rows):
+    if tab == "Boom":
+        raise RuntimeError("simulated D1 failure")
+    return _real_cri(tab, rows)
+
+
+d1.copy_rows_in = _copy_boom
+fresh()
+d1.copy_rows_in("Run_Log", [H, ["live-only", "ok", "1"]])   # D1 is ahead: routed
+os.environ["D1_TABS"] = "Run_Log"
+rc = d1_tab.mode_copy_all(False)
+check("d1_tab copy-all: one failing tab makes the run exit 1",
+      rc == 1, rc)
+check("d1_tab copy-all: the tabs after a failure are still copied and match",
+      d1.get_values("'Config'") == [["Key", "Value"], ["k", "v"]])
+check("d1_tab copy-all: never touches a routed tab",
+      d1.get_values("'Run_Log'") == [H, ["live-only", "ok", "1"]])
+_tabs.pop("Boom")
+_tabs["Config"].append(["k2", "v2"])
+check("d1_tab copy-all: second run skips the held copy (no replace) and exits 0",
+      d1_tab.mode_copy_all(False) == 0 and len(d1.get_values("'Config'")) == 2)
+check("d1_tab copy-all --replace: refreshes the held copy, routed tab untouched",
+      d1_tab.mode_copy_all(True) == 0 and len(d1.get_values("'Config'")) == 3
+      and d1.get_values("'Run_Log'") == [H, ["live-only", "ok", "1"]])
+os.environ.pop("D1_TABS", None)
+d1.copy_rows_in = _real_cri
+d1_tab.sheet_tab_titles = _real_titles
+
 d1_tab.read_sheets, d1_tab.write_sheets_below = _real_rs, _real_wb
 
 # append: one hand-written row (a breaker-triage TRIAGE row) through the

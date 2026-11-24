@@ -19,6 +19,14 @@ Modes (run via .github/workflows/d1-tab.yml, which carries the secrets):
             the Sheets tab, below its last row. Refuses while the tab is routed
             (unset the D1_TABS repo variable first, so no new D1 rows arrive),
             and refuses unless the Sheets rows are an exact prefix of the D1 rows.
+  tabs      READ-ONLY. List every tab in the spreadsheet: its Sheets row
+            count, whether D1 holds a copy, and whether it is routed.
+  copy-all  WRITE (D1). copy-in for every tab in the spreadsheet, one after
+            another, each verified cell for cell. Skips routed tabs (D1 is
+            live there) and tabs D1 already holds unless --replace, which
+            REFRESHES the unrouted copies. Changes NO routing: a copied tab the
+            pipeline still writes in Sheets is a snapshot and goes stale until
+            it is copied again. Needs --confirm ALL.
   append    WRITE (wherever the tab is routed). Append ONE row given as
             --cell Header=value pairs and/or --cells-json '{"Header": "value"}',
             placed by the tab's own header row.
@@ -28,7 +36,8 @@ Modes (run via .github/workflows/d1-tab.yml, which carries the secrets):
             `check` fail. Refuses unknown headers and values starting with
             "=" (they would be entered as formulas on the Sheets path).
 
-Write modes need --confirm TAB (the tab name typed again).
+Write modes need --confirm TAB (the tab name typed again); copy-all needs
+--confirm ALL.
 
 Exit codes: 0 ok, 1 mismatch / refused, 2 not configured.
 Never prints a credential. Sheets reads force the Sheets path whatever
@@ -157,9 +166,12 @@ def cells_from_args(pairs: list[str], cells_json: str) -> dict:
     return out
 
 
+def routed_tabs() -> frozenset:
+    return frozenset(t.strip() for t in os.environ.get("D1_TABS", "").split(",") if t.strip())
+
+
 def routed(tab: str) -> bool:
-    raw = os.environ.get("D1_TABS", "")
-    return tab in {t.strip() for t in raw.split(",") if t.strip()}
+    return tab in routed_tabs()
 
 
 # ------------------------------------------------------------------ I/O
@@ -215,6 +227,69 @@ def _col_letters(i: int) -> str:
 
 
 # ---------------------------------------------------------------- modes
+
+def sheet_tab_titles() -> list[str]:
+    """Every tab title in the spreadsheet, in sheet order (one metadata read)."""
+    meta = sheets._execute(
+        sheets._service().spreadsheets().get(
+            spreadsheetId=sheets.SPREADSHEET_ID, fields="sheets.properties.title"),
+        idempotent=True,
+    )
+    return [s["properties"]["title"] for s in meta.get("sheets", [])]
+
+
+def plan_copy_all(titles: list[str], routed_set, in_d1, replace: bool) -> list[tuple[str, str, str]]:
+    """(tab, "copy" | "skip", why) for every tab, in sheet order. A routed tab is
+    ALWAYS skipped: D1 is its live copy and the Sheets rows are frozen, so
+    copying them in would delete every row written since the cutover."""
+    plan = []
+    for t in titles:
+        if t in routed_set:
+            plan.append((t, "skip", "routed: D1 is already the live copy"))
+        elif t in in_d1 and not replace:
+            plan.append((t, "skip", "D1 already holds a copy (replace refreshes it)"))
+        else:
+            plan.append((t, "copy", "refresh" if t in in_d1 else "new"))
+    return plan
+
+
+def mode_tabs() -> int:
+    rset = routed_tabs()
+    titles = sheet_tab_titles()
+    print(f"{len(titles)} tabs in the spreadsheet:")
+    for t in titles:
+        n = len(read_sheets(t))
+        where = "ROUTED (D1 live)" if t in rset else ("in D1 (snapshot)" if d1_store.tab_exists(t) else "Sheets only")
+        print(f"  {t!r:40} {n:6} rows   {where}")
+    return 0
+
+
+def mode_copy_all(replace: bool) -> int:
+    titles = sheet_tab_titles()
+    rset = routed_tabs()
+    in_d1 = {t for t in titles if t not in rset and d1_store.tab_exists(t)}
+    plan = plan_copy_all(titles, rset, in_d1, replace)
+    for t, action, why in plan:
+        print(f"  {action:4}  {t!r}: {why}")
+    results = []
+    for t, action, _ in plan:
+        if action != "copy":
+            continue
+        print(f"\n--- {t}")
+        try:
+            rc = mode_copy_in(t, t in in_d1)
+        except Exception as exc:  # one bad tab must not stop the rest
+            print(f"RESULT: FAIL -- {type(exc).__name__}: {exc}")
+            rc = 1
+        results.append((t, rc))
+    bad = [t for t, rc in results if rc != 0]
+    print(f"\ncopy-all: {len(results) - len(bad)} copied and verified, {len(bad)} failed, "
+          f"{len(plan) - len(results)} skipped")
+    for t in bad:
+        print(f"  FAILED: {t!r} (re-run copy-in for it alone)")
+    print("Routing is unchanged: only D1_TABS moves a tab's writes to D1.")
+    return 1 if bad else 0
+
 
 def mode_check(tab: str) -> int:
     d1 = read_d1(tab)
@@ -323,7 +398,7 @@ def mode_append(tab: str, cells: dict) -> int:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=["check", "tail", "copy-in", "copy-out", "append"])
+    ap.add_argument("mode", choices=["check", "tail", "tabs", "copy-in", "copy-all", "copy-out", "append"])
     ap.add_argument("--tab", default="Run_Log")
     ap.add_argument("--confirm", default="")
     ap.add_argument("--replace", action="store_true")
@@ -334,6 +409,9 @@ def main(argv=None) -> int:
                     help='append only: {"Header": "value", ...}')
     a = ap.parse_args(argv)
 
+    if a.mode == "copy-all" and a.confirm != "ALL":
+        print("REFUSED: copy-all writes every unrouted tab; pass --confirm ALL.")
+        return 1
     if a.mode in ("copy-in", "copy-out", "append") and a.confirm != a.tab:
         print(f"REFUSED: {a.mode} writes; pass --confirm {a.tab} to confirm the tab.")
         return 1
@@ -349,6 +427,10 @@ def main(argv=None) -> int:
         return mode_check(a.tab)
     if a.mode == "tail":
         return mode_tail(a.tab, a.n)
+    if a.mode == "tabs":
+        return mode_tabs()
+    if a.mode == "copy-all":
+        return mode_copy_all(a.replace)
     if a.mode == "copy-in":
         return mode_copy_in(a.tab, a.replace)
     if a.mode == "append":
