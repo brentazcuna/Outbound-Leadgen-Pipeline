@@ -12,8 +12,9 @@ post attempt -- this script exists to make first contact something safer.
 READS ONLY. NEVER WRITES, NEVER SPENDS.
   - Sheet: config.load() and one Post_URL column read (QUEUE.all()). No
     update_values, no batch_update_values, no set_value, no trip_breaker.
-  - Unipile: GET only (account lookup + resolve_social_id's post lookup).
-    Never POST /comments.
+  - Unipile: GET only (account lookup, resolve_social_id's post lookup, and
+    [2026-11-24] the comment-replies, user-profile and sent-invitations
+    reads). Never POST /comments, never send a reply or an invitation.
   - ANTHROPIC_API_KEY and APIFY_TOKEN are absent from the workflow env, so a
     billed model call is impossible by construction -- the same guarantee
     smoke-sheets.yml documents for its own live checks.
@@ -52,8 +53,16 @@ SOURCE_STATUSES_OK = {"OK"}
 
 # Everything downstream of the Unipile fetch, in report order. Named once so
 # the two early-return paths cannot drift from the checks they stand in for.
-DOWNSTREAM = ("shape", "sources", "identity",
-              "poster read path: resolve_social_id on a real queue URL")
+POSTER_READ = "poster read path: resolve_social_id on a real queue URL"
+# [2026-11-24] The other three read routes the pipeline depends on, checked
+# read-only so a Unipile v2 cutover is verified BEFORE detection, auto-reply
+# and the connection log first touch them live. Each walks the same input its
+# real caller uses (see the comments in _extra_reads()).
+REPLIES_READ = "replies read path: list_comment_replies on a posted comment"
+PROFILE_READ = "profile read path: get_user on the resolved post's author"
+INVITES_READ = "invites read path: list_invitations_sent"
+EXTRA_READS = (REPLIES_READ, PROFILE_READ, INVITES_READ)
+DOWNSTREAM = ("shape", "sources", "identity", POSTER_READ) + EXTRA_READS
 
 fails: list[str] = []
 
@@ -194,6 +203,79 @@ def _pick_queue_url(rows: list[dict]) -> str | None:
     return None
 
 
+def _pick_posted_comment(rows: list[dict]) -> tuple[str, str] | None:
+    """(Post_URL, Posted_Comment_ID) of the NEWEST queue row (highest Queue_ID)
+    that carries both, else None. This is exactly the pair detection feeds to
+    list_comment_replies (src/detection.py: resolve_post(Post_URL), then
+    list_comment_replies(social_id, comment_id)), so the check exercises a
+    comment id as it is actually stored -- including ids written through an
+    EARLIER API version, which is the cutover question. Newest first because
+    detection only watches recent comments (the reply-watch horizon)."""
+    posted = [
+        r for r in rows
+        if str(r.get("Posted_Comment_ID", "")).strip()
+        and str(r.get("Post_URL", "")).strip()
+        and _qid(r.get("Queue_ID")) is not None
+    ]
+    if not posted:
+        return None
+    newest = max(posted, key=lambda r: _qid(r["Queue_ID"]))
+    return str(newest["Post_URL"]).strip(), str(newest["Posted_Comment_ID"]).strip()
+
+
+def assess_replies(replies) -> tuple[bool, str]:
+    """PURE, never raises. list_comment_replies' result as detection reads it:
+    a list, and every item carries a non-empty `id` and `author_details.id`
+    (match_author_reply matches on the latter; a blank one never matches, so
+    an author reply would be missed silently). An empty list PASSES -- most
+    comments have no replies."""
+    if not isinstance(replies, list):
+        return False, f"not a list: {type(replies).__name__}"
+    bad = []
+    for i, r in enumerate(replies):
+        d = r.get("author_details") if isinstance(r, dict) else None
+        if not (isinstance(r, dict) and str(r.get("id", "") or "").strip()
+                and isinstance(d, dict) and str(d.get("id", "") or "").strip()):
+            bad.append(i)
+    if bad:
+        return False, f"{len(bad)} of {len(replies)} replies lack id/author_details.id (indexes {bad[:5]})"
+    return True, f"{len(replies)} reply(ies), all with id + author_details.id"
+
+
+def assess_user(user) -> tuple[bool, str]:
+    """PURE, never raises. get_user's result as detection.is_accepted reads it:
+    a dict with a non-empty `provider_id` and a non-empty `network_distance`
+    -- `is_relationship` is derived from the distance, so a blank one means
+    an accepted connection can never be recorded, silently."""
+    if not isinstance(user, dict):
+        return False, f"not a dict: {type(user).__name__}"
+    pid = str(user.get("provider_id", "") or "").strip()
+    nd = str(user.get("network_distance", "") or "").strip()
+    if not pid or not nd:
+        return False, f"provider_id={pid!r} network_distance={nd!r} (both must be non-empty)"
+    return True, (f"provider_id={pid[:12]}... network_distance={nd} "
+                  f"is_relationship={user.get('is_relationship')!r}")
+
+
+def assess_invites(items) -> tuple[bool, str]:
+    """PURE, never raises. list_invitations_sent's result as
+    connection_queue_log indexes it: a list whose items each carry a non-empty
+    `invited_user_id` or `invited_user_public_id` (an item with neither can
+    never be reconciled to a sheet row). An empty list PASSES -- no pending
+    invites is a normal state."""
+    if not isinstance(items, list):
+        return False, f"not a list: {type(items).__name__}"
+    bad = [
+        i for i, it in enumerate(items)
+        if not (isinstance(it, dict)
+                and (str(it.get("invited_user_id", "") or "").strip()
+                     or str(it.get("invited_user_public_id", "") or "").strip()))
+    ]
+    if bad:
+        return False, f"{len(bad)} of {len(items)} invitations lack invited_user_id/public_id (indexes {bad[:5]})"
+    return True, f"{len(items)} pending sent invitation(s), all identifiable"
+
+
 def main() -> int:
     # 1. Env present. Never print any of these values. GOOGLE_SERVICE_ACCOUNT_JSON
     # is checked alongside the Unipile pair because check 2 reads the Config tab:
@@ -304,7 +386,9 @@ def main() -> int:
     # non-empty Queue Post_URL. Proves resolve + social_id extraction end to
     # end, not just auth. SKIP (not FAIL) when the queue has no usable URL --
     # an empty queue is the pipeline's normal paused state.
-    name = DOWNSTREAM[-1]
+    name = POSTER_READ
+    rows: list[dict] = []
+    author_provider_id = ""
     try:
         # rows_to_dicts maps BY POSITION, so a drifted Queue header would hand
         # _pick_queue_url some other column's contents and this check would
@@ -322,14 +406,65 @@ def main() -> int:
             skip(name, "queue has no usable Post_URL -- an empty queue is the pipeline's normal paused state")
         else:
             try:
-                social_id, comment_count, _author_provider_id = unipile.UnipileClient(account_id).resolve_post(url)
+                social_id, comment_count, author_provider_id = unipile.UnipileClient(account_id).resolve_post(url)
                 check(name, bool(social_id), f"url={url} social_id={social_id!r} comment_count={comment_count}")
             except Exception as exc:  # noqa: BLE001
                 check(name, False, f"{type(exc).__name__}: {exc}")
 
+    # 8-10. The other read routes. Reads only -- never a POST. When the
+    # account itself was not retrievable these are SKIPPED, not run: every
+    # one would fail for the same reason and bury the real verdict.
+    if not fetched:
+        for n in EXTRA_READS:
+            skip(n, "account not retrievable -- see 'account retrievable' above")
+    else:
+        _extra_reads(account_id, rows, author_provider_id)
+
     print()
     print("ALL PASS" if not fails else f"FAILURES: {fails}")
     return 1 if fails else 0
+
+
+def _report(name: str, result: tuple[bool, str]) -> None:
+    ok, detail = result
+    check(name, ok, detail)
+    if ok and detail:
+        print(f"INFO    {detail}")
+
+
+def _extra_reads(account_id: str, rows: list[dict], author_provider_id: str) -> None:
+    client = unipile.UnipileClient(account_id)
+
+    # 8. Replies: detection's own pair -- resolve_post(Post_URL), then
+    # list_comment_replies(social_id, Posted_Comment_ID) on the newest posted
+    # row. SKIP when no row has posted yet (a fresh queue).
+    picked = _pick_posted_comment(rows)
+    if picked is None:
+        skip(REPLIES_READ, "no queue row carries Post_URL + Posted_Comment_ID")
+    else:
+        url, comment_id = picked
+        try:
+            social_id, _count, _author = client.resolve_post(url)
+            _report(REPLIES_READ, assess_replies(client.list_comment_replies(social_id, comment_id)))
+        except Exception as exc:  # noqa: BLE001
+            check(REPLIES_READ, False, f"url={url} comment_id={comment_id}: {type(exc).__name__}: {exc}")
+
+    # 9. Profile: get_user on the author id check 7's resolve returned --
+    # the same kind of id detection's acceptance watch passes. SKIP when
+    # check 7 did not resolve a post (empty queue or its own failure).
+    if not str(author_provider_id or "").strip():
+        skip(PROFILE_READ, "no post author id -- check 7 did not resolve a post")
+    else:
+        try:
+            _report(PROFILE_READ, assess_user(client.get_user(author_provider_id)))
+        except Exception as exc:  # noqa: BLE001
+            check(PROFILE_READ, False, f"{type(exc).__name__}: {exc}")
+
+    # 10. Sent invitations: needs nothing from the queue, so it always runs.
+    try:
+        _report(INVITES_READ, assess_invites(client.list_invitations_sent()))
+    except Exception as exc:  # noqa: BLE001
+        check(INVITES_READ, False, f"{type(exc).__name__}: {exc}")
 
 
 if __name__ == "__main__":

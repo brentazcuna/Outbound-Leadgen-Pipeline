@@ -11039,7 +11039,17 @@ class _CahResp:
 # mean an actual JSON null -- which is the payload the first defect turned on.
 _CAH_DEFAULT = object()
 
-def _cah_run_main(status=200, body=_CAH_DEFAULT, env_missing=None):
+# [2026-11-24] Every UnipileClient read main() makes, as (method, args), so
+# the checks-8-10 tests can assert WHICH ids reached which route.
+_CAH_CALLS: list = []
+
+def _cah_ret(v):
+    if isinstance(v, BaseException):
+        raise v
+    return v
+
+def _cah_run_main(status=200, body=_CAH_DEFAULT, env_missing=None, queue_rows=None,
+                  resolve=("sid-cah", 1, ""), replies=None, user=None, invites=None):
     """Runs main() fully stubbed: no network, no sheet, no credentials.
     Returns (exit_code, printed output). Restores every stub in finally.
 
@@ -11051,9 +11061,22 @@ def _cah_run_main(status=200, body=_CAH_DEFAULT, env_missing=None):
     in for the whole client: `get_account()` returns the queued (status, body)
     as a Response-shaped object, and `resolve_post()` returns a fixed,
     harmless tuple -- these tests are about the payload branching in main(),
-    not about check 7 (which SKIPs anyway on the empty queue stubbed below)."""
+    not about check 7 (which SKIPs anyway on the empty queue stubbed below).
+
+    [2026-11-24] Checks 8-10 (replies / profile / invites reads): the stub
+    client also answers list_comment_replies / get_user /
+    list_invitations_sent with `replies` / `user` / `invites` (default: [],
+    a valid profile, []), and `queue_rows` (dicts keyed by QUEUE_COLUMNS)
+    replaces the empty queue. Any of them may be an exception instance, which
+    the stub raises. Calls land in _CAH_CALLS."""
     if body is _CAH_DEFAULT:
         body = _cah_account()
+    replies = [] if replies is None else replies
+    invites = [] if invites is None else invites
+    if user is None:
+        user = {"provider_id": "ACoAAprov", "network_distance": "SECOND_DEGREE", "is_relationship": False}
+    queue_values = [[r.get(c, "") for c in _QCOLS] for r in (queue_rows or [])]
+    _CAH_CALLS.clear()
     orig = (_cah.config_mod, _cah.sheets, _cah.unipile, list(_cah.fails))
     env = {"UNIPILE_DSN": "d", "UNIPILE_API_KEY": "k", "GOOGLE_SERVICE_ACCOUNT_JSON": "{}"}
     if env_missing:
@@ -11072,13 +11095,25 @@ def _cah_run_main(status=200, body=_CAH_DEFAULT, env_missing=None):
             def get_account(self):
                 return _CahResp(status, body, "body-text-here")
             def resolve_post(self, url):
-                return ("sid-cah", 1, "")
+                _CAH_CALLS.append(("resolve_post", (url,)))
+                return _cah_ret(resolve)
+            def list_comment_replies(self, social_id, comment_id):
+                _CAH_CALLS.append(("list_comment_replies", (social_id, comment_id)))
+                return _cah_ret(replies)
+            def get_user(self, identifier):
+                _CAH_CALLS.append(("get_user", (identifier,)))
+                return _cah_ret(user)
+            def list_invitations_sent(self, **kw):
+                _CAH_CALLS.append(("list_invitations_sent", ()))
+                return _cah_ret(invites)
 
         _cah.config_mod = _cah_types.SimpleNamespace(
             load=lambda: _cah_types.SimpleNamespace(unipile_account_id="acct-1"))
-        # Empty queue -> check 7 SKIPs, which is not a failure. That keeps
-        # these tests about the payload branching and nothing else.
-        _cah.sheets = _cah_types.SimpleNamespace(verify_schemas=lambda *a: None, get_values=lambda *a: [])
+        # Empty queue (unless queue_rows is given) -> check 7 SKIPs, which is
+        # not a failure. That keeps the payload tests about the payload
+        # branching and nothing else.
+        _cah.sheets = _cah_types.SimpleNamespace(verify_schemas=lambda *a: None,
+                                                 get_values=lambda *a: queue_values)
         _cah.unipile = _cah_types.SimpleNamespace(UnipileClient=_CahClient)
         buf = _cah_io.StringIO()
         # An exception escaping main() is CONVERTED into a returned sentinel,
@@ -11131,6 +11166,137 @@ check("main: 401 -> exit 1 and the response body is shown (401 has three meaning
 _cah_m5 = _cah_run_main(env_missing="GOOGLE_SERVICE_ACCOUNT_JSON")
 check("main: missing GOOGLE_SERVICE_ACCOUNT_JSON fails under its own name",
       _cah_m5[0] == 1 and "GOOGLE_SERVICE_ACCOUNT_JSON present" in _cah_m5[1], _cah_m5[1])
+
+# ---- check_account_health checks 8-10 [2026-11-24]: the replies / profile /
+# sent-invites reads, added so a Unipile v2 cutover is verified read-only
+# before detection, auto-reply and the connection log touch those routes. ----
+
+def _cah_qrow(qid, url="", comment_id="", decision="", posted=""):
+    return {"Queue_ID": qid, "Post_URL": url, "Posted_Comment_ID": comment_id,
+            "Reviewer_Decision": decision, "Posted_Status": posted}
+
+check("_pick_posted_comment: newest Queue_ID carrying Post_URL + Posted_Comment_ID",
+      _cah._pick_posted_comment([
+          _cah_qrow("2", "https://x/u2", "c2", posted="Posted"),
+          _cah_qrow("9", "https://x/u9", "", decision="Approve"),
+          _cah_qrow("5.0", "https://x/u5", "c5", posted="Posted"),
+          _cah_qrow("3", "https://x/u3", "c3", posted="Posted"),
+      ]) == ("https://x/u5", "c5"))
+check("_pick_posted_comment: a row missing its Post_URL is not picked",
+      _cah._pick_posted_comment([
+          _cah_qrow("2", "https://x/u2", "c2"), _cah_qrow("8", "", "c8")]) == ("https://x/u2", "c2"))
+try:
+    _cah_pp = _cah._pick_posted_comment([_cah_qrow("", "https://x/a", "ca"),
+                                         _cah_qrow("abc", "https://x/b", "cb")])
+    check("_pick_posted_comment: unparseable Queue_IDs are skipped, never raised on",
+          _cah_pp is None, repr(_cah_pp))
+except Exception as exc:  # noqa: BLE001
+    check("_pick_posted_comment: unparseable Queue_IDs are skipped, never raised on",
+          False, f"{type(exc).__name__}: {exc}")
+check("_pick_posted_comment: None when nothing has posted (caller SKIPs)",
+      _cah._pick_posted_comment([_cah_qrow("1", "https://x/1")]) is None)
+
+_cah_good_reply = {"id": "r1", "author_details": {"id": "ACoAx"}}
+check("assess_replies: an empty list passes (most comments have no replies)",
+      _cah.assess_replies([])[0] is True)
+check("assess_replies: items with id + author_details.id pass",
+      _cah.assess_replies([_cah_good_reply, dict(_cah_good_reply, id="r2")])[0] is True)
+check("assess_replies: one item with a blank author_details.id fails the whole check",
+      _cah.assess_replies([_cah_good_reply, {"id": "r2", "author_details": {"id": ""}}])[0] is False)
+check("assess_replies: an item with no id fails",
+      _cah.assess_replies([{"author_details": {"id": "ACoAx"}}])[0] is False)
+try:
+    _cah_ar = _cah.assess_replies([None, "x", {"id": "r", "author_details": "nope"}])
+    check("assess_replies: non-dict items / author_details fail, never raise", _cah_ar[0] is False, repr(_cah_ar))
+except Exception as exc:  # noqa: BLE001
+    check("assess_replies: non-dict items / author_details fail, never raise", False, f"{type(exc).__name__}: {exc}")
+check("assess_replies: a non-list result fails",
+      _cah.assess_replies({"data": []})[0] is False)
+
+check("assess_user: provider_id + network_distance passes",
+      _cah.assess_user({"provider_id": "ACoA1", "network_distance": "FIRST_DEGREE"})[0] is True)
+check("assess_user: a blank network_distance fails (acceptance could never be seen)",
+      _cah.assess_user({"provider_id": "ACoA1", "network_distance": ""})[0] is False)
+check("assess_user: a missing provider_id fails",
+      _cah.assess_user({"network_distance": "SECOND_DEGREE"})[0] is False)
+check("assess_user: a non-dict result fails, never raises",
+      _cah.assess_user(None)[0] is False and _cah.assess_user([1])[0] is False)
+
+check("assess_invites: an empty list passes (no pending invites is normal)",
+      _cah.assess_invites([])[0] is True)
+check("assess_invites: an item with only invited_user_public_id passes",
+      _cah.assess_invites([{"invited_user_id": "", "invited_user_public_id": "jdoe"}])[0] is True)
+check("assess_invites: an item with neither id fails",
+      _cah.assess_invites([{"invited_user_id": "u1"}, {"invited_user_id": "", "invited_user_public_id": ""}])[0] is False)
+check("assess_invites: a non-dict item / non-list result fails, never raises",
+      _cah.assess_invites([None])[0] is False and _cah.assess_invites("x")[0] is False)
+
+check("DOWNSTREAM carries the three new reads, so the early returns SKIP them",
+      all(n in _cah.DOWNSTREAM for n in _cah.EXTRA_READS) and len(_cah.EXTRA_READS) == 3)
+
+# Healthy account, empty queue: replies + profile SKIP (nothing to read them
+# against), invites still runs and passes; the run stays ALL PASS.
+_cah_e1 = _cah_run_main()
+check("main checks 8-10: empty queue -> replies SKIP, profile SKIP, invites PASS, exit 0",
+      _cah_e1[0] == 0
+      and f"SKIP  {_cah.REPLIES_READ}" in _cah_e1[1]
+      and f"SKIP  {_cah.PROFILE_READ}" in _cah_e1[1]
+      and f"PASS  {_cah.INVITES_READ}" in _cah_e1[1], _cah_e1[1])
+
+# A queue with posted rows: replies must walk detection's own pair -- the
+# NEWEST posted row's URL resolved, then its stored comment id -- and the
+# profile read must use the author id check 7's resolve returned.
+_cah_e2 = _cah_run_main(
+    queue_rows=[_cah_qrow("2", "https://x/u2", "c2", decision="Approve", posted="Posted"),
+                _cah_qrow("5", "https://x/u5", "c5", decision="Approve", posted="Posted"),
+                _cah_qrow("7", "https://x/u7", "", decision="Approve")],
+    resolve=("sid-e2", 3, "ACoAauthor"),
+    replies=[_cah_good_reply])
+_cah_e2_calls = list(_CAH_CALLS)
+check("main checks 8-10: replies read uses the newest posted row's (social_id, Posted_Comment_ID)",
+      ("list_comment_replies", ("sid-e2", "c5")) in _cah_e2_calls
+      and ("resolve_post", ("https://x/u5",)) in _cah_e2_calls, repr(_cah_e2_calls))
+check("main checks 8-10: profile read uses the author id the post resolve returned",
+      ("get_user", ("ACoAauthor",)) in _cah_e2_calls, repr(_cah_e2_calls))
+check("main checks 8-10: all three reads pass -> exit 0 ALL PASS",
+      _cah_e2[0] == 0 and "ALL PASS" in _cah_e2[1]
+      and all(f"PASS  {n}" in _cah_e2[1] for n in _cah.EXTRA_READS), _cah_e2[1])
+
+# A raising read FAILS under its own name, never escapes, and does not stop
+# the reads after it.
+_cah_e3 = _cah_run_main(
+    queue_rows=[_cah_qrow("5", "https://x/u5", "c5", posted="Posted")],
+    resolve=("sid-e3", 1, "ACoAauthor"),
+    replies=RuntimeError("Unipile v2 returned 404 listing replies"))
+check("main checks 8-10: a raising replies read -> exit 1, FAIL under its own name, later reads still run",
+      _cah_e3[0] == 1 and "ESCAPED" not in _cah_e3[1]
+      and f"FAIL  {_cah.REPLIES_READ}" in _cah_e3[1]
+      and "404 listing replies" in _cah_e3[1]
+      and f"PASS  {_cah.INVITES_READ}" in _cah_e3[1], _cah_e3[1])
+
+_cah_e4 = _cah_run_main(
+    queue_rows=[_cah_qrow("5", "https://x/u5", "", decision="Approve")],
+    resolve=("sid-e4", 1, "ACoAauthor"),
+    user={"provider_id": "ACoAauthor", "network_distance": ""})
+check("main checks 8-10: a profile with no network_distance -> exit 1, FAIL profile",
+      _cah_e4[0] == 1 and f"FAIL  {_cah.PROFILE_READ}" in _cah_e4[1], _cah_e4[1])
+
+_cah_e5 = _cah_run_main(invites=[{"invited_user_id": "", "invited_user_public_id": ""}])
+check("main checks 8-10: an unidentifiable invitation -> exit 1, FAIL invites",
+      _cah_e5[0] == 1 and f"FAIL  {_cah.INVITES_READ}" in _cah_e5[1], _cah_e5[1])
+
+# Account not retrievable: the three reads SKIP, and none is even attempted.
+_cah_e6 = _cah_run_main(status=401)
+_cah_e6_calls = list(_CAH_CALLS)
+check("main checks 8-10: account not retrievable -> all three SKIP, none attempted",
+      all(f"SKIP  {n}" in _cah_e6[1] for n in _cah.EXTRA_READS)
+      and not any(c[0] in ("list_invitations_sent", "get_user", "list_comment_replies") for c in _cah_e6_calls),
+      _cah_e6[1] + repr(_cah_e6_calls))
+
+# Missing Unipile credential: the early return SKIPs the new reads too.
+_cah_e7 = _cah_run_main(env_missing="UNIPILE_API_KEY")
+check("main checks 8-10: missing Unipile credential -> the early return SKIPs all three",
+      all(f"SKIP  {n}" in _cah_e7[1] for n in _cah.EXTRA_READS), _cah_e7[1])
 
 # ---- poster.run(): catch-up scheduling + up-to-MAX_POSTS_PER_WAKE loop
 # [2026-08-03] ---------------------------------------------------------
