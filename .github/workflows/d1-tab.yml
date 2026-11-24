@@ -56,7 +56,9 @@ concurrency:
 jobs:
   d1-tab:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # copy-all moves every unrouted tab (Scored Posts alone is ~31k rows),
+    # and a run cut off mid-tab leaves a partial copy that only --replace fixes.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

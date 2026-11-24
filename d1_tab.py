@@ -286,7 +286,7 @@ def mode_copy_all(replace: bool) -> int:
     print(f"\ncopy-all: {len(results) - len(bad)} copied and verified, {len(bad)} failed, "
           f"{len(plan) - len(results)} skipped")
     for t in bad:
-        print(f"  FAILED: {t!r} (re-run copy-in for it alone)")
+        print(f"  FAILED: {t!r} -- D1 may hold a partial copy; re-run copy-in for it with replace")
     print("Routing is unchanged: only D1_TABS moves a tab's writes to D1.")
     return 1 if bad else 0
 
