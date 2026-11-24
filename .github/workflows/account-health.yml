@@ -31,6 +31,9 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
           UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
+          # Unipile v2 key (separate v2 app; a v1 key is not valid there). Used
+          # only when the account under test is a v2 `acc_...` id.
+          UNIPILE_V2_API_KEY: ${{ secrets.UNIPILE_V2_API_KEY }}
           # Optional read-only override: check this account_id instead of the
           # live Config unipile_account_id. Blank => the Config account, as before.
           HEALTH_ACCOUNT_ID: ${{ inputs.account_id }}

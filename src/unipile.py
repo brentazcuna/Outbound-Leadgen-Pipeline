@@ -54,6 +54,7 @@ from dataclasses import dataclass
 import requests
 
 from .core import extract_activity_id
+from .unipile_v2 import V2Api, is_v2_account_id
 
 
 @dataclass(frozen=True)
@@ -170,6 +171,15 @@ class UnipileClient:
         self._base = base
         self._api_key = api_key
 
+    def _v2(self) -> V2Api | None:
+        """The v2 adapter when this account is a Unipile v2 account (`acc_...`,
+        see src/unipile_v2.py), else None and the v1 code below runs unchanged.
+        Per account, so one roster can mix v1 and v2 accounts. `base`/`api_key`
+        given at construction pass through (they are then the v2 base/key)."""
+        if not is_v2_account_id(self.account_id):
+            return None
+        return V2Api(self.account_id, self._transport, base=self._base, api_key=self._api_key)
+
     def _resolved_base(self) -> str:
         if self._base is not None:
             return self._base
@@ -187,6 +197,9 @@ class UnipileClient:
         different messages), so there is no single "raise on failure" this
         method could do on its caller's behalf without losing that
         branching."""
+        v2 = self._v2()
+        if v2 is not None:
+            return v2.get_account()
         return self._transport.request(
             "GET",
             f"{self._resolved_base()}/api/v1/accounts/{self.account_id}",
@@ -210,6 +223,9 @@ class UnipileClient:
         empty string when none match. An empty string means "absent, fall
         back to name-match downstream" -- this never raises on a missing
         author."""
+        v2 = self._v2()
+        if v2 is not None:
+            return v2.resolve_post(post_url)
         activity_id = extract_activity_id(post_url)
         if not activity_id:
             raise RuntimeError(f"No activity id extractable from {post_url}")
@@ -270,6 +286,9 @@ class UnipileClient:
         never halt posting, and a malformed body here is exactly the kind of
         surprise that should degrade to "no replies seen this wake", not an
         exception."""
+        v2 = self._v2()
+        if v2 is not None:
+            return v2.list_comment_replies(social_id, comment_id)
         encoded = urllib.parse.quote(social_id, safe="")
         resp = self._transport.request(
             "GET",
@@ -297,6 +316,9 @@ class UnipileClient:
         this logic layer free of a requests import). A body that is not a
         dict returns {} defensively rather than crashing an
         acceptance-watch wake over a shape surprise."""
+        v2 = self._v2()
+        if v2 is not None:
+            return v2.get_user(identifier)
         encoded = urllib.parse.quote(identifier, safe="")
         resp = self._transport.request(
             "GET",
@@ -326,6 +348,9 @@ class UnipileClient:
         capped at `_MAX_PAGES` as a belt-and-suspenders guard: LinkedIn's pending
         count is small (hundreds at most, and 250/page), so a cursor that never
         clears is a provider bug, not a real page, and must not spin forever."""
+        v2 = self._v2()
+        if v2 is not None:
+            return v2.list_invitations_sent(limit=limit)
         # LIVE CAP 100, NOT the spec's 250: `limit=250` returned a 400
         # errors/invalid_parameters ("maximum":100) on both accounts the first
         # time this ran live (2026-09-11), even though the OpenAPI spec advertises
@@ -395,6 +420,9 @@ class UnipileClient:
         text-only multipart form: same two fields, no placeholder, no JSON
         body. The caller degrades closed (passes None when it has no confident
         individual provider_id); this method adds no fallback of its own."""
+        v2 = self._v2()
+        if v2 is not None:
+            return v2.post_comment(social_id, text, mentions)
         encoded = urllib.parse.quote(social_id, safe="")
         url = f"{self._resolved_base()}/api/v1/posts/{encoded}/comments"
         if mentions:
@@ -442,6 +470,9 @@ class UnipileClient:
         The note may NOT attach on a free LinkedIn seat (LinkedIn restricts
         connection-request notes by tier) -- that is a provider-side outcome the
         probe checks, not a failure this method can see."""
+        v2 = self._v2()
+        if v2 is not None:
+            return v2.send_invite(provider_id, message)
         resp = self._transport.request(
             "POST",
             f"{self._resolved_base()}/api/v1/users/invite",
@@ -472,6 +503,9 @@ class UnipileClient:
         before T1). `probe_reply_send.py` is the make-or-break that confirms it: a
         wrong field or a comment that lands top-level instead of threaded shows in
         the probe. Same 201/CommentSent discipline as `post_comment`."""
+        v2 = self._v2()
+        if v2 is not None:
+            return v2.send_reply(social_id, text, parent_comment_id)
         encoded = urllib.parse.quote(social_id, safe="")
         url = f"{self._resolved_base()}/api/v1/posts/{encoded}/comments"
         resp = self._transport.request(
