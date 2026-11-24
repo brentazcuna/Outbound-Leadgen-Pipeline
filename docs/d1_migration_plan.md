@@ -54,6 +54,24 @@ whole-tab gap (~2.3×) remains. That is a payload cost that a 32-column read
 cannot avoid; if it matters at cutover, phase 3's Worker binding or phase 5's
 real tables are the levers, not this grid.
 
+**Fourth live run, 2026-11-24 (tab `VT 20261124T215146`), with projection: PASS,
+exit 0.** Part A 17/17; Queue copy-in 12.0 s; all six ranges cell-for-cell equal.
+
+| Range | Sheets | D1 before | D1 projected |
+|---|---|---|---|
+| whole tab | 1140 ms | 2453 ms | 2058 ms |
+| `1:1` | 425 ms | 309 ms | 325 ms |
+| `A:A` (Queue_ID) | 439 ms | 2017 ms | **430 ms** |
+| `A2:C20` | 448 ms | 301 ms | 333 ms |
+| last 50 rows | 430 ms | 402 ms | 421 ms |
+| `B:B` (Post_URL) | 477 ms | 1895 ms | **1360 ms** |
+
+`A:A` is now at parity. `B:B` improved by about 30% but is still ~3× Sheets,
+because Post_URL is a long string on every row: the payload is the column
+itself, which projection cannot shrink further. Rows read are unchanged (2,662
+for a column, as before). The whole-tab gap is unchanged, as expected; the
+move between runs is noise. Each figure is one run, so treat it as indicative.
+
 Write budget, measured: copying the Queue once wrote 5,324 rows against a
 100,000/day free-tier cap. Daily pipeline writes are a few hundred rows, so the
 cap is not a constraint, but a whole-tab rewrite loop would be.
