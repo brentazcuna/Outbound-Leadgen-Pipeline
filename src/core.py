@@ -189,7 +189,10 @@ class Schema:
         return f"'{self._qtab()}'!A{lo}:{col_letter(len(self.columns))}{hi}"
 
 
-SPREADSHEET_ID = "1B7V9o1SWgZBNl8TsVLvcRPP4qlGW1WJ7auxOtsgT5Rg"
+# Cut over 2026-11-26 to a fresh full copy (sheet_clone.py, verify 0 diffs).
+# The previous file 1B7V9o1SWgZBNl8TsVLvcRPP4qlGW1WJ7auxOtsgT5Rg is kept as
+# a read-only archive; rollback = revert this line.
+SPREADSHEET_ID = "1mnnuv6OJTZ8aEuKQ7FzZQgjJFiwDUBR5T1D__gL_1SM"
 
 SCORED_POSTS_TAB = "Scored Posts"
 QUEUE_TAB = "Comment_Review_Queue"

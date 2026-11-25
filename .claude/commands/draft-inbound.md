@@ -75,7 +75,7 @@ pull the **live Drive KB**, neither of which the billed path had.
 
 ## Step 2 — Read the Engagement Log
 
-Spreadsheet `1B7V9o1SWgZBNl8TsVLvcRPP4qlGW1WJ7auxOtsgT5Rg`, tab **`Engagement
+Spreadsheet `1mnnuv6OJTZ8aEuKQ7FzZQgjJFiwDUBR5T1D__gL_1SM`, tab **`Engagement
 Log`** (google-sheets MCP). Read the header row first and map columns by name.
 Also read, for context joins:
 - **Scored Posts** tab → `Post_URL`, `Post_Text`, `Author_Headline`.

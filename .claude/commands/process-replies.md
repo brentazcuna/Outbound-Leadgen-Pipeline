@@ -38,7 +38,7 @@ re-check after a rules change); for daily use, this command replaces it.
 
 ## Step 1 — Find and sort the work
 
-Engagement Log (`1B7V9o1SWgZBNl8TsVLvcRPP4qlGW1WJ7auxOtsgT5Rg`): every row with
+Engagement Log (`1mnnuv6OJTZ8aEuKQ7FzZQgjJFiwDUBR5T1D__gL_1SM`): every row with
 `Author_Reply_ID` non-blank, `Reply_Status` blank, `Reply_Sent_Date` blank.
 
 **Age** = today (ET) minus `Author_Reply_Date`. The cell is usually the friendly

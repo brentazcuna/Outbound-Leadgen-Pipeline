@@ -32,7 +32,7 @@ this command *gates* them.
 
 ## Step 1 — Candidates
 
-Engagement Log (`1B7V9o1SWgZBNl8TsVLvcRPP4qlGW1WJ7auxOtsgT5Rg`, tab `Engagement
+Engagement Log (`1mnnuv6OJTZ8aEuKQ7FzZQgjJFiwDUBR5T1D__gL_1SM`, tab `Engagement
 Log`) rows where: `Connection_Draft` non-blank; `Connection_Request_Sent_Date`
 blank; `Connection_Status` not already `ready`. **Dedup by `Author_Provider_ID`
 — prep ONE row per person** (leave the duplicates unstamped so the connector
