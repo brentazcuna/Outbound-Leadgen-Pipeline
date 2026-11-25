@@ -1,0 +1,63 @@
+name: Sheet clone (manual)
+# Copies the pipeline spreadsheet (src/core.py SPREADSHEET_ID) into a NEW
+# spreadsheet, tab by tab, with sheet_clone.py. The source is only ever READ:
+# every write in the script goes through a guard that refuses the source ID.
+#
+# No Anthropic key, no Unipile key: this cannot post or bill. The D1_* lines are
+# the repo-wide wiring convention (tests_d1_store.py); sheet_clone.py never
+# imports d1_store and reads the Sheets API directly, so D1 is never touched.
+#
+# Order: whoami (share the new file with the printed address as Editor) ->
+# report -> copy (confirm=COPY) -> verify. This does NOT repoint the pipeline;
+# that is the SPREADSHEET_ID change in src/core.py, a separate PR.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "whoami | report | copy | verify"
+        required: true
+        default: report
+        type: choice
+        options: [whoami, report, copy, verify]
+      dest_id:
+        description: "Destination spreadsheet ID (the part of the URL between /d/ and /edit). Not the source."
+        required: false
+        default: ""
+        type: string
+      tabs:
+        description: "Comma-separated tab names. Blank = every tab."
+        required: false
+        default: ""
+        type: string
+      replace:
+        description: "copy only: delete and recopy the listed tabs in the destination (needs tabs)."
+        required: false
+        default: false
+        type: boolean
+      confirm:
+        description: "copy only: type COPY."
+        required: false
+        default: ""
+        type: string
+jobs:
+  clone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Sheet clone (${{ inputs.mode }})
+        run: python sheet_clone.py "${{ inputs.mode }}"
+        env:
+          CLONE_DEST_ID: ${{ inputs.dest_id }}
+          CLONE_TABS: ${{ inputs.tabs }}
+          CLONE_REPLACE: ${{ inputs.replace }}
+          CLONE_CONFIRM: ${{ inputs.confirm }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          D1_TABS: ${{ vars.D1_TABS }}
+          D1_ACCOUNT_ID: ${{ secrets.D1_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.D1_API_TOKEN }}
