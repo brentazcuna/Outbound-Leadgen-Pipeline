@@ -21020,6 +21020,84 @@ check("sheet_clone: grid_diff counts a dest-only trailing row as a data diff",
 check("sheet_clone: col_letters / a1 handle Z->AA and quoting",
       _sc.col_letters(0) == "A" and _sc.col_letters(25) == "Z" and _sc.col_letters(26) == "AA"
       and _sc.a1("Bob's", 0, 27) == "'Bob''s'!AB1")
+# Cell-copy fallback (copyTo 500s on Scored Posts).
+check("sheet_clone: stale_tabs finds 'Copy of X' / 'X (cloning)' leftovers only for tabs being copied",
+      _sc.stale_tabs(["Copy of A", "A (cloning)", "Copy of B", "C"], ["A"], ["A", "B", "C"])
+      == ["Copy of A", "A (cloning)"])
+check("sheet_clone: stale_tabs never names a title the SOURCE itself has",
+      _sc.stale_tabs(["Copy of A"], ["A"], ["A", "Copy of A"]) == [])
+check("sheet_clone: row_chunks covers every row exactly once, last chunk partial",
+      _sc.row_chunks(1201, 500) == [(0, 500), (500, 1000), (1000, 1201)]
+      and _sc.row_chunks(1001, 500)[-1] == (1000, 1001)
+      and _sc.row_chunks(0, 500) == [])
+_sc_rule = {"ranges": [{"sheetId": 7, "startRowIndex": 1}], "booleanRule": {"x": 1}}
+_sc_rt = _sc.retarget(_sc_rule, 99)
+check("sheet_clone: retarget repoints nested GridRange sheetIds without mutating the source",
+      _sc_rt["ranges"][0]["sheetId"] == 99 and _sc_rule["ranges"][0]["sheetId"] == 7)
+_sc_reqs = _sc.sheet_level_requests({
+    "conditionalFormats": [_sc_rule, _sc_rule],
+    "merges": [{"sheetId": 7, "startRowIndex": 0, "endRowIndex": 1}],
+    "bandedRanges": [{"bandedRangeId": 5, "range": {"sheetId": 7}}],
+    "basicFilter": {"range": {"sheetId": 7, "startRowIndex": 0}},
+    "data": [{"startColumn": 2, "columnMetadata": [{"pixelSize": 120}, {}, {"hiddenByUser": True}]}],
+}, 99)
+
+
+def _sc_sheet_ids(o):
+    if isinstance(o, dict):
+        return [v for k, v in o.items() if k == "sheetId"] + [x for v in o.values() for x in _sc_sheet_ids(v)]
+    if isinstance(o, list):
+        return [x for v in o for x in _sc_sheet_ids(v)]
+    return []
+
+
+check("sheet_clone: sheet_level_requests points EVERY range at the new sheet (never the source id)",
+      _sc_sheet_ids(_sc_reqs) and set(_sc_sheet_ids(_sc_reqs)) == {99}, _sc_reqs)
+_sc_cols = [r["updateDimensionProperties"]["range"] for r in _sc_reqs if "updateDimensionProperties" in r]
+check("sheet_clone: sheet_level_requests keeps rule order, drops bandedRangeId, offsets columns by startColumn",
+      [r["addConditionalFormatRule"]["index"] for r in _sc_reqs if "addConditionalFormatRule" in r] == [0, 1]
+      and "bandedRangeId" not in str(_sc_reqs)
+      and [(c["startIndex"], c["endIndex"]) for c in _sc_cols] == [(2, 3), (4, 5)], _sc_reqs)
+check("sheet_clone: copyable_rows keeps typed userEnteredValue/format, drops derived values",
+      _sc.copyable_rows({"sheets": [{"data": [{"rowData": [
+          {"values": [{"userEnteredValue": {"numberValue": 7}, "formattedValue": "7",
+                       "effectiveValue": {"numberValue": 7}, "userEnteredFormat": {"a": 1}}]}, {}]}]}]})
+      == [{"values": [{"userEnteredValue": {"numberValue": 7}, "userEnteredFormat": {"a": 1}}]},
+          {"values": []}]
+      and _sc.copyable_rows({}) == [])
+
+import httplib2 as _sc_h
+from googleapiclient.errors import HttpError as _ScHttpError
+_sc_calls = []
+_sc_orig = (_sc._copy_to, _sc._drop_tabs, _sc._cell_copy)
+
+
+def _sc_fail(status):
+    def f(dest, p):
+        _sc_calls.append("copyTo")
+        raise _ScHttpError(_sc_h.Response({"status": status}), b'{"error":{}}')
+    return f
+
+
+try:
+    _sc._drop_tabs = lambda dest, titles: _sc_calls.append(("drop", tuple(titles)))
+    _sc._cell_copy = lambda dest, p: _sc_calls.append("cells")
+    _sc._copy_to = _sc_fail(500)
+    _sc_m = _sc._copy_tab(_SC_DEST, {"title": "Scored Posts"})
+    check("sheet_clone: a copyTo 5xx drops any stray 'Copy of X' then falls back to a cell copy",
+          _sc_m == "cells" and _sc_calls == ["copyTo", ("drop", ("Copy of Scored Posts",)), "cells"],
+          _sc_calls)
+    _sc_calls.clear()
+    _sc._copy_to = _sc_fail(403)
+    _sc_r = None
+    try:
+        _sc._copy_tab(_SC_DEST, {"title": "X"})
+    except _ScHttpError:
+        _sc_r = "raised"
+    check("sheet_clone: a copyTo 4xx is raised, never papered over by a cell copy",
+          _sc_r == "raised" and "cells" not in _sc_calls, _sc_calls)
+finally:
+    _sc._copy_to, _sc._drop_tabs, _sc._cell_copy = _sc_orig
 _sc_wf = open(_sc_os.path.join(".github", "workflows", "sheet-clone.yml"), encoding="utf-8").read()
 check("sheet-clone.yml: no Anthropic / Unipile secret (cannot post or bill); script never imports d1_store",
       "ANTHROPIC" not in _sc_wf and "UNIPILE" not in _sc_wf
