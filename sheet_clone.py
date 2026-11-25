@@ -271,6 +271,23 @@ def sheet_level_requests(src_sheet: dict, sheet_id: int) -> list[dict]:
     return reqs
 
 
+FILE_PROPS = ("timeZone", "locale")
+
+
+def file_props_fix(src: dict, dst: dict) -> dict | None:
+    """updateSpreadsheetProperties request making the dest file's time zone and
+    locale match the source's, or None when they already match.
+
+    Why: a new file takes its owner's account defaults (the dest was created
+    as Asia/Shanghai, measured 2026-11-26), and TODAY()/NOW() in Dashboard v2
+    and Live Stats evaluate in the FILE's time zone, so "today's" counts would
+    roll over at the wrong hour. Tab copies never carry file-level settings."""
+    diff = {k: src[k] for k in FILE_PROPS if k in src and src.get(k) != dst.get(k)}
+    if not diff:
+        return None
+    return {"updateSpreadsheetProperties": {"properties": diff, "fields": ",".join(diff)}}
+
+
 # ---- API layer (everything below touches Google) ----
 
 def _svc():
@@ -283,6 +300,13 @@ def _meta(sid: str) -> dict:
         fields="sheets.properties,namedRanges.name,sheets.protectedRanges.protectedRangeId"),
         idempotent=True)
     return resp
+
+
+def _file_props(sid: str) -> dict:
+    _read_pause()
+    return sheets._execute(_svc().spreadsheets().get(
+        spreadsheetId=sid, fields="properties(timeZone,locale)"),
+        idempotent=True).get("properties", {})
 
 
 def _props(meta: dict) -> list[dict]:
@@ -358,6 +382,10 @@ def do_copy(dest: str, only: list[str] | None, replace: bool) -> int:
         if unknown:
             print(f"REFUSED: not source tabs: {unknown}")
             return 1
+    fix = file_props_fix(_file_props(SPREADSHEET_ID), _file_props(dest))
+    if fix:
+        _batch_update(dest, [fix])
+        print(f"file settings: set {fix['updateSpreadsheetProperties']['properties']}")
     dst_before = _props(_meta(dest))
     to_copy, to_delete = plan_copy(src_titles, [p["title"] for p in dst_before], only, replace)
     by_title = {p["title"]: p for p in src}
@@ -506,6 +534,10 @@ def do_verify(dest: str, only: list[str] | None) -> int:
     src_titles = [p["title"] for p in _props(_meta(SPREADSHEET_ID))]
     dst_titles = set(p["title"] for p in _props(_meta(dest)))
     bad = 0
+    sp, dp = _file_props(SPREADSHEET_ID), _file_props(dest)
+    if file_props_fix(sp, dp):
+        print(f"FILE DIFF: src={sp} dest={dp}")
+        bad += 1
     for t in src_titles:
         if only and t not in only:
             continue

@@ -21026,6 +21026,14 @@ check("sheet_clone: stale_formula_cells re-enters every anchor when a spill cell
       == [(0, 0, "=ARRAYFORMULA(X)"), (0, 1, "=B1")])
 check("sheet_clone: stale_formula_cells sees a spill diff in a row the source grid lacks",
       _sc.stale_formula_cells([["=A"]], [["0"]], [["0"], ["9"]]) == [(0, 0, "=A")])
+check("sheet_clone: file_props_fix sets only the differing time zone/locale",
+      _sc.file_props_fix({"timeZone": "America/New_York", "locale": "en_US"},
+                         {"timeZone": "Asia/Shanghai", "locale": "en_US"})
+      == {"updateSpreadsheetProperties": {"properties": {"timeZone": "America/New_York"},
+                                          "fields": "timeZone"}})
+check("sheet_clone: file_props_fix returns None when the files already match",
+      _sc.file_props_fix({"timeZone": "America/New_York", "locale": "en_US"},
+                         {"timeZone": "America/New_York", "locale": "en_US"}) is None)
 check("sheet_clone: has_formula finds a formula anywhere and nothing in a value-only grid",
       _sc.has_formula([["a"], ["b", "=A1"]]) and not _sc.has_formula([["a", "x=1"]]))
 check("sheet_clone: read_wait sleeps the remainder of the interval, never negative",
