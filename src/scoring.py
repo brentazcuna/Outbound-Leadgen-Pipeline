@@ -18,6 +18,7 @@ Code-enforced invariants (never left to the model):
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1040,12 +1041,29 @@ def write_rows(rows: list[dict]) -> int:
     return written
 
 
+def cap_scorable(scorable: list[dict], raw: str | None) -> list[dict]:
+    """Manual test-run cap (SCORE_MAX_POSTS, daily_cycle `max_posts` input).
+    Blank/unset = no cap (every scheduled cycle). A positive integer keeps the
+    first N fresh scorable records; the rest are simply not written, so
+    cross-run dedup lets the next scrape re-fetch and score them (the same
+    deferral a failed batch gets). Anything else raises rather than silently
+    running uncapped."""
+    raw = (raw or "").strip()
+    if not raw:
+        return scorable
+    n = int(raw)
+    if n <= 0:
+        raise ValueError(f"SCORE_MAX_POSTS must be a positive integer, got {raw!r}")
+    return scorable[:n]
+
+
 def run(records: list[dict], scrape_time: datetime, cfg: Config) -> dict:
     """Full Stage 2. Returns run-summary counts plus the written rows."""
     existing_urls, existing_activity_ids = read_existing_urls()
     fresh, xquery_dupes, xrun_dupes = dedup(records, existing_urls, existing_activity_ids)
     null_rows = [null_content_row(r, scrape_time) for r in fresh if not r["POST_TEXT_FULL"]]
-    scorable = [r for r in fresh if r["POST_TEXT_FULL"]]
+    scorable = cap_scorable([r for r in fresh if r["POST_TEXT_FULL"]],
+                            os.environ.get("SCORE_MAX_POSTS"))
 
     # RUBRIC ROUTING (#296): group scorable records by their lane's scoring
     # rubric BEFORE the batch loop, so one arm's V2 records and another's V1

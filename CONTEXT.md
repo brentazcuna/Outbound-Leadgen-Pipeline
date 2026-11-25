@@ -207,7 +207,7 @@ future session should not reopen it as an untested alternative. See
 ## Spending
 
 **Pricing Home** — the one place every dollar-cost figure this pipeline uses
-is declared: `src/pricing.py` (#277). The four `claude-opus-4-8` per-M-token
+is declared: `src/pricing.py` (#277). The four `claude-opus-5-5` per-M-token
 rates (input, output, 5-minute cache write, cache read) and the flat Apify
 `COST_PER_POST_USD` used to be declared repeatedly across the billed-estimate
 scripts — the same drift shape `daily_post_cap`'s sheet-vs-code doubling

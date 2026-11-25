@@ -59,7 +59,7 @@ from datetime import date
 
 sys.path.insert(0, ".")
 from src import config as config_mod
-from src import generation, queue_sync, verifier
+from src import claude_api, generation, queue_sync, verifier
 
 
 def print_eligible(rows: list[dict], label: str) -> None:
@@ -202,6 +202,7 @@ def main() -> int:
 
     if gen_summary["generated"] == 0:
         print("\nNothing generated -- stopping before verifier/sync.")
+        print(claude_api.format_cache_note(claude_api.snapshot_cache_stats()))
         return 0
 
     print("\n--- Stage 4: verifier ---")
@@ -223,6 +224,8 @@ def main() -> int:
         f"unresolved={sync_summary['unresolved']} "
         f"consistency_flags={sync_summary['consistency_flags']}"
     )
+    # Which backend paid: "N of M via plan" on CLAUDE_BACKEND=plan.
+    print(claude_api.format_cache_note(claude_api.snapshot_cache_stats()))
 
     print(
         "\nDone. Note: daily_post_cap/weekend_post_cap were not touched by "

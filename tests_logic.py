@@ -14857,10 +14857,11 @@ for _rate_name in ("INPUT_PER_M", "OUTPUT_PER_M", "CACHE_WRITE_PER_M", "CACHE_RE
           and getattr(_ros_mod, _rate_name) is getattr(_pricing277, _rate_name)
           and getattr(_rs_mod, _rate_name) is getattr(_pricing277, _rate_name))
 
-check("src/pricing.py rates match the EXACT figures issue #277 specifies: "
-      "input $5.00, output $25.00, 5-min cache-write $6.25, cache-read $0.50",
-      _pricing277.INPUT_PER_M == 5.00 and _pricing277.OUTPUT_PER_M == 25.00
-      and _pricing277.CACHE_WRITE_PER_M == 6.25 and _pricing277.CACHE_READ_PER_M == 0.50)
+check("src/pricing.py rates are the EXACT claude-opus-5-5 figures (moved from #277's 4.8 rates "
+      "2026-11-26): input $4.00, output $20.00, 5-min cache-write $5.00, cache-read $0.20",
+      _pricing277.MODEL == "claude-opus-5-5"
+      and _pricing277.INPUT_PER_M == 4.00 and _pricing277.OUTPUT_PER_M == 20.00
+      and _pricing277.CACHE_WRITE_PER_M == 5.00 and _pricing277.CACHE_READ_PER_M == 0.20)
 
 # COST_PER_POST_USD has ONE declaration [P89, moved on again by #277]. It
 # first moved to scrape_probe.py because that module needed it too and the
@@ -21062,6 +21063,16 @@ check("plan cmd: print mode, JSON output, system prompt from file, default model
       _pb_cmd[:4] == ["claude", "-p", "--output-format", "json"]
       and _pb_after(_pb_cmd, "--system-prompt-file") == "/t/system.md"
       and _pb_after(_pb_cmd, "--model") == _pb.DEFAULT_MODEL, _pb_cmd)
+check("plan cmd: no thinking-off --settings (Opus 5.5 cannot disable thinking; headroom replaces it)",
+      "--settings" not in _pb_cmd, _pb_cmd)
+_pb_src = open(_pb_os.path.join("src", "claude_api.py"), encoding="utf-8").read()
+check("claude_api: code defaults are claude-opus-5-5 at medium effort (env can override)",
+      'os.environ.get("PIPELINE_CLAUDE_MODEL", "claude-opus-5-5")' in _pb_src
+      and 'os.environ.get("PIPELINE_CLAUDE_EFFORT", "medium")' in _pb_src)
+check("claude_api: thinking headroom > 0 and the largest caller (scoring, 12000) + headroom "
+      "stays under the SDK non-streaming guard (~21,333 max_tokens raises)",
+      0 < _pb.THINKING_HEADROOM_TOKENS and 12000 + _pb.THINKING_HEADROOM_TOKENS < 21333,
+      _pb.THINKING_HEADROOM_TOKENS)
 check("plan cmd: no tools, no MCP, no session files",
       _pb_after(_pb_cmd, "--tools") == ""
       and "--strict-mcp-config" in _pb_cmd and "--no-session-persistence" in _pb_cmd, _pb_cmd)
@@ -21146,9 +21157,13 @@ try:
     check("plan _send: user message on stdin, system prompt in the file, not argv",
           _pb_kw.get("input") == "USER-MSG" and _pb_sys == "SYSTEM-PROMPT"
           and "USER-MSG" not in _pb_cmd2 and "SYSTEM-PROMPT" not in _pb_cmd2)
-    check("plan _send: child env has no API key and carries max_tokens",
+    check("plan _send: child env has no API key and carries max_tokens + thinking headroom",
           "ANTHROPIC_API_KEY" not in _pb_kw["env"]
-          and _pb_kw["env"]["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "777")
+          and _pb_kw["env"]["CLAUDE_CODE_MAX_OUTPUT_TOKENS"]
+          == str(777 + _pb.THINKING_HEADROOM_TOKENS), _pb_kw["env"].get("CLAUDE_CODE_MAX_OUTPUT_TOKENS"))
+    check("plan _send: no effort passed -> --effort DEFAULT_EFFORT on the CLI, default model",
+          _pb_after(_pb_cmd2, "--effort") == _pb.DEFAULT_EFFORT
+          and _pb_after(_pb_cmd2, "--model") == _pb.DEFAULT_MODEL, _pb_cmd2)
     check("plan _send: runs in a throwaway cwd (no repo CLAUDE.md), with a timeout",
           isinstance(_pb_kw.get("cwd"), str)
           and _pb_os.path.basename(_pb_kw["cwd"]).startswith("claude_plan_")
@@ -21157,6 +21172,21 @@ try:
     check("plan _send: usage feeds the cache accumulator and counts as a plan call",
           (_pb_st["calls"], _pb_st["read"], _pb_st["write"], _pb_st["uncached"],
            _pb_st["out"], _pb_st["plan_calls"]) == (1, 70, 20, 10, 5, 1), _pb_st)
+    _pb_eff = "low" if _pb.DEFAULT_EFFORT != "low" else "high"  # must differ from the default
+    _pb.complete("s", "u", max_tokens=10, effort=_pb_eff)
+    check("plan _send: an explicit effort still wins over the default",
+          _pb_after(_pb_calls[-1][0], "--effort") == _pb_eff, _pb_calls[-1][0])
+    _pb_os.environ["CLAUDE_BACKEND"] = "api"
+    _pb.complete("s", "u", max_tokens=777)
+    _pb_api = _pb_sdk_calls[-1] if _pb_sdk_calls else {}
+    check("api _send: output_config.effort = DEFAULT_EFFORT, max_tokens + headroom, "
+          "and no thinking / temperature / top_p (each a 400 on Opus 5.5)",
+          _pb_api.get("output_config") == {"effort": _pb.DEFAULT_EFFORT}
+          and _pb_api.get("max_tokens") == 777 + _pb.THINKING_HEADROOM_TOKENS
+          and _pb_api.get("model") == _pb.DEFAULT_MODEL
+          and not {"thinking", "temperature", "top_p", "top_k"} & set(_pb_api), _pb_api)
+    _pb_sdk_calls.clear()
+    _pb_os.environ["CLAUDE_BACKEND"] = "plan"
     _pb.shutil.which = lambda name: None
     try:
         _pb.complete("s", "u")
@@ -21187,6 +21217,34 @@ check("daily_cycle.yml: plan backend engages only when the OAuth secret is set",
       and "CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}" in _pb_wf)
 check("daily_cycle.yml: CLI install is pinned and gated on the plan backend",
       "@anthropic-ai/claude-code@2." in _pb_wf and "env.CLAUDE_BACKEND == 'plan'" in _pb_wf)
+
+# --- SCORE_MAX_POSTS: manual test-run cap on Stage 2 ------------------------
+from src import scoring as _cs
+_cs_rows = [{"i": i} for i in range(5)]
+check("score cap: blank/unset = uncapped (scheduled cycles unchanged)",
+      _cs.cap_scorable(_cs_rows, None) == _cs_rows and _cs.cap_scorable(_cs_rows, " ") == _cs_rows)
+check("score cap: N keeps the first N", _cs.cap_scorable(_cs_rows, "2") == _cs_rows[:2])
+check("score cap: N above supply keeps all", _cs.cap_scorable(_cs_rows, "10") == _cs_rows)
+for _bad in ("0", "-3", "ten"):
+    try:
+        _cs.cap_scorable(_cs_rows, _bad)
+        check(f"score cap: {_bad!r} raises instead of running uncapped", False)
+    except ValueError:
+        check(f"score cap: {_bad!r} raises instead of running uncapped", True)
+import inspect as _cs_insp
+_cs_src = _cs_insp.getsource(_cs.run)
+check("score cap: scoring.run applies cap_scorable to SCORE_MAX_POSTS",
+      "cap_scorable(" in _cs_src and '"SCORE_MAX_POSTS"' in _cs_src)
+_cs_wf = open(_pb_os.path.join(".github", "workflows", "daily_cycle.yml"), encoding="utf-8").read()
+check("daily_cycle.yml: max_posts input wired to SCORE_MAX_POSTS",
+      "max_posts:" in _cs_wf and "SCORE_MAX_POSTS: ${{ inputs.max_posts }}" in _cs_wf)
+
+# --- run-stage3-5.yml: plan backend wired like daily_cycle -----------------
+_s35_wf = open(_pb_os.path.join(".github", "workflows", "run-stage3-5.yml"), encoding="utf-8").read()
+check("run-stage3-5.yml: CLAUDE_BACKEND gated on the OAuth secret, CLI pinned, token reaches the live step",
+      "CLAUDE_BACKEND: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' && 'plan' || 'api' }}" in _s35_wf
+      and "@anthropic-ai/claude-code@2.1.332" in _s35_wf
+      and "CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}" in _s35_wf)
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

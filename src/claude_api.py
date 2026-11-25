@@ -1,7 +1,11 @@
 """Anthropic API wrapper. Three callers only: scoring, generation, verifier.
-High reasoning effort on all three (this pipeline has produced subtle errors
-under lighter reasoning: a wrong scoring patch, a batch that passed every
-individual check while failing as a set).
+Model claude-opus-5-5 at MEDIUM effort on every call (Brent, 2026-11-26).
+Opus 5.5 always thinks -- it cannot be turned off, effort is the only
+control -- so every call gets THINKING_HEADROOM_TOKENS added to the caller's
+max_tokens: thinking counts against that cap, and without headroom it eats
+the reply (run-stage3-5 run 45700736793 died exactly that way on the CLI).
+PIPELINE_CLAUDE_MODEL / PIPELINE_CLAUDE_EFFORT env vars override both defaults
+(prefixed: Claude Code exports its own CLAUDE_EFFORT, which would leak in).
 
 TWO BACKENDS, one seam. Every Claude call in the pipeline goes through _send().
 CLAUDE_BACKEND selects where it lands:
@@ -25,7 +29,15 @@ from types import SimpleNamespace
 
 import anthropic
 
-DEFAULT_MODEL = os.environ.get("CLAUDE_MODEL", "claude-opus-4-8")
+DEFAULT_MODEL = os.environ.get("PIPELINE_CLAUDE_MODEL", "claude-opus-5-5")
+# Applied in _send when a caller passes no effort, on BOTH backends (CLI
+# --effort / API output_config.effort). "medium" is also Opus 5.5's own API
+# default; sending it explicitly keeps the CLI from using its own setting.
+DEFAULT_EFFORT = os.environ.get("PIPELINE_CLAUDE_EFFORT", "medium")
+# Added to every caller's max_tokens so thinking cannot crowd out the reply.
+# Bounded by the SDK's non-streaming guard (~21,333 max_tokens raises
+# ValueError): the largest caller (scoring, 12000) + 8000 = 20000 stays under.
+THINKING_HEADROOM_TOKENS = 8000
 
 # Prompt-cache accounting. Same lifecycle as the sheets/apify retry stats: a
 # module-level accumulator, reset by main.py at cycle start, snapshotted into
@@ -178,7 +190,7 @@ def _backend() -> str:
     raise ValueError(f"CLAUDE_BACKEND must be 'api' or 'plan', got {raw!r}")
 
 
-# Long enough for an xhigh-effort generation batch; a hung CLI must still end
+# Long enough for a thinking generation batch; a hung CLI must still end
 # the cycle rather than eat the whole job timeout.
 PLAN_TIMEOUT_SECS = 900
 
@@ -190,6 +202,9 @@ def _plan_cmd(claude_path: str, system_path: str, model: str | None,
     --tools "" : no tools at all; this is a completion, not an agent.
     --strict-mcp-config with no --mcp-config: no MCP servers either.
     --no-session-persistence: nothing written to ~/.claude per call.
+    No thinking switch: Opus 5.5 cannot disable thinking (the old
+    alwaysThinkingEnabled=false setting is gone); _send adds
+    THINKING_HEADROOM_TOKENS to the output cap instead.
     NOT --bare: bare mode accepts only ANTHROPIC_API_KEY, i.e. it would bill
     the API -- the opposite of why this backend exists.
     The user message is NOT in argv; it goes over stdin (size, and argv is
@@ -275,22 +290,24 @@ def _send_via_plan(system: str, user: str, max_tokens: int,
 def _send(system: str, user: str, max_tokens: int, model: str | None = None, effort: str | None = None):
     """Raw API call, exposed separately from complete() so callers that
     need the response object (e.g. usage.cache_read_input_tokens) can reach
-    it without changing complete()'s return type. effort=None omits
-    output_config entirely, leaving the API's own default (currently
-    "high") in place -- existing callers never pass it.
+    it without changing complete()'s return type. effort=None means
+    DEFAULT_EFFORT ("medium"); max_tokens is the caller's REPLY budget and
+    THINKING_HEADROOM_TOKENS is added on top before either backend sees it.
 
     CLAUDE_BACKEND=plan routes the same call through `claude -p` (see
     _send_via_plan); the return shape is identical either way."""
+    effort = effort or DEFAULT_EFFORT
+    max_tokens = max_tokens + THINKING_HEADROOM_TOKENS
     if _backend() == "plan":
         return _send_via_plan(system, user, max_tokens, model, effort)
+    # Never send thinking / temperature / top_p: each is a 400 on Opus 5.5.
     kwargs = dict(
         model=model or DEFAULT_MODEL,
         max_tokens=max_tokens,
         system=_system_blocks(system),
         messages=[{"role": "user", "content": user}],
+        output_config={"effort": effort},
     )
-    if effort is not None:
-        kwargs["output_config"] = {"effort": effort}
     resp = _client().messages.create(**kwargs)
     _note_usage(system, resp.usage)
     return resp
