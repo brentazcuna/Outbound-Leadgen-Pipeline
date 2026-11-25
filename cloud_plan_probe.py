@@ -111,8 +111,7 @@ def stage() -> None:
     os.environ["CLAUDE_BACKEND"] = "plan"
     t = time.time()
     try:
-        from src import claude_api
-
+        from src import claude_api, scoring
         sp = scoring.build_system_prompt()
         res = scoring.score_batch([_synthetic_record()], datetime.now(timezone.utc), sp)
         first = res[0] if res else {}
