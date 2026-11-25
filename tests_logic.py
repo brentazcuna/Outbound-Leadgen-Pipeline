@@ -21018,8 +21018,14 @@ check("sheet_clone: stale_formula_cells re-enters an IFERROR-masked stale 0 (no 
       _sc.stale_formula_cells([["=IFERROR(X!A1,0)"]], [["14"]], [["0"]]) == [(0, 0, "=IFERROR(X!A1,0)")])
 check("sheet_clone: stale_formula_cells leaves a formula whose value already matches",
       _sc.stale_formula_cells([["=1/0", "=A2"]], [["#DIV/0!", "3"]], [["#DIV/0!", "3"]]) == [])
-check("sheet_clone: stale_formula_cells never touches a differing PLAIN value (verify must see it)",
+check("sheet_clone: stale_formula_cells never writes a PLAIN value (a value-only tab returns nothing)",
       _sc.stale_formula_cells([["7531348485972090881"]], [["7531348485972090881"]], [[""]]) == [])
+check("sheet_clone: stale_formula_cells re-enters every anchor when a spill cell differs but anchors match",
+      _sc.stale_formula_cells([["=ARRAYFORMULA(X)", "=B1"], ["", ""]],
+                              [["0", "1"], ["14", ""]], [["0", "1"], ["0", ""]])
+      == [(0, 0, "=ARRAYFORMULA(X)"), (0, 1, "=B1")])
+check("sheet_clone: stale_formula_cells sees a spill diff in a row the source grid lacks",
+      _sc.stale_formula_cells([["=A"]], [["0"]], [["0"], ["9"]]) == [(0, 0, "=A")])
 check("sheet_clone: has_formula finds a formula anywhere and nothing in a value-only grid",
       _sc.has_formula([["a"], ["b", "=A1"]]) and not _sc.has_formula([["a", "x=1"]]))
 check("sheet_clone: read_wait sleeps the remainder of the interval, never negative",

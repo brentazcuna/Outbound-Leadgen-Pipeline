@@ -152,14 +152,26 @@ def stale_formula_cells(src_formulas: list[list], src_vals: list[list],
     a default, not as an error, so an error-only test misses it (Dashboard v2,
     verify run 45651193726). Re-entering the identical formula forces the
     recalc (measured 2026-11-26 on 'Live Stats'!W4) and is harmless where the
-    difference is real live drift. Plain values are never touched."""
-    fixes = []
-    for r, row in enumerate(src_formulas):
-        for c, f in enumerate(row):
-            if isinstance(f, str) and f.startswith("=") \
-                    and _cell(dst_vals, r, c) != _cell(src_vals, r, c):
-                fixes.append((r, c, f))
-    return fixes
+    difference is real live drift. Plain values are never written.
+
+    A differing NON-formula cell may be spill output (ARRAYFORMULA / MAP) of
+    an anchor whose own value already matches: 'Dashboard v2'!M13:T13 anchor
+    rows 13..2362, so N24 read 0 against the source's 14 while N13 matched
+    (verify run 45653139537). Which anchor feeds a cell is not knowable from
+    the grid, so any such difference re-enters EVERY formula on the tab
+    (re-entering N13 alone fixed N24, measured 2026-11-26)."""
+    formulas = [(r, c, f) for r, row in enumerate(src_formulas)
+                for c, f in enumerate(row) if isinstance(f, str) and f.startswith("=")]
+    is_formula = {(r, c) for r, c, _ in formulas}
+    rows = max(len(src_vals), len(dst_vals))
+    for r in range(rows):
+        cols = max(len(src_vals[r]) if r < len(src_vals) else 0,
+                   len(dst_vals[r]) if r < len(dst_vals) else 0)
+        for c in range(cols):
+            if (r, c) not in is_formula and _cell(dst_vals, r, c) != _cell(src_vals, r, c):
+                return formulas
+    return [(r, c, f) for r, c, f in formulas
+            if _cell(dst_vals, r, c) != _cell(src_vals, r, c)]
 
 
 def has_formula(grid: list[list]) -> bool:
@@ -392,7 +404,7 @@ def do_copy(dest: str, only: list[str] | None, replace: bool) -> int:
                                         _grid(dest, t, "FORMATTED_VALUE"))
             if stale:
                 _write_fixes(dest, t, stale)
-                print(f"formula pass {t!r}: re-entered {len(stale)} formulas whose value differed")
+                print(f"formula pass {t!r}: re-entered {len(stale)} formulas (value or spill differed)")
                 total += len(stale)
     print(f"COPY DONE: {len(to_copy)} tabs copied, {total} formula cells rewritten. Run verify next.")
     return 0
