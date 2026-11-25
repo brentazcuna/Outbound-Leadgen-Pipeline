@@ -21209,6 +21209,13 @@ _cs_wf = open(_pb_os.path.join(".github", "workflows", "daily_cycle.yml"), encod
 check("daily_cycle.yml: max_posts input wired to SCORE_MAX_POSTS",
       "max_posts:" in _cs_wf and "SCORE_MAX_POSTS: ${{ inputs.max_posts }}" in _cs_wf)
 
+# --- run-stage3-5.yml: plan backend wired like daily_cycle -----------------
+_s35_wf = open(_pb_os.path.join(".github", "workflows", "run-stage3-5.yml"), encoding="utf-8").read()
+check("run-stage3-5.yml: CLAUDE_BACKEND gated on the OAuth secret, CLI pinned, token reaches the live step",
+      "CLAUDE_BACKEND: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' && 'plan' || 'api' }}" in _s35_wf
+      and "@anthropic-ai/claude-code@2.1.332" in _s35_wf
+      and "CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}" in _s35_wf)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
