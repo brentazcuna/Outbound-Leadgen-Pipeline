@@ -44,6 +44,7 @@ import json
 import os
 import re
 import sys
+import time
 
 from googleapiclient.errors import HttpError
 
@@ -52,6 +53,21 @@ from src.core import SPREADSHEET_ID
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{20,100}$")
 WRITE_CELLS_PER_CALL = 500
+# Sheets allows 60 read requests per minute per user, shared by source and
+# dest (and by the live pipeline's service account). Runs 45650768738 and
+# 45651193726 exhausted the 429 retries; pace reads instead.
+READ_INTERVAL_S = 1.1
+_last_read = [0.0]
+
+
+def read_wait(last: float, now: float, interval: float) -> float:
+    """Seconds to sleep so reads stay at least `interval` apart."""
+    return max(0.0, last + interval - now)
+
+
+def _read_pause() -> None:
+    time.sleep(read_wait(_last_read[0], time.monotonic(), READ_INTERVAL_S))
+    _last_read[0] = time.monotonic()
 # Cell-copy fallback (used when copyTo returns a 5xx: Scored Posts, ~1.28M
 # cells, 500s every time). These CellData fields are exactly what the user
 # typed plus how it looks; effective/formatted values are derived by Sheets.
@@ -125,31 +141,29 @@ def formula_fixes(src: list[list], dst: list[list]) -> list[tuple[int, int, str]
     return fixes
 
 
-SHEET_ERRORS = ("#REF!", "#N/A", "#NAME?", "#VALUE!", "#DIV/0!", "#ERROR!", "#NUM!", "#NULL!")
-
-
-def has_error(grid: list[list]) -> bool:
-    return any(isinstance(v, str) and v in SHEET_ERRORS for row in grid for v in row)
-
-
-def stale_error_cells(src_formulas: list[list], src_vals: list[list],
-                      dst_vals: list[list]) -> list[tuple[int, int, str]]:
+def stale_formula_cells(src_formulas: list[list], src_vals: list[list],
+                        dst_vals: list[list]) -> list[tuple[int, int, str]]:
     """Formula cells whose formula text already matches but whose dest value
-    is a cached error the source does not show.
+    differs from the source's.
 
-    Why: a tab copied before a tab it references existed caches "Unresolved
-    sheet name" and does NOT recalculate when that tab arrives, so
-    formula_fixes (text compare) sees nothing. Rewriting the identical
-    formula forces the recalc (measured 2026-11-26 on 'Live Stats'!W4)."""
+    Why: a tab copied before a tab it references caches "Unresolved sheet
+    name" and does NOT recalculate when that tab arrives, so formula_fixes
+    (text compare) sees nothing. Under IFERROR the stale error shows as 0 or
+    a default, not as an error, so an error-only test misses it (Dashboard v2,
+    verify run 45651193726). Re-entering the identical formula forces the
+    recalc (measured 2026-11-26 on 'Live Stats'!W4) and is harmless where the
+    difference is real live drift. Plain values are never touched."""
     fixes = []
     for r, row in enumerate(src_formulas):
         for c, f in enumerate(row):
-            if not (isinstance(f, str) and f.startswith("=")):
-                continue
-            d = _cell(dst_vals, r, c)
-            if d in SHEET_ERRORS and _cell(src_vals, r, c) != d:
+            if isinstance(f, str) and f.startswith("=") \
+                    and _cell(dst_vals, r, c) != _cell(src_vals, r, c):
                 fixes.append((r, c, f))
     return fixes
+
+
+def has_formula(grid: list[list]) -> bool:
+    return any(isinstance(v, str) and v.startswith("=") for row in grid for v in row)
 
 
 def grid_diff(src_vals: list[list], dst_vals: list[list],
@@ -265,6 +279,7 @@ def _props(meta: dict) -> list[dict]:
 
 
 def _grid(sid: str, tab: str, render: str) -> list[list]:
+    _read_pause()
     resp = sheets._execute(_svc().spreadsheets().values().get(
         spreadsheetId=sid, range=q(tab), valueRenderOption=render), idempotent=True)
     return resp.get("values", [])
@@ -371,13 +386,13 @@ def do_copy(dest: str, only: list[str] | None, replace: bool) -> int:
             _write_fixes(dest, t, fixes)
             print(f"formula pass {t!r}: rewrote {len(fixes)} cells")
             total += len(fixes)
-        # Errors cached before a referenced tab existed (text already equal).
-        dv = _grid(dest, t, "FORMATTED_VALUE")
-        if has_error(dv):
-            stale = stale_error_cells(sf, _grid(SPREADSHEET_ID, t, "FORMATTED_VALUE"), dv)
+        # Values cached before a referenced tab existed (text already equal).
+        if has_formula(sf):
+            stale = stale_formula_cells(sf, _grid(SPREADSHEET_ID, t, "FORMATTED_VALUE"),
+                                        _grid(dest, t, "FORMATTED_VALUE"))
             if stale:
                 _write_fixes(dest, t, stale)
-                print(f"formula pass {t!r}: re-entered {len(stale)} formulas with stale cached errors")
+                print(f"formula pass {t!r}: re-entered {len(stale)} formulas whose value differed")
                 total += len(stale)
     print(f"COPY DONE: {len(to_copy)} tabs copied, {total} formula cells rewritten. Run verify next.")
     return 0
@@ -429,6 +444,7 @@ def _cell_copy(dest: str, p: dict) -> None:
         "replies"][0]["addSheet"]["properties"]["sheetId"]
     written = 0
     for s, e in row_chunks(nrows, CELL_COPY_ROWS):
+        _read_pause()
         rows = copyable_rows(sheets._execute(_svc().spreadsheets().get(
             spreadsheetId=SPREADSHEET_ID, ranges=[f"{q(t)}!A{s + 1}:{last}{e}"],
             fields=f"sheets.data.rowData.values({COPYABLE_CELL_FIELDS})"), idempotent=True))

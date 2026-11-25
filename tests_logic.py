@@ -21012,16 +21012,19 @@ check("sheet_clone: formula_fixes never rewrites a differing PLAIN value (verify
       _sc.formula_fixes([["a", "=B1"]], [["CHANGED", "=B1"]]) == [])
 check("sheet_clone: formula_fixes covers a formula on a row the dest is missing",
       _sc.formula_fixes([["h"], ["=SUM(A1)"]], [["h"]]) == [(1, 0, "=SUM(A1)")])
-check("sheet_clone: stale_error_cells re-enters a formula whose dest shows a cached #REF! the source does not",
-      _sc.stale_error_cells([["h", "=X!A1"]], [["h", "5"]], [["h", "#REF!"]]) == [(0, 1, "=X!A1")])
-check("sheet_clone: stale_error_cells leaves an error the SOURCE shows too (a real error, not stale)",
-      _sc.stale_error_cells([["=1/0"]], [["#DIV/0!"]], [["#DIV/0!"]]) == [])
-check("sheet_clone: stale_error_cells never touches a plain-value cell, even an error-looking one",
-      _sc.stale_error_cells([["#N/A"]], [["x"]], [["#N/A"]]) == [])
-check("sheet_clone: stale_error_cells ignores a formula cell whose dest is a non-error value",
-      _sc.stale_error_cells([["=A2"]], [["1"]], [["2"]]) == [])
-check("sheet_clone: has_error sees #N/A anywhere in the grid and nothing in a clean one",
-      _sc.has_error([["a"], ["b", "#N/A"]]) and not _sc.has_error([["a", "N/A"]]))
+check("sheet_clone: stale_formula_cells re-enters a formula whose dest shows a cached #REF! the source does not",
+      _sc.stale_formula_cells([["h", "=X!A1"]], [["h", "5"]], [["h", "#REF!"]]) == [(0, 1, "=X!A1")])
+check("sheet_clone: stale_formula_cells re-enters an IFERROR-masked stale 0 (no error shown)",
+      _sc.stale_formula_cells([["=IFERROR(X!A1,0)"]], [["14"]], [["0"]]) == [(0, 0, "=IFERROR(X!A1,0)")])
+check("sheet_clone: stale_formula_cells leaves a formula whose value already matches",
+      _sc.stale_formula_cells([["=1/0", "=A2"]], [["#DIV/0!", "3"]], [["#DIV/0!", "3"]]) == [])
+check("sheet_clone: stale_formula_cells never touches a differing PLAIN value (verify must see it)",
+      _sc.stale_formula_cells([["7531348485972090881"]], [["7531348485972090881"]], [[""]]) == [])
+check("sheet_clone: has_formula finds a formula anywhere and nothing in a value-only grid",
+      _sc.has_formula([["a"], ["b", "=A1"]]) and not _sc.has_formula([["a", "x=1"]]))
+check("sheet_clone: read_wait sleeps the remainder of the interval, never negative",
+      _sc.read_wait(10.0, 10.4, 1.1) > 0.69 and _sc.read_wait(10.0, 10.4, 1.1) < 0.71
+      and _sc.read_wait(10.0, 20.0, 1.1) == 0.0)
 _sc_d, _sc_f = _sc.grid_diff([["a", "1"], ["b"]], [["a", "2"], ["c"]], [["a", "=X"], ["b"]])
 check("sheet_clone: grid_diff splits formula-cell diffs from data diffs by the SOURCE formula",
       _sc_d == [(1, 0, "b", "c")] and _sc_f == [(0, 1, "1", "2")], (_sc_d, _sc_f))
