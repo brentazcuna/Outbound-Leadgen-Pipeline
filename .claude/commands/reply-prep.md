@@ -29,7 +29,7 @@ billed reply drafts are never stamped -> never auto-posted. (Same safeguard as
 
 ## Step 1 — Candidates
 
-Engagement Log (`1B7V9o1SWgZBNl8TsVLvcRPP4qlGW1WJ7auxOtsgT5Rg`): rows where
+Engagement Log (`1mnnuv6OJTZ8aEuKQ7FzZQgjJFiwDUBR5T1D__gL_1SM`): rows where
 `Reply_Draft` non-blank, `Reply_Sent_Date` blank, `Reply_Status` not `ready`, and
 `Author_Reply_ID` non-blank (there is an author reply to reply to). No per-person
 dedup -- a reply is per THREAD, so one author on two posts is two replies.

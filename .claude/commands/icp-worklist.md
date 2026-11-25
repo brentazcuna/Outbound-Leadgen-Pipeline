@@ -46,7 +46,7 @@ Engagement Log rows with a non-blank `Lead_ID` where:
 
 ## Step 2 — Read
 
-Spreadsheet `1B7V9o1SWgZBNl8TsVLvcRPP4qlGW1WJ7auxOtsgT5Rg` (google-sheets MCP):
+Spreadsheet `1mnnuv6OJTZ8aEuKQ7FzZQgjJFiwDUBR5T1D__gL_1SM` (google-sheets MCP):
 - **Engagement Log** — `Author_Name`, `Author_LI_URL`, `Post_URL`, `Posted_By`,
   `Posted_By_Account`, `Author_Provider_ID`, plus the gate cells above.
 - **Scored Posts** — join on `Post_URL` for `Author_Headline` + `Post_Text`.
