@@ -125,6 +125,33 @@ def formula_fixes(src: list[list], dst: list[list]) -> list[tuple[int, int, str]
     return fixes
 
 
+SHEET_ERRORS = ("#REF!", "#N/A", "#NAME?", "#VALUE!", "#DIV/0!", "#ERROR!", "#NUM!", "#NULL!")
+
+
+def has_error(grid: list[list]) -> bool:
+    return any(isinstance(v, str) and v in SHEET_ERRORS for row in grid for v in row)
+
+
+def stale_error_cells(src_formulas: list[list], src_vals: list[list],
+                      dst_vals: list[list]) -> list[tuple[int, int, str]]:
+    """Formula cells whose formula text already matches but whose dest value
+    is a cached error the source does not show.
+
+    Why: a tab copied before a tab it references existed caches "Unresolved
+    sheet name" and does NOT recalculate when that tab arrives, so
+    formula_fixes (text compare) sees nothing. Rewriting the identical
+    formula forces the recalc (measured 2026-11-26 on 'Live Stats'!W4)."""
+    fixes = []
+    for r, row in enumerate(src_formulas):
+        for c, f in enumerate(row):
+            if not (isinstance(f, str) and f.startswith("=")):
+                continue
+            d = _cell(dst_vals, r, c)
+            if d in SHEET_ERRORS and _cell(src_vals, r, c) != d:
+                fixes.append((r, c, f))
+    return fixes
+
+
 def grid_diff(src_vals: list[list], dst_vals: list[list],
               src_formulas: list[list]) -> tuple[list, list]:
     """Compare displayed values. Returns (data_diffs, formula_diffs), each a
@@ -338,11 +365,20 @@ def do_copy(dest: str, only: list[str] | None, replace: bool) -> int:
     for t in src_titles:
         if t not in ids:
             continue
-        fixes = formula_fixes(_grid(SPREADSHEET_ID, t, "FORMULA"), _grid(dest, t, "FORMULA"))
+        sf = _grid(SPREADSHEET_ID, t, "FORMULA")
+        fixes = formula_fixes(sf, _grid(dest, t, "FORMULA"))
         if fixes:
             _write_fixes(dest, t, fixes)
             print(f"formula pass {t!r}: rewrote {len(fixes)} cells")
             total += len(fixes)
+        # Errors cached before a referenced tab existed (text already equal).
+        dv = _grid(dest, t, "FORMATTED_VALUE")
+        if has_error(dv):
+            stale = stale_error_cells(sf, _grid(SPREADSHEET_ID, t, "FORMATTED_VALUE"), dv)
+            if stale:
+                _write_fixes(dest, t, stale)
+                print(f"formula pass {t!r}: re-entered {len(stale)} formulas with stale cached errors")
+                total += len(stale)
     print(f"COPY DONE: {len(to_copy)} tabs copied, {total} formula cells rewritten. Run verify next.")
     return 0
 
