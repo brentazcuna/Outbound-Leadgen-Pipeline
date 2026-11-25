@@ -47,6 +47,22 @@ check("rotation: non-pool posts never advance the counter; the due slot WAITS fo
 rot, log = simulate([True] * 5, land=lambda i: i != 3)
 check("rotation SELF-CORRECTS: a requested P120 that did not land is re-requested on the next pool post",
       [a for *_, a in log] == [False, False, False, False, True], str(log))
+check("rotation BOUNDED: a backlogged cell (pool 651, used 9: live 2026-11-25) loads owing ONE slot (pool 39)",
+      _gen.load_p120_rotation({"p120_rotation": '{"pool": 651, "used": 9, "conn": 4, "phrase": 0}'})
+      == {"pool": 39, "used": 9, "conn": 4, "phrase": 0})
+_rot = _gen.load_p120_rotation({"p120_rotation": '{"pool": 651, "used": 9}'})
+_log = []
+for _i in range(12):
+    _req, _ph = _gen.next_p120_request(_rot)
+    _gen.advance_p120_rotation(_rot, True, _req, _req and _ph is not None)
+    _log.append(_req)
+check("rotation BOUNDED: after a backlog, 12 always-landing pool posts get P120 on 3 (1st, 5th, 9th), never back to back",
+      [i + 1 for i, r in enumerate(_log) if r] == [1, 5, 9], str(_log))
+_rot = {"pool": 0, "used": 0, "conn": 0, "phrase": 0}
+for _i in range(40):
+    _gen.advance_p120_rotation(_rot, True, False, False)
+check("rotation BOUNDED: 40 pool posts that never land still owe only one slot (pool 3, used 0)",
+      _rot["pool"] == 3 and _gen.next_p120_request(_rot)[0], str(_rot))
 check("rotation: an absent / garbage Config cell loads as zeros (never raises)",
       _gen.load_p120_rotation({}) == {"pool": 0, "used": 0, "conn": 0, "phrase": 0}
       and _gen.load_p120_rotation({"p120_rotation": "not json"})["pool"] == 0
@@ -215,8 +231,11 @@ try:
                       _out=lambda req: P120_OK if req and req[0] else NORMAL) for i in range(5)]
     rot2 = {"pool": 7, "used": 1, "conn": 0, "phrase": 0}   # next pool post is due, WITH a connection phrase
     ents, dropped, _m, _p36, fam2, _vp = _gen.generate_comments(miss_rows[:1], _Cfg(), p120_rotation=rot2)
+    # pool stays at 7, not 8: the bounded backlog [2026-11-26] keeps exactly the
+    # ONE owed slot, so the next pool post is still due.
     check("caller: a requested P120 missing its phrase does NOT count as used and is reported as missed",
-          rot2 == {"pool": 8, "used": 1, "conn": 0, "phrase": 0} and "missed 1" in fam2, f"{rot2} {fam2[-160:]}")
+          rot2 == {"pool": 7, "used": 1, "conn": 0, "phrase": 0} and "missed 1" in fam2
+          and _gen.next_p120_request(rot2)[0], f"{rot2} {fam2[-160:]}")
     seen.clear()
     _gen.generate_comments(rows[:4], _Cfg(), p120_rotation=None)
     check("caller: kill switch OFF (no rotation) -> P120 is NEVER requested", all(not (r and r[0]) for r in seen), str(seen))
@@ -253,9 +272,9 @@ def run_with(cfg, set_value):
 
 
 saved = []
-run_with(Config(raw={"p120_rotation": '{"pool": 3}'}), lambda k, v, note="": saved.append((k, v)))
+run_with(Config(raw={"p120_rotation": '{"pool": 2}'}), lambda k, v, note="": saved.append((k, v)))
 check("run(): ON -> the advanced rotation is saved to Config p120_rotation as JSON",
-      saved and saved[0][0] == "p120_rotation" and '"pool": 4' in saved[0][1], str(saved))
+      saved and saved[0][0] == "p120_rotation" and '"pool": 3' in saved[0][1], str(saved))
 saved.clear()
 run_with(Config(raw={"p120_enabled": "FALSE"}), lambda k, v, note="": saved.append((k, v)))
 check("run(): OFF -> no rotation write at all", saved == [], str(saved))

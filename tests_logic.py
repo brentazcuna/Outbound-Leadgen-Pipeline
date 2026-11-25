@@ -3201,6 +3201,29 @@ try:
     check("P77 repair: closer_move=0 from repair is preserved, not overwritten by draft_move",
           _c == _P56_GOOD and _mv == 0, f"{_note} closer_move={_mv}")
 
+    # [P59 family clause, 2026-11-26] The first generation call names the
+    # closer families this run can no longer take, derived from
+    # check_family_budget. Run of 2026-11-25: family 8 reached 5x against an
+    # allowance of 4 and surfaced only as an UNPREVENTED line.
+    def _fam_user(counts, allowance, recent, **kw):
+        _p77_calls.clear()
+        _gen.complete_json = _p77_cj([{"comment": _P56_GOOD, "closer_move": 4}])
+        _gen._generate_one("GENSYS", _srow("https://x/p59-clause"), 2, {},
+                           counts, allowance, recent, **kw)
+        return _p77_calls[0][1]
+    _u = _fam_user({8: 4}, 4, [])
+    check("P59 clause: a family AT its allowance is named full in the first generation call",
+          "CLOSER FAMILIES ALREADY FULL" in _u and "family 8" in _u, _u[-300:])
+    _u = _fam_user({8: 3}, 4, [])
+    check("P59 clause: a family one BELOW its allowance is not named (no clause at all)",
+          "CLOSER FAMILIES ALREADY FULL" not in _u, _u[-300:])
+    _u = _fam_user({}, 10, [1, 1])
+    check("P59 clause: two in a row makes that family full (a third would break the consecutive cap)",
+          "CLOSER FAMILIES ALREADY FULL" in _u and "family 1" in _u and "family 8" not in _u, _u[-300:])
+    _u = _fam_user({8: 4}, 4, [], p120_request=(True, None))
+    check("P59 clause: omitted when code REQUESTED P120 (the requested closer is the move)",
+          "CLOSER FAMILIES ALREADY FULL" not in _u and "P120 REQUESTED" in _u, _u[-300:])
+
     # (e) Same, for value_prop=0. [#371 follow-up] The post must be GROUNDABLE
     # (the default _srow text is "x"*500, which no VP-1-12 anchor can match) and
     # both scripted attempts must carry anchors that satisfy the two-sided
