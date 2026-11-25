@@ -20957,6 +20957,75 @@ _v2h3 = _cah_run_main(env_missing="UNIPILE_DSN")
 check("account-health main: a v1 account still fails on a missing UNIPILE_DSN",
       _v2h3[0] == 1 and "env: UNIPILE_DSN present" in _v2h3[1] and "ALL PASS" not in _v2h3[1], _v2h3[1])
 
+
+# ---- sheet_clone: copying the pipeline spreadsheet into a new file ----
+# Runs with WRITE credentials. The one property that must never break: the
+# SOURCE (SPREADSHEET_ID) is never a write target. Pure checks only.
+import sheet_clone as _sc
+from src.core import SPREADSHEET_ID as _SC_SRC
+_SC_DEST = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-ab"
+check("sheet_clone: the SOURCE id is refused as a destination",
+      _sc.validate_dest(_SC_SRC) is not None and "SOURCE" in _sc.validate_dest(_SC_SRC))
+check("sheet_clone: blank / URL-shaped destinations are refused, a real-shaped ID passes",
+      _sc.validate_dest("") is not None
+      and _sc.validate_dest("https://docs.google.com/spreadsheets/d/x/edit") is not None
+      and _sc.validate_dest(_SC_DEST) is None)
+_sc_raised = False
+try:
+    _sc._require_dest(_SC_SRC)
+except SystemExit:
+    _sc_raised = True
+check("sheet_clone: the write door (_require_dest / _dest_write) raises on the source id",
+      _sc_raised)
+import os as _sc_os
+_sc_saved_key = _sc_os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
+_sc_os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"] = "{}"
+
+
+def _sc_main(args):
+    # A refusal must be a clean exit 1 BEFORE any API call; reaching the API
+    # with the fake key raises, which is reported as a named failure here.
+    try:
+        return _sc.main(args)
+    except BaseException as e:  # noqa: BLE001 - SystemExit included on purpose
+        return f"raised {type(e).__name__}"
+
+
+try:
+    check("sheet_clone: copy mode refuses the source id before any API call",
+          _sc_main(["copy", "--dest", _SC_SRC, "--confirm", "COPY"]) == 1)
+    check("sheet_clone: copy refuses without --confirm COPY, and --replace without --tabs",
+          _sc_main(["copy", "--dest", _SC_DEST]) == 1
+          and _sc_main(["copy", "--dest", _SC_DEST, "--confirm", "COPY", "--replace"]) == 1)
+finally:
+    if _sc_saved_key is None:
+        _sc_os.environ.pop("GOOGLE_SERVICE_ACCOUNT_JSON", None)
+    else:
+        _sc_os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"] = _sc_saved_key
+check("sheet_clone: plan_copy skips tabs the destination has (a rerun resumes)",
+      _sc.plan_copy(["A", "B", "C"], ["B"], None, False) == (["A", "C"], []))
+check("sheet_clone: plan_copy with replace deletes-then-recopies only the listed tabs, in source order",
+      _sc.plan_copy(["A", "B", "C"], ["A", "C"], ["C", "A"], True) == (["A", "C"], ["A", "C"]))
+check("sheet_clone: formula_fixes rewrites a source formula whose dest text differs",
+      _sc.formula_fixes([["x", "=Other!A1"]], [["x", "=#REF!"]]) == [(0, 1, "=Other!A1")])
+check("sheet_clone: formula_fixes never rewrites a differing PLAIN value (verify must see it)",
+      _sc.formula_fixes([["a", "=B1"]], [["CHANGED", "=B1"]]) == [])
+check("sheet_clone: formula_fixes covers a formula on a row the dest is missing",
+      _sc.formula_fixes([["h"], ["=SUM(A1)"]], [["h"]]) == [(1, 0, "=SUM(A1)")])
+_sc_d, _sc_f = _sc.grid_diff([["a", "1"], ["b"]], [["a", "2"], ["c"]], [["a", "=X"], ["b"]])
+check("sheet_clone: grid_diff splits formula-cell diffs from data diffs by the SOURCE formula",
+      _sc_d == [(1, 0, "b", "c")] and _sc_f == [(0, 1, "1", "2")], (_sc_d, _sc_f))
+check("sheet_clone: grid_diff counts a dest-only trailing row as a data diff",
+      _sc.grid_diff([["a"]], [["a"], ["extra"]], [["a"]])[0] == [(1, 0, "", "extra")])
+check("sheet_clone: col_letters / a1 handle Z->AA and quoting",
+      _sc.col_letters(0) == "A" and _sc.col_letters(25) == "Z" and _sc.col_letters(26) == "AA"
+      and _sc.a1("Bob's", 0, 27) == "'Bob''s'!AB1")
+_sc_wf = open(_sc_os.path.join(".github", "workflows", "sheet-clone.yml"), encoding="utf-8").read()
+check("sheet-clone.yml: no Anthropic / Unipile secret (cannot post or bill); script never imports d1_store",
+      "ANTHROPIC" not in _sc_wf and "UNIPILE" not in _sc_wf
+      and "secrets.GOOGLE_SERVICE_ACCOUNT_JSON" in _sc_wf
+      and "d1_store" not in open("sheet_clone.py", encoding="utf-8").read())
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)
