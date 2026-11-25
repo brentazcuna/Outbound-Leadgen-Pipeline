@@ -1,13 +1,27 @@
 """Anthropic API wrapper. Three callers only: scoring, generation, verifier.
 High reasoning effort on all three (this pipeline has produced subtle errors
 under lighter reasoning: a wrong scoring patch, a batch that passed every
-individual check while failing as a set)."""
+individual check while failing as a set).
+
+TWO BACKENDS, one seam. Every Claude call in the pipeline goes through _send().
+CLAUDE_BACKEND selects where it lands:
+  - unset / "api": the Anthropic SDK, billed per token to ANTHROPIC_API_KEY.
+  - "plan": the `claude -p` CLI, authenticated by CLAUDE_CODE_OAUTH_TOKEN, so
+    the call draws on the Claude subscription's usage instead of the API bill.
+Any other value raises: a typo must not silently fall back to the billed path.
+Under "plan" the token counts still feed the cache accumulator, so Run_Log's
+dollar figures become API-EQUIVALENT cost, not money spent; format_cache_note
+says so whenever any call went through the plan."""
 from __future__ import annotations
 
 import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
+import tempfile
+from types import SimpleNamespace
 
 import anthropic
 
@@ -24,11 +38,12 @@ DEFAULT_MODEL = os.environ.get("CLAUDE_MODEL", "claude-opus-4-8")
 # been returning these fields since the breakpoint was added and nothing had
 # ever read them, so which case we were in was simply unknown.
 _cache_stats = {"calls": 0, "read": 0, "write": 0, "uncached": 0, "out": 0,
-                "prefixes": {}}
+                "plan_calls": 0, "prefixes": {}}
 
 
 def reset_cache_stats() -> None:
-    _cache_stats.update(calls=0, read=0, write=0, uncached=0, out=0, prefixes={})
+    _cache_stats.update(calls=0, read=0, write=0, uncached=0, out=0, plan_calls=0,
+                        prefixes={})
 
 
 def snapshot_cache_stats() -> dict:
@@ -124,6 +139,13 @@ def format_cache_note(stats: dict) -> str:
                   for p in stats.get("prefixes", {}).values() if not p["read"])
     if cold:
         note += "; cold prefix " + ", ".join(cold) + " never read"
+    plan_calls = stats.get("plan_calls", 0)
+    if plan_calls:
+        # The priced figures downstream (pricing.price_snapshot) are computed
+        # from these same token counts. For plan calls that is what the API
+        # WOULD have charged, not a charge -- say so where the number is read.
+        note += (f"; {plan_calls} of {calls} via plan "
+                 "(API-equivalent cost, not billed)")
     return note
 
 
@@ -144,12 +166,123 @@ def _system_blocks(system: str) -> list[dict]:
     return [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
 
 
+def _backend() -> str:
+    """CLAUDE_BACKEND -> "api" | "plan". Unknown values raise rather than
+    default: a misspelt "plan" falling back to the API would bill silently,
+    which is the exact failure this switch exists to prevent."""
+    raw = (os.environ.get("CLAUDE_BACKEND") or "").strip().lower()
+    if raw in ("", "api"):
+        return "api"
+    if raw == "plan":
+        return "plan"
+    raise ValueError(f"CLAUDE_BACKEND must be 'api' or 'plan', got {raw!r}")
+
+
+# Long enough for an xhigh-effort generation batch; a hung CLI must still end
+# the cycle rather than eat the whole job timeout.
+PLAN_TIMEOUT_SECS = 900
+
+
+def _plan_cmd(claude_path: str, system_path: str, model: str | None,
+              effort: str | None) -> list[str]:
+    """PURE: the `claude -p` argv for one completion.
+
+    --tools "" : no tools at all; this is a completion, not an agent.
+    --strict-mcp-config with no --mcp-config: no MCP servers either.
+    --no-session-persistence: nothing written to ~/.claude per call.
+    NOT --bare: bare mode accepts only ANTHROPIC_API_KEY, i.e. it would bill
+    the API -- the opposite of why this backend exists.
+    The user message is NOT in argv; it goes over stdin (size, and argv is
+    visible in process listings)."""
+    cmd = [claude_path, "-p", "--output-format", "json",
+           "--system-prompt-file", system_path,
+           "--model", model or DEFAULT_MODEL,
+           "--tools", "",
+           "--no-session-persistence",
+           "--strict-mcp-config"]
+    if effort is not None:
+        cmd += ["--effort", effort]
+    return cmd
+
+
+def _plan_env(environ, max_tokens: int) -> dict:
+    """PURE: the child's environment. ANTHROPIC_API_KEY is REMOVED -- the CLI
+    prefers an API key over the OAuth token when both are present, and
+    daily_cycle sets it for the api backend, so leaving it would quietly bill
+    the API while the run claimed plan usage."""
+    env = {k: v for k, v in environ.items() if k != "ANTHROPIC_API_KEY"}
+    env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(max_tokens)
+    return env
+
+
+def _parse_plan_output(stdout: str, returncode: int, stderr: str = "") -> dict:
+    """PURE: the CLI's --output-format json result object, or a raise that
+    carries enough of the output to diagnose from Run_Log (a plan usage-limit
+    hit lands here as is_error with the limit message in `result`)."""
+    text = (stdout or "").strip()
+    data = None
+    for candidate in (text, text.splitlines()[-1] if text else ""):
+        try:
+            data = json.loads(candidate)
+            break
+        except json.JSONDecodeError:
+            continue
+    if not isinstance(data, dict):
+        raise RuntimeError(
+            f"claude -p returned no JSON result (exit {returncode}). "
+            f"stdout: {text[:300]!r} stderr: {(stderr or '')[:300]!r}")
+    if returncode != 0 or data.get("is_error"):
+        raise RuntimeError(
+            f"claude -p failed (exit {returncode}, subtype "
+            f"{data.get('subtype')!r}): {str(data.get('result'))[:300]!r} "
+            f"stderr: {(stderr or '')[:300]!r}")
+    if not isinstance(data.get("result"), str):
+        raise RuntimeError(f"claude -p result is not text: {str(data)[:300]!r}")
+    return data
+
+
+def _send_via_plan(system: str, user: str, max_tokens: int,
+                   model: str | None = None, effort: str | None = None):
+    """Same contract as the SDK path: returns an object with .content (text
+    blocks) and .usage, and records usage in the cache accumulator."""
+    claude_path = shutil.which("claude")  # resolves claude.cmd on Windows
+    if not claude_path:
+        raise RuntimeError("CLAUDE_BACKEND=plan but the `claude` CLI is not on PATH")
+    # Empty cwd: the CLI loads CLAUDE.md / project settings from its cwd, and
+    # the repo's CLAUDE.md must never leak into a pipeline prompt.
+    with tempfile.TemporaryDirectory(prefix="claude_plan_") as tmp:
+        system_path = os.path.join(tmp, "system.md")
+        with open(system_path, "w", encoding="utf-8") as f:
+            f.write(system)
+        proc = subprocess.run(
+            _plan_cmd(claude_path, system_path, model, effort),
+            input=user, capture_output=True, text=True, encoding="utf-8",
+            cwd=tmp, env=_plan_env(os.environ, max_tokens),
+            timeout=PLAN_TIMEOUT_SECS)
+    data = _parse_plan_output(proc.stdout, proc.returncode, proc.stderr)
+    u = data.get("usage") or {}
+    usage = SimpleNamespace(
+        cache_read_input_tokens=u.get("cache_read_input_tokens", 0),
+        cache_creation_input_tokens=u.get("cache_creation_input_tokens", 0),
+        input_tokens=u.get("input_tokens", 0),
+        output_tokens=u.get("output_tokens", 0))
+    _note_usage(system, usage)
+    _cache_stats["plan_calls"] += 1
+    return SimpleNamespace(
+        content=[SimpleNamespace(type="text", text=data["result"])], usage=usage)
+
+
 def _send(system: str, user: str, max_tokens: int, model: str | None = None, effort: str | None = None):
     """Raw API call, exposed separately from complete() so callers that
     need the response object (e.g. usage.cache_read_input_tokens) can reach
     it without changing complete()'s return type. effort=None omits
     output_config entirely, leaving the API's own default (currently
-    "high") in place -- existing callers never pass it."""
+    "high") in place -- existing callers never pass it.
+
+    CLAUDE_BACKEND=plan routes the same call through `claude -p` (see
+    _send_via_plan); the return shape is identical either way."""
+    if _backend() == "plan":
+        return _send_via_plan(system, user, max_tokens, model, effort)
     kwargs = dict(
         model=model or DEFAULT_MODEL,
         max_tokens=max_tokens,

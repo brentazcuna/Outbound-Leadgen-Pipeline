@@ -1,0 +1,70 @@
+name: plan-backend-smoke
+# Proves CLAUDE_BACKEND=plan end to end on a GitHub runner: the pinned CLI
+# installs, CLAUDE_CODE_OAUTH_TOKEN authenticates, a bare completion returns,
+# and one real pipeline stage (Stage 2 scoring, synthetic post) parses.
+# Plan usage only: no ANTHROPIC_API_KEY, no sheet, no Unipile, no posting.
+# Skips green with a warning when the secret is not set.
+on:
+  workflow_dispatch:
+  push:
+    branches: [plan-usage-backend]
+    paths:
+      - .github/workflows/plan-backend-smoke.yml
+      - src/claude_api.py
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLAUDE_BACKEND: plan
+      HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+    steps:
+      - name: Secret check
+        if: env.HAS_TOKEN != 'true'
+        run: echo "::warning::CLAUDE_CODE_OAUTH_TOKEN not set - nothing to test yet"
+      - uses: actions/checkout@v4
+        if: env.HAS_TOKEN == 'true'
+      - uses: actions/setup-python@v5
+        if: env.HAS_TOKEN == 'true'
+        with:
+          python-version: "3.12"
+      - if: env.HAS_TOKEN == 'true'
+        run: pip install -r requirements.txt && npm install -g @anthropic-ai/claude-code@2.1.332 && claude --version
+      - name: Smoke + one scoring batch through plan
+        if: env.HAS_TOKEN == 'true'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          python - <<'EOF'
+          import time
+          from datetime import datetime, timezone
+          from src import claude_api, scoring
+          assert claude_api._backend() == "plan"
+          t = time.time()
+          print("smoke:", repr(claude_api.complete("Reply with exactly: OK", "ping")[:40]),
+                f"{time.time() - t:.1f}s")
+          text = ("Our district spent this fall rebuilding how grade-level teams use "
+                  "common assessment data. The shift that mattered most was giving "
+                  "teacher leaders protected time each week to run the conversation "
+                  "themselves instead of waiting on the central office.")
+          rec = {"AUTHOR_NAME": "Synthetic Author", "AUTHOR_HEADLINE": "Superintendent",
+                 "AUTHOR_FOLLOWERS": 900, "AUTHOR_LINKEDIN_URL": "https://li/synthetic",
+                 "AUTHOR_CURRENT_COMPANY": "Example Unified School District",
+                 "AUTHOR_CONCURRENT_COMPANIES": "", "AUTHOR_DATA_GAPS": "none",
+                 "AUTHOR_LOCATION": "US", "ORG_ACCOUNT": False,
+                 "POST_TEXT_FULL": text, "POST_TEXT_SCORING": text[:400],
+                 "POST_DATE": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+                 "POST_LIKES_COUNT": 12, "POST_COMMENTS_COUNT": 3,
+                 "POST_URL": "https://www.linkedin.com/posts/x_synthetic-activity-7001-AAAA",
+                 "QUERY": "smoke", "TYPE": "post"}
+          t = time.time()
+          res = scoring.score_batch([rec], datetime.now(timezone.utc), scoring.build_system_prompt())
+          assert res, "score_batch returned nothing"
+          print("scoring:", len(res), "result(s),", f"{time.time() - t:.1f}s,",
+                "keys:", sorted(res[0])[:12])
+          note = claude_api.format_cache_note(claude_api.snapshot_cache_stats())
+          print(note)
+          assert "via plan" in note, note
+          EOF
