@@ -1,0 +1,57 @@
+name: Scrape compare (manual, BILLED)
+# Runs compare_scrape_backends.py. BILLED: Firecrawl credits always, Apify too
+# unless firecrawl_only. READ-ONLY against the spreadsheet: lanes come from
+# apify_client.LANES (code), and the script writes only a local JSON report,
+# uploaded here as an artifact. No Anthropic, Unipile or Google key is passed.
+#
+# The push trigger exists so the evaluation branch can run this before the
+# file is on master (workflow_dispatch needs the file on the default branch).
+on:
+  push:
+    branches: [scrape-compare-run]
+    paths: [".github/workflows/scrape-compare.yml"]
+  workflow_dispatch:
+    inputs:
+      firecrawl_only:
+        description: "Skip Apify (no Apify spend)"
+        type: boolean
+        default: true
+      lane:
+        default: "A"
+        type: string
+      n:
+        default: "3"
+        type: string
+      lane_profile:
+        default: "PW"
+        type: string
+      n_profile:
+        default: "2"
+        type: string
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Compare (firecrawl_only=${{ github.event_name == 'push' || inputs.firecrawl_only }})
+        run: |
+          FLAG=""
+          if [ "${{ github.event_name == 'push' || inputs.firecrawl_only }}" = "true" ]; then FLAG="--firecrawl-only"; fi
+          python compare_scrape_backends.py --yes-spend $FLAG \
+            --lane "${{ inputs.lane || 'A' }}" --n "${{ inputs.n || '3' }}" \
+            --lane-profile "${{ inputs.lane_profile || 'PW' }}" --n-profile "${{ inputs.n_profile || '2' }}"
+          cat scrape_compare_*.json
+        env:
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scrape-compare-report
+          path: scrape_compare_*.json
+          if-no-files-found: ignore
