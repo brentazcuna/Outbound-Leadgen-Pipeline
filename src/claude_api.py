@@ -182,6 +182,9 @@ def _backend() -> str:
 # the cycle rather than eat the whole job timeout.
 PLAN_TIMEOUT_SECS = 900
 
+# Thinking off, to match the SDK path (see _plan_cmd).
+PLAN_SETTINGS = json.dumps({"alwaysThinkingEnabled": False})
+
 
 def _plan_cmd(claude_path: str, system_path: str, model: str | None,
               effort: str | None) -> list[str]:
@@ -190,6 +193,11 @@ def _plan_cmd(claude_path: str, system_path: str, model: str | None,
     --tools "" : no tools at all; this is a completion, not an agent.
     --strict-mcp-config with no --mcp-config: no MCP servers either.
     --no-session-persistence: nothing written to ~/.claude per call.
+    --settings alwaysThinkingEnabled=false: Claude Code thinks by DEFAULT,
+    the SDK path sends no thinking param. Left on, thinking tokens count
+    against CLAUDE_CODE_MAX_OUTPUT_TOKENS (= the caller's max_tokens) and the
+    CLI errors out ("response exceeded the 2000 output token maximum") --
+    which killed the first generation call of run-stage3-5 run 45700736793.
     NOT --bare: bare mode accepts only ANTHROPIC_API_KEY, i.e. it would bill
     the API -- the opposite of why this backend exists.
     The user message is NOT in argv; it goes over stdin (size, and argv is
@@ -199,7 +207,8 @@ def _plan_cmd(claude_path: str, system_path: str, model: str | None,
            "--model", model or DEFAULT_MODEL,
            "--tools", "",
            "--no-session-persistence",
-           "--strict-mcp-config"]
+           "--strict-mcp-config",
+           "--settings", PLAN_SETTINGS]
     if effort is not None:
         cmd += ["--effort", effort]
     return cmd

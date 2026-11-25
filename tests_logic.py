@@ -21062,6 +21062,9 @@ check("plan cmd: print mode, JSON output, system prompt from file, default model
       _pb_cmd[:4] == ["claude", "-p", "--output-format", "json"]
       and _pb_after(_pb_cmd, "--system-prompt-file") == "/t/system.md"
       and _pb_after(_pb_cmd, "--model") == _pb.DEFAULT_MODEL, _pb_cmd)
+check("plan cmd: thinking off (else it eats CLAUDE_CODE_MAX_OUTPUT_TOKENS and the CLI errors)",
+      _pb_after(_pb_cmd, "--settings") is not None
+      and json.loads(_pb_after(_pb_cmd, "--settings")).get("alwaysThinkingEnabled") is False, _pb_cmd)
 check("plan cmd: no tools, no MCP, no session files",
       _pb_after(_pb_cmd, "--tools") == ""
       and "--strict-mcp-config" in _pb_cmd and "--no-session-persistence" in _pb_cmd, _pb_cmd)
