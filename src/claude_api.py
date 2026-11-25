@@ -144,12 +144,80 @@ def _system_blocks(system: str) -> list[dict]:
     return [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
 
 
+# ---------------------------------------------------------------------------
+# Plan-usage backend (PROBE BRANCH ONLY, not merged). CLAUDE_BACKEND=plan routes
+# every call through the `claude -p` CLI, which bills the logged-in Claude Code
+# plan instead of ANTHROPIC_API_KEY. Unset / "api" = the billed API (default).
+# Anything else raises: a typo must not silently fall back to the billed API.
+#
+# Deliberate choices:
+#   * ANTHROPIC_API_KEY is REMOVED from the child env -- with it present the CLI
+#     would bill the API, which defeats the point. --bare is NOT used for the
+#     same reason (it only accepts ANTHROPIC_API_KEY).
+#   * --system-prompt-file REPLACES Claude Code's own system prompt, so the
+#     model sees the same rubric text the API path sends; --tools "" gives it
+#     no tools; cwd is an empty temp dir so no project CLAUDE.md is loaded.
+#   * max_tokens and effort are NOT forwarded (the CLI has no equivalent flag
+#     wired here). Known gap, stated rather than implied.
+# ---------------------------------------------------------------------------
+def _plan_backend() -> bool:
+    v = os.environ.get("CLAUDE_BACKEND", "").strip().lower()
+    if v in ("", "api"):
+        return False
+    if v == "plan":
+        return True
+    raise ValueError(f"CLAUDE_BACKEND={v!r}: expected 'api' or 'plan'")
+
+
+class _PlanBlock:
+    type = "text"
+
+    def __init__(self, text: str):
+        self.text = text
+
+
+class _PlanResp:
+    def __init__(self, text: str, usage: dict, raw: dict):
+        self.content = [_PlanBlock(text)]
+        self.usage = type("PlanUsage", (), dict(usage or {}))()
+        self.raw = raw
+
+
+def _send_via_plan(system: str, user: str, model: str | None):
+    import subprocess
+    import tempfile
+    workdir = tempfile.mkdtemp(prefix="plan_call_")
+    sp = os.path.join(workdir, "system_prompt.md")
+    with open(sp, "w", encoding="utf-8") as f:
+        f.write(system)
+    import shutil
+    cmd = [shutil.which("claude") or "claude", "-p", "--output-format", "json",
+           "--system-prompt-file", sp, "--model", model or DEFAULT_MODEL,
+           "--tools", "", "--no-session-persistence"]
+    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+    p = subprocess.run(cmd, input=user, capture_output=True, text=True,
+                       timeout=900, env=env, cwd=workdir)
+    try:
+        data = json.loads(p.stdout)
+    except json.JSONDecodeError:
+        raise RuntimeError(f"claude -p exit {p.returncode}, non-JSON stdout "
+                           f"{p.stdout[:300]!r} stderr {p.stderr[:500]!r}")
+    if p.returncode != 0 or data.get("is_error"):
+        raise RuntimeError(f"claude -p failed (exit {p.returncode}): "
+                           f"{str(data.get('result'))[:500]!r} stderr {p.stderr[:300]!r}")
+    resp = _PlanResp(data.get("result") or "", data.get("usage") or {}, data)
+    _note_usage(system, resp.usage)
+    return resp
+
+
 def _send(system: str, user: str, max_tokens: int, model: str | None = None, effort: str | None = None):
     """Raw API call, exposed separately from complete() so callers that
     need the response object (e.g. usage.cache_read_input_tokens) can reach
     it without changing complete()'s return type. effort=None omits
     output_config entirely, leaving the API's own default (currently
     "high") in place -- existing callers never pass it."""
+    if _plan_backend():
+        return _send_via_plan(system, user, model)
     kwargs = dict(
         model=model or DEFAULT_MODEL,
         max_tokens=max_tokens,
