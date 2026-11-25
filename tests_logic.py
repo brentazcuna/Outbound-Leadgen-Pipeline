@@ -21188,6 +21188,27 @@ check("daily_cycle.yml: plan backend engages only when the OAuth secret is set",
 check("daily_cycle.yml: CLI install is pinned and gated on the plan backend",
       "@anthropic-ai/claude-code@2." in _pb_wf and "env.CLAUDE_BACKEND == 'plan'" in _pb_wf)
 
+# --- SCORE_MAX_POSTS: manual test-run cap on Stage 2 ------------------------
+from src import scoring as _cs
+_cs_rows = [{"i": i} for i in range(5)]
+check("score cap: blank/unset = uncapped (scheduled cycles unchanged)",
+      _cs.cap_scorable(_cs_rows, None) == _cs_rows and _cs.cap_scorable(_cs_rows, " ") == _cs_rows)
+check("score cap: N keeps the first N", _cs.cap_scorable(_cs_rows, "2") == _cs_rows[:2])
+check("score cap: N above supply keeps all", _cs.cap_scorable(_cs_rows, "10") == _cs_rows)
+for _bad in ("0", "-3", "ten"):
+    try:
+        _cs.cap_scorable(_cs_rows, _bad)
+        check(f"score cap: {_bad!r} raises instead of running uncapped", False)
+    except ValueError:
+        check(f"score cap: {_bad!r} raises instead of running uncapped", True)
+import inspect as _cs_insp
+_cs_src = _cs_insp.getsource(_cs.run)
+check("score cap: scoring.run applies cap_scorable to SCORE_MAX_POSTS",
+      "cap_scorable(" in _cs_src and '"SCORE_MAX_POSTS"' in _cs_src)
+_cs_wf = open(_pb_os.path.join(".github", "workflows", "daily_cycle.yml"), encoding="utf-8").read()
+check("daily_cycle.yml: max_posts input wired to SCORE_MAX_POSTS",
+      "max_posts:" in _cs_wf and "SCORE_MAX_POSTS: ${{ inputs.max_posts }}" in _cs_wf)
+
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")
 sys.exit(1 if fails else 0)

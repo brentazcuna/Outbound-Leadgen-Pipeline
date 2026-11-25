@@ -6,6 +6,10 @@ on:
         description: "Re-run even if a cycle already completed today (bypass same-day guard)"
         type: boolean
         default: false
+      max_posts:
+        description: "Test runs only: score at most N fresh posts (blank = no cap)"
+        type: string
+        default: ""
 # Serialize daily-cycle runs. main.daily()'s same-UTC-day guard
 # (run_log.ran_today_utc) is checked at START but the Run_Log row it looks for
 # is written at END, so two cycles that OVERLAP both pass the guard and both
@@ -97,3 +101,5 @@ jobs:
           # `schedule` event, so scheduled fires are ALWAYS guarded; set TRUE
           # only via a manual `force` dispatch to compel a same-day re-scrape.
           FORCE_DAILY: ${{ inputs.force }}
+          # Blank on schedule/default dispatch = uncapped (scoring.cap_scorable).
+          SCORE_MAX_POSTS: ${{ inputs.max_posts }}
