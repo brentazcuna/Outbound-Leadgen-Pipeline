@@ -60,7 +60,7 @@ from .generation import P46_WHITELIST
 # Default model + token ceiling for the DEFAULT send only. Tests inject their
 # own `send` and never reach these. max_tokens is small on purpose: the judge
 # returns a bounded int and a short rationale, not a comment.
-JUDGE_MODEL = "claude-opus-4-8"
+JUDGE_MODEL = "claude-opus-5-5"
 JUDGE_MAX_TOKENS = 600
 
 # The bounded score domain. 1 (this comment does not fit the post) .. 5 (it

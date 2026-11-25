@@ -17,26 +17,28 @@ this repo, including scripts that are deliberately forbidden from importing
 the sheets module (e.g. score_roster_sample.py) -- importing this module
 cannot drag sheets in behind it.
 
-Confirmed unchanged 2026-08-20 under ticket #271 against
+Opus 4.8 figures confirmed 2026-08-20 under ticket #271 against
 https://platform.claude.com/docs/en/about-claude/pricing (that ticket carries
-the full research write-up). Verify there again before trusting these figures
+the full research write-up). Moved to claude-opus-5-5 on 2026-11-26 when the
+pipeline switched models ($4 / $20 per MTok, cache read $0.20 = 0.05x,
+5-minute cache write 1.25x = $5.00). Verify there again before trusting these figures
 for an actual go/no-go spend decision if much time has passed. Anthropic's
 pricing can change; this file does not watch for that.
 """
 from __future__ import annotations
 
-MODEL = "claude-opus-4-8"
+MODEL = "claude-opus-5-5"
 
 # Standard tier, per million tokens.
-INPUT_PER_M = 5.00
-OUTPUT_PER_M = 25.00
+INPUT_PER_M = 4.00
+OUTPUT_PER_M = 20.00
 # A 5-minute ephemeral cache WRITE costs MORE than uncached input (1.25x) --
 # see src/claude_api.py's own note on this asymmetry. A cache READ costs far
-# less (0.1x). Collapsing the three input classes into one rate would misprice
+# less (0.05x on Opus 5.5). Collapsing the three input classes into one rate would misprice
 # anything that ever touches the cache, which is why price_snapshot() below
 # sums each class at its own rate rather than lumping them.
-CACHE_WRITE_PER_M = 6.25
-CACHE_READ_PER_M = 0.50
+CACHE_WRITE_PER_M = 5.00
+CACHE_READ_PER_M = 0.20
 
 # Vendor (Apify) pay-per-event schedule, confirmed 2026-08-12: post $0.002 +
 # main profile $0.002. THE ONLY DECLARATION as of P89 -- scrape_probe.py and
