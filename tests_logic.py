@@ -8459,7 +8459,8 @@ try:
 
     check("cache: reset clears every counter",
           (_ca.reset_cache_stats() or _ca.snapshot_cache_stats()) ==
-          {"calls": 0, "read": 0, "write": 0, "uncached": 0, "out": 0, "prefixes": {}})
+          {"calls": 0, "read": 0, "write": 0, "uncached": 0, "out": 0,
+           "plan_calls": 0, "prefixes": {}})
 
     # Distinct system prompts are distinct cache prefixes (scoring / generation
     # / P54 repair / verifier). Collapsing them would hide WHICH one is cold.
@@ -21025,6 +21026,167 @@ check("sheet-clone.yml: no Anthropic / Unipile secret (cannot post or bill); scr
       "ANTHROPIC" not in _sc_wf and "UNIPILE" not in _sc_wf
       and "secrets.GOOGLE_SERVICE_ACCOUNT_JSON" in _sc_wf
       and "d1_store" not in open("sheet_clone.py", encoding="utf-8").read())
+
+# --- CLAUDE_BACKEND=plan: the same _send seam through `claude -p` -----------
+# Offline only: subprocess.run and shutil.which are stubbed, nothing is called.
+import os as _pb_os
+from types import SimpleNamespace as _PB_NS
+from src import claude_api as _pb
+
+_pb_saved = _pb_os.environ.get("CLAUDE_BACKEND")
+try:
+    for _v, _want in (("", "api"), ("api", "api"), ("plan", "plan"), (" PLAN ", "plan")):
+        _pb_os.environ["CLAUDE_BACKEND"] = _v
+        check(f"plan backend: CLAUDE_BACKEND={_v!r} -> {_want}", _pb._backend() == _want)
+    _pb_os.environ.pop("CLAUDE_BACKEND", None)
+    check("plan backend: unset -> api (the billed default stays the default)",
+          _pb._backend() == "api")
+    _pb_os.environ["CLAUDE_BACKEND"] = "plna"
+    try:
+        _pb._backend()
+        check("plan backend: a misspelt value raises instead of falling back to api", False)
+    except ValueError:
+        check("plan backend: a misspelt value raises instead of falling back to api", True)
+finally:
+    if _pb_saved is None:
+        _pb_os.environ.pop("CLAUDE_BACKEND", None)
+    else:
+        _pb_os.environ["CLAUDE_BACKEND"] = _pb_saved
+
+def _pb_after(cmd, flag):  # the value following a flag, or None (never raises)
+    return cmd[cmd.index(flag) + 1] if flag in cmd[:-1] else None
+
+
+_pb_cmd = _pb._plan_cmd("claude", "/t/system.md", None, None)
+check("plan cmd: print mode, JSON output, system prompt from file, default model",
+      _pb_cmd[:4] == ["claude", "-p", "--output-format", "json"]
+      and _pb_after(_pb_cmd, "--system-prompt-file") == "/t/system.md"
+      and _pb_after(_pb_cmd, "--model") == _pb.DEFAULT_MODEL, _pb_cmd)
+check("plan cmd: no tools, no MCP, no session files",
+      _pb_after(_pb_cmd, "--tools") == ""
+      and "--strict-mcp-config" in _pb_cmd and "--no-session-persistence" in _pb_cmd, _pb_cmd)
+check("plan cmd: never --bare (bare mode is API-key auth = billed)",
+      "--bare" not in _pb_cmd and "--bare" not in _pb._plan_cmd("c", "s", "m", "high"))
+check("plan cmd: effort omitted when None, passed through when set",
+      "--effort" not in _pb_cmd
+      and _pb._plan_cmd("c", "s", "m", "xhigh")[-2:] == ["--effort", "xhigh"])
+check("plan cmd: explicit model wins over the default",
+      _pb_after(_pb._plan_cmd("c", "s", "claude-x", None), "--model") == "claude-x")
+
+_pb_env = _pb._plan_env({"ANTHROPIC_API_KEY": "k", "PATH": "/bin",
+                         "CLAUDE_CODE_OAUTH_TOKEN": "t"}, 1234)
+check("plan env: ANTHROPIC_API_KEY stripped (else the CLI bills the API)",
+      "ANTHROPIC_API_KEY" not in _pb_env)
+check("plan env: OAuth token and PATH kept, max_tokens carried",
+      _pb_env.get("CLAUDE_CODE_OAUTH_TOKEN") == "t" and _pb_env.get("PATH") == "/bin"
+      and _pb_env.get("CLAUDE_CODE_MAX_OUTPUT_TOKENS") == "1234", _pb_env)
+
+_pb_ok = '{"type":"result","is_error":false,"result":"hi","usage":{}}'
+check("plan parse: a good result object parses",
+      _pb._parse_plan_output(_pb_ok, 0)["result"] == "hi")
+check("plan parse: tolerates a log line before the JSON result",
+      _pb._parse_plan_output("warming up\n" + _pb_ok, 0)["result"] == "hi")
+for _label, _args in (
+        ("non-JSON stdout", ("not json", 1, "boom")),
+        ("is_error (e.g. plan usage limit)",
+         ('{"is_error":true,"subtype":"error","result":"usage limit reached"}', 0)),
+        ("nonzero exit with a result", (_pb_ok, 1)),
+        ("result that is not text", ('{"is_error":false,"result":null}', 0))):
+    try:
+        _pb._parse_plan_output(*_args)
+        check(f"plan parse: raises on {_label}", False)
+    except RuntimeError as _e:
+        check(f"plan parse: raises on {_label}", True)
+        if "usage limit" in _label:
+            check("plan parse: the raise carries the CLI's message",
+                  "usage limit reached" in str(_e), str(_e))
+
+# _send dispatch end to end with the CLI stubbed.
+_pb_calls = []
+
+
+def _pb_fake_run(cmd, **kw):
+    _pb_calls.append((cmd, kw))
+    sp = cmd[cmd.index("--system-prompt-file") + 1]
+    _pb_calls[-1] += (open(sp, encoding="utf-8").read(),)
+    return _PB_NS(returncode=0, stderr="", stdout=(
+        '{"type":"result","is_error":false,"result":"[1, 2]","usage":'
+        '{"cache_read_input_tokens":70,"cache_creation_input_tokens":20,'
+        '"input_tokens":10,"output_tokens":5}}'))
+
+
+# The SDK client is stubbed too: if routing ever regressed to the api path,
+# the test must fail by name, not make a network call with a dummy key.
+_pb_sdk_calls = []
+
+
+class _PBFakeClient:
+    class messages:
+        @staticmethod
+        def create(**kw):
+            _pb_sdk_calls.append(kw)
+            return _PB_NS(content=[_PB_NS(type="text", text='"from-sdk"')], usage=_PB_NS())
+
+
+_pb_real_run, _pb_real_which = _pb.subprocess.run, _pb.shutil.which
+_pb_real_client = _pb._client
+_pb_saved = _pb_os.environ.get("CLAUDE_BACKEND")
+_pb_saved_key = _pb_os.environ.get("ANTHROPIC_API_KEY")
+try:
+    _pb.subprocess.run = _pb_fake_run
+    _pb.shutil.which = lambda name: "/usr/bin/claude"
+    _pb._client = lambda: _PBFakeClient()
+    _pb_os.environ["CLAUDE_BACKEND"] = "plan"
+    _pb_os.environ["ANTHROPIC_API_KEY"] = "must-not-reach-the-child"
+    _pb.reset_cache_stats()
+    _pb_out = _pb.complete_json("SYSTEM-PROMPT", "USER-MSG", max_tokens=777)
+    _pb_cmd2, _pb_kw, _pb_sys = _pb_calls[-1] if _pb_calls else ([], {"env": {}}, None)
+    check("plan _send: complete_json returns the CLI's parsed result", _pb_out == [1, 2], _pb_out)
+    check("plan _send: CLAUDE_BACKEND=plan never touches the SDK client", not _pb_sdk_calls)
+    check("plan _send: user message on stdin, system prompt in the file, not argv",
+          _pb_kw.get("input") == "USER-MSG" and _pb_sys == "SYSTEM-PROMPT"
+          and "USER-MSG" not in _pb_cmd2 and "SYSTEM-PROMPT" not in _pb_cmd2)
+    check("plan _send: child env has no API key and carries max_tokens",
+          "ANTHROPIC_API_KEY" not in _pb_kw["env"]
+          and _pb_kw["env"]["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "777")
+    check("plan _send: runs in a throwaway cwd (no repo CLAUDE.md), with a timeout",
+          isinstance(_pb_kw.get("cwd"), str)
+          and _pb_os.path.basename(_pb_kw["cwd"]).startswith("claude_plan_")
+          and not _pb_os.path.exists(_pb_kw["cwd"]) and _pb_kw.get("timeout"))
+    _pb_st = _pb.snapshot_cache_stats()
+    check("plan _send: usage feeds the cache accumulator and counts as a plan call",
+          (_pb_st["calls"], _pb_st["read"], _pb_st["write"], _pb_st["uncached"],
+           _pb_st["out"], _pb_st["plan_calls"]) == (1, 70, 20, 10, 5, 1), _pb_st)
+    _pb.shutil.which = lambda name: None
+    try:
+        _pb.complete("s", "u")
+        check("plan _send: missing CLI raises, never falls back to the API", False)
+    except RuntimeError:
+        check("plan _send: missing CLI raises, never falls back to the API", not _pb_sdk_calls)
+finally:
+    _pb.subprocess.run, _pb.shutil.which = _pb_real_run, _pb_real_which
+    _pb._client = _pb_real_client
+    for _k, _v in (("CLAUDE_BACKEND", _pb_saved), ("ANTHROPIC_API_KEY", _pb_saved_key)):
+        if _v is None:
+            _pb_os.environ.pop(_k, None)
+        else:
+            _pb_os.environ[_k] = _v
+    _pb.reset_cache_stats()
+
+_pb_note = _pb.format_cache_note({"calls": 4, "read": 1, "write": 0, "uncached": 0,
+                                  "out": 0, "plan_calls": 3, "prefixes": {}})
+check("plan cache note: says how many calls went via plan and that cost is not billed",
+      "3 of 4 via plan" in _pb_note and "not billed" in _pb_note, _pb_note)
+check("plan cache note: silent about plan when every call was API",
+      "plan" not in _pb.format_cache_note({"calls": 2, "read": 1, "write": 0, "uncached": 0,
+                                           "out": 0, "plan_calls": 0, "prefixes": {}}))
+
+_pb_wf = open(_pb_os.path.join(".github", "workflows", "daily_cycle.yml"), encoding="utf-8").read()
+check("daily_cycle.yml: plan backend engages only when the OAuth secret is set",
+      "secrets.CLAUDE_CODE_OAUTH_TOKEN != ''" in _pb_wf and "'plan'" in _pb_wf
+      and "CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}" in _pb_wf)
+check("daily_cycle.yml: CLI install is pinned and gated on the plan backend",
+      "@anthropic-ai/claude-code@2." in _pb_wf and "env.CLAUDE_BACKEND == 'plan'" in _pb_wf)
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

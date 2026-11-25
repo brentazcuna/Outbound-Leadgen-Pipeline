@@ -45,12 +45,28 @@ jobs:
     # behaviour change. Bring it back down once generation is capped near posting
     # capacity, which is the real fix for the volume this lane unblocks.
     timeout-minutes: 180
+    # Claude backend (src/claude_api.py). "plan" routes every Claude call through
+    # the `claude -p` CLI on the subscription (CLAUDE_CODE_OAUTH_TOKEN, minted by
+    # `claude setup-token`) instead of the per-token API bill. It engages only
+    # when that secret exists, so this file is safe to merge before the secret
+    # is added. Rollback = delete the secret (back to "api"). Plan has 5-hour and
+    # weekly usage limits; hitting one fails the cycle red (no API fallback).
+    env:
+      CLAUDE_BACKEND: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' && 'plan' || 'api' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
+      # Pinned: the plan backend depends on CLI flags (--tools "",
+      # --system-prompt-file, --output-format json); bump deliberately.
+      - name: Install Claude CLI (plan backend)
+        if: env.CLAUDE_BACKEND == 'plan'
+        run: npm install -g @anthropic-ai/claude-code@2.1.332 && claude --version
+      - name: Note billed API backend
+        if: env.CLAUDE_BACKEND != 'plan'
+        run: echo "::warning::CLAUDE_BACKEND=api (CLAUDE_CODE_OAUTH_TOKEN not set) - Claude calls bill the API key"
       - run: python -m src.main daily
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
@@ -59,6 +75,9 @@ jobs:
           D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.D1_API_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Used only when CLAUDE_BACKEND=plan; the shim strips ANTHROPIC_API_KEY
+          # from the CLI's environment so the plan path can never bill the API.
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           # Stage 1 scrape vendor (src/scrape_backend.py). Switched 2026-11-26 while
           # the Apify token returns 401; the Firecrawl-only comparison (run
