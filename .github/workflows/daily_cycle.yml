@@ -60,6 +60,13 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.D1_API_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          # Stage 1 scrape vendor (src/scrape_backend.py). Switched 2026-11-26 while
+          # the Apify token returns 401; the Firecrawl-only comparison (run
+          # 45688982029) cleared author floors. Rollback = delete this line (unset
+          # = Apify). Cost still lands in the Apify cost column, at a proxy
+          # USD-per-credit rate (FIRECRAWL_USD_PER_CREDIT overrides it).
+          SCRAPE_BACKEND: firecrawl
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
           UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
           UNIPILE_DSN: ${{ secrets.UNIPILE_DSN }}
           # Alerting opens a GitHub Issue (run_log.alert). No secret needed --
