@@ -915,6 +915,26 @@ def saturated_openers(prior_counts: dict[str, int],
 # it also fires on a "Which ... first?" that is a plain sequencing question. It
 # NEVER gates or regenerates (a false positive would cost a regen, which is how
 # B4 comes back); it only adds a negative clause and a Run_Log count.
+#
+# [P123, 2026-11-26] With P122 live the run's sameness moved to the OPENING
+# (live run 45761284752, 8 comments): 6 of 8 opened by stating what is usual
+# elsewhere and setting the post against it ("Most X I hear about ..., so Y is
+# rare", "X usually gets framed as ..., so ..."), and 3 of 8 closed on a
+# "Once / After [condition], what ...?" question. The verifier named both in its
+# notes; nothing measured them. Two more shapes, same disposition (nudge +
+# report, never a gate). PROXY, stated as a proxy:
+#  - norm_contrast_open approximates "the opening leans on a generalization
+#    about the field to frame the post". It looks only at the first two
+#    sentences and fires on a hearsay marker ("I hear about / I've heard from")
+#    or on a quantifier/frequency norm (opens with most / plenty of / a lot of /
+#    many, or says usually / typically) joined to a ", so" consequence. It
+#    knowingly misses a norm phrased without those words ("Districts rarely ...")
+#    or joined by "but" / "which is why", and fires on a factual "Most of the
+#    sessions ran long, so ..." that is not a contrast.
+#  - condition_lead_close approximates "the closing question is staged behind a
+#    time condition". It fires on a final question opening with once / after /
+#    when whose main clause starts after a comma with a wh-word. It misses the
+#    same move with the condition at the end ("What changed once ...?").
 RUN_SHAPE_SUPERLATIVES = frozenset({
     "most", "least", "first", "hardest", "toughest", "biggest", "best", "worst",
     "earliest", "often", "trickiest", "easiest", "fastest", "largest",
@@ -923,6 +943,10 @@ _RUN_SHAPE_BRIDGE_RE = re.compile(
     r"\b(?:made me (?:think|wonder|realize|remember)"
     r"|got me (?:thinking|wondering)"
     r"|reminded me (?:of|that|how))\b")
+_RUN_SHAPE_HEARSAY_RE = re.compile(r"\bi(?:['\u2019]ve| have)? hear(?:d)? (?:about|from)\b")
+_RUN_SHAPE_NORM_RE = re.compile(r"^(?:most|plenty of|a lot of|many)\b|\b(?:usually|typically)\b")
+_RUN_SHAPE_CONDITION_LEADS = ("once", "after", "when")
+_RUN_SHAPE_CONDITION_MAIN_RE = re.compile(r",\s+(?:what|how|which|who|where|why)\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -934,6 +958,11 @@ RUN_SHAPE_LABELS = {
                                 'and the like)'),
     "made_me_bridge": ('a "made me think / made me wonder / reminded me of" bridge '
                        'from the post to your point'),
+    "norm_contrast_open": ('an opening that states what is usual elsewhere ("most X '
+                           'I hear about", "X usually gets framed as") and sets the '
+                           'post against it'),
+    "condition_lead_close": ('a closing question staged behind a time condition '
+                             '("Once ..., what ...?", "After ..., how ...?")'),
 }
 
 
@@ -955,6 +984,18 @@ def run_shapes(text: str) -> tuple[str, ...]:
     body = " ".join(sents).lower()
     if _RUN_SHAPE_BRIDGE_RE.search(body):
         out.append("made_me_bridge")
+    for sent in sents[:2]:
+        low = sent.strip().lower()
+        if (_RUN_SHAPE_HEARSAY_RE.search(low)
+                or (_RUN_SHAPE_NORM_RE.search(low) and ", so " in low)):
+            out.append("norm_contrast_open")
+            break
+    if sents:
+        last = sents[-1].strip()
+        lead = re.findall(r"[a-z']+", last.lower())[:1]
+        if (last.endswith("?") and lead and lead[0] in _RUN_SHAPE_CONDITION_LEADS
+                and _RUN_SHAPE_CONDITION_MAIN_RE.search(last.lower())):
+            out.append("condition_lead_close")
     return tuple(out)
 
 
