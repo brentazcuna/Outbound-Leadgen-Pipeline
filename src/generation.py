@@ -36,7 +36,9 @@ from .core import (
     RUBRIC_VERSION, SCORED, SCORED_POSTS_COLUMNS, extract_activity_id,
     normalize_url, now_et, parse_date, rows_to_dicts,
 )
-from .mechanical_checks import (COMMENT_SOFT_MAX_WORDS, check_closer_families,
+from .mechanical_checks import (RUN_SHAPE_ALLOWANCE, RUN_SHAPE_LABELS, run_shapes,
+                                saturated_run_shapes,
+                                COMMENT_SOFT_MAX_WORDS, check_closer_families,
                                 check_closer_novelty, check_comment,
                                 check_family_budget, check_opener_novelty,
                                 check_run_lengths,
@@ -690,6 +692,9 @@ def generate_comments(rows: list[dict], cfg: Config,
     # batch. REPORT-ONLY: see _generate_one's retroactive_block_count comment.
     retroactive_family_blocks = 0
     p120_batch = {"pool": 0, "requested": 0, "used": 0, "conn": 0, "missed": []}
+    # [P122] Per-RUN construction counts (not the 100-comment census): the
+    # verifier's wording-reuse signal is run-level, so this is too.
+    run_shape_counts: dict[str, int] = {}
     for i, row in enumerate(rows):
         allowance = family_allowance(len(entries) + (len(rows) - i))
         generation_kwargs = {
@@ -701,6 +706,8 @@ def generate_comments(rows: list[dict], cfg: Config,
         # while preserving that test/extension seam.
         if "opener_counts" in _generate_one.__code__.co_varnames:
             generation_kwargs["opener_counts"] = opener_counts
+        if "run_shape_counts" in _generate_one.__code__.co_varnames:
+            generation_kwargs["run_shape_counts"] = run_shape_counts
         # [P119] Same seam convention for the verdict-opener route: thread the
         # kill switch and a per-comment stats dict only when the active callable
         # accepts them, so older monkeypatched harnesses keep their signature.
@@ -759,6 +766,8 @@ def generate_comments(rows: list[dict], cfg: Config,
             opener_flags.append(f"{row['Author_Name']}: {onov.failures[0]}")
         for sig in opener_signature(comment):
             opener_counts[sig] = opener_counts.get(sig, 0) + 1
+        for shape in run_shapes(comment):
+            run_shape_counts[shape] = run_shape_counts.get(shape, 0) + 1
         if closer_move is not None:
             family_counts[closer_move] = family_counts.get(closer_move, 0) + 1
             recent_families.append(closer_move)
@@ -911,6 +920,18 @@ def generate_comments(rows: list[dict], cfg: Config,
                if p120_batch["missed"] else "")
             + f" | long-run pool {p120_rotation['pool']} used {p120_rotation['used']} "
               f"conn {p120_rotation['conn']} (targets 1/4, 1/2)"
+        )
+
+    # [P122] Construction counts, REPORT-ONLY, same optional-segment
+    # convention: appended only when a named shape was queued. "past allowance"
+    # = comments that used a shape after the clause had already named it.
+    if run_shape_counts:
+        _past = sum(max(0, n - RUN_SHAPE_ALLOWANCE) for n in run_shape_counts.values())
+        family_note += (
+            " | RUN SHAPES (nudged, never gated): "
+            + ", ".join(f"{k} {run_shape_counts[k]}" for k in RUN_SHAPE_LABELS
+                        if run_shape_counts.get(k))
+            + f"; past allowance {_past}"
         )
 
     # P67: value-proposition spread, REPORTED ONLY -- never a gate. Rubric 2f
@@ -1082,7 +1103,8 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                   verdict_repair: bool = False,
                   verdict_stats: dict | None = None,
                   p120_request: tuple[bool, str | None] | None = None,
-                  p120_stats: dict | None = None
+                  p120_stats: dict | None = None,
+                  run_shape_counts: dict[str, int] | None = None
                   ) -> tuple[str | None, str, list[str], int | None, int | None, int, bool]:
     """Returns (comment, fail_note, mirrored_terms, closer_move, value_prop,
     retroactive_block_count, over_soft_at_accept) [#223: the 7th element].
@@ -1256,6 +1278,19 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                    ". Do not close with any of them")
                 + "; pick the best-fitting other family."
             ) if full_families else ""
+            # [P122, 2026-11-26] Name the constructions THIS run already used
+            # (run_shapes, a stated proxy). The rule itself is
+            # generation_system.md's CONVERSATIONAL PURPOSE AND VARIETY; this
+            # clause supplies the evidence and points there, it states no new
+            # rule. Nudge only: no gate, no regen, so it cannot feed B4.
+            # P61-safe: a negative description of a shape, not text to copy.
+            used_shapes = saturated_run_shapes(run_shape_counts or {})
+            run_shape_clause = (
+                "\n\nCONSTRUCTIONS ALREADY USED this run [P122]: "
+                + "; ".join(RUN_SHAPE_LABELS[s] for s in used_shapes)
+                + ". Per CONVERSATIONAL PURPOSE AND VARIETY, do not use them in this "
+                  "comment; build it a different way."
+            ) if used_shapes else ""
             # [#358] The first-attempt message is the shared contract; dynamic
             # negative memory, avoid clauses, and regen feedback are production-only.
             user = (
@@ -1264,6 +1299,7 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                 + avoid_clause
                 + opener_avoid_clause
                 + family_clause
+                + run_shape_clause
                 + p120_clause
                 + (
                     f"\n\nPrior draft failed mechanical checks: {feedback}. Fix those specifically."

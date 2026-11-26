@@ -898,6 +898,74 @@ def saturated_openers(prior_counts: dict[str, int],
             if n >= max_reuse]
 
 
+
+# --- P122: within-run CONSTRUCTION reuse (nudge + report, never a gate) ------
+# Live 2026-11-26, 12 comments in one run: the verifier's B1-report named two
+# constructions repeated across the batch that no existing check can see. A
+# closing "Which [X] ... most / toughest / first ...?" question (4 of 12) and an
+# "X made me think of Y" bridge (3 of 12, plus one "made me wonder"). P57
+# fingerprints a closer's opening BIGRAM ("which item" and "which differences"
+# are different stems) and P60 compares closing-sentence characters (different
+# nouns pass), so the shape itself went unmeasured. These detectors name the
+# shape so the prompt can tell the generator the run already used it.
+# PROXY, stated as a proxy: it approximates "this run already leaned on this
+# rhetorical construction". It knowingly misses a superlative question that does
+# not open with "Which" ("What's been the toughest part ...?"), a superlative
+# carried by a word not in the list, and any bridge phrased without these verbs;
+# it also fires on a "Which ... first?" that is a plain sequencing question. It
+# NEVER gates or regenerates (a false positive would cost a regen, which is how
+# B4 comes back); it only adds a negative clause and a Run_Log count.
+RUN_SHAPE_SUPERLATIVES = frozenset({
+    "most", "least", "first", "hardest", "toughest", "biggest", "best", "worst",
+    "earliest", "often", "trickiest", "easiest", "fastest", "largest",
+})
+_RUN_SHAPE_BRIDGE_RE = re.compile(
+    r"\b(?:made me (?:think|wonder|realize|remember)"
+    r"|got me (?:thinking|wondering)"
+    r"|reminded me (?:of|that|how))\b")
+# Allowance per run: the first use is free, every later comment is nudged.
+RUN_SHAPE_ALLOWANCE = 1
+# Ordered: the order the clause and the Run_Log segment list them in. The text is
+# a NEGATIVE description of the construction (P61: a banned shape cannot become
+# a template), never a sentence to reuse.
+RUN_SHAPE_LABELS = {
+    "which_superlative_close": ('a closing question that opens with "Which" and asks '
+                                'for a ranking or superlative (most, toughest, first, '
+                                'and the like)'),
+    "made_me_bridge": ('a "made me think / made me wonder / reminded me of" bridge '
+                       'from the post to your point'),
+}
+
+
+def run_shapes(text: str) -> tuple[str, ...]:
+    """PURE [P122]: the named constructions this comment uses, in
+    RUN_SHAPE_LABELS order. A trailing approved P120 phrase is skipped first
+    (code-supplied text, see _strip_p120_tail), so the closer tested is the
+    model's own."""
+    sents = _strip_p120_tail(_sentences(text))
+    out: list[str] = []
+    if sents:
+        last = sents[-1].strip()
+        words = re.findall(r"[a-z']+", last.lower())
+        if words[:1] in (["and"], ["so"]):
+            words = words[1:]
+        if (last.endswith("?") and words[:1] == ["which"]
+                and any(w in RUN_SHAPE_SUPERLATIVES for w in words[1:])):
+            out.append("which_superlative_close")
+    body = " ".join(sents).lower()
+    if _RUN_SHAPE_BRIDGE_RE.search(body):
+        out.append("made_me_bridge")
+    return tuple(out)
+
+
+def saturated_run_shapes(counts: dict[str, int],
+                         allowance: int = RUN_SHAPE_ALLOWANCE) -> list[str]:
+    """PURE [P122]: the constructions this run has already used `allowance`
+    times, in RUN_SHAPE_LABELS order. Unknown keys are ignored so the clause can
+    only ever name a shape it has a label for."""
+    return [k for k in RUN_SHAPE_LABELS if counts.get(k, 0) >= allowance]
+
+
 # --- P59: closer-family concentration (the primary repetition guard) --------
 # Derek, 2026-07-26: "What have you seen work?" / "What approaches have you
 # found successful?" / "Which strategies seem to stick?" look different to a
