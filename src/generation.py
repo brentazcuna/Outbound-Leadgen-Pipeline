@@ -36,8 +36,8 @@ from .core import (
     RUBRIC_VERSION, SCORED, SCORED_POSTS_COLUMNS, extract_activity_id,
     normalize_url, now_et, parse_date, rows_to_dicts,
 )
-from .mechanical_checks import (RUN_SHAPE_ALLOWANCE, RUN_SHAPE_LABELS, run_shapes,
-                                saturated_run_shapes,
+from .mechanical_checks import (RUN_SHAPE_LABELS, run_shapes,
+                                saturated_run_shapes, recent_run_shape_counts,
                                 COMMENT_SOFT_MAX_WORDS, check_closer_families,
                                 check_closer_novelty, check_comment,
                                 check_family_budget, check_opener_novelty,
@@ -692,9 +692,15 @@ def generate_comments(rows: list[dict], cfg: Config,
     # batch. REPORT-ONLY: see _generate_one's retroactive_block_count comment.
     retroactive_family_blocks = 0
     p120_batch = {"pool": 0, "requested": 0, "used": 0, "conn": 0, "missed": []}
-    # [P122] Per-RUN construction counts (not the 100-comment census): the
-    # verifier's wording-reuse signal is run-level, so this is too.
+    # [P122] Per-RUN construction counts, REPORT-ONLY (the Run_Log RUN SHAPES
+    # segment). [P125] The NUDGE no longer reads this: live runs yield 1-2
+    # comments, so a per-run count never reached the allowance. Each row's
+    # nudge is recomputed from the newest STYLE_MEMORY_RECENT_COMMENTS texts of
+    # `corpus` (prior accepted comments + this run's), the window the P117
+    # style memory already shows the generator.
     run_shape_counts: dict[str, int] = {}
+    # [P125] Comments that used a shape the clause had named for them.
+    run_shape_ignored = 0
     for i, row in enumerate(rows):
         allowance = family_allowance(len(entries) + (len(rows) - i))
         generation_kwargs = {
@@ -706,8 +712,10 @@ def generate_comments(rows: list[dict], cfg: Config,
         # while preserving that test/extension seam.
         if "opener_counts" in _generate_one.__code__.co_varnames:
             generation_kwargs["opener_counts"] = opener_counts
+        nudge_counts = recent_run_shape_counts([text for _, text in corpus],
+                                               STYLE_MEMORY_RECENT_COMMENTS)
         if "run_shape_counts" in _generate_one.__code__.co_varnames:
-            generation_kwargs["run_shape_counts"] = run_shape_counts
+            generation_kwargs["run_shape_counts"] = nudge_counts
         # [P119] Same seam convention for the verdict-opener route: thread the
         # kill switch and a per-comment stats dict only when the active callable
         # accepts them, so older monkeypatched harnesses keep their signature.
@@ -766,8 +774,10 @@ def generate_comments(rows: list[dict], cfg: Config,
             opener_flags.append(f"{row['Author_Name']}: {onov.failures[0]}")
         for sig in opener_signature(comment):
             opener_counts[sig] = opener_counts.get(sig, 0) + 1
+        _named = set(saturated_run_shapes(nudge_counts))
         for shape in run_shapes(comment):
             run_shape_counts[shape] = run_shape_counts.get(shape, 0) + 1
+            run_shape_ignored += int(shape in _named)
         if closer_move is not None:
             family_counts[closer_move] = family_counts.get(closer_move, 0) + 1
             recent_families.append(closer_move)
@@ -923,15 +933,16 @@ def generate_comments(rows: list[dict], cfg: Config,
         )
 
     # [P122] Construction counts, REPORT-ONLY, same optional-segment
-    # convention: appended only when a named shape was queued. "past allowance"
-    # = comments that used a shape after the clause had already named it.
+    # convention: appended only when a named shape was queued. [P125] "used
+    # after nudge" = shape uses the clause had already named for that comment
+    # (it replaced P122's per-run "past allowance", which a seeded window made
+    # wrong: a shape named from prior comments and used once read as 0).
     if run_shape_counts:
-        _past = sum(max(0, n - RUN_SHAPE_ALLOWANCE) for n in run_shape_counts.values())
         family_note += (
             " | RUN SHAPES (nudged, never gated): "
             + ", ".join(f"{k} {run_shape_counts[k]}" for k in RUN_SHAPE_LABELS
                         if run_shape_counts.get(k))
-            + f"; past allowance {_past}"
+            + f"; used after nudge {run_shape_ignored}"
         )
 
     # P67: value-proposition spread, REPORTED ONLY -- never a gate. Rubric 2f
@@ -1278,15 +1289,16 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                    ". Do not close with any of them")
                 + "; pick the best-fitting other family."
             ) if full_families else ""
-            # [P122, 2026-11-26] Name the constructions THIS run already used
-            # (run_shapes, a stated proxy). The rule itself is
-            # generation_system.md's CONVERSATIONAL PURPOSE AND VARIETY; this
-            # clause supplies the evidence and points there, it states no new
-            # rule. Nudge only: no gate, no regen, so it cannot feed B4.
-            # P61-safe: a negative description of a shape, not text to copy.
+            # [P122, 2026-11-26] Name the constructions the recent comments
+            # already used (run_shapes, a stated proxy). [P125] The counts are
+            # the newest-8 window of the style memory above, not this run alone.
+            # The rule itself is generation_system.md's CONVERSATIONAL PURPOSE
+            # AND VARIETY; this clause supplies the evidence and points there,
+            # it states no new rule. Nudge only: no gate, no regen, so it cannot
+            # feed B4. P61-safe: a negative description of a shape, not text.
             used_shapes = saturated_run_shapes(run_shape_counts or {})
             run_shape_clause = (
-                "\n\nCONSTRUCTIONS ALREADY USED this run [P122]: "
+                "\n\nCONSTRUCTIONS ALREADY USED in the recent comments [P122]: "
                 + "; ".join(RUN_SHAPE_LABELS[s] for s in used_shapes)
                 + ". Per CONVERSATIONAL PURPOSE AND VARIETY, do not use them in this "
                   "comment; build it a different way."
