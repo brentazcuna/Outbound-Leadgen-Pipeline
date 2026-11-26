@@ -945,6 +945,28 @@ def saturated_openers(prior_counts: dict[str, int],
 #    time condition". It fires on a final question opening with once / after /
 #    when whose main clause starts after a comma with a wh-word. It misses the
 #    same move with the condition at the end ("What changed once ...?").
+#
+# [P125, 2026-11-27] Two more shapes, same disposition, plus a change to the
+# WINDOW the nudge reads (generation.py, not here). Live runs now yield 1-2
+# comments, so a per-run count never reached the allowance and the clause never
+# fired; generation now seeds the nudge from the same newest-8 window the P117
+# style memory shows. Across QIDs 2667-2739 the celebration posts shared one
+# template no shape named: open on "Congrats on / Congratulations / What a X",
+# then grade a detail ("is a nice touch", "is a good gift", "feels right").
+# PROXY, stated as a proxy:
+#  - celebration_open approximates "the comment opens with a stock
+#    congratulation before naming anything specific". It tests sentence 1 only,
+#    skips a question, and excludes the "What a lot of ..." pseudo-cleft. It
+#    knowingly misses "So great to see ...", "Love seeing ...", and a
+#    congratulation moved to sentence 2.
+#  - detail_verdict approximates "a sentence grades a detail of the post
+#    instead of engaging with it". It fires on a linking verb plus an
+#    evaluative adjective plus a stock noun ("is a smart move", "feels like the
+#    right ground", "is a real accomplishment"), on "feels / sounds / seems
+#    right" (not "right now"), and on "makes sense". It knowingly misses
+#    verdicts outside those lists ("says a lot about", "is no accident", "is
+#    rare") and fires on a first-person "that makes sense to me" that is
+#    agreement rather than grading.
 RUN_SHAPE_SUPERLATIVES = frozenset({
     "most", "least", "first", "hardest", "toughest", "biggest", "best", "worst",
     "earliest", "often", "trickiest", "easiest", "fastest", "largest",
@@ -965,6 +987,18 @@ _RUN_SHAPE_SEEN_RE = re.compile(
     r"(?<!the )\b" + _RUN_SHAPE_QUANT + r"\b[^.?!]*\bi(?:['\u2019]ve| have) seen\b")
 _RUN_SHAPE_CONDITION_LEADS = ("once", "after", "when")
 _RUN_SHAPE_CONDITION_MAIN_RE = re.compile(r",\s+(?:what|how|which|who|where|why)\b")
+_RUN_SHAPE_CELEBRATION_RE = re.compile(
+    r"^(?:(?:huge|big|many|hearty|warm)\s+)?(?:congrats|congratulations)\b"
+    r"|^what an?\s+(?!lot\b)[a-z]")
+_RUN_SHAPE_VERDICT_ADJ = (r"(?:nice|good|great|fine|smart|lovely|thoughtful|real|right|"
+                          r"perfect|wonderful|natural|generous|kind|strong|clever|neat)")
+_RUN_SHAPE_VERDICT_NOUN = (r"(?:touch|gift|place|loop|move|call|choice|way|step|fit|"
+                           r"accomplishment|ground|kind of|detail|idea)")
+_RUN_SHAPE_VERDICT_RE = re.compile(
+    r"\b(?:is|are|was|feels?|sounds?|seems?)(?:\s+like)?\s+(?:a|an|the|such a)?\s?"
+    r"(?:really\s+|very\s+)?" + _RUN_SHAPE_VERDICT_ADJ + r"\s+" + _RUN_SHAPE_VERDICT_NOUN + r"\b"
+    r"|\b(?:feels?|sounds?|seems?)\s+(?:just\s+)?right\b(?!\s+now\b)"
+    r"|\bmakes\s+(?:a\s+lot\s+of\s+|good\s+|real\s+)?sense\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -981,6 +1015,11 @@ RUN_SHAPE_LABELS = {
                            '"the usual move ...") before turning to the post'),
     "condition_lead_close": ('a closing question staged behind a time condition '
                              '("Once ..., what ...?", "After ..., how ...?")'),
+    "celebration_open": ('an opening that leads with "Congrats on", "Congratulations" '
+                         'or "What a ..." before naming anything specific'),
+    "detail_verdict": ('a sentence that grades a detail of the post ("is a nice '
+                       'touch", "is a good gift", "feels right", "makes sense") '
+                       'instead of engaging with it'),
 }
 
 
@@ -1018,7 +1057,27 @@ def run_shapes(text: str) -> tuple[str, ...]:
         if (last.endswith("?") and lead and lead[0] in _RUN_SHAPE_CONDITION_LEADS
                 and _RUN_SHAPE_CONDITION_MAIN_RE.search(last.lower())):
             out.append("condition_lead_close")
+    if sents:
+        first = sents[0].strip().lower()
+        if not first.endswith("?") and _RUN_SHAPE_CELEBRATION_RE.search(first):
+            out.append("celebration_open")
+    if _RUN_SHAPE_VERDICT_RE.search(body):
+        out.append("detail_verdict")
     return tuple(out)
+
+
+def recent_run_shape_counts(texts: list[str], limit: int) -> dict[str, int]:
+    """PURE [P125]: run_shapes counts over the newest `limit` non-blank texts,
+    the same blank filter and newest-last slice build_recent_style_memory uses,
+    so the clause names exactly the shapes the style memory shows. STATED AS A
+    PROXY: list order stands in for recency (the corpus is the sheet's append
+    order plus this run's accepted comments); a backfilled row sorts by
+    position, not by when it was written."""
+    counts: dict[str, int] = {}
+    for t in [str(t).strip() for t in texts if str(t).strip()][-limit:]:
+        for shape in run_shapes(t):
+            counts[shape] = counts.get(shape, 0) + 1
+    return counts
 
 
 def saturated_run_shapes(counts: dict[str, int],

@@ -5003,8 +5003,8 @@ try:
     check("P122 wiring: the next prompt names the shape the run already used",
           any("CONSTRUCTIONS ALREADY USED" in u for u in _p122_users[1:]),
           str([u[-200:] for u in _p122_users[1:]]))
-    check("P122 wiring: RUN SHAPES segment reports the count and the past-allowance use",
-          "RUN SHAPES (nudged, never gated): which_superlative_close 2; past allowance 1" in _fam_p,
+    check("P122 wiring: RUN SHAPES segment reports the count and the used-after-nudge use",
+          "RUN SHAPES (nudged, never gated): which_superlative_close 2; used after nudge 1" in _fam_p,
           _fam_p)
     _p122_users.clear()
     _gen217.complete_json = _p122_cj([{"comment": _P56_GOOD}, {"comment": _P36_LONG}])
@@ -5014,6 +5014,58 @@ try:
           and not any("CONSTRUCTIONS ALREADY USED" in u for u in _p122_users), _fam_p)
 finally:
     _gen217.complete_json = _o_p122wire
+
+# [P125] Wiring, behaviourally: the nudge is seeded from the newest-8 window of
+# prior accepted comments, so a 1-comment run is nudged by what came before it.
+# A shape used only OUTSIDE that window names nothing, and "used after nudge"
+# counts a use the clause had named for that comment.
+from src.mechanical_checks import RUN_SHAPE_LABELS as _RSL_GEN
+_o_p125wire = _gen217.complete_json
+try:
+    _p125_cfg = _NS2(regen_max_cycles=2, stance_critique_enabled=False)
+    _p125_users = []
+    def _p125_cj(script):
+        def f(s, u, max_tokens=2000):
+            _p125_users.append(u)
+            return script.pop(0)
+        return f
+    _p125_shape = ("Congrats on the new role. The district is lucky to have you leading "
+                   "the work.")
+    _p125_plain = [("a%d" % i, "The schedule names one visit per school in March and "
+                               "another in May, %d." % i) for i in range(8)]
+    _p125_new = {"comment": "The rollout is real. The plan names a follow-up visit for "
+                            "every school. Which part tends to slip first once the visits stop?"}
+    _gen217.complete_json = _p125_cj([dict(_p125_new)])
+    _e_q, _d_q, _m_q, _p_q, _fam_q, _v_q = _gen217.generate_comments(
+        [_srow("https://x/p125-1")], _p125_cfg,
+        prior_texts=[("old", _p125_shape)] + _p125_plain[:3])
+    check("P125 wiring: a 1-comment run is accepted", len(_e_q) == 1, f"{_d_q} {_fam_q}")
+    check("P125 wiring: the FIRST prompt is nudged by a prior comment's shape",
+          bool(_p125_users) and "CONSTRUCTIONS ALREADY USED" in _p125_users[0]
+          and _RSL_GEN["celebration_open"] in _p125_users[0], _p125_users[-1:][0][-300:])
+    check("P125 wiring: the clause says recent comments, not this run",
+          bool(_p125_users) and "ALREADY USED in the recent comments" in _p125_users[0])
+    check("P125 wiring: a shape the clause did NOT name is not counted as used after nudge",
+          "which_superlative_close 1; used after nudge 0" in _fam_q, _fam_q)
+    _p125_users.clear()
+    _gen217.complete_json = _p125_cj([dict(_p125_new)])
+    _e_q, _d_q, _m_q, _p_q, _fam_q, _v_q = _gen217.generate_comments(
+        [_srow("https://x/p125-2")], _p125_cfg,
+        prior_texts=[("old", _p125_shape)] + _p125_plain)
+    check("P125 wiring: a shape only OUTSIDE the newest-8 window names nothing",
+          len(_e_q) == 1 and bool(_p125_users)
+          and "CONSTRUCTIONS ALREADY USED" not in _p125_users[0], _p125_users[-1:][0][-300:])
+    _p125_users.clear()
+    _p125_sup = ("Good plan. The visits are set. Which step do teams find hardest to keep "
+                 "going?")
+    _gen217.complete_json = _p125_cj([dict(_p125_new)])
+    _e_q, _d_q, _m_q, _p_q, _fam_q, _v_q = _gen217.generate_comments(
+        [_srow("https://x/p125-3")], _p125_cfg,
+        prior_texts=_p125_plain[:2] + [("old", _p125_sup)])
+    check("P125 wiring: using a shape the clause named counts as used after nudge",
+          len(_e_q) == 1 and "which_superlative_close 1; used after nudge 1" in _fam_q, _fam_q)
+finally:
+    _gen217.complete_json = _o_p125wire
 
 # --- stop-slop: report-only intensifier-adverb flags (slop_flags) ------------
 # REPORT-ONLY, same contract as rule5_flags: these never gate, so the paired
@@ -5748,6 +5800,81 @@ check("P124: a two-sentence comment's closing question with 'tends to' is NOT an
 check("P124: the label names the widened forms for the clause",
       "I've seen" in _RSL["norm_contrast_open"]
       and "what is usual elsewhere" in _RSL["norm_contrast_open"])
+
+# 2f. [P125, 2026-11-27] The celebration template (QIDs 2667-2739): open on a
+#     stock congratulation, then grade a detail. Plus the newest-8 window the
+#     nudge now reads (recent_run_shape_counts).
+from src.mechanical_checks import recent_run_shape_counts as _rrsc
+_P125_LIVE = ("What a group to share the stage with at the state conference: a board "
+              "director, a parent, and your dean of students presenting Tide to Tradition "
+              "together. Letting April Eslami\u2019s voice carry the video feels right for a "
+              "program that families and students help guide.")
+check("P125: the live celebration comment hits celebration_open",
+      "celebration_open" in _rs(_P125_LIVE))
+check("P125: the live celebration comment hits detail_verdict ('feels right')",
+      "detail_verdict" in _rs(_P125_LIVE))
+check("P125: 'Congrats on ...' opener is detected",
+      "celebration_open" in _rs("Congrats on the new role. The district gets a leader "
+                                 "who knows the buildings."))
+check("P125: 'Huge congratulations' opener is detected",
+      "celebration_open" in _rs("Huge congratulations to your team. Twelve schools in "
+                                 "one year is a lot."))
+check("P125: 'Congratulations' P124 negative is a celebration_open positive",
+      "celebration_open" in _rs("Congratulations on leading a breakout at the "
+                                 "conference. The slide on pacing was sharp."))
+check("P125: 'What an honor ...' opener is detected",
+      "celebration_open" in _rs("What an honor to be named a finalist. The essay on "
+                                 "advisory was the strongest part."))
+check("P125: 'What a lot of ...' pseudo-cleft is NOT celebration_open",
+      "celebration_open" not in _rs("What a lot of teams miss is the second visit. "
+                                     "Your plan schedules it."))
+check("P125: an opening question 'What a ...?' is NOT celebration_open",
+      "celebration_open" not in _rs("What a difference did the second visit make? "
+                                     "The data would help."))
+check("P125: a congratulation in sentence 2 is NOT detected (proxy miss pinned)",
+      "celebration_open" not in _rs("Twelve schools in one year. Congrats to the whole "
+                                     "team."))
+check("P125: 'So great to see ...' is NOT detected (proxy miss pinned)",
+      "celebration_open" not in _rs("So great to see this team recognized. Twelve "
+                                     "schools in one year."))
+check("P125: 'is a nice touch' is detected",
+      "detail_verdict" in _rs("The rubric is short. Adding student quotes is a nice "
+                               "touch."))
+check("P125: 'is a good gift' is detected",
+      "detail_verdict" in _rs("Sending the book home to families is a good gift for "
+                               "the summer."))
+check("P125: 'feels like the right ground' is detected",
+      "detail_verdict" in _rs("Starting with attendance feels like the right ground "
+                               "for this group."))
+check("P125: 'is a really smart move' is detected",
+      "detail_verdict" in _rs("Moving the PLC to Monday is a really smart move."))
+check("P125: 'makes sense' is detected",
+      "detail_verdict" in _rs("Starting with Calibrate makes sense, since teams jump "
+                               "to sorting."))
+check("P125: 'sounds right' is detected",
+      "detail_verdict" in _rs("Two checkpoints a semester sounds right for a pilot."))
+check("P125: 'feels right now' (time adverb) is NOT detected",
+      "detail_verdict" not in _rs("Nothing about the schedule feels right now that the "
+                                   "grant ended."))
+check("P125: 'right way' outside a linking verb is NOT detected",
+      "detail_verdict" not in _rs("Teams argue about the right way to sort the work."))
+check("P125: 'says a lot about' is NOT detected (proxy miss pinned)",
+      "detail_verdict" not in _rs("Inviting parents to present says a lot about the "
+                                   "program."))
+check("P125: 'makes sense to me' agreement IS detected (proxy misfire pinned)",
+      "detail_verdict" in _rs("That makes sense to me. I would start there too."))
+check("P125: the labels exist and are negative descriptions",
+      "Congrats on" in _RSL["celebration_open"]
+      and "instead of engaging" in _RSL["detail_verdict"])
+check("P125: window: only the newest `limit` texts are counted",
+      _rrsc(["Congrats on it. Fine.", "A plain line here.", "Another plain line."], 2) == {})
+check("P125: window: a shape inside the window is counted once per comment",
+      _rrsc(["A plain line.", "Congrats on it. Fine.", "Congratulations, team. Fine."], 2)
+      == {"celebration_open": 2})
+check("P125: window: blanks are dropped BEFORE slicing (same as style memory)",
+      _rrsc(["Congrats on it. Fine.", "", "   ", "A plain line."], 2)
+      == {"celebration_open": 1})
+check("P125: window: empty corpus gives no counts", _rrsc([], 8) == {})
 
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",
