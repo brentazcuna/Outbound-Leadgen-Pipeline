@@ -3220,9 +3220,15 @@ try:
     _u = _fam_user({}, 10, [1, 1])
     check("P59 clause: two in a row makes that family full (a third would break the consecutive cap)",
           "CLOSER FAMILIES ALREADY FULL" in _u and "family 1" in _u and "family 8" not in _u, _u[-300:])
+    check("P59 clause: without a P120 request the clause is unconditional (no P120 carve-out)",
+          "Unless you write the P120 closer" not in _fam_user({8: 4}, 4, []))
+    # Run of 2026-11-25: the clause was omitted on requested posts and family 1
+    # reached 4x against 2. It is now sent there too, with the P120 closer
+    # carved out so the two clauses do not contradict.
     _u = _fam_user({8: 4}, 4, [], p120_request=(True, None))
-    check("P59 clause: omitted when code REQUESTED P120 (the requested closer is the move)",
-          "CLOSER FAMILIES ALREADY FULL" not in _u and "P120 REQUESTED" in _u, _u[-300:])
+    check("P59 clause: STILL sent when code REQUESTED P120, carving out only the P120 closer",
+          "CLOSER FAMILIES ALREADY FULL" in _u and "family 8" in _u
+          and "Unless you write the P120 closer" in _u and "P120 REQUESTED" in _u, _u[-300:])
 
     # (e) Same, for value_prop=0. [#371 follow-up] The post must be GROUNDABLE
     # (the default _srow text is "x"*500, which no VP-1-12 anchor can match) and

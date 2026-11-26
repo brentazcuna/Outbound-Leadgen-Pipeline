@@ -62,15 +62,20 @@ REPAIR_SYSTEM_PATH = Path(__file__).parent.parent / "prompts" / "repair_system.m
 # phrase on ~1 in 2, cycling the approved phrases in order. The counters live in
 # the Config runtime key `p120_rotation` (read and written by run()), so the
 # rates hold across cycles, not just within one batch. The rule is a formula on
-# the running counts rather than a modulo, so a requested P120 that did not land
-# leaves `used` behind and the next pool post is asked again.
+# the running counts rather than a modulo.
+# A REQUEST SPENDS THE SLOT [2026-11-26]: `used` counts SPENT slots (requested,
+# in pool, comment produced), not landings. Before this, a miss left `used`
+# behind and the next pool post was asked again, so a model that kept missing
+# was asked on EVERY pool post (live 2026-11-25: requested 4 of 4, landed 0).
+# A miss is now reported (run summary `missed`), never retried. A DROPPED
+# comment spends nothing: no comment was produced, so the slot is still owed.
 # BOUNDED BACKLOG [2026-11-26]: the debt is capped at ONE owed slot
 # (`_p120_pool_ceiling`). Unbounded, a cell at pool 651 / used 9 (P120 rarely
 # landing, or the pool counted while P120 was off) owed ~150 slots, so EVERY
 # pool post was requested and the P74 exemption let the same visible-
 # implementation template through on 4 of 4 and 6 of 6 posts (runs of
-# 2026-11-25, all flagged as wording reuse). A miss still retries on the next
-# pool post; a landing is followed by d/n - 1 skipped pool posts. STATED AS A
+# 2026-11-25, all flagged as wording reuse). A spent slot is followed by
+# d/n - 1 skipped pool posts. STATED AS A
 # PROXY: pool membership is the generator's judgment and is
 # not verifiable; the run summary reports the declared counts.
 P120_ROTATION_KEY = "p120_rotation"
@@ -121,7 +126,8 @@ def next_p120_request(rot: dict) -> tuple[bool, str | None]:
 
 
 def advance_p120_rotation(rot: dict, in_pool: bool, applied: bool, conn_applied: bool) -> None:
-    """Fold one generated comment into the counters, in place."""
+    """Fold one generated comment into the counters, in place. `applied` means
+    the slot was SPENT (requested, in pool, comment produced), landed or not."""
     if not in_pool:
         return
     rot["pool"] += 1
@@ -722,7 +728,10 @@ def generate_comments(rows: list[dict], cfg: Config,
             _in_pool = p120_stats.get("pool") is True
             _applied = bool(p120_req[0] and _in_pool and comment
                             and check_p120(comment, True, p120_req[1]).ok)
-            advance_p120_rotation(p120_rotation, _in_pool, _applied, _applied and p120_req[1] is not None)
+            # A request SPENDS the slot whether or not the phrase landed (see
+            # the P120 block at the top of this module); a drop spends nothing.
+            _spent = bool(p120_req[0] and _in_pool and comment)
+            advance_p120_rotation(p120_rotation, _in_pool, _spent, _spent and p120_req[1] is not None)
             p120_batch["pool"] += int(_in_pool)
             p120_batch["requested"] += int(bool(p120_req[0]) and _in_pool)
             p120_batch["used"] += int(_applied)
@@ -1229,18 +1238,23 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             # fact (family 8 at 5x against 4 on 2026-11-25). The set is derived
             # from check_family_budget itself, so the clause and the gate
             # cannot disagree. No extra call, no drop: P101 is untouched.
-            # Omitted when P120 is requested -- the code-selected closer is
-            # the move, and naming its family full would contradict it.
+            # ALSO sent when P120 is requested [2026-11-26]: omitting it there
+            # let family 1 reach 4x against 2 (live 2026-11-25), because a
+            # requested post that is not in the pool writes its normal closer
+            # with no family guidance. The P120 closer itself is carved out
+            # in the wording, so the two clauses do not contradict.
             # P61-safe: a negative list of family numbers.
-            full_families = [] if p120_wanted else [
+            full_families = [
                 f for f in range(0, 9)
                 if not check_family_budget(f, family_counts or {}, allowance,
                                            recent_families or []).ok]
             family_clause = (
                 "\n\nCLOSER FAMILIES ALREADY FULL this run [P59]: "
                 + ", ".join(f"family {f}" for f in full_families)
-                + ". Do not close with any of them; pick the best-fitting "
-                "other family."
+                + (". Unless you write the P120 closer requested below, do not "
+                   "close with any of them" if p120_wanted else
+                   ". Do not close with any of them")
+                + "; pick the best-fitting other family."
             ) if full_families else ""
             # [#358] The first-attempt message is the shared contract; dynamic
             # negative memory, avoid clauses, and regen feedback are production-only.
