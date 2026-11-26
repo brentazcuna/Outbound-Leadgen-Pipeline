@@ -3241,6 +3241,12 @@ try:
     _u = _fam_user({}, 10, [], run_shape_counts={})
     check("P122 clause: no used shape means no clause",
           "CONSTRUCTIONS ALREADY USED" not in _u, _u[-400:])
+    # [P123] The new opener / closer shapes ride the same clause by label.
+    _u = _fam_user({}, 10, [], run_shape_counts={"norm_contrast_open": 1,
+                                                  "condition_lead_close": 1})
+    check("P123 clause: a used norm-contrast opener and condition-led closer are both named",
+          "CONSTRUCTIONS ALREADY USED" in _u and "what is usual elsewhere" in _u
+          and "staged behind a time condition" in _u, _u[-500:])
 
     # (e) Same, for value_prop=0. [#371 follow-up] The post must be GROUNDABLE
     # (the default _srow text is "x"*500, which no VP-1-12 anchor can match) and
@@ -5625,9 +5631,68 @@ check("P122: a clean comment has no shapes",
 check("P122: saturated_run_shapes -- below allowance names nothing",
       _srs({"which_superlative_close": 0}) == [])
 check("P122: saturated_run_shapes -- at allowance names the shape, in label order",
-      _srs({"made_me_bridge": 1, "which_superlative_close": 3}) == list(_RSL))
+      _srs({"made_me_bridge": 1, "which_superlative_close": 3})
+      == ["which_superlative_close", "made_me_bridge"])
 check("P122: saturated_run_shapes -- an unknown key is ignored",
       _srs({"bogus": 5}) == [])
+
+# 2d. [P123, 2026-11-26] Opener / closer detectors added after the P122 live
+#     run moved the sameness to the opening: 6 of 8 opened on a norm-contrast
+#     ("Most X I hear about ..., so Y is rare") and 3 of 8 closed on a
+#     "Once / After ..., what ...?" question. Same disposition: nudge + report.
+check("P123: both new shapes are labelled (the clause and segment iterate labels)",
+      {"norm_contrast_open", "condition_lead_close"} <= set(_RSL))
+check("P123: 'Most X I hear about ..., so' opener is detected",
+      "norm_contrast_open" in _rs("Most coaching cycles I hear about end at the debrief, so a "
+                                   "second visit is rare. Good plan."))
+check("P123: hearsay marker alone ('I've heard from') is detected",
+      "norm_contrast_open" in _rs("I've heard from a lot of principals that walkthroughs "
+                                   "feel like audits. Your version reads differently."))
+check("P123: curly-apostrophe hearsay ('I’ve heard about') is detected",
+      "norm_contrast_open" in _rs("I’ve heard about plenty of PLCs that stall in "
+                                   "October. Yours kept going."))
+check("P123: 'X usually gets framed as ..., so' opener is detected",
+      "norm_contrast_open" in _rs("Attendance usually gets framed as a family problem, so "
+                                   "starting with the schedule is a real shift. Nice."))
+check("P123: the norm in the SECOND sentence is still an opener",
+      "norm_contrast_open" in _rs("Strong post. Most rollouts I hear about stop at the PD "
+                                   "day, so the follow-up stands out."))
+check("P123: the norm in the THIRD sentence is NOT an opener (proxy pinned)",
+      "norm_contrast_open" not in _rs("Strong post. The data is clear. Most rollouts stop at "
+                                       "the PD day, so this stands out."))
+check("P123: a mid-sentence 'since most' with no ', so' is NOT detected",
+      "norm_contrast_open" not in _rs("This matters since most teams skip the debrief. "
+                                       "What did the second visit look like?"))
+check("P123: a quantifier opener without ', so' is NOT detected",
+      "norm_contrast_open" not in _rs("Most of this lines up with what we saw. Good work."))
+check("P123: 'Once ..., what ...?' closer is detected",
+      "condition_lead_close" in _rs("The pilot is real. Once the specialists step back from "
+                                     "a school, what keeps the routine going?"))
+check("P123: 'After ..., how ...?' closer is detected",
+      "condition_lead_close" in _rs("Good structure. After a team picks its move, how do "
+                                     "you check it stuck?"))
+check("P123: the condition at the END ('What changed once ...?') is NOT detected (proxy pinned)",
+      "condition_lead_close" not in _rs("Good structure. What changed once the specialists "
+                                         "stepped back?"))
+check("P123: a condition-led STATEMENT (no '?') is NOT detected",
+      "condition_lead_close" not in _rs("Good structure. Once teams pick a move, what "
+                                         "follows is the hard part."))
+check("P123: a comma + wh question NOT led by once/after/when is NOT detected",
+      "condition_lead_close" not in _rs("Good structure. For a team that size, what "
+                                         "keeps it going?"))
+check("P123: a condition-led question with no comma + wh main clause is NOT detected",
+      "condition_lead_close" not in _rs("Good structure. When does the second cycle start?"))
+check("P123: 'Once ..., what ...?' BEFORE a trailing approved P120 phrase is detected",
+      "condition_lead_close" in _rs("Good structure. Once visits stop, what slips first? "
+                                     + _P60_PH[0]))
+check("P123: a comment with both new shapes reports them in label order",
+      _rs("Most PD days I hear about end at lunch, so a follow-up is rare. Once the coach "
+          "leaves, what keeps it going?") == ("norm_contrast_open", "condition_lead_close"),
+      repr(_rs("Most PD days I hear about end at lunch, so a follow-up is rare. Once the coach "
+               "leaves, what keeps it going?")))
+check("P123: saturated_run_shapes names the new shapes at allowance",
+      _srs({"condition_lead_close": 1, "norm_contrast_open": 2})
+      == ["norm_contrast_open", "condition_lead_close"])
 
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",
