@@ -5876,6 +5876,113 @@ check("P125: window: blanks are dropped BEFORE slicing (same as style memory)",
       == {"celebration_open": 1})
 check("P125: window: empty corpus gives no counts", _rrsc([], 8) == {})
 
+# 2g. [P126, 2026-11-27] The constructions the sameness moved to once P125 was
+#     live (run 45908680950, QIDs 2740-2747): -ing subject opener (4 of 8),
+#     insider guess (3 of 8), "want them to keep" closer (3 of 8).
+_P126_KNOW = ("Knowing the soft spots before the accreditor does asks for a different kind "
+              "of honesty than assembling binders. A tidy self-study can still hide the "
+              "program review that slipped two years running. Reading your headline, I'd "
+              "guess the people who hold the institution together often know where those "
+              "soft spots are long before anything reaches a report. How do you help a "
+              "college get those folks comfortable saying it out loud early?")
+_P126_GOING = ("Going from a cell phone policy written for students to one written with them "
+               "took courage, especially with a documentary capturing the part where the "
+               "adults had it wrong. Phone rules usually get drafted by a small group of "
+               "staff and announced in August. The students who pushed back on yours "
+               "probably knew things about lunch, passing periods and group chats that no "
+               "staff meeting would have surfaced. Now that they've helped build it, what "
+               "role would you want them to keep when the policy comes up for another look?")
+_P126_BRING = ("Bringing principals into co-planning with the Multilingual Specialists "
+               "changes who can carry this lens into each building. Co-planning puts "
+               "language into the lesson before anyone teaches it. Which piece of the "
+               "planning are they leading now?")
+_P126_PAIR = ("Pairing Excel and Copilot with PLC starter conversations got me thinking "
+              "about how much of a team's time goes into reading the data. Has the teacher "
+              "feedback shaped which tools your supervisors carry back first?")
+_P126_SPED = ("I hadn't thought of AI homework help as an access question until your line "
+              "about every student being able to open it at home. From a special education "
+              "seat, you probably see that up close. Which of your own students are you "
+              "most hoping districts keep in mind as they work out whose job this is?")
+_P126_ROOM = ("I'd want a seat in your December 12 breakout. What would you most want the "
+              "people in that room to keep sharing with each other once they're back?")
+check("P126: live 'Knowing ... asks for' opener hits gerund_subject_open",
+      "gerund_subject_open" in _rs(_P126_KNOW))
+check("P126: live 'Going from ... took courage' opener hits gerund_subject_open",
+      "gerund_subject_open" in _rs(_P126_GOING))
+check("P126: live 'Bringing ... changes' opener hits gerund_subject_open",
+      "gerund_subject_open" in _rs(_P126_BRING))
+check("P126: live 'Pairing ... got me thinking' opener hits gerund_subject_open",
+      "gerund_subject_open" in _rs(_P126_PAIR))
+check("P126: shapes come back in RUN_SHAPE_LABELS order",
+      _rs(_P126_GOING) == ("norm_contrast_open", "gerund_subject_open", "insider_guess",
+                           "keep_wish_close"), repr(_rs(_P126_GOING)))
+check("P126: participial lead-in 'Reading your post, I ...' is NOT gerund_subject_open",
+      "gerund_subject_open" not in _rs("Reading your post, I kept thinking about the "
+                                        "second visit. The plan names it."))
+check("P126: participial lead-in with a curly 'I\u2019d' is NOT gerund_subject_open",
+      "gerund_subject_open" not in _rs("Seeing the schedule, I\u2019d start in March. "
+                                        "The plan names it."))
+check("P126: a comma NOT followed by a pronoun still counts ('..., especially')",
+      "gerund_subject_open" in _rs("Moving the PLC took courage, especially in May. "
+                                    "The plan names it."))
+check("P126: 'During ...' is NOT gerund_subject_open",
+      "gerund_subject_open" not in _rs("During the pilot teams met every week. The plan "
+                                        "names it."))
+check("P126: 'Something ...' is NOT gerund_subject_open",
+      "gerund_subject_open" not in _rs("Something about this plan works. The visits are "
+                                        "set."))
+check("P126: 'Thanksgiving ...' is NOT gerund_subject_open",
+      "gerund_subject_open" not in _rs("Thanksgiving week is a hard time to start. The "
+                                        "plan waits."))
+check("P126: an opening question is NOT gerund_subject_open",
+      "gerund_subject_open" not in _rs("Starting the pilot in March meant what for your "
+                                        "teams? The plan is clear."))
+check("P126: a gerund subject in sentence 2 is NOT detected (proxy miss pinned)",
+      "gerund_subject_open" not in _rs("The plan is clear. Bringing principals in changes "
+                                        "the work."))
+check("P126: an -ing noun modifier 'Reading scores ...' IS detected (proxy misfire pinned)",
+      "gerund_subject_open" in _rs("Reading scores rose four points this year. The plan "
+                                    "names why."))
+check("P126: live \"I'd guess\" hits insider_guess", "insider_guess" in _rs(_P126_KNOW))
+check("P126: live 'probably knew' hits insider_guess", "insider_guess" in _rs(_P126_GOING))
+check("P126: live 'you probably see' hits insider_guess", "insider_guess" in _rs(_P126_SPED))
+check("P126: curly 'I\u2019d guess' and 'I would guess' hit insider_guess",
+      "insider_guess" in _rs("The plan is set. I\u2019d guess your teams know it.")
+      and "insider_guess" in _rs("The plan is set. I would guess your teams know it."))
+check("P126: 'probably matters' (no know/see verb) is NOT insider_guess",
+      "insider_guess" not in _rs("The plan is set. That probably matters more in May."))
+check("P126: 'I imagine' is NOT insider_guess (proxy miss pinned)",
+      "insider_guess" not in _rs("The plan is set. I imagine your teachers know this "
+                                  "well."))
+check("P126: a non-human 'probably saw' IS insider_guess (proxy misfire pinned)",
+      "insider_guess" in _rs("The plan is set. The schedule probably saw fewer visits "
+                              "in May."))
+check("P126: live 'want them to keep' closer hits keep_wish_close",
+      "keep_wish_close" in _rs(_P126_GOING))
+check("P126: live 'most want the people ... to keep sharing' hits keep_wish_close",
+      "keep_wish_close" in _rs(_P126_ROOM))
+check("P126: live 'most hoping districts keep in mind' hits keep_wish_close",
+      "keep_wish_close" in _rs(_P126_SPED))
+check("P126: 'keep' BEFORE 'want' is NOT keep_wish_close",
+      "keep_wish_close" not in _rs("The plan is set. How do you keep teams going when "
+                                    "they want a break?"))
+check("P126: a closing statement 'I hope they keep it.' is NOT keep_wish_close",
+      "keep_wish_close" not in _rs("The plan is set. I hope they keep it."))
+check("P126: want/keep in a NON-final question is NOT keep_wish_close",
+      "keep_wish_close" not in _rs("What would you want them to keep? The plan is set. "
+                                    "What comes next?"))
+check("P126: 'hold onto' without keep is NOT keep_wish_close (proxy miss pinned)",
+      "keep_wish_close" not in _rs("The plan is set. What should they hold onto?"))
+check("P126: a plain keep-or-cut choice IS keep_wish_close (proxy misfire pinned)",
+      "keep_wish_close" in _rs("The plan is set. Which policies do you want to keep or "
+                                "cut?"))
+check("P126: the labels exist, are negative descriptions, and the clause can name them",
+      "-ing phrase" in _RSL["gerund_subject_open"]
+      and "guessing what the author" in _RSL["insider_guess"]
+      and "keep doing" in _RSL["keep_wish_close"]
+      and _srs({"gerund_subject_open": 1, "insider_guess": 1, "keep_wish_close": 1})
+      == ["gerund_subject_open", "insider_guess", "keep_wish_close"])
+
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",
       SEMANTIC_CHECK_ENFORCING is False)
