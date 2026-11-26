@@ -925,12 +925,22 @@ def saturated_openers(prior_counts: dict[str, int],
 # report, never a gate). PROXY, stated as a proxy:
 #  - norm_contrast_open approximates "the opening leans on a generalization
 #    about the field to frame the post". It looks only at the first two
-#    sentences and fires on a hearsay marker ("I hear about / I've heard from")
-#    or on a quantifier/frequency norm (opens with most / plenty of / a lot of /
-#    many, or says usually / typically) joined to a ", so" consequence. It
-#    knowingly misses a norm phrased without those words ("Districts rarely ...")
-#    or joined by "but" / "which is why", and fires on a factual "Most of the
-#    sessions ran long, so ..." that is not a contrast.
+#    sentences. [P124, 2026-11-26] Widened: with P123 live (run 45832396281,
+#    10 comments) the move reappeared in 7 of 10 WITHOUT the ", so" join P123
+#    required ("X usually enters ... after", "A lot of pilots get judged ...",
+#    "In many districts I've seen, ...", "The usual move when ... is ..."), so
+#    the nudge never fired. It now fires on any of: a hearsay marker ("I hear
+#    about / I've heard from"); a frequency word (usually / typically / often /
+#    rarely / generally / tend to); "the usual / the typical"; a sentence that
+#    OPENS on a quantifier over a bare plural (most / many / plenty of / a lot
+#    of, optionally after "in", e.g. "Most districts", not "Most of this"); or
+#    a quantifier anywhere before "I've seen" (not "the most ... I've seen").
+#    A sentence ending in "?" is skipped: in a two-sentence comment sentence 2
+#    is the closer, and "Which step do teams most often skip?" states no norm.
+#    It knowingly misses a mid-sentence quantifier ("since most teams skip ...",
+#    ambiguous with superlatives) and any generalization past sentence 2 (live
+#    2731 put it in sentence 4). It fires on a first-person habit ("I usually
+#    start with ...") and on "Most important, ..." that are not field norms.
 #  - condition_lead_close approximates "the closing question is staged behind a
 #    time condition". It fires on a final question opening with once / after /
 #    when whose main clause starts after a comma with a wh-word. It misses the
@@ -944,7 +954,15 @@ _RUN_SHAPE_BRIDGE_RE = re.compile(
     r"|got me (?:thinking|wondering)"
     r"|reminded me (?:of|that|how))\b")
 _RUN_SHAPE_HEARSAY_RE = re.compile(r"\bi(?:['\u2019]ve| have)? hear(?:d)? (?:about|from)\b")
-_RUN_SHAPE_NORM_RE = re.compile(r"^(?:most|plenty of|a lot of|many)\b|\b(?:usually|typically)\b")
+_RUN_SHAPE_FREQ_RE = re.compile(
+    r"\b(?:usually|typically|often|rarely|generally|tends? to|the usual|the typical)\b")
+_RUN_SHAPE_QUANT = r"(?:most|many|plenty of|a lot of)"
+_RUN_SHAPE_NOT_BARE = (r"(?:of|the|this|that|these|those|it|what|your|our|my|his|"
+                       r"her|their|us|you|them|which)")
+_RUN_SHAPE_QUANT_OPEN_RE = re.compile(
+    r"^(?:in\s+)?" + _RUN_SHAPE_QUANT + r"\s+(?!" + _RUN_SHAPE_NOT_BARE + r"\b)[a-z]")
+_RUN_SHAPE_SEEN_RE = re.compile(
+    r"(?<!the )\b" + _RUN_SHAPE_QUANT + r"\b[^.?!]*\bi(?:['\u2019]ve| have) seen\b")
 _RUN_SHAPE_CONDITION_LEADS = ("once", "after", "when")
 _RUN_SHAPE_CONDITION_MAIN_RE = re.compile(r",\s+(?:what|how|which|who|where|why)\b")
 # Allowance per run: the first use is free, every later comment is nudged.
@@ -959,8 +977,8 @@ RUN_SHAPE_LABELS = {
     "made_me_bridge": ('a "made me think / made me wonder / reminded me of" bridge '
                        'from the post to your point'),
     "norm_contrast_open": ('an opening that states what is usual elsewhere ("most X '
-                           'I hear about", "X usually gets framed as") and sets the '
-                           'post against it'),
+                           'I hear about", "X usually ...", "in many X I\'ve seen", '
+                           '"the usual move ...") before turning to the post'),
     "condition_lead_close": ('a closing question staged behind a time condition '
                              '("Once ..., what ...?", "After ..., how ...?")'),
 }
@@ -986,8 +1004,12 @@ def run_shapes(text: str) -> tuple[str, ...]:
         out.append("made_me_bridge")
     for sent in sents[:2]:
         low = sent.strip().lower()
+        if low.endswith("?"):
+            continue  # a question states no norm (a 2-sentence comment's closer)
         if (_RUN_SHAPE_HEARSAY_RE.search(low)
-                or (_RUN_SHAPE_NORM_RE.search(low) and ", so " in low)):
+                or _RUN_SHAPE_FREQ_RE.search(low)
+                or _RUN_SHAPE_QUANT_OPEN_RE.search(low)
+                or _RUN_SHAPE_SEEN_RE.search(low)):
             out.append("norm_contrast_open")
             break
     if sents:
