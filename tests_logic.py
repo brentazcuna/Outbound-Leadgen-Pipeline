@@ -5523,6 +5523,26 @@ check("P60: a genuinely different closer is NOT flagged",
 check("P60: same family, different move, not flagged",
       check_semantic_novelty(_copied_a, [("QID 155", _invented_a)]).ok)
 
+# 2b. [P60 x P120, 2026-11-26] A code-supplied P120 phrase is not the model's
+#     closer: two comments that both END on the same approved phrase are judged
+#     on the sentence before it (live: Kirra Guard "1.00 similar to QID 2693").
+from src.mechanical_checks import P120_CONNECTION_PHRASES as _P60_PH, _closer_sentence as _p60_cs
+_p60_a = ("Pairing those two sessions is smart. Which part do teams usually skip first? "
+          + _P60_PH[0])
+_p60_b = ("The rollout timeline sounds tight. How are you protecting planning time for coaches? "
+          + _P60_PH[0])
+check("P60xP120: same approved phrase at the end is NOT template reuse",
+      check_semantic_novelty(_p60_b, [("QID 2693", _p60_a)]).ok)
+check("P60xP120: closer sentence skips the approved phrase",
+      _p60_cs(_p60_a) == "Which part do teams usually skip first?", repr(_p60_cs(_p60_a)))
+check("P60xP120: curly-apostrophe phrase skipped too",
+      _p60_cs("Good point. What changed? " + _P60_PH[0].replace("'", "’")) == "What changed?")
+_p60_free = "I'd love to swap ideas on that sometime soon."
+check("P60xP120: a NON-approved identical closer is still flagged",
+      not check_semantic_novelty("Nice post. " + _p60_free, [("QID 1", "Great post. " + _p60_free)]).ok)
+check("P60xP120: phrase-only text has no closer to compare",
+      _p60_cs(_P60_PH[1]) == "")
+
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",
       SEMANTIC_CHECK_ENFORCING is False)

@@ -663,6 +663,19 @@ CLOSER_MAX_REUSE = 2   # [P59] DELIBERATELY UNCHANGED. Raising it was considered
                        # cycle, revisit it then, with evidence.
 
 
+def _strip_p120_tail(sents: list[str]) -> list[str]:
+    """PURE: drop trailing sentences that are EXACTLY an approved P120 connection
+    phrase. Shared by every closer-reuse check (P57 closer_signature, P60
+    _closer_sentence): the phrase is code-supplied fixed text, so measuring it
+    as the model's closer makes every landed P120 look like template reuse of
+    the previous one. Its variety is owned by the P120 rotation."""
+    approved = {_p120_norm(p) for p in P120_CONNECTION_PHRASES}
+    out = list(sents)
+    while out and _p120_norm(out[-1]) in approved:
+        out = out[:-1]
+    return out
+
+
 def closer_signature(text: str) -> tuple[str, ...]:
     """PURE: structural fingerprint of a comment's closer -- the opening bigram
     of its final sentence, plus that of the penultimate sentence (the scaffold
@@ -680,9 +693,7 @@ def closer_signature(text: str) -> tuple[str, ...]:
     # rotation (code picks, never back to back), so P57 loses nothing it was
     # guarding. Only an EXACT approved phrase is skipped; any other "I'd love..."
     # close is still fingerprinted and still capped.
-    _approved = {_p120_norm(p) for p in P120_CONNECTION_PHRASES}
-    while sents and _p120_norm(sents[-1]) in _approved:
-        sents = sents[:-1]
+    sents = _strip_p120_tail(sents)
     if not sents:
         return ()
     def _opening(sentence: str) -> str:
@@ -1348,7 +1359,12 @@ SEMANTIC_CHECK_ENFORCING = False   # [P60] REPORT-ONLY for its first live cycle.
 
 
 def _closer_sentence(text: str) -> str:
-    sents = _sentences(text)
+    # [P60 x P120, 2026-11-26] Skip a trailing approved P120 phrase, same as
+    # closer_signature: on the 2026-11-26 live run Kirra Guard's closer was
+    # flagged "1.00 similar to QID 2693" because both ended on the same
+    # code-supplied phrase. Report-only today, but enforcing P60 would have made
+    # every repeat of a phrase a guaranteed regeneration.
+    sents = _strip_p120_tail(_sentences(text))
     return sents[-1] if sents else ""
 
 
