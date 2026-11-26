@@ -967,6 +967,35 @@ def saturated_openers(prior_counts: dict[str, int],
 #    verdicts outside those lists ("says a lot about", "is no accident", "is
 #    rare") and fires on a first-person "that makes sense to me" that is
 #    agreement rather than grading.
+#
+# [P126, 2026-11-27] With P125 live (run 45908680950, 8 comments, QIDs
+# 2740-2747) celebration_open and detail_verdict fell to 0 and the sameness
+# moved again. The verifier named three constructions no shape measured: an
+# opening sentence whose subject is an -ing phrase restating the post, then a
+# verdict on it (4 of 8: "Knowing ... asks for", "Going from ... took courage",
+# "Bringing ... changes", "Pairing ... got me thinking"); a sentence guessing
+# what the author or their people already know (3 of 8: "I'd guess",
+# "probably knew", "you probably see"); and a closing question asking what the
+# author would want others to keep doing (3 of 8). Same disposition: nudge +
+# report, never a gate. PROXY, stated as a proxy:
+#  - gerund_subject_open approximates "sentence 1's subject is an -ing phrase".
+#    It fires when sentence 1's first word ends in -ing and is not in
+#    _RUN_SHAPE_NOT_GERUND (during, nothing, morning, bring, ...). A first
+#    comma followed by a subject pronoun marks a participial lead-in ("Reading
+#    your post, I ..."), which is a different construction and is excluded; a
+#    question is skipped. It knowingly misses a gerund subject after sentence 1
+#    or behind a leading word ("Simply knowing ..."), and fires on an -ing noun
+#    modifier ("Reading scores rose ...", "Funding cuts ...").
+#  - insider_guess approximates "a sentence presumes what the author or their
+#    people already know or see". It fires on "I'd / I would guess" and on
+#    "probably" before a know / see / hear / feel / notice verb, anywhere in the
+#    comment. It knowingly misses "I imagine", "I suspect", "you likely see",
+#    and fires on a non-human subject ("the schedule probably saw fewer ...").
+#  - keep_wish_close approximates "the closing question asks what the author
+#    wants others to keep doing or keep in mind". It fires on a final question
+#    with want / hope / hoping / wish before "keep". It knowingly misses the same
+#    ask without "keep" ("What should they hold onto?") and fires on a plain
+#    choice question ("Which policies do you want to keep or cut?").
 RUN_SHAPE_SUPERLATIVES = frozenset({
     "most", "least", "first", "hardest", "toughest", "biggest", "best", "worst",
     "earliest", "often", "trickiest", "easiest", "fastest", "largest",
@@ -999,6 +1028,23 @@ _RUN_SHAPE_VERDICT_RE = re.compile(
     r"(?:really\s+|very\s+)?" + _RUN_SHAPE_VERDICT_ADJ + r"\s+" + _RUN_SHAPE_VERDICT_NOUN + r"\b"
     r"|\b(?:feels?|sounds?|seems?)\s+(?:just\s+)?right\b(?!\s+now\b)"
     r"|\bmakes\s+(?:a\s+lot\s+of\s+|good\s+|real\s+)?sense\b")
+_RUN_SHAPE_NOT_GERUND = frozenset({
+    "during", "nothing", "something", "anything", "everything", "morning",
+    "evening", "ceiling", "wedding", "pudding", "viking", "thanksgiving",
+    "spring", "string", "swing", "sting", "sling", "fling", "cling", "bring",
+    "thing", "king", "ring", "sing", "wing", "ping", "ding", "zing", "sterling",
+    "darling", "offspring", "inkling",
+})
+_RUN_SHAPE_PARTICIPIAL_RE = re.compile(
+    r"^[^,]*,\s+(?:i|i['’](?:d|m|ve|ll)|we|we['’](?:re|ve|d)|you|"
+    r"you['’](?:re|ve|d)|they|they['’](?:re|ve|d)|it|it['’]s|she|he|"
+    r"there|there['’]s)\b")
+_RUN_SHAPE_INSIDER_RE = re.compile(
+    r"\bi(?:['’]d| would) guess\b"
+    r"|\bprobably\s+(?:already\s+)?(?:see|sees|saw|seen|know|knows|knew|known|hear|hears|"
+    r"heard|feel|feels|felt|notice|notices|noticed)\b")
+_RUN_SHAPE_KEEP_WISH_RE = re.compile(
+    r"\b(?:want|wants|wanted|hope|hopes|hoping|wish|wishes)\b[^?]*\bkeep(?:s|ing)?\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1020,6 +1066,14 @@ RUN_SHAPE_LABELS = {
     "detail_verdict": ('a sentence that grades a detail of the post ("is a nice '
                        'touch", "is a good gift", "feels right", "makes sense") '
                        'instead of engaging with it'),
+    "gerund_subject_open": ('an opening sentence whose subject is an -ing phrase '
+                            'restating the post ("Knowing ... asks for", "Bringing '
+                            '... changes", "Pairing ... got me") before a verdict on it'),
+    "insider_guess": ('a sentence guessing what the author or their people already '
+                      'know or see ("I\'d guess ...", "you probably see ...", "they '
+                      'probably knew ...")'),
+    "keep_wish_close": ('a closing question asking what the author would want or '
+                        'hope others to keep doing or keep in mind'),
 }
 
 
@@ -1063,6 +1117,19 @@ def run_shapes(text: str) -> tuple[str, ...]:
             out.append("celebration_open")
     if _RUN_SHAPE_VERDICT_RE.search(body):
         out.append("detail_verdict")
+    if sents:
+        first = sents[0].strip().lower()
+        lead = re.findall(r"[a-z]+", first)[:1]
+        if (not first.endswith("?") and re.match(r"[a-z]+ing\b", first)
+                and lead and lead[0] not in _RUN_SHAPE_NOT_GERUND
+                and not _RUN_SHAPE_PARTICIPIAL_RE.search(first)):
+            out.append("gerund_subject_open")
+    if _RUN_SHAPE_INSIDER_RE.search(body):
+        out.append("insider_guess")
+    if sents:
+        last = sents[-1].strip()
+        if last.endswith("?") and _RUN_SHAPE_KEEP_WISH_RE.search(last.lower()):
+            out.append("keep_wish_close")
     return tuple(out)
 
 
