@@ -669,6 +669,20 @@ def closer_signature(text: str) -> tuple[str, ...]:
     slot: 'walk into ...' / 'picture ...' lived there). Content words are
     ignored; only the opening scaffold matters, which is what repeats."""
     sents = _sentences(text)
+    # [P57 x P120, 2026-11-26] An approved P120 connection phrase is CODE-SUPPLIED
+    # fixed text, not a scaffold the model chose, so it is not fingerprinted:
+    # trailing sentences that ARE an approved phrase are dropped before taking
+    # the two-sentence window. Without this, code mandated a phrase whose first
+    # two words P57 then counted as a reused scaffold: two of the four phrases
+    # open "I'd love", so after two landed P120s every later "I'd love" request
+    # was a GUARANTEED drop (live run 2026-11-25: Kirra Guard, Jeanne Schopf,
+    # both "i'd love..." after regen). Phrase variety is owned by the P120
+    # rotation (code picks, never back to back), so P57 loses nothing it was
+    # guarding. Only an EXACT approved phrase is skipped; any other "I'd love..."
+    # close is still fingerprinted and still capped.
+    _approved = {_p120_norm(p) for p in P120_CONNECTION_PHRASES}
+    while sents and _p120_norm(sents[-1]) in _approved:
+        sents = sents[:-1]
     if not sents:
         return ()
     def _opening(sentence: str) -> str:

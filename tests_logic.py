@@ -4767,6 +4767,27 @@ check("P57 signature: captures scene-imperative scaffold + final opening",
 check("P57 signature: single-sentence closer still yields an opening",
       _csig("What have you seen actually hold past the first month?") == ("what have",))
 check("P57 signature: empty text is safe", _csig("") == ())
+
+# [P57 x P120, 2026-11-26] The code-supplied P120 connection phrase is not a
+# model scaffold: it is skipped before fingerprinting, so a P120 request can
+# never be a guaranteed P57 drop (live 2026-11-25: two "i'd love..." drops).
+from src.mechanical_checks import P120_CONNECTION_PHRASES as _P120PH
+for _ph in _P120PH:
+    _p120c = "You named the gap. What has your team tried first? " + _ph
+    check(f"P57xP120: approved phrase skipped in signature ({_ph[:24]}...)",
+          _csig(_p120c) == ("what has", "you named"), str(_csig(_p120c)))
+_curly = "You named the gap. What has your team tried first? " + _P120PH[0].replace("'", "’")
+check("P57xP120: curly-apostrophe phrase also skipped",
+      _csig(_curly) == ("what has", "you named"), str(_csig(_curly)))
+_NOT_APPROVED = "You named the gap. What has your team tried first? I'd love to hear more."
+check("P57xP120: a NON-approved 'I'd love...' close is still fingerprinted",
+      _csig(_NOT_APPROVED) == ("i'd love", "what has"), str(_csig(_NOT_APPROVED)))
+_sat = {"i'd love": 2, "i'd be": 2}
+check("P57xP120: requested phrase passes the gate even with 'i'd love'/'i'd be' saturated",
+      all(_cnov("You named the gap. What has your team tried first? " + _ph, _sat).ok for _ph in _P120PH))
+check("P57xP120: a free-written 'I'd love...' close still fails against the same census",
+      not _cnov(_NOT_APPROVED, _sat).ok)
+check("P57xP120: a phrase-only text yields no signature", _csig(_P120PH[1]) == ())
 _NL_COMMENT = "First para." + chr(10) + chr(10) + "Coaches notice drift. Short one here."
 check("P57 signature: survives newlines (queue comments contain them)",
       _csig(_NL_COMMENT) == ("short one", "coaches notice"), str(_csig(_NL_COMMENT)))
