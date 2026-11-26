@@ -23,13 +23,15 @@ def check(label, cond, detail=""):
 
 # --- Rotation arithmetic ------------------------------------------------------
 def simulate(pool_flags, land=lambda i: True):
+    # Mirrors the caller: a request in the pool SPENDS the slot; `applied` in
+    # the log is whether it also landed.
     rot = _gen.load_p120_rotation({})
     log = []
     for i, in_pool in enumerate(pool_flags):
         req, phrase = _gen.next_p120_request(rot)
-        applied = bool(req and in_pool and land(i))
-        _gen.advance_p120_rotation(rot, in_pool, applied, applied and phrase is not None)
-        log.append((in_pool, req, phrase, applied))
+        spent = bool(req and in_pool)
+        _gen.advance_p120_rotation(rot, in_pool, spent, spent and phrase is not None)
+        log.append((in_pool, req, phrase, bool(spent and land(i))))
     return rot, log
 
 
@@ -44,9 +46,9 @@ check("rotation: code cycles the approved phrases in order, never repeating back
 rot, log = simulate([True, False, True, False, False, True, True])
 check("rotation: non-pool posts never advance the counter; the due slot WAITS for the next pool post",
       [a for *_, a in log] == [False] * 6 + [True] and rot["pool"] == 4, f"{log} {rot}")
-rot, log = simulate([True] * 5, land=lambda i: i != 3)
-check("rotation SELF-CORRECTS: a requested P120 that did not land is re-requested on the next pool post",
-      [a for *_, a in log] == [False, False, False, False, True], str(log))
+rot, log = simulate([True] * 9, land=lambda i: i != 3)
+check("rotation: a requested P120 that did NOT land SPENDS the slot (next request is 4 pool posts later, not the next post)",
+      [i + 1 for i, (_, r, _, _) in enumerate(log) if r] == [4, 8], str(log))
 check("rotation BOUNDED: a backlogged cell (pool 651, used 9: live 2026-11-25) loads owing ONE slot (pool 39)",
       _gen.load_p120_rotation({"p120_rotation": '{"pool": 651, "used": 9, "conn": 4, "phrase": 0}'})
       == {"pool": 39, "used": 9, "conn": 4, "phrase": 0})
@@ -224,18 +226,23 @@ try:
           rot == {"pool": 8, "used": 2, "conn": 1, "phrase": 1}, str(rot))
     check("caller: the run summary carries the P120 line with batch and long-run counts",
           "P120: pool 8, requested 2, used 2, connection 1" in fam and "long-run pool 8 used 2 conn 1" in fam, fam[-240:])
-    # A requested P120 that does NOT land (phrase missing) must not count as used,
-    # must be re-requested next pool post, and must show as missed.
+    # A requested P120 that does NOT land (phrase missing) SPENDS the slot
+    # [2026-11-26]: it is reported as missed and NOT re-requested on the next
+    # pool post (live 2026-11-25: a re-ask on every pool post, 4 of 4, 0 landed).
     seen.clear()
     miss_rows = [dict(ROW, Author_Name=f"M{i}", Post_URL=f"https://x/m{i}", _pool=True,
                       _out=lambda req: P120_OK if req and req[0] else NORMAL) for i in range(5)]
     rot2 = {"pool": 7, "used": 1, "conn": 0, "phrase": 0}   # next pool post is due, WITH a connection phrase
     ents, dropped, _m, _p36, fam2, _vp = _gen.generate_comments(miss_rows[:1], _Cfg(), p120_rotation=rot2)
-    # pool stays at 7, not 8: the bounded backlog [2026-11-26] keeps exactly the
-    # ONE owed slot, so the next pool post is still due.
-    check("caller: a requested P120 missing its phrase does NOT count as used and is reported as missed",
-          rot2 == {"pool": 7, "used": 1, "conn": 0, "phrase": 0} and "missed 1" in fam2
-          and _gen.next_p120_request(rot2)[0], f"{rot2} {fam2[-160:]}")
+    check("caller: a requested P120 missing its phrase SPENDS the slot, is reported as missed, and is not re-asked",
+          rot2 == {"pool": 8, "used": 2, "conn": 1, "phrase": 1} and "missed 1" in fam2
+          and "used 0" in fam2 and not _gen.next_p120_request(rot2)[0], f"{rot2} {fam2[-160:]}")
+    # A DROPPED comment (no comment produced) spends nothing: the slot is still owed.
+    drop_rows = [dict(ROW, Author_Name="D0", Post_URL="https://x/d0", _pool=True, _out=None)]
+    rot3 = {"pool": 7, "used": 1, "conn": 0, "phrase": 0}
+    _gen.generate_comments(drop_rows, _Cfg(), p120_rotation=rot3)
+    check("caller: a requested P120 whose comment was DROPPED spends nothing; the next pool post is still due",
+          rot3["used"] == 1 and _gen.next_p120_request(rot3)[0], str(rot3))
     seen.clear()
     _gen.generate_comments(rows[:4], _Cfg(), p120_rotation=None)
     check("caller: kill switch OFF (no rotation) -> P120 is NEVER requested", all(not (r and r[0]) for r in seen), str(seen))
