@@ -3230,6 +3230,18 @@ try:
           "CLOSER FAMILIES ALREADY FULL" in _u and "family 8" in _u
           and "Unless you write the P120 closer" in _u and "P120 REQUESTED" in _u, _u[-300:])
 
+    # [P122] The construction clause names the shapes this run already used
+    # and points at the existing variety rule; it states no rule of its own.
+    _u = _fam_user({}, 10, [], run_shape_counts={"which_superlative_close": 1})
+    check("P122 clause: a used shape is named in the first generation call",
+          "CONSTRUCTIONS ALREADY USED" in _u and '"Which"' in _u
+          and "made me think" not in _u, _u[-400:])
+    check("P122 clause: points at CONVERSATIONAL PURPOSE AND VARIETY (no new rule)",
+          "Per CONVERSATIONAL PURPOSE AND VARIETY" in _u, _u[-400:])
+    _u = _fam_user({}, 10, [], run_shape_counts={})
+    check("P122 clause: no used shape means no clause",
+          "CONSTRUCTIONS ALREADY USED" not in _u, _u[-400:])
+
     # (e) Same, for value_prop=0. [#371 follow-up] The post must be GROUNDABLE
     # (the default _srow text is "x"*500, which no VP-1-12 anchor can match) and
     # both scripted attempts must carry anchors that satisfy the two-sided
@@ -4957,6 +4969,46 @@ try:
 finally:
     _gen217.complete_json = _o_r5wire
 
+# [P122] Wiring, behaviourally: a superlative-"Which" closer accepted early in
+# the run must reach the NEXT comment's generation prompt as the construction
+# clause, and surface as a RUN SHAPES segment on family_note. A clean batch
+# gets neither (the segment is count-driven, not unconditional).
+_o_p122wire = _gen217.complete_json
+try:
+    _p122_cfg = _NS2(regen_max_cycles=2, stance_critique_enabled=False)
+    _p122_rows = [_srow("https://x/p122-1"), _srow("https://x/p122-2")]
+    _p122_users = []
+    def _p122_cj(script):
+        def f(s, u, max_tokens=2000):
+            _p122_users.append(u)
+            return script.pop(0)
+        return f
+    _p122_pos = [
+        {"comment": "The rollout is real. Most districts stop at the training day "
+                    "and never look again. Which part tends to slip first once the visits stop?"},
+        {"comment": "Coaches keep buying new materials every fall. The follow-through "
+                    "rarely gets a plan of its own. Which step do teams find hardest to keep going?"}]
+    _gen217.complete_json = _p122_cj(_p122_pos)
+    _e_p, _d_p, _m_p, _p_p, _fam_p, _v_p = _gen217.generate_comments(_p122_rows, _p122_cfg)
+    check("P122 wiring: both comments accepted",
+          len(_e_p) == 2, f"{_d_p} {_fam_p}")
+    check("P122 wiring: first prompt has no construction clause",
+          bool(_p122_users) and "CONSTRUCTIONS ALREADY USED" not in _p122_users[0])
+    check("P122 wiring: the next prompt names the shape the run already used",
+          any("CONSTRUCTIONS ALREADY USED" in u for u in _p122_users[1:]),
+          str([u[-200:] for u in _p122_users[1:]]))
+    check("P122 wiring: RUN SHAPES segment reports the count and the past-allowance use",
+          "RUN SHAPES (nudged, never gated): which_superlative_close 2; past allowance 1" in _fam_p,
+          _fam_p)
+    _p122_users.clear()
+    _gen217.complete_json = _p122_cj([{"comment": _P56_GOOD}, {"comment": _P36_LONG}])
+    _e_p, _d_p, _m_p, _p_p, _fam_p, _v_p = _gen217.generate_comments(_p122_rows, _p122_cfg)
+    check("P122 wiring: a clean batch has no RUN SHAPES segment and no clause",
+          len(_e_p) == 2 and "RUN SHAPES" not in _fam_p
+          and not any("CONSTRUCTIONS ALREADY USED" in u for u in _p122_users), _fam_p)
+finally:
+    _gen217.complete_json = _o_p122wire
+
 # --- stop-slop: report-only intensifier-adverb flags (slop_flags) ------------
 # REPORT-ONLY, same contract as rule5_flags: these never gate, so the paired
 # assertion is that check_comment() still PASSES the same text. Each positive
@@ -5542,6 +5594,40 @@ check("P60xP120: a NON-approved identical closer is still flagged",
       not check_semantic_novelty("Nice post. " + _p60_free, [("QID 1", "Great post. " + _p60_free)]).ok)
 check("P60xP120: phrase-only text has no closer to compare",
       _p60_cs(_P60_PH[1]) == "")
+
+# 2c. [P122, 2026-11-26] Within-run construction detectors (a stated proxy;
+#     nudge + report, never a gate). Live run: 4 of 12 closers were a
+#     superlative "Which ...?" question and 3 used a "made me think" bridge.
+from src.mechanical_checks import (run_shapes as _rs, saturated_run_shapes as _srs,
+                                   RUN_SHAPE_LABELS as _RSL)
+check("P122: superlative 'Which ... most ...?' closer is detected",
+      _rs("Good list. Which item on it tends to surprise teachers most when you walk them through it?")
+      == ("which_superlative_close",), repr(_rs("Good list. Which item on it tends to surprise teachers most?")))
+check("P122: a 'Which' question with no superlative is NOT detected",
+      _rs("Good list. Which grade band are you starting with?") == ())
+check("P122: a superlative question not opening with 'Which' is NOT detected (proxy pinned)",
+      _rs("Good list. What's been the toughest part to keep going?") == ())
+check("P122: a statement opening with 'Which' (no '?') is NOT detected",
+      _rs("Good list. Which is the most useful part of it.") == ())
+check("P122: superlative 'Which' BEFORE a trailing approved P120 phrase is detected",
+      "which_superlative_close" in _rs("Good list. Which step slips first once visits stop? " + _P60_PH[0]))
+check("P122: leading 'And' does not hide the shape",
+      "which_superlative_close" in _rs("Good list. And which step do coaches find hardest?"))
+check("P122: 'made me think' bridge is detected",
+      _rs("Your fractions example made me think of decimals. Nice work.") == ("made_me_bridge",))
+check("P122: 'reminded me of' bridge is detected",
+      "made_me_bridge" in _rs("This reminded me of a pilot we ran. Nice work."))
+check("P122: curly-apostrophe text still detects both shapes",
+      _rs("That line got me thinking. Which one’s been toughest?")
+      == ("which_superlative_close", "made_me_bridge"), repr(_rs("That line got me thinking. Which one’s been toughest?")))
+check("P122: a clean comment has no shapes",
+      _rs("The rollout is real. What holds past the first month?") == ())
+check("P122: saturated_run_shapes -- below allowance names nothing",
+      _srs({"which_superlative_close": 0}) == [])
+check("P122: saturated_run_shapes -- at allowance names the shape, in label order",
+      _srs({"made_me_bridge": 1, "which_superlative_close": 3}) == list(_RSL))
+check("P122: saturated_run_shapes -- an unknown key is ignored",
+      _srs({"bogus": 5}) == [])
 
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",
