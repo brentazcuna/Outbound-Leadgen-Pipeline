@@ -4990,10 +4990,10 @@ try:
             return script.pop(0)
         return f
     _p122_pos = [
-        {"comment": "The rollout is real. Most districts stop at the training day "
-                    "and never look again. Which part tends to slip first once the visits stop?"},
+        {"comment": "The rollout is real. The plan names a follow-up visit for every "
+                    "school. Which part tends to slip first once the visits stop?"},
         {"comment": "Coaches keep buying new materials every fall. The follow-through "
-                    "rarely gets a plan of its own. Which step do teams find hardest to keep going?"}]
+                    "gets a plan of its own here. Which step do teams find hardest to keep going?"}]
     _gen217.complete_json = _p122_cj(_p122_pos)
     _e_p, _d_p, _m_p, _p_p, _fam_p, _v_p = _gen217.generate_comments(_p122_rows, _p122_cfg)
     check("P122 wiring: both comments accepted",
@@ -5663,7 +5663,7 @@ check("P123: the norm in the THIRD sentence is NOT an opener (proxy pinned)",
 check("P123: a mid-sentence 'since most' with no ', so' is NOT detected",
       "norm_contrast_open" not in _rs("This matters since most teams skip the debrief. "
                                        "What did the second visit look like?"))
-check("P123: a quantifier opener without ', so' is NOT detected",
+check("P123/P124: a quantifier over the post's own content ('Most of this') is NOT detected",
       "norm_contrast_open" not in _rs("Most of this lines up with what we saw. Good work."))
 check("P123: 'Once ..., what ...?' closer is detected",
       "condition_lead_close" in _rs("The pilot is real. Once the specialists step back from "
@@ -5693,6 +5693,61 @@ check("P123: a comment with both new shapes reports them in label order",
 check("P123: saturated_run_shapes names the new shapes at allowance",
       _srs({"condition_lead_close": 1, "norm_contrast_open": 2})
       == ["norm_contrast_open", "condition_lead_close"])
+
+# 2e. [P124, 2026-11-26] The P123 norm opener required a ", so" join; the P123
+#     live run (45832396281) used the same move in 7 of 10 comments without it,
+#     so the nudge never fired. Shapes below are taken from that run.
+check("P124: 'The usual move when ...' opener is detected",
+      "norm_contrast_open" in _rs("The usual move when a new study comes out is to pick a "
+                                   "side and defend it. Your take is different."))
+check("P124: 'X usually ...' with no ', so' is detected",
+      "norm_contrast_open" in _rs("Student voice usually enters a school after the decision. "
+                                   "Yours starts earlier."))
+check("P124: 'often' in the SECOND sentence is detected",
+      "norm_contrast_open" in _rs("Good list. Teams often jump to sorting and then argue "
+                                   "over proficient."))
+check("P124: 'rarely' (a P123 pinned miss) is now detected",
+      "norm_contrast_open" in _rs("Districts rarely budget for the second year. This "
+                                   "plan does."))
+check("P124: 'tend to' is detected",
+      "norm_contrast_open" in _rs("Coaching cycles tend to end at the debrief. Yours "
+                                   "keeps going."))
+check("P124: an opening quantifier over a bare plural ('A lot of pilots') is detected",
+      "norm_contrast_open" in _rs("A lot of pilots get judged once at the end of the year. "
+                                   "Three checkpoints is better."))
+check("P124: 'In many districts, ...' (no I've seen) is detected",
+      "norm_contrast_open" in _rs("In many districts, language support sits in its own "
+                                   "section of the plan. This one does not."))
+check("P124: quantifier before 'I've seen' mid-sentence is detected",
+      "norm_contrast_open" in _rs("Strong post. A lot of the self-studies I've seen read "
+                                   "like a defense of the institution."))
+check("P124: curly-apostrophe 'I’ve seen' is detected",
+      "norm_contrast_open" in _rs("Strong post. A lot of the self-studies I’ve seen read "
+                                   "like a defense of the institution."))
+check("P124: superlative 'the most X I've seen' is NOT detected",
+      "norm_contrast_open" not in _rs("That is the most useful chart I've seen this year. "
+                                       "Thanks for sharing it."))
+check("P124: 'Most of the sessions ran long, so' (a P123 false positive) is NOT detected",
+      "norm_contrast_open" not in _rs("Most of the sessions ran long, so we cut one. "
+                                       "Good call."))
+check("P124: a congratulations opener is NOT detected",
+      "norm_contrast_open" not in _rs("Congratulations on leading a breakout at the "
+                                       "conference. The slide on pacing was sharp."))
+check("P124: a descriptive post-specific opener is NOT detected",
+      "norm_contrast_open" not in _rs("Three meetings in, and the AI pilot already has a "
+                                       "shared rubric. That is fast."))
+check("P124: a generalization in the FOURTH sentence is NOT detected (proxy pinned)",
+      "norm_contrast_open" not in _rs("Strong post. The rubric is clear. The timeline is "
+                                       "tight. A lot of self-studies I've seen read like a "
+                                       "defense."))
+check("P124: a first-person habit ('I usually ...') IS detected (proxy misfire pinned)",
+      "norm_contrast_open" in _rs("I usually start a walkthrough with the schedule. "
+                                   "Your order makes sense."))
+check("P124: a two-sentence comment's closing question with 'tends to' is NOT an opener",
+      "norm_contrast_open" not in _rs("Good list. Which step do teams tend to skip?"))
+check("P124: the label names the widened forms for the clause",
+      "I've seen" in _RSL["norm_contrast_open"]
+      and "what is usual elsewhere" in _RSL["norm_contrast_open"])
 
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",
