@@ -231,6 +231,101 @@ def advance_opening_move_rotation(rot: dict, produced: bool) -> None:
         rot["next"] = (rot["next"] + 1) % len(OPENING_MOVES)
 
 
+# ---- P129: code-assigned contribution + ending, rotated across runs -------
+# Same root cause and same fix as P128, applied past sentence 1. Measured on
+# the P128 live run (2026-11-27, QIDs 2762-2770): openings now rotate, but the
+# middles still converge -- an insider guess about what the author or their
+# people already see, the same visibility thesis, and every non-milestone
+# comment ending on a question. Independent draws again: nothing tells comment
+# N what comment N-1 contributed or how it ended. So code assigns each comment
+# ONE contribution mode and ONE ending form, rotating.
+# STATES NO NEW RULE: the contributions are modes generation_system.md's
+# Hormozi part (2) already lists; the two endings are CONVERSATIONAL PURPOSE
+# AND VARIETY's "some should ask a question; some should make one observation
+# and stop" and A CLOSER IS OPTIONAL. The clause picks and points; code-only.
+# ONE CURSOR, two axes: contribution = n % 5, ending = n % 2 (coprime), so the
+# cursor runs mod 10 and every pairing appears once per cycle. 5 is coprime
+# with P128's 7, so the contribution does not lockstep with the opening move.
+# Excluded from the five on purpose: "ask a genuine question" (that is the
+# ending axis), "celebrate a real accomplishment" (milestones are SHORT MODE),
+# "acknowledge a concrete detail" (P128's opening "detail" move already owns it).
+# PRECEDENCE, stated in the clause: SHORT MODE wins outright; a requested P120
+# closer wins the ending (it requires a question). The cursor still advances:
+# the slot was spent, exactly as a P120 request spends its slot.
+# NUDGE, NEVER A GATE (no check, no regen, no B4 exposure); a DROP spends
+# nothing. STATED AS A PROXY: it approximates "consecutive comments contribute
+# and end differently"; it knowingly does not touch the visibility-thesis share
+# (the P74 gate and the VP budget own that) or the "without another meeting"
+# wording (mandated by the P120 clause, a Derek call), and cannot see whether
+# the model took the assignment.
+# P61-safe: abstract descriptions; the only quoted text is negative.
+MIDDLE_MOVE_ROTATION_KEY = "middle_move_rotation"
+CONTRIBUTION_MOVES: tuple[tuple[str, str], ...] = (
+    ("observation", "one observation of your own about how a specific part of the "
+                    "post plays out in practice, grounded in what the post itself "
+                    "says, not a hunch or guess about what the author or their "
+                    "people already know, see or do"),
+    ("connection", "one connection between an idea in the post and a related idea, "
+                   "setting or group it touches, saying what the link adds"),
+    ("qualification", "one respectful qualification: accept the author's point and "
+                      "name one condition where it may need adjusting, tentatively, "
+                      "never as a correction"),
+    ("uncertainty", "one honest uncertainty, in the first person, about a specific "
+                    "part of the post and why it is open for you, not a hunch or "
+                    "guess about what the author or their people already know, see "
+                    "or do"),
+    ("reconsider", "what the post made you reconsider: say plainly how one specific "
+                   "point shifted your thinking, without a 'made me think' or "
+                   "'reminded me' bridge"),
+)
+ENDING_FORMS: tuple[tuple[str, str], ...] = (
+    ("question", "end on one genuine question tied to the author's own words or "
+                 "goal, never a gap they did not raise"),
+    ("statement", "end on the contribution itself with NO question: stop once the "
+                  "point lands"),
+)
+MIDDLE_MOVE_CYCLE = len(CONTRIBUTION_MOVES) * len(ENDING_FORMS)
+MIDDLE_MOVE_CLAUSE = (
+    "\n\nCONTRIBUTION AND ENDING FOR THIS COMMENT [P129, code-assigned so "
+    "consecutive comments are built differently]: the contribution is {contrib}; "
+    "the ending: {ending}. The contribution is one of the modes listed in part (2) "
+    "of the Hormozi test, and the ending follows CONVERSATIONAL PURPOSE AND VARIETY "
+    "and A CLOSER IS OPTIONAL; every other rule still applies. If a P120 closer is "
+    "requested below and this post is in the P120 pool, the P120 closer wins for "
+    "the ending. If this is a Personal/Milestone post, the milestone SHORT MODE "
+    "rule wins: ignore this assignment.")
+
+
+def load_middle_move_rotation(raw: dict | None) -> dict:
+    """PURE. The P129 cursor from the Config runtime cell, or 0 when
+    absent/unparseable. Always within range of MIDDLE_MOVE_CYCLE."""
+    base = {"next": 0}
+    try:
+        data = json.loads((raw or {}).get(MIDDLE_MOVE_ROTATION_KEY, "") or "{}")
+    except (TypeError, ValueError):
+        return base
+    if not isinstance(data, dict):
+        return base
+    try:
+        base["next"] = max(int(data.get("next", 0)), 0) % MIDDLE_MOVE_CYCLE
+    except (TypeError, ValueError):
+        pass
+    return base
+
+
+def next_middle_move(rot: dict) -> tuple[tuple[str, str], tuple[str, str]]:
+    """PURE. The (contribution, ending) the NEXT generated comment is assigned."""
+    n = rot["next"]
+    return (CONTRIBUTION_MOVES[n % len(CONTRIBUTION_MOVES)],
+            ENDING_FORMS[n % len(ENDING_FORMS)])
+
+
+def advance_middle_move_rotation(rot: dict, produced: bool) -> None:
+    """Move the cursor on, in place, only when a comment was produced."""
+    if produced:
+        rot["next"] = (rot["next"] + 1) % MIDDLE_MOVE_CYCLE
+
+
 P120_REQUEST_CLAUSE = (
     "\n\nP120 REQUESTED for this comment [code-selected; see the P120 rule]. "
     "First decide whether THIS post is in the P120 pool and declare it as p120_pool. "
@@ -735,7 +830,8 @@ def generate_comments(rows: list[dict], cfg: Config,
                       prior_texts: list[tuple[str, str]] | None = None,
                       prior_openers: dict[str, int] | None = None,
                       p120_rotation: dict | None = None,
-                      opening_rotation: dict | None = None
+                      opening_rotation: dict | None = None,
+                      middle_rotation: dict | None = None
                       ) -> tuple[list[dict], list[str], list[str], str, str, str]:
     """Returns (queue_entries, dropped_reasons, mirror_log, p36_note,
     family_note, vp_note). Bounded regen on mechanical failures; the verifier
@@ -794,6 +890,8 @@ def generate_comments(rows: list[dict], cfg: Config,
     run_shape_ignored = 0
     # [P128] The opening move each ACCEPTED comment was assigned, report-only.
     opening_moves_used: list[str] = []
+    # [P129] The contribution/ending each ACCEPTED comment was assigned.
+    middle_moves_used: list[str] = []
     for i, row in enumerate(rows):
         allowance = family_allowance(len(entries) + (len(rows) - i))
         generation_kwargs = {
@@ -833,6 +931,11 @@ def generate_comments(rows: list[dict], cfg: Config,
                         if opening_rotation is not None else None)
         if opening_move is not None and "opening_move" in _generate_one.__code__.co_varnames:
             generation_kwargs["opening_move"] = opening_move
+        # [P129] Code-assigned contribution + ending, same seam convention.
+        middle_move = (next_middle_move(middle_rotation)
+                       if middle_rotation is not None else None)
+        if middle_move is not None and "middle_move" in _generate_one.__code__.co_varnames:
+            generation_kwargs["middle_move"] = middle_move
         comment, fail_note, mirrored, closer_move, value_prop, retro_blocks, over_soft = _generate_one(
             system, row, cfg.regen_max_cycles, closer_counts,
             family_counts, allowance, recent_families, recent_value_props,
@@ -843,6 +946,10 @@ def generate_comments(rows: list[dict], cfg: Config,
             advance_opening_move_rotation(opening_rotation, comment is not None)
             if comment is not None and opening_move is not None:
                 opening_moves_used.append(opening_move[0])
+        if middle_rotation is not None:
+            advance_middle_move_rotation(middle_rotation, comment is not None)
+            if comment is not None and middle_move is not None:
+                middle_moves_used.append(f"{middle_move[0][0]}/{middle_move[1][0]}")
         if p120_rotation is not None:
             _in_pool = p120_stats.get("pool") is True
             _applied = bool(p120_req[0] and _in_pool and comment
@@ -1059,6 +1166,15 @@ def generate_comments(rows: list[dict], cfg: Config,
             + f"; long-run next {OPENING_MOVES[opening_rotation['next']][0]}"
         )
 
+    # [P129] Assigned contribution/ending pairs, REPORT-ONLY, same convention.
+    if middle_rotation is not None and middle_moves_used:
+        _mn = next_middle_move(middle_rotation)
+        family_note += (
+            " | P129 MIDDLE MOVES (assigned, never gated): "
+            + ", ".join(middle_moves_used)
+            + f"; long-run next {_mn[0][0]}/{_mn[1][0]}"
+        )
+
     # P67: value-proposition spread, REPORTED ONLY -- never a gate. Rubric 2f
     # states the reasoning: a share is a batch property, not a per-comment
     # fault, and gating one is arithmetically unsatisfiable at small batch
@@ -1230,7 +1346,8 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                   p120_request: tuple[bool, str | None] | None = None,
                   p120_stats: dict | None = None,
                   run_shape_counts: dict[str, int] | None = None,
-                  opening_move: tuple[str, str] | None = None
+                  opening_move: tuple[str, str] | None = None,
+                  middle_move: tuple[tuple[str, str], tuple[str, str]] | None = None
                   ) -> tuple[str | None, str, list[str], int | None, int | None, int, bool]:
     """Returns (comment, fail_note, mirrored_terms, closer_move, value_prop,
     retroactive_block_count, over_soft_at_accept) [#223: the 7th element].
@@ -1422,6 +1539,11 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             # top of this module). Nudge only, never checked, never regenerated.
             opening_move_clause = (OPENING_MOVE_CLAUSE.format(desc=opening_move[1])
                                    if opening_move else "")
+            # [P129] The code-assigned contribution + ending (P129 block above).
+            # Placed BEFORE p120_clause, which its precedence line points at.
+            middle_move_clause = (MIDDLE_MOVE_CLAUSE.format(contrib=middle_move[0][1],
+                                                            ending=middle_move[1][1])
+                                  if middle_move else "")
             # [#358] The first-attempt message is the shared contract; dynamic
             # negative memory, avoid clauses, and regen feedback are production-only.
             user = (
@@ -1432,6 +1554,7 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                 + family_clause
                 + run_shape_clause
                 + opening_move_clause
+                + middle_move_clause
                 + p120_clause
                 + (
                     f"\n\nPrior draft failed mechanical checks: {feedback}. Fix those specifically."
@@ -2047,6 +2170,12 @@ def run(cfg: Config, limit: int | None = None) -> dict:
     open_before = dict(open_rot) if open_rot is not None else None
     if open_rot is not None and "opening_rotation" in generate_comments.__code__.co_varnames:
         generate_kwargs["opening_rotation"] = open_rot
+    # [P129] Contribution/ending cursor, same load/save discipline.
+    mid_rot = (load_middle_move_rotation(getattr(cfg, "raw", {}) or {})
+               if getattr(cfg, "middle_move_rotation_enabled", False) else None)
+    mid_before = dict(mid_rot) if mid_rot is not None else None
+    if mid_rot is not None and "middle_rotation" in generate_comments.__code__.co_varnames:
+        generate_kwargs["middle_rotation"] = mid_rot
     entries, dropped, mirror_log, p36_note, family_note, vp_note = generate_comments(
         *generate_args, **generate_kwargs)
     if p120_rot is not None and p120_rot != p120_before:
@@ -2061,6 +2190,12 @@ def run(cfg: Config, limit: int | None = None) -> dict:
                                  note="P128 opening-move rotation (orchestrator-managed; do not hand-edit).")
         except Exception as exc:  # noqa: BLE001 - cursor loss must not fail the cycle
             family_note += f" | P128 rotation save failed ({type(exc).__name__}: {exc})"
+    if mid_rot is not None and mid_rot != mid_before:
+        try:
+            config_mod.set_value(MIDDLE_MOVE_ROTATION_KEY, json.dumps(mid_rot, sort_keys=True),
+                                 note="P129 middle-move rotation (orchestrator-managed; do not hand-edit).")
+        except Exception as exc:  # noqa: BLE001 - cursor loss must not fail the cycle
+            family_note += f" | P129 rotation save failed ({type(exc).__name__}: {exc})"
     written = write_queue(entries, cfg) if entries else 0
     # B4 AFTER the queue write, deliberately [P56]: the survivors passed the
     # same deterministic checks the failures flunked, so discarding them

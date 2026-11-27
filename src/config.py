@@ -345,6 +345,18 @@ class Config:
         return self.raw.get("opening_move_rotation_enabled", "TRUE").strip().upper() != "FALSE"
 
     @property
+    def middle_move_rotation_enabled(self) -> bool:
+        """[P129] Kill switch for the code-assigned contribution + ending (one
+        Hormozi part (2) mode and one ending form per comment, rotated across
+        runs). Default TRUE, parsed exactly like opening_move_rotation_enabled --
+        only the one word FALSE turns it off. When OFF, nothing is assigned and
+        the cursor is neither read nor written.
+
+        This code default is INERT once the Config tab defines the key: the
+        sheet wins, and no test can see the sheet."""
+        return self.raw.get("middle_move_rotation_enabled", "TRUE").strip().upper() != "FALSE"
+
+    @property
     def author_window_days(self) -> int:
         """[2026-09-26] Rolling window, in days, within which the SAME posting
         account may not comment on the SAME author twice (measured from the
