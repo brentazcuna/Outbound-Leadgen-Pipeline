@@ -41,6 +41,12 @@ Run:
   python3 run_stage3_5.py --live --limit 20
                                      -> as above, but generate only the TOP 20
                                         eligible rows by Total_Score
+  python3 run_stage3_5.py --live --limit 8 --hold
+                                     -> as above, but every queue row is BORN
+                                        held: Posted_Status "Skipped: test hold
+                                        (no post) YYYY-MM-DD", so the poster
+                                        never picks it [P131]. For testing
+                                        comment wording live without posting.
 
 --limit exists because the backlog outgrew this script's assumptions. The
 paragraph above still says "~21 rows"; on 2026-08-02 the real figure was 107,
@@ -94,9 +100,23 @@ def parse_limit(argv: list[str]) -> int | None:
     return n
 
 
+def parse_hold(argv: list[str]) -> str:
+    """PURE [P131]: the Posted_Status a --hold run stamps on every queue row it
+    writes, or "" (no hold, the long-standing default) when the flag is absent.
+
+    A "Skipped: " value is the one Posted_Status that is terminal for posting
+    candidacy, never counts toward the cap and never feeds B2, so a held row is
+    reviewed and synced like any other but can never reach LinkedIn. It is
+    stamped at append time, so the hourly poster never sees the row unheld."""
+    if "--hold" not in argv:
+        return ""
+    return f"Skipped: test hold (no post) {date.today().isoformat()}"
+
+
 def main() -> int:
     live = "--live" in sys.argv
     limit = parse_limit(sys.argv)
+    hold = parse_hold(sys.argv)
 
     # --- Phase 1: dry run, always runs, zero cost ---
     # Mirrors generation.run()'s real funnel exactly (read_eligible ->
@@ -171,8 +191,14 @@ def main() -> int:
     print("\n=== Phase 2: LIVE -- generation -> verifier -> sync ===")
     print("(--live passed; proceeding with real API calls and sheet writes)\n")
 
+    if hold:
+        print(
+            f"--hold: every queue row is written with Posted_Status {hold!r}; "
+            "the poster will never pick these rows.\n"
+        )
+
     print("--- Stage 3: generation ---")
-    gen_summary = generation.run(cfg, limit=limit)
+    gen_summary = generation.run(cfg, limit=limit, hold_note=hold)
     print(
         f"candidates={gen_summary['candidates']} "
         f"expired_skipped={gen_summary['expired_skipped']} "

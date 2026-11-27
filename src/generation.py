@@ -1850,7 +1850,8 @@ def next_queue_id() -> int:
     return (max(ids) + 1) if ids else 1
 
 
-def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> list[list]:
+def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str,
+                     hold_note: str = "") -> list[list]:
     """PURE: build the queue rows for append, exactly len(QUEUE_COLUMNS) wide.
     No I/O (start_qid and date_added are injected), so the column layout and
     Queue_ID sequencing are unit-testable. Date_Added = the day the row is
@@ -1870,7 +1871,13 @@ def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> li
     can be sliced by arm without a phase-2 re-migration. The literal
     row below must stay in step with QUEUE_COLUMNS — write_queue passes
     expected_width=len(QUEUE_COLUMNS) to append_rows, so a mismatch raises at
-    append time rather than shifting a column silently."""
+    append time rather than shifting a column silently.
+    hold_note [P131] = Posted_Status at creation, blank by default. A non-blank
+    "Skipped: ..." value makes the row born ineligible for posting
+    (ledger.eligible requires a blank Posted_Status), so a live test run's rows
+    can never reach LinkedIn, with no window between append and a later mark.
+    See check_hold_note for what it may contain."""
+    check_hold_note(hold_note)
     out_rows = []
     qid = start_qid
     for e in entries:
@@ -1884,7 +1891,7 @@ def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> li
             "",                         # Auto_Check_Detail
             escalation_reason(row),     # audit metadata only
             "", "", "", "",             # Reviewer_* : verifier fills these next
-            "", "",                     # Posted_Status, Posted_At
+            hold_note, "",              # Posted_Status [P131 hold], Posted_At
             "Not_Synced",
             "",                         # Posted_Comment_ID
             date_added,
@@ -1904,6 +1911,20 @@ def _plan_queue_rows(entries: list[dict], start_qid: int, date_added: str) -> li
         ])
         qid += 1
     return out_rows
+
+
+HOLD_PREFIX = "Skipped: "
+
+
+def check_hold_note(hold_note: str) -> None:
+    """PURE guard [P131]: a hold note must be blank (no hold) or a "Skipped: "
+    value. Skipped is the one Posted_Status family that is terminal for
+    candidacy (ledger.eligible), never counts as posted (counts_as_posted is
+    Posted only) and never feeds B2 (only "Failed: " does). Anything else
+    is refused: "Posted" would consume cap slots for comments that never
+    landed, "posting" is the crash sentinel, "Failed: " feeds B2."""
+    if hold_note and not (hold_note.startswith(HOLD_PREFIX) and hold_note[len(HOLD_PREFIX):].strip()):
+        raise ValueError(f"hold_note must start with {HOLD_PREFIX!r} and name a reason, got {hold_note!r}")
 
 
 def _plan_status_writes(entries: list[dict]) -> list[dict]:
@@ -1943,7 +1964,7 @@ def mark_expired(rows: list[dict]) -> int:
     return len(rows)
 
 
-def write_queue(entries: list[dict], cfg: Config) -> int:
+def write_queue(entries: list[dict], cfg: Config, hold_note: str = "") -> int:
     """Queue rows + Comment_Status=Queued write-back on Scored Posts.
 
     The write-backs are now ONE batchUpdate (was one update call per entry:
@@ -1958,7 +1979,7 @@ def write_queue(entries: list[dict], cfg: Config) -> int:
     its Post_URL, regardless of Comment_Status) -- tracked as a separate change,
     deliberately not bundled here."""
     sheets.verify_header(QUEUE_TAB, QUEUE_COLUMNS)
-    out_rows = _plan_queue_rows(entries, next_queue_id(), now_et().date().isoformat())
+    out_rows = _plan_queue_rows(entries, next_queue_id(), now_et().date().isoformat(), hold_note)
     written = sheets.append_rows(QUEUE_TAB, out_rows, expected_width=len(QUEUE_COLUMNS))
     sheets.batch_update_values(_plan_status_writes(entries))
     return written
@@ -2099,7 +2120,7 @@ def recommended_limit(cfg: Config) -> int:
     return limit_from_survivors(recent, cfg.daily_post_cap)
 
 
-def run(cfg: Config, limit: int | None = None) -> dict:
+def run(cfg: Config, limit: int | None = None, hold_note: str = "") -> dict:
     # Both tabs this stage writes by derived position. QUEUE is appended to
     # (write_queue re-checks it there, immediately before the append). SCORED is
     # OVERWRITTEN by position in two places -- mark_expired's W:X spans and
@@ -2107,6 +2128,9 @@ def run(cfg: Config, limit: int | None = None) -> dict:
     # daily cycle queue_sync.run happens to verify SCORED first, but
     # run_stage3_5.py --live calls generation.run() BEFORE either verifier.run
     # or queue_sync.run, so those writes went out unverified there.
+    # [P131] Refuse a bad hold note before ANY write or paid call, not at append
+    # time after generation has been spent.
+    check_hold_note(hold_note)
     sheets.verify_schemas(SCORED, QUEUE)
     # catch_fm1=False: a same-day staleness halt must stop the cycle, not be
     # reported and stepped over.
@@ -2196,7 +2220,7 @@ def run(cfg: Config, limit: int | None = None) -> dict:
                                  note="P129 middle-move rotation (orchestrator-managed; do not hand-edit).")
         except Exception as exc:  # noqa: BLE001 - cursor loss must not fail the cycle
             family_note += f" | P129 rotation save failed ({type(exc).__name__}: {exc})"
-    written = write_queue(entries, cfg) if entries else 0
+    written = write_queue(entries, cfg, hold_note) if entries else 0
     # B4 AFTER the queue write, deliberately [P56]: the survivors passed the
     # same deterministic checks the failures flunked, so discarding them
     # protected nothing and re-billed them the next cycle (the 2026-07-22 run
