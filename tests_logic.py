@@ -5983,6 +5983,95 @@ check("P126: the labels exist, are negative descriptions, and the clause can nam
       and _srs({"gerund_subject_open": 1, "insider_guess": 1, "keep_wish_close": 1})
       == ["gerund_subject_open", "insider_guess", "keep_wish_close"])
 
+# 2h. [P127, 2026-11-27] The constructions the sameness moved to once P126 was
+#     live (QIDs 2748-2754): an opening "I like that ..." praise sentence (2 of
+#     7) and a closing "Has someone ... yet?" question (2 of 7).
+from src.mechanical_checks import P120_CONNECTION_PHRASES as _P127_P120
+_P127_KATE = ("I like that Kate's team is building principals' capacity to lead this, not "
+              "only teachers'. A Multilingual Specialist can only sit in so many planning "
+              "sessions, so a principal who can run that content-and-language conversation "
+              "keeps the lens alive in a building during the weeks the specialist is "
+              "somewhere else. That turns the specialists' hours into something each school "
+              "keeps. Has a principal led one of these co-planning sessions without a "
+              "specialist in the room yet, and how did it go?")
+_P127_PIVOT = ("I like that a team walks out with one instructional move instead of a list of "
+               "five. When a PLC leaves with several ideas, the next meeting can end up "
+               "starting over, since nobody can tell which change did what. One move with a "
+               "check attached means the next look at student work already has a question "
+               "waiting for it. How does your Pivot step settle on the move when the Diagnose "
+               "conversation turns up more than one likely cause?")
+_P127_PILOT = ("Starting a PLC conversation from a Copilot read of the Excel data could save a "
+               "team that first stretch of the meeting spent working out what the numbers "
+               "even say. It might pair well with the High School AI Pilot, since those "
+               "teachers have spent the pilot telling the committee what's working for them. "
+               "They'd be a natural first group to try the starters with their own teams and "
+               "report back. Has anyone from the pilot taken one into a PLC yet?")
+check("P127: live 'I like that ... not only' opener hits like_that_open",
+      "like_that_open" in _rs(_P127_KATE))
+check("P127: live 'I like that ... instead of' opener hits like_that_open",
+      "like_that_open" in _rs(_P127_PIVOT))
+check("P127: live gerund opener is NOT like_that_open",
+      "like_that_open" not in _rs(_P127_PILOT))
+check("P127: live 'Has a principal led ... yet, and how' closer hits has_yet_close",
+      "has_yet_close" in _rs(_P127_KATE))
+check("P127: live 'Has anyone from the pilot ... yet?' closer hits has_yet_close",
+      "has_yet_close" in _rs(_P127_PILOT))
+check("P127: live 'How does your Pivot step ...?' closer is NOT has_yet_close",
+      "has_yet_close" not in _rs(_P127_PIVOT))
+check("P127: shapes come back in RUN_SHAPE_LABELS order",
+      _rs(_P127_KATE) == ("like_that_open", "has_yet_close"), repr(_rs(_P127_KATE)))
+check("P127: 'I love how' and 'I really like that' hit like_that_open",
+      "like_that_open" in _rs("I love how the schedule gives each school two visits. "
+                              "The plan names them.")
+      and "like_that_open" in _rs("I really like that the plan starts in March. The "
+                                  "visits are set."))
+check("P127: past tense 'I appreciated that' hits like_that_open",
+      "like_that_open" in _rs("I appreciated that the board voted first. The plan "
+                              "names it."))
+check("P127: an opening question is NOT like_that_open",
+      "like_that_open" not in _rs("I like that plan, but does it scale past March? The "
+                                  "visits are set."))
+check("P127: 'I like that' in sentence 2 is NOT detected (proxy miss pinned)",
+      "like_that_open" not in _rs("The plan is set. I like that it starts in March."))
+check("P127: a lead-in 'Honestly, I like that' is NOT detected (proxy miss pinned)",
+      "like_that_open" not in _rs("Honestly, I like that the plan starts in March. The "
+                                  "visits are set."))
+check("P127: 'I like the way ...' is NOT detected (proxy miss pinned)",
+      "like_that_open" not in _rs("I like the way the plan starts in March. The visits "
+                                  "are set."))
+check("P127: 'I like these visits' (no that/how) is NOT like_that_open",
+      "like_that_open" not in _rs("I like these visits a lot. The plan names them."))
+check("P127: an empathy opener 'I love how hard ...' IS detected (proxy misfire pinned)",
+      "like_that_open" in _rs("I love how hard this must have been to write. The plan "
+                              "names it."))
+check("P127: 'Have you ... yet?' and a leading 'And has ... yet?' hit has_yet_close",
+      "has_yet_close" in _rs("The plan is set. Have you tried it with a full grade yet?")
+      and "has_yet_close" in _rs("The plan is set. And has anyone run it in May yet?"))
+check("P127: a has-yet closer before an approved P120 phrase still counts",
+      "has_yet_close" in _rs("The plan is set. Has anyone run it in May yet? "
+                             + _P127_P120[0]))
+check("P127: a closing statement 'Nobody has tried it yet.' is NOT has_yet_close",
+      "has_yet_close" not in _rs("The plan is set. Nobody has tried it yet."))
+check("P127: a closing statement opening 'Have ...' with yet is NOT has_yet_close",
+      "has_yet_close" not in _rs("The plan is set. Have patience, since nobody has seen "
+                                 "it yet."))
+check("P127: 'Has anyone tried it?' without yet is NOT has_yet_close",
+      "has_yet_close" not in _rs("The plan is set. Has anyone tried it?"))
+check("P127: a has-yet question that is NOT final is NOT has_yet_close",
+      "has_yet_close" not in _rs("Has anyone tried it yet? The plan is set. What comes "
+                                 "next?"))
+check("P127: 'Did anyone try it yet?' is NOT detected (proxy miss pinned)",
+      "has_yet_close" not in _rs("The plan is set. Did anyone try it yet?"))
+check("P127: 'Which teams have started yet?' is NOT detected (proxy miss pinned)",
+      "has_yet_close" not in _rs("The plan is set. Which teams have started yet?"))
+check("P127: conjunction 'yet' in a has-question IS detected (proxy misfire pinned)",
+      "has_yet_close" in _rs("The plan is set. Has the plan changed, yet kept its core?"))
+check("P127: the labels exist, are negative descriptions, and the clause can name them",
+      "I like that" in _RSL["like_that_open"]
+      and "has ... yet" in _RSL["has_yet_close"]
+      and _srs({"like_that_open": 1, "has_yet_close": 1})
+      == ["like_that_open", "has_yet_close"])
+
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",
       SEMANTIC_CHECK_ENFORCING is False)

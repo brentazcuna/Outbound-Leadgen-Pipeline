@@ -996,6 +996,29 @@ def saturated_openers(prior_counts: dict[str, int],
 #    with want / hope / hoping / wish before "keep". It knowingly misses the same
 #    ask without "keep" ("What should they hold onto?") and fires on a plain
 #    choice question ("Which policies do you want to keep or cut?").
+#
+# [P127, 2026-11-27] With P126 live (7 comments, QIDs 2748-2754) the gerund
+# opener fell 4 -> 1, insider_guess 3 -> 0 and keep_wish_close 3 -> 0, and the
+# sameness moved again, into two constructions no shape measured: an opening
+# "I like that ..." sentence praising a choice against what it replaced (2 of
+# 7: "... not only teachers'", "... instead of a list of five") and a closing
+# "Has someone ... yet?" question (2 of 7). Same disposition: nudge + report,
+# never a gate. PROXY, stated as a proxy:
+#  - like_that_open approximates "sentence 1 opens by praising something in the
+#    post". It fires when sentence 1 (not a question) STARTS with I + optional
+#    really / also / especially + like / liked / love / loved / appreciate /
+#    appreciated + that / how. The contrast ("not only", "instead of") is NOT
+#    required: the opener is the repeated part. It knowingly misses the same
+#    praise behind a lead-in ("Honestly, I like that ..."), in another frame
+#    ("I like the way ...", "I'm glad ...", "What I like is ..."), or after
+#    sentence 1, and fires on an opener that is empathy rather than praise
+#    ("I love how hard this must have been to write").
+#  - has_yet_close approximates "the closing question asks whether someone has
+#    done the thing yet". It fires on a final question that STARTS with has /
+#    have / had (after an optional and / so) and contains the word "yet". It
+#    knowingly misses the same ask in another frame ("Did anyone try it yet?",
+#    "Which teams have started yet?", "Has anyone tried it so far?") and fires
+#    on "yet" used as a conjunction ("Has the plan changed, yet kept its core?").
 RUN_SHAPE_SUPERLATIVES = frozenset({
     "most", "least", "first", "hardest", "toughest", "biggest", "best", "worst",
     "earliest", "often", "trickiest", "easiest", "fastest", "largest",
@@ -1045,6 +1068,10 @@ _RUN_SHAPE_INSIDER_RE = re.compile(
     r"heard|feel|feels|felt|notice|notices|noticed)\b")
 _RUN_SHAPE_KEEP_WISH_RE = re.compile(
     r"\b(?:want|wants|wanted|hope|hopes|hoping|wish|wishes)\b[^?]*\bkeep(?:s|ing)?\b")
+_RUN_SHAPE_LIKE_THAT_RE = re.compile(
+    r"^i\s+(?:really\s+|also\s+|especially\s+)?"
+    r"(?:like|liked|love|loved|appreciate|appreciated)\s+(?:that|how)\b")
+_RUN_SHAPE_HAS_YET_RE = re.compile(r"^(?:(?:and|so),?\s+)?(?:has|have|had)\b[^?]*\byet\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1074,6 +1101,11 @@ RUN_SHAPE_LABELS = {
                       'probably knew ...")'),
     "keep_wish_close": ('a closing question asking what the author would want or '
                         'hope others to keep doing or keep in mind'),
+    "like_that_open": ('an opening "I like that ..." / "I love how ..." sentence '
+                       'praising a choice in the post, often against what it replaced '
+                       '("not only ...", "instead of ...")'),
+    "has_yet_close": ('a closing question asking whether someone "has ... yet" '
+                      'done the thing the post describes'),
 }
 
 
@@ -1130,6 +1162,13 @@ def run_shapes(text: str) -> tuple[str, ...]:
         last = sents[-1].strip()
         if last.endswith("?") and _RUN_SHAPE_KEEP_WISH_RE.search(last.lower()):
             out.append("keep_wish_close")
+    if sents:
+        opener = sents[0].strip().lower()
+        if not opener.endswith("?") and _RUN_SHAPE_LIKE_THAT_RE.match(opener):
+            out.append("like_that_open")
+        closer = sents[-1].strip().lower()
+        if closer.endswith("?") and _RUN_SHAPE_HAS_YET_RE.match(closer):
+            out.append("has_yet_close")
     return tuple(out)
 
 
