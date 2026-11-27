@@ -991,6 +991,10 @@ def saturated_openers(prior_counts: dict[str, int],
 #    "probably" before a know / see / hear / feel / notice verb, anywhere in the
 #    comment. It knowingly misses "I imagine", "I suspect", "you likely see",
 #    and fires on a non-human subject ("the schedule probably saw fewer ...").
+#    [P130, 2026-11-27] Also fires on "my (best / own) hunch / guess is / was /
+#    would be" (3 live misses in the P128 run, QIDs 2764-2766, that P126 never
+#    counted). Still misses "I had a hunch", "my sense is", "I'd bet", and fires
+#    on an idiom ("my guess is as good as yours").
 #  - keep_wish_close approximates "the closing question asks what the author
 #    wants others to keep doing or keep in mind". It fires on a final question
 #    with want / hope / hoping / wish before "keep". It knowingly misses the same
@@ -1064,6 +1068,7 @@ _RUN_SHAPE_PARTICIPIAL_RE = re.compile(
     r"there|there['’]s)\b")
 _RUN_SHAPE_INSIDER_RE = re.compile(
     r"\bi(?:['’]d| would) guess\b"
+    r"|\bmy\s+(?:best\s+|own\s+)?(?:hunch|guess)\s+(?:is|was|would\s+be)\b"
     r"|\bprobably\s+(?:already\s+)?(?:see|sees|saw|seen|know|knows|knew|known|hear|hears|"
     r"heard|feel|feels|felt|notice|notices|noticed)\b")
 _RUN_SHAPE_KEEP_WISH_RE = re.compile(
@@ -1097,8 +1102,8 @@ RUN_SHAPE_LABELS = {
                             'restating the post ("Knowing ... asks for", "Bringing '
                             '... changes", "Pairing ... got me") before a verdict on it'),
     "insider_guess": ('a sentence guessing what the author or their people already '
-                      'know or see ("I\'d guess ...", "you probably see ...", "they '
-                      'probably knew ...")'),
+                      'know or see ("I\'d guess ...", "my hunch is ...", "you probably '
+                      'see ...", "they probably knew ...")'),
     "keep_wish_close": ('a closing question asking what the author would want or '
                         'hope others to keep doing or keep in mind'),
     "like_that_open": ('an opening "I like that ..." / "I love how ..." sentence '
