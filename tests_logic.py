@@ -6355,6 +6355,47 @@ check("P126: the labels exist, are negative descriptions, and the clause can nam
       and _srs({"gerund_subject_open": 1, "insider_guess": 1, "keep_wish_close": 1})
       == ["gerund_subject_open", "insider_guess", "keep_wish_close"])
 
+# [P130, 2026-11-27] insider_guess also counts "my hunch / guess is": the P128
+# live run (QIDs 2764-2766) used it 3 times and P126 counted 0 of them.
+_P130_PHONE = ("Classroom teachers are the other group a phone policy lands on every day. "
+               "My hunch is that a teacher who heard students make their case enforces the "
+               "result with more conviction. What part did teachers play?")
+_P130_COPLAN = ("I'm not sure yet what the principal's part looks like. Kate's team is "
+                "building capacity in both roles, so my guess is principals help plan too. "
+                "How are principals taking part right now?")
+_P130_PLC = ("You brought a practical list out of the meeting. My hunch is that if Copilot "
+             "gets a team to a first question sooner, teachers spend more of the hour on "
+             "teaching. What starter question did it pull?")
+check("P130: live 'My hunch is that' (QID 2764) hits insider_guess",
+      "insider_guess" in _rs(_P130_PHONE))
+check("P130: live mid-sentence 'so my guess is' (QID 2765) hits insider_guess",
+      "insider_guess" in _rs(_P130_COPLAN))
+check("P130: live 'My hunch is that if' (QID 2766) hits insider_guess",
+      "insider_guess" in _rs(_P130_PLC))
+check("P130: 'my best guess is' and 'my own hunch would be' hit insider_guess",
+      "insider_guess" in _rs("The plan is set. My best guess is the teams know it.")
+      and "insider_guess" in _rs("The plan is set. My own hunch would be that May "
+                                  "is harder."))
+check("P130: past tense 'my hunch was' hits insider_guess",
+      "insider_guess" in _rs("The plan is set. My hunch was that teams knew it."))
+check("P130: 'your guess is' / 'their hunch is' (not my) is NOT insider_guess",
+      "insider_guess" not in _rs("The plan is set. Your guess is right about May.")
+      and "insider_guess" not in _rs("The plan is set. Their hunch is that May is "
+                                      "harder."))
+check("P130: 'my hunch' with no is/was/would be is NOT insider_guess",
+      "insider_guess" not in _rs("The plan is set. That was my hunch going in."))
+check("P130: 'I had a hunch' is NOT insider_guess (proxy miss pinned)",
+      "insider_guess" not in _rs("The plan is set. I had a hunch the teams knew it."))
+check("P130: 'my sense is' is NOT insider_guess (proxy miss pinned)",
+      "insider_guess" not in _rs("The plan is set. My sense is the teams know it."))
+check("P130: idiom 'my guess is as good as yours' IS insider_guess (proxy misfire pinned)",
+      "insider_guess" in _rs("The plan is set. My guess is as good as yours on May."))
+check("P130: the insider_guess label names the hunch form (negative description)",
+      '"my hunch is ..."' in _RSL["insider_guess"]
+      and "guessing what the author" in _RSL["insider_guess"])
+check("P130: 'economy guess is' does not match 'my' inside a word",
+      "insider_guess" not in _rs("The plan is set. The economy guess is odd."))
+
 # 2h. [P127, 2026-11-27] The constructions the sameness moved to once P126 was
 #     live (QIDs 2748-2754): an opening "I like that ..." praise sentence (2 of
 #     7) and a closing "Has someone ... yet?" question (2 of 7).
