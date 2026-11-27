@@ -243,12 +243,15 @@ def advance_opening_move_rotation(rot: dict, produced: bool) -> None:
 # Hormozi part (2) already lists; the two endings are CONVERSATIONAL PURPOSE
 # AND VARIETY's "some should ask a question; some should make one observation
 # and stop" and A CLOSER IS OPTIONAL. The clause picks and points; code-only.
-# ONE CURSOR, two axes: contribution = n % 5, ending = n % 2 (coprime), so the
-# cursor runs mod 10 and every pairing appears once per cycle. 5 is coprime
+# ONE CURSOR, two axes: contribution = n % 3, ending = n % 2 (coprime), so the
+# cursor runs mod 6 and every pairing appears once per cycle. 3 is coprime
 # with P128's 7, so the contribution does not lockstep with the opening move.
-# Excluded from the five on purpose: "ask a genuine question" (that is the
+# [P132: was 5 contributions mod 10; see the P132 note below.]
+# Excluded from the list on purpose: "ask a genuine question" (that is the
 # ending axis), "celebrate a real accomplishment" (milestones are SHORT MODE),
-# "acknowledge a concrete detail" (P128's opening "detail" move already owns it).
+# "acknowledge a concrete detail" (P128's opening "detail" move already owns it),
+# and [P132] "express uncertainty" / "respectfully qualify" (the P128 opening
+# owns those too).
 # PRECEDENCE, stated in the clause: SHORT MODE wins outright; a requested P120
 # closer wins the ending (it requires a question). The cursor still advances:
 # the slot was spent, exactly as a P120 request spends its slot.
@@ -259,6 +262,22 @@ def advance_opening_move_rotation(rot: dict, produced: bool) -> None:
 # wording (mandated by the P120 clause, a Derek call), and cannot see whether
 # the model took the assignment.
 # P61-safe: abstract descriptions; the only quoted text is negative.
+#
+# [P132, 2026-11-28, measured] The P131 held run (run 45996521496, 8 comments,
+# QIDs 2779-2786) showed the sameness had moved INTO the two rotations' overlap.
+# uncertainty and qualification sat in BOTH lists (P128 opening and P129
+# contribution), so each kind landed on ~1/7 + 1/5 = 34% of comments, and one
+# comment drew uncertainty in both slots (2779). The doubt kinds realize as one
+# literal hedge (2779, 2784, 2786: a first-person "unsure / don't know where")
+# and the caveat kind as a two-setting contrast picked up again with "that
+# second" (2781, 2784, 2786). Same exclusion P129 already made for "detail":
+# the P128 opening owns uncertainty and qualification, so they leave this list.
+# Three contributions remain: 3 is coprime with the 2 endings (cursor runs mod
+# 6) and with P128's 7. connection is still in both lists, so next_middle_move
+# takes the comment's opening label and, on a match, gives the NEXT contribution
+# instead (pure; the cursor is untouched). PROXY: that skip can hand two
+# neighbouring comments the same contribution (~1/7 x 1/3 of slots); their
+# openings differ by construction, so this was preferred to a same-kind double.
 MIDDLE_MOVE_ROTATION_KEY = "middle_move_rotation"
 CONTRIBUTION_MOVES: tuple[tuple[str, str], ...] = (
     ("observation", "one observation of your own about how a specific part of the "
@@ -267,13 +286,6 @@ CONTRIBUTION_MOVES: tuple[tuple[str, str], ...] = (
                     "people already know, see or do"),
     ("connection", "one connection between an idea in the post and a related idea, "
                    "setting or group it touches, saying what the link adds"),
-    ("qualification", "one respectful qualification: accept the author's point and "
-                      "name one condition where it may need adjusting, tentatively, "
-                      "never as a correction"),
-    ("uncertainty", "one honest uncertainty, in the first person, about a specific "
-                    "part of the post and why it is open for you, not a hunch or "
-                    "guess about what the author or their people already know, see "
-                    "or do"),
     ("reconsider", "what the post made you reconsider: say plainly how one specific "
                    "point shifted your thinking, without a 'made me think' or "
                    "'reminded me' bridge"),
@@ -313,11 +325,17 @@ def load_middle_move_rotation(raw: dict | None) -> dict:
     return base
 
 
-def next_middle_move(rot: dict) -> tuple[tuple[str, str], tuple[str, str]]:
-    """PURE. The (contribution, ending) the NEXT generated comment is assigned."""
+def next_middle_move(rot: dict, opening_label: str | None = None
+                     ) -> tuple[tuple[str, str], tuple[str, str]]:
+    """PURE. The (contribution, ending) the NEXT generated comment is assigned.
+    [P132] When the comment's P128 opening move has the same label as the
+    contribution, the next contribution is given instead, so one comment never
+    gets the same kind twice. The cursor is not touched."""
     n = rot["next"]
-    return (CONTRIBUTION_MOVES[n % len(CONTRIBUTION_MOVES)],
-            ENDING_FORMS[n % len(ENDING_FORMS)])
+    k = n % len(CONTRIBUTION_MOVES)
+    if opening_label is not None and CONTRIBUTION_MOVES[k][0] == opening_label:
+        k = (k + 1) % len(CONTRIBUTION_MOVES)
+    return (CONTRIBUTION_MOVES[k], ENDING_FORMS[n % len(ENDING_FORMS)])
 
 
 def advance_middle_move_rotation(rot: dict, produced: bool) -> None:
@@ -932,7 +950,9 @@ def generate_comments(rows: list[dict], cfg: Config,
         if opening_move is not None and "opening_move" in _generate_one.__code__.co_varnames:
             generation_kwargs["opening_move"] = opening_move
         # [P129] Code-assigned contribution + ending, same seam convention.
-        middle_move = (next_middle_move(middle_rotation)
+        # [P132] The opening's label is passed so the two slots never match.
+        middle_move = (next_middle_move(middle_rotation,
+                                        opening_move[0] if opening_move else None)
                        if middle_rotation is not None else None)
         if middle_move is not None and "middle_move" in _generate_one.__code__.co_varnames:
             generation_kwargs["middle_move"] = middle_move

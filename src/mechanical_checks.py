@@ -1023,6 +1023,31 @@ def saturated_openers(prior_counts: dict[str, int],
 #    knowingly misses the same ask in another frame ("Did anyone try it yet?",
 #    "Which teams have started yet?", "Has anyone tried it so far?") and fires
 #    on "yet" used as a conjunction ("Has the plan changed, yet kept its core?").
+#
+# [P132, 2026-11-28] With P128/P129 live (P131 held run 45996521496, 8
+# comments, QIDs 2779-2786) two constructions repeated that no shape measured:
+# a first-person hedge naming what the writer is unsure of (3 of 8: 2779, 2784,
+# 2786) and a "that second ..." callback to the latter of two things just
+# named (3 of 8: 2781, 2784, 2786). The structural cause (uncertainty and
+# qualification assigned in both P128 and P129 slots) is fixed in
+# src/generation.py; these two shapes are the nudge + report half. Never a
+# gate. PROXY, stated as a proxy:
+#  - unsure_hedge approximates "a sentence hedges by naming what I am unsure
+#    of". It fires anywhere on I'm / I am (+ still / honestly) + not sure / not
+#    certain / unsure / uncertain, and on I don't / do not (+ really) know +
+#    where / how / whether / what / which / when / if / why. It knowingly
+#    misses "it's not clear to me", "I can't tell", "I wonder", "I don't have
+#    a clear picture" (2784's second hedge), and fires on a disagreement
+#    softener ("I'm not sure I agree").
+#  - that_second_callback approximates "a later sentence points back to the
+#    second of two things with 'that second' instead of naming it". It fires
+#    on "that second" anywhere except "at that second" (time). It knowingly
+#    misses "the latter", "the second one", "those teams" (2783's callback),
+#    and fires on a plain ordinal ("that second visit in May").
+# The "probably differs in A vs B" contrast (2781, 2783) got NO shape on
+# purpose: banning a tentative word moves the sameness (the P122-P127
+# lesson). Taking qualification out of the P129 middle removes the second slot
+# that produced it.
 RUN_SHAPE_SUPERLATIVES = frozenset({
     "most", "least", "first", "hardest", "toughest", "biggest", "best", "worst",
     "earliest", "often", "trickiest", "easiest", "fastest", "largest",
@@ -1077,6 +1102,12 @@ _RUN_SHAPE_LIKE_THAT_RE = re.compile(
     r"^i\s+(?:really\s+|also\s+|especially\s+)?"
     r"(?:like|liked|love|loved|appreciate|appreciated)\s+(?:that|how)\b")
 _RUN_SHAPE_HAS_YET_RE = re.compile(r"^(?:(?:and|so),?\s+)?(?:has|have|had)\b[^?]*\byet\b")
+_RUN_SHAPE_UNSURE_RE = re.compile(
+    r"\bi(?:['’]m| am)\s+(?:still\s+|honestly\s+)?"
+    r"(?:not\s+sure|not\s+certain|unsure|uncertain)\b"
+    r"|\bi\s+(?:don['’]t|do\s+not)\s+(?:really\s+)?know\s+"
+    r"(?:where|how|whether|what|which|when|if|why)\b")
+_RUN_SHAPE_THAT_SECOND_RE = re.compile(r"(?<!\bat )\bthat\s+second\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1111,6 +1142,11 @@ RUN_SHAPE_LABELS = {
                        '("not only ...", "instead of ...")'),
     "has_yet_close": ('a closing question asking whether someone "has ... yet" '
                       'done the thing the post describes'),
+    "unsure_hedge": ('a first-person hedge naming what you are unsure of ("I\'m '
+                     'unsure where ...", "I don\'t know how ...", "Where I\'m unsure '
+                     'is ...")'),
+    "that_second_callback": ('a "that second ..." callback pointing back to the latter '
+                             'of two things named earlier instead of naming it again'),
 }
 
 
@@ -1174,6 +1210,10 @@ def run_shapes(text: str) -> tuple[str, ...]:
         closer = sents[-1].strip().lower()
         if closer.endswith("?") and _RUN_SHAPE_HAS_YET_RE.match(closer):
             out.append("has_yet_close")
+    if _RUN_SHAPE_UNSURE_RE.search(body):
+        out.append("unsure_hedge")
+    if _RUN_SHAPE_THAT_SECOND_RE.search(body):
+        out.append("that_second_callback")
     return tuple(out)
 
 

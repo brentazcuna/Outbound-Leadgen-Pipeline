@@ -5348,15 +5348,16 @@ check("P128 run(): a cursor SAVE failure never fails the cycle", *_ok128)
 
 # --- P129: code-assigned contribution + ending, rotated across runs ----------
 # P128's fix applied past sentence 1: one Hormozi part (2) mode and one ending
-# form per comment, from a single Config cursor that runs mod 10.
+# form per comment, from a single Config cursor that runs mod 6 (mod 10 before
+# P132 removed uncertainty and qualification, which P128's openings own).
 import math as _math129
 import re as _re129
 import pathlib as _pl129
 _CM = _gen217.CONTRIBUTION_MOVES
 _EF = _gen217.ENDING_FORMS
 _lmm = _gen217.load_middle_move_rotation
-check("P129: five distinct contribution moves and two ending forms",
-      len(_CM) == 5 and len({m[0] for m in _CM}) == 5
+check("P129/P132: three distinct contribution moves and two ending forms",
+      len(_CM) == 3 and len({m[0] for m in _CM}) == 3
       and [e[0] for e in _EF] == ["question", "statement"], [m[0] for m in _CM])
 check("P129: the contribution count is coprime with P128's seven opening moves",
       _math129.gcd(len(_CM), len(_gen217.OPENING_MOVES)) == 1
@@ -5370,18 +5371,18 @@ check("P129: load of a non-int cursor falls back to 0",
       _lmm({"middle_move_rotation": '{"next": "x"}'}) == {"next": 0})
 check("P129: load of a negative cursor clamps to 0",
       _lmm({"middle_move_rotation": '{"next": -4}'}) == {"next": 0})
-check("P129: load of an out-of-range cursor wraps (13 -> 3)",
-      _lmm({"middle_move_rotation": '{"next": 13}'}) == {"next": 3})
+check("P129/P132: load of an out-of-range cursor wraps (13 -> 1, mod 6)",
+      _lmm({"middle_move_rotation": '{"next": 13}'}) == {"next": 1})
 check("P129: load round-trips a saved cursor",
-      _lmm({"middle_move_rotation": _json128.dumps({"next": 7})}) == {"next": 7})
+      _lmm({"middle_move_rotation": _json128.dumps({"next": 5})}) == {"next": 5})
 _r129 = {"next": 0}
 _seq129 = []
-for _ in range(11):
+for _ in range(7):
     _m = _gen217.next_middle_move(_r129)
     _seq129.append((_m[0][0], _m[1][0]))
     _gen217.advance_middle_move_rotation(_r129, True)
-check("P129: ten produced comments get all ten contribution/ending pairs, then it wraps",
-      len(set(_seq129[:10])) == 10 and _seq129[10] == _seq129[0], _seq129)
+check("P129/P132: six produced comments get all six contribution/ending pairs, then it wraps",
+      len(set(_seq129[:6])) == 6 and _seq129[6] == _seq129[0], _seq129)
 check("P129: consecutive comments never share a contribution or an ending",
       all(a[0] != b[0] and a[1] != b[1] for a, b in zip(_seq129, _seq129[1:])), _seq129)
 _r129 = {"next": 4}
@@ -5399,9 +5400,10 @@ def _p129_quoted(d):
 check("P129: no contribution or ending quotes positive text (P61)",
       not any(_p129_quoted(d) for _, d in _CM + _EF),
       [d for _, d in _CM + _EF if _p129_quoted(d)])
-check("P129: the observation and uncertainty moves steer away from the insider guess",
-      all("not a hunch or guess about what the author or their people already know"
-          in d for k, d in _CM if k in ("observation", "uncertainty")))
+check("P129/P132: the observation move steers away from the insider guess",
+      any(k == "observation" for k, _ in _CM)
+      and all("not a hunch or guess about what the author or their people already know"
+              in d for k, d in _CM if k == "observation"))
 _gs129 = (_pl129.Path(__file__).parent / "prompts" / "generation_system.md").read_text(encoding="utf-8")
 check("P129: the clause points only at lists generation_system.md already states",
       all(h in _gen217.MIDDLE_MOVE_CLAUSE and h in _gs129
@@ -5427,13 +5429,13 @@ try:
             return script.pop(0) if script else {"comment": _P56_GOOD}
         return f
     _p129_ok = {"comment": _P56_GOOD}
-    _MM3 = (_CM[3], _EF[1])
+    _MM3 = (_CM[2], _EF[1])
     _gen217.complete_json = _p129_cj([dict(_p129_ok)])
     _gen217._generate_one("GENSYS", _srow("https://x/p129-a"), 2, {}, {}, 10 ** 6, [],
                           middle_move=_MM3)
     check("P129: an assigned pair puts the CONTRIBUTION AND ENDING clause in the first prompt",
           bool(_p129_users) and "CONTRIBUTION AND ENDING FOR THIS COMMENT" in _p129_users[0]
-          and _CM[3][1] in _p129_users[0] and _EF[1][1] in _p129_users[0],
+          and _CM[2][1] in _p129_users[0] and _EF[1][1] in _p129_users[0],
           _p129_users[0][-500:] if _p129_users else "")
     _p129_users.clear()
     _gen217.complete_json = _p129_cj([dict(_p129_ok)])
@@ -5468,7 +5470,7 @@ try:
           _rot129 == {"next": 2}, _rot129)
     check("P129 wiring: family_note names the assigned pairs and the long-run next",
           "P129 MIDDLE MOVES (assigned, never gated): observation/question, "
-          "connection/statement; long-run next qualification/question" in _fam9, _fam9)
+          "connection/statement; long-run next reconsider/question" in _fam9, _fam9)
     # A drop keeps its pair for the next row.
     _p129_users.clear()
     _rot129 = {"next": 0}
@@ -5526,7 +5528,7 @@ def _p129_run(cfg, set_value):
 
 
 _saved129 = []
-_p129_run(_Cfg128(raw={"middle_move_rotation": '{"next": 9}', "p120_enabled": "FALSE"}),
+_p129_run(_Cfg128(raw={"middle_move_rotation": '{"next": 5}', "p120_enabled": "FALSE"}),
           lambda k, v, note="": _saved129.append((k, v)))
 check("P129 run(): ON -> the advanced cursor is saved to Config middle_move_rotation",
       _saved129 == [("middle_move_rotation", '{"next": 0}')], _saved129)
@@ -5548,6 +5550,77 @@ try:
 except Exception as exc:
     _ok129 = (False, f"run raised {type(exc).__name__}: {exc}")
 check("P129 run(): a cursor SAVE failure never fails the cycle", *_ok129)
+
+# --- P132: the P128/P129 rotations no longer overlap -------------------------
+# Held run 45996521496 (QIDs 2779-2786): uncertainty and qualification sat in
+# BOTH rotations, and 2779 drew uncertainty twice. They leave the contribution
+# list; connection (still in both) is skipped when the opening already has it.
+_OM132 = [m[0] for m in _gen217.OPENING_MOVES]
+_CM132 = [m[0] for m in _CM]
+check("P132: the contribution labels are observation, connection, reconsider",
+      _CM132 == ["observation", "connection", "reconsider"], _CM132)
+check("P132: uncertainty and qualification are gone from the contribution list",
+      "uncertainty" not in _CM132 and "qualification" not in _CM132
+      and not any("uncertain" in d or "qualif" in d for _, d in _CM), _CM132)
+check("P132: connection is the only contribution label P128's openings share",
+      set(_CM132) & set(_OM132) == {"connection"}, set(_CM132) & set(_OM132))
+check("P132: MIDDLE_MOVE_CYCLE is 3 contributions x 2 endings = 6",
+      _gen217.MIDDLE_MOVE_CYCLE == 6, _gen217.MIDDLE_MOVE_CYCLE)
+check("P132: 3 is coprime with P128's 7 openings and the 2 endings",
+      _math129.gcd(3, len(_gen217.OPENING_MOVES)) == 1 and _math129.gcd(3, len(_EF)) == 1)
+_r132 = {"next": 1}
+_mm132 = _gen217.next_middle_move(_r132, "connection")
+check("P132: a connection opening is given the NEXT contribution (reconsider)",
+      _mm132[0][0] == "reconsider", _mm132)
+check("P132: the skip keeps the cursor's ending", _mm132[1][0] == "statement", _mm132)
+check("P132: the skip never touches the cursor", _r132 == {"next": 1}, _r132)
+check("P132: with no opening label the cursor's own contribution is given",
+      _gen217.next_middle_move(_r132)[0][0] == "connection")
+check("P132: a non-matching opening label changes nothing",
+      _gen217.next_middle_move(_r132, "detail") == _gen217.next_middle_move(_r132))
+_sweep132 = [(o, n, _gen217.next_middle_move({"next": n}, o)[0][0])
+             for o in _OM132 for n in range(_gen217.MIDDLE_MOVE_CYCLE)]
+check("P132: no opening x cursor pair ever gets the same kind in both slots",
+      len(_sweep132) == 42 and all(o != c for o, _, c in _sweep132),
+      [x for x in _sweep132 if x[0] == x[2]])
+_o_cm132 = _gen217.CONTRIBUTION_MOVES
+try:
+    # Put connection LAST so a skip has to wrap to index 0.
+    _gen217.CONTRIBUTION_MOVES = (_CM[0], _CM[2], _CM[1])
+    _wrap132 = _gen217.next_middle_move({"next": 2}, "connection")[0][0]
+finally:
+    _gen217.CONTRIBUTION_MOVES = _o_cm132
+check("P132: a skip from the last contribution wraps to the first",
+      _wrap132 == "observation", _wrap132)
+
+_o_p132 = _gen217.complete_json
+try:
+    _p132_users = []
+
+    def _p132_cj(s, u, max_tokens=2000):
+        _p132_users.append(u)
+        return {"comment": _P56_GOOD}
+    _gen217.complete_json = _p132_cj
+    _orot132 = {"next": _OM132.index("connection")}
+    _mrot132 = {"next": 1}   # CONTRIBUTION_MOVES[1] = connection, ending statement
+    _e132, _d132, _m132, _p132, _fam132, _v132 = _gen217.generate_comments(
+        [_srow("https://x/p132-1")], _p129_cfg,
+        opening_rotation=_orot132, middle_rotation=_mrot132)
+    _mp132 = [u for u in _p132_users if "CONTRIBUTION AND ENDING FOR THIS COMMENT" in u]
+    check("P132 wiring: the row is accepted with both clauses in its prompt",
+          len(_e132) == 1 and bool(_mp132) and "OPENING MOVE FOR THIS COMMENT" in _mp132[0],
+          f"{_d132} {_fam132}")
+    check("P132 wiring: a connection opening gets the reconsider contribution, not connection",
+          bool(_mp132) and _CM[2][1] in _mp132[0] and _CM[1][1] not in _mp132[0],
+          _mp132[0][-900:] if _mp132 else "")
+    check("P132 wiring: the family note records the contribution actually assigned",
+          "P129 MIDDLE MOVES (assigned, never gated): reconsider/statement; "
+          "long-run next reconsider/question" in _fam132, _fam132)
+    check("P132 wiring: both cursors still advance by exactly one",
+          _orot132 == {"next": _OM132.index("connection") + 1} and _mrot132 == {"next": 2},
+          (_orot132, _mrot132))
+finally:
+    _gen217.complete_json = _o_p132
 
 # --- stop-slop: report-only intensifier-adverb flags (slop_flags) ------------
 # REPORT-ONLY, same contract as rule5_flags: these never gate, so the paired
@@ -6594,6 +6667,90 @@ check("P127: the labels exist, are negative descriptions, and the clause can nam
       and "has ... yet" in _RSL["has_yet_close"]
       and _srs({"like_that_open": 1, "has_yet_close": 1})
       == ["like_that_open", "has_yet_close"])
+
+# P132: unsure_hedge + that_second_callback (held run 45996521496, QIDs 2779-2786).
+_T2779 = ("I don't know where a story about what works crosses from helpful into "
+          "oversimplified, especially for someone in their first year of teaching. Your "
+          "kindergarten teachers sound like they hold a clear plan and still keep a second "
+          "and third way ready for the kid it misses.")
+_T2781 = ("Co-planning around content and language probably looks a little different in a "
+          "school where a Multilingual Specialist is down the hall every week than in one "
+          "where the specialist splits time across several buildings. In that second school, "
+          "the co-planned lesson is what stays behind.")
+_T2783 = ("A few anonymized responses against one learning target probably means the Sort "
+          "step fits in the first ten minutes of a PLC. The Pivot step might need a little "
+          "more room on a vertical team or one with singleton teachers. On those teams one "
+          "shared move could turn into a few related ones.")
+_T2784 = ("How does a school know in an ordinary week that a particular student is known by "
+          "at least one adult? I like that your session puts student data and relationships "
+          "in the same room. Where I'm unsure is how that second piece reaches a principal. "
+          "Achievement data shows up in a report.")
+_T2786 = ("I'm unsure where the difference in help shows up first when every student can "
+          "open the same AI tool at home. A lot of it seems to sit in the follow-up. For "
+          "students with IEPs, that second adult voice is often doing the work of the "
+          "accommodation.")
+check("P132: live 2779 'I don't know where' is an unsure_hedge",
+      "unsure_hedge" in _rs(_T2779) and "that_second_callback" not in _rs(_T2779), _rs(_T2779))
+check("P132: live 2784 'Where I'm unsure is' is an unsure_hedge AND a that_second_callback",
+      "unsure_hedge" in _rs(_T2784) and "that_second_callback" in _rs(_T2784), _rs(_T2784))
+check("P132: live 2786 'I'm unsure where' is an unsure_hedge AND a that_second_callback",
+      "unsure_hedge" in _rs(_T2786) and "that_second_callback" in _rs(_T2786), _rs(_T2786))
+check("P132: live 2781 'In that second school' is a that_second_callback, no hedge",
+      "that_second_callback" in _rs(_T2781) and "unsure_hedge" not in _rs(_T2781), _rs(_T2781))
+check("P132: live 2783 'On those teams' callback is a stated MISS (pinned)",
+      "that_second_callback" not in _rs(_T2783) and "unsure_hedge" not in _rs(_T2783),
+      _rs(_T2783))
+check("P132: unsure_hedge variants: I am not sure / not certain / still unsure / uncertain",
+      all("unsure_hedge" in _rs(t) for t in (
+          "The plan is set. I am not sure how it scales.",
+          "The plan is set. I'm not certain it holds in May.",
+          "The plan is set. I'm still unsure about the May visits.",
+          "The plan is set. I am honestly uncertain about May.")))
+check("P132: unsure_hedge variants: I do not / don't really know + wh-word",
+      all("unsure_hedge" in _rs(t) for t in (
+          "The plan is set. I do not know whether it scales.",
+          "The plan is set. I don't really know how it scales.",
+          "The plan is set. I don't know which team goes first.",
+          "The plan is set. I don't know if it scales.")))
+check("P132: unsure_hedge matches curly apostrophes and capitals",
+      "unsure_hedge" in _rs("The plan is set. I’m unsure where it goes.")
+      and "unsure_hedge" in _rs("The plan is set. I don’t know how it scales.")
+      and "unsure_hedge" in _rs("WHERE I'M UNSURE IS MAY. The plan is set."))
+check("P132: certainty and a non-wh 'don't know' are NOT unsure_hedge",
+      "unsure_hedge" not in _rs("I know where it is. I'm sure the plan holds.")
+      and "unsure_hedge" not in _rs("The plan is set. I don't know him well.")
+      and "unsure_hedge" not in _rs("The plan is set. They are unsure where it goes."))
+check("P132: 'uncertainty' as a noun is NOT unsure_hedge (word boundary)",
+      "unsure_hedge" not in _rs("The plan is set. I am uncertainty-averse by habit."))
+check("P132: unsure_hedge pinned misses (it's not clear to me, I can't tell, I wonder)",
+      all("unsure_hedge" not in _rs(t) for t in (
+          "The plan is set. It's not clear to me where it goes.",
+          "The plan is set. I can't tell how it scales.",
+          "The plan is set. I wonder where it goes.",
+          "The plan is set. I don't have a clear picture of May.")))
+check("P132: disagreement softener 'I'm not sure I agree' fires (proxy misfire pinned)",
+      "unsure_hedge" in _rs("The plan is set. I'm not sure I agree with May."))
+check("P132: 'at that second' (time) is NOT a that_second_callback",
+      "that_second_callback" not in _rs("At that second the bell rang. The plan held."))
+check("P132: that_second_callback pinned misses (the latter, the second one, look at that second)",
+      all("that_second_callback" not in _rs(t) for t in (
+          "Two schools tried it. The latter kept the plan.",
+          "Two schools tried it. The second one kept the plan.",
+          "Two charts are here. Look at that second chart.")))
+check("P132: a plain ordinal 'that second visit' fires (proxy misfire pinned)",
+      "that_second_callback" in _rs("The plan is set. That second visit in May matters."))
+check("P132: 'that seconded' / 'thatsecond' are NOT a that_second_callback (word boundary)",
+      "that_second_callback" not in _rs("The board voted on the motion that seconded it. Done.")
+      and "that_second_callback" not in _rs("The plan is set. thatsecond is a typo."))
+check("P132: the new shapes are appended LAST in label order",
+      list(_RSL)[-2:] == ["unsure_hedge", "that_second_callback"], list(_RSL)[-4:])
+check("P132: the labels exist, describe the construction, and the clause can name them",
+      "unsure" in _RSL["unsure_hedge"] and "that second" in _RSL["that_second_callback"]
+      and _srs({"unsure_hedge": 1, "that_second_callback": 1})
+      == ["unsure_hedge", "that_second_callback"]
+      and _srs({"unsure_hedge": 0}) == [])
+check("P132: a two-shape live comment reports them in label order",
+      _rs(_T2786)[-2:] == ("unsure_hedge", "that_second_callback"), _rs(_T2786))
 
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",
