@@ -202,6 +202,36 @@ def main() -> int:
             shared[" ".join(g)] += 1
     for g, c in shared.most_common(25):
         print(f"  {c:3}  {g}")
+
+    # 5. birthday check: in a window of W consecutive comments, how often does
+    #    SOME shape repeat (>=2), observed vs the same comments shuffled? If the
+    #    two match, a "repeated construction in this batch" is base-rate chance,
+    #    not propagation, and banning it only moves the repeat elsewhere.
+    import random
+    rng = random.Random(7)
+    print("\n5. ANY SHAPE/OPENER REPEATED IN W CONSECUTIVE COMMENTS, observed vs shuffled (post era, last 600)")
+    post = [i for i in range(len(rows)) if era(i) == "post"][-600:]
+    shp = [{f for f in feats[i] if f.startswith("shape:")} for i in post]
+    opn = [{f for f in feats[i] if f.startswith("open:")} for i in post]
+    def rep_rate(seq, w):
+        hit = tot = 0
+        for k in range(0, len(seq) - w + 1, w):
+            c = Counter(f for s_ in seq[k:k + w] for f in s_)
+            tot += 1
+            hit += any(v >= 2 for v in c.values())
+        return hit / max(tot, 1)
+    for w in (5, 7, 10):
+        for name, seq in (("shape", shp), ("opener", opn)):
+            obs = rep_rate(seq, w)
+            sims = []
+            for _ in range(200):
+                q = seq[:]
+                rng.shuffle(q)
+                sims.append(rep_rate(q, w))
+            print(f"  W={w:2} {name:6} observed {obs:6.1%}  shuffled {sum(sims) / len(sims):6.1%}")
+    prev_s = Counter(f for s_ in shp for f in s_)
+    print("  shape prevalence (post, last 600): " + ", ".join(
+        f"{k[6:]} {v / len(shp):.0%}" for k, v in prev_s.most_common(12)))
     return 0
 
 
