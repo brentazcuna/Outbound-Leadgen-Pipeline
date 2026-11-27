@@ -50,13 +50,16 @@ def _setup(*, argv, eligible, fm1, breaker, gen_called, inflight=frozenset()):
     R.generation.parse_date = lambda s: FUTURE if s else None  # manual-split fallback
     R.config_mod.load = lambda: _Cfg(breaker=breaker)
 
-    def _gen_run(cfg, limit=None):
+    def _gen_run(cfg, limit=None, hold_note=""):
         gen_called[0] = True
         # Element 1 records the limit main() forwarded, so a test can assert the
         # flag actually reaches generation rather than only being parsed. A
         # 1-element list still works (older call sites); index 1 is optional.
+        # Element 2 (optional) records the P131 hold_note the same way.
         if len(gen_called) > 1:
             gen_called[1] = limit
+        if len(gen_called) > 2:
+            gen_called[2] = hold_note
         return {"candidates": 1, "expired_skipped": 0, "expired_marked": 0,
                 "gist_flagged": 0, "held_back": 0, "generated": 1,
                 "dropped": [], "queued": 1, "mirror_exceptions": [],
@@ -164,6 +167,35 @@ for _label, _needle in (("vp_note", "VP1 x3, VP7 x1"),
                         ("p36_note", "P36 note here")):
     check(f"S9 {_label} reaches stdout", _needle in _out,
           f"missing from {len(_out)} chars of output")
+
+# S10 -- P131 --hold. A held run writes every queue row already terminal for
+# the poster, so live wording tests never reach LinkedIn. The flag must reach
+# generation.run(), and without it nothing is held (the default stays a normal
+# postable run).
+from src.generation import check_hold_note as _chk
+check("S10 no --hold -> blank hold", R.parse_hold(["run_stage3_5.py", "--live"]) == "")
+_h = R.parse_hold(["run_stage3_5.py", "--live", "--hold"])
+check("S10 --hold -> dated 'Skipped: test hold (no post) DATE'",
+      _h == f"Skipped: test hold (no post) {date.today().isoformat()}", _h)
+try:
+    _chk(_h)
+    check("S10 the --hold value passes generation.check_hold_note", True)
+except ValueError as _e:
+    check("S10 the --hold value passes generation.check_hold_note", False, str(_e))
+gen = [False, "unset", "unset"]
+_setup(argv=["run_stage3_5.py", "--live", "--limit", "8", "--hold"], eligible=[_row("u1")],
+       fm1=False, breaker="", gen_called=gen)
+with _ctx.redirect_stdout(_io.StringIO()):
+    _rc = R.main()
+check("S10 --live --limit 8 --hold -> exit 0", _rc == 0, str(_rc))
+check("S10 hold is FORWARDED to generation.run()", gen[2] == _h, repr(gen[2]))
+check("S10 limit still forwarded alongside --hold", gen[1] == 8, str(gen[1]))
+gen = [False, "unset", "unset"]
+_setup(argv=["run_stage3_5.py", "--live"], eligible=[_row("u1")],
+       fm1=False, breaker="", gen_called=gen)
+with _ctx.redirect_stdout(_io.StringIO()):
+    R.main()
+check("S10 no --hold -> generation.run() receives a blank hold", gen[2] == "", repr(gen[2]))
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

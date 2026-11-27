@@ -2227,7 +2227,7 @@ try:
         "gist_flagged": 0, "inflight_skipped": [], "fm1_halted": False, "fm1_detail": ""})
     _gen.mark_expired = lambda rows: _lim_seen.setdefault("expired", len(rows)) or len(rows)
     _gen.read_prior_closers = lambda: ({}, [])
-    _gen.write_queue = lambda entries, cfg: len(entries)
+    _gen.write_queue = lambda entries, cfg, hold_note="": len(entries)
 
     # Deliberately NOT _Cfg: that name is not bound until line ~2551, and when
     # it is, it is rebound to a local stub. cfg is only forwarded to the two
@@ -2280,6 +2280,116 @@ finally:
     (_gen.eligible_funnel, _gen.mark_expired, _gen.read_prior_closers,
      _gen.generate_comments, _gen.write_queue, sheets.verify_schemas) = _o_lim
 
+# --- P131 [2026-11-27]: test-hold. A live Stages 3-5 test run can write its
+# queue rows ALREADY held: Posted_Status is born "Skipped: <reason>", which the
+# poster never picks (ledger.eligible needs a blank status), the cap never
+# counts (counts_as_posted needs "Posted" or evidence) and B2 never reads (only
+# "Failed:" feeds it). Born held at append time, so there is no window in
+# which the hourly poster can see the row unheld. Default stays blank.
+from src.ledger import Ledger as _P131Ledger, counts_as_posted as _p131_counts
+_P131_HOLD = "Skipped: test hold (no post) 2026-11-27"
+_p131_entries = [_entry(10, "u1"), _entry(25, "u2", "v2_patched0")]
+_p131_plain = _gen._plan_queue_rows(_p131_entries, 41, "2026-07-22")
+_p131_held = _gen._plan_queue_rows(_p131_entries, 41, "2026-07-22", _P131_HOLD)
+check("P131: Posted_Status / Posted_At sit at index 20 / 21",
+      _QCOLS[20] == "Posted_Status" and _QCOLS[21] == "Posted_At", str(_QCOLS[20:22]))
+check("P131: no hold -> Posted_Status and Posted_At born blank (default unchanged)",
+      all(r[20] == "" and r[21] == "" for r in _p131_plain), str([r[20] for r in _p131_plain]))
+check("P131: hold -> every row's Posted_Status is the hold text",
+      all(r[20] == _P131_HOLD for r in _p131_held), str([r[20] for r in _p131_held]))
+check("P131: hold never stamps Posted_At (no post happened)",
+      all(r[21] == "" for r in _p131_held), str([r[21] for r in _p131_held]))
+check("P131: hold changes ONLY Posted_Status; width and every other cell unchanged",
+      all(len(h) == len(p) == len(_QCOLS)
+          and [c for i, c in enumerate(h) if i != 20] == [c for i, c in enumerate(p) if i != 20]
+          for h, p in zip(_p131_held, _p131_plain)))
+_p131_led = _P131Ledger.from_rows([], "acct")
+_p131_hd = dict(zip(_QCOLS, _p131_held[0]))
+_p131_pd = dict(zip(_QCOLS, _p131_plain[0]))
+check("P131: a held row is NOT a posting candidate (ledger.eligible)",
+      _p131_led.eligible(_p131_hd) is False)
+check("P131: an unheld row still IS a posting candidate (the hold is what blocks)",
+      _p131_led.eligible(_p131_pd) is True)
+check("P131: a held row never counts as posted (cap untouched)",
+      _p131_counts(_p131_hd) is False)
+for _ok in ("", "Skipped: test hold", _P131_HOLD):
+    try:
+        _gen.check_hold_note(_ok)
+        check(f"P131: check_hold_note accepts {_ok!r}", True)
+    except ValueError as _e:
+        check(f"P131: check_hold_note accepts {_ok!r}", False, str(_e))
+for _bad in ("Posted", "posting", "Failed: x", "Skipped: ", "Skipped:   ",
+             "skipped: lower", "test hold", " Skipped: lead space"):
+    try:
+        _gen.check_hold_note(_bad)
+        check(f"P131: check_hold_note refuses {_bad!r}", False, "accepted")
+    except ValueError:
+        check(f"P131: check_hold_note refuses {_bad!r}", True)
+try:
+    _gen._plan_queue_rows(_p131_entries, 41, "2026-07-22", "Posted")
+    check("P131: _plan_queue_rows refuses a non-Skipped hold", False, "built rows")
+except ValueError:
+    check("P131: _plan_queue_rows refuses a non-Skipped hold", True)
+
+_p131_app = {}
+_o_p131w = (sheets.verify_header, sheets.append_rows, sheets.batch_update_values, _gen.next_queue_id)
+sheets.verify_header = lambda tab, cols: None
+sheets.append_rows = lambda tab, rows, expected_width: (_p131_app.setdefault("rows", rows), len(rows))[1]
+sheets.batch_update_values = lambda data, **kw: {"totalUpdatedCells": len(data)}
+_gen.next_queue_id = lambda: 41
+try:
+    _gen.write_queue(_p131_entries, None, _P131_HOLD)
+    check("P131: write_queue appends rows carrying the hold",
+          [r[20] for r in _p131_app.get("rows", [])] == [_P131_HOLD, _P131_HOLD],
+          str([r[20] for r in _p131_app.get("rows", [])]))
+    _p131_app.clear()
+    _gen.write_queue(_p131_entries, None)
+    check("P131: write_queue without a hold appends blank Posted_Status",
+          [r[20] for r in _p131_app.get("rows", [])] == ["", ""],
+          str([r[20] for r in _p131_app.get("rows", [])]))
+finally:
+    sheets.verify_header, sheets.append_rows, sheets.batch_update_values, _gen.next_queue_id = _o_p131w
+
+_o_p131r = (_gen.eligible_funnel, _gen.mark_expired, _gen.read_prior_closers,
+            _gen.generate_comments, _gen.write_queue, sheets.verify_schemas)
+_p131_seen = {"schemas": 0, "funnel": 0}
+try:
+    sheets.verify_schemas = lambda *s: _p131_seen.update(schemas=_p131_seen["schemas"] + 1)
+    def _p131_funnel(catch_fm1=False):
+        _p131_seen["funnel"] += 1
+        return ([_srow("https://x/h1"), _srow("https://x/h2")], {
+            "candidates": 2, "expired_skipped": 0, "expired_rows": [],
+            "gist_flagged": 0, "inflight_skipped": [], "fm1_halted": False, "fm1_detail": ""})
+    _gen.eligible_funnel = _p131_funnel
+    _gen.mark_expired = lambda rows: 0
+    _gen.read_prior_closers = lambda: ({}, [])
+    _gen.generate_comments = lambda workable, cfg, pc, pt: (list(workable), [], [], "", "", "")
+    def _p131_wq(entries, cfg, hold_note=""):
+        _p131_seen["hold"] = hold_note
+        return len(entries)
+    _gen.write_queue = _p131_wq
+
+    class _P131Cfg:
+        pass
+    _gen.run(_P131Cfg(), hold_note=_P131_HOLD)
+    check("P131: run(hold_note=...) forwards the hold to write_queue",
+          _p131_seen.get("hold") == _P131_HOLD, str(_p131_seen.get("hold")))
+    _gen.run(_P131Cfg())
+    check("P131: run() without a hold forwards blank (default unchanged)",
+          _p131_seen.get("hold") == "", repr(_p131_seen.get("hold")))
+    _p131_seen.update(schemas=0, funnel=0, hold="unset")
+    try:
+        _gen.run(_P131Cfg(), hold_note="Posted")
+        check("P131: run() refuses a bad hold", False, "ran")
+    except ValueError:
+        check("P131: run() refuses a bad hold", True)
+    check("P131: a bad hold is refused BEFORE any sheet read or generation",
+          _p131_seen["schemas"] == 0 and _p131_seen["funnel"] == 0 and _p131_seen["hold"] == "unset",
+          str(_p131_seen))
+finally:
+    (_gen.eligible_funnel, _gen.mark_expired, _gen.read_prior_closers,
+     _gen.generate_comments, _gen.write_queue, sheets.verify_schemas) = _o_p131r
+
 # --- #2B: CS_EXPIRED terminal status. Dead rows are marked Expired (W:X, with
 # a Suppression_Reason audit note) so they leave the eligible pool instead of
 # being re-read and re-dropped by every future cycle. The write happens in
@@ -2311,7 +2421,7 @@ try:
                                                      {"totalUpdatedCells": len(data)})[1]
     _gen.generate_comments = lambda rows, cfg, prior=None, ptexts=None: (_2b_events.append(("gen", [r["Post_URL"] for r in rows])),
                                                 ([], [], [], "", "", ""))[1]
-    _gen.write_queue = lambda entries, cfg: 0
+    _gen.write_queue = lambda entries, cfg, hold_note="": 0
     _sum = _gen.run(None)
     check("#2B run: expiry mark lands BEFORE generation (crash-safety ordering)",
           [e[0] for e in _2b_events] == ["mark", "gen"], str([e[0] for e in _2b_events]))
@@ -3487,7 +3597,7 @@ try:
         ["A: P35.2 sentence over 20 words", "B: P35.2 sentence over 20 words",
          "C: P35 banned vocabulary: leverage"],
         [], "", "", "")
-    _gen.write_queue = lambda entries, cfg: (_b4_events.append("write"), 1)[1]
+    _gen.write_queue = lambda entries, cfg, hold_note="": (_b4_events.append("write"), 1)[1]
     # [#433] B4 is now REPORT-ONLY: run() no longer raises on a >50% drop. It
     # queues the survivors and returns b4_tripped=True with the histogram in
     # b4_detail; main.daily (proven in tests_main_integration) alerts and lets
@@ -4148,7 +4258,7 @@ try:
     _gen.read_inflight_keys = lambda: set()
     _gen.read_prior_closers = lambda: ({}, [])
     _gen.generate_comments = lambda rows, cfg, prior=None, ptexts=None: ([], [], [], "P36 clustering: all 4 comments within 3 words (70-73)", "", "")
-    _gen.write_queue = lambda entries, cfg: 0
+    _gen.write_queue = lambda entries, cfg, hold_note="": 0
     _sum36 = _gen.run(None)
     check("P36: run() summary exposes p36_note for Run_Log",
           "70-73" in _sum36["p36_note"], _sum36["p36_note"])
@@ -5204,7 +5314,7 @@ def _p128_run(cfg, set_value):
         _g.mark_expired = lambda rows: 0
         _g.read_prior_closers = lambda: ({}, [])
         _g.generate_comments = _gc
-        _g.write_queue = lambda e, c: 0
+        _g.write_queue = lambda e, c, hold_note="": 0
         _g.config_mod.set_value = set_value
         return _g.run(cfg), seen
     finally:
@@ -5407,7 +5517,7 @@ def _p129_run(cfg, set_value):
         _g.mark_expired = lambda rows: 0
         _g.read_prior_closers = lambda: ({}, [])
         _g.generate_comments = _gc
-        _g.write_queue = lambda e, c: 0
+        _g.write_queue = lambda e, c, hold_note="": 0
         _g.config_mod.set_value = set_value
         return _g.run(cfg), seen
     finally:
@@ -22257,6 +22367,15 @@ check("run-stage3-5.yml: CLAUDE_BACKEND gated on the OAuth secret, CLI pinned, t
       "CLAUDE_BACKEND: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' && 'plan' || 'api' }}" in _s35_wf
       and "@anthropic-ai/claude-code@2.1.332" in _s35_wf
       and "CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}" in _s35_wf)
+
+# P131: the hold input exists as a boolean defaulting OFF, and the live step
+# passes --hold only when it is set (a dropped flag would post a "test" run).
+_s35_hold = _s35_wf.split("      hold:", 1)[1].split("jobs:", 1)[0] if "      hold:" in _s35_wf else ""
+check("run-stage3-5.yml [P131]: hold input is a boolean defaulting false",
+      "type: boolean" in _s35_hold and "default: false" in _s35_hold, _s35_hold[:120])
+check("run-stage3-5.yml [P131]: the live step passes --hold when the input is set",
+      "python run_stage3_5.py --live" in _s35_wf
+      and "${{ inputs.hold && '--hold' || '' }}" in _s35_wf.split("python run_stage3_5.py --live", 1)[-1].split("\n", 1)[0])
 
 print()
 print(f"{'ALL PASS' if not fails else 'FAILURES: ' + str(fails)}")

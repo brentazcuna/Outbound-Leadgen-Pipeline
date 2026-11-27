@@ -40,6 +40,14 @@ on:
         required: false
         type: string
         default: ""
+      hold:
+        description: >-
+          live only [P131]. Write every queue row already held (Posted_Status
+          "Skipped: test hold (no post) DATE"), so the poster never picks it.
+          Use to test comment wording live without posting to LinkedIn.
+        required: false
+        type: boolean
+        default: false
 jobs:
   run-stage3-5:
     runs-on: ubuntu-latest
@@ -86,7 +94,7 @@ jobs:
         # The limit is appended only when non-empty, so a blank input runs the
         # exact command this step has always run rather than `--limit ''`,
         # which parse_limit() would reject.
-        run: python run_stage3_5.py --live ${{ inputs.limit != '' && format('--limit {0}', inputs.limit) || '' }}
+        run: python run_stage3_5.py --live ${{ inputs.limit != '' && format('--limit {0}', inputs.limit) || '' }} ${{ inputs.hold && '--hold' || '' }}
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           D1_TABS: ${{ vars.D1_TABS }}
