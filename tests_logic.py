@@ -5067,6 +5067,175 @@ try:
 finally:
     _gen217.complete_json = _o_p125wire
 
+# --- P128: code-assigned opening move, rotated across runs -------------------
+# ROOT CAUSE fix: comments are sampled independently, so bans only move the
+# sameness. Code now assigns each comment one of the seven opening modes
+# generation_system.md already lists, and keeps the cursor in Config.
+import json as _json128
+from src.config import Config as _Cfg128
+_OM = _gen217.OPENING_MOVES
+_lom = _gen217.load_opening_move_rotation
+check("P128: seven distinct opening moves", len(_OM) == 7 and len({m[0] for m in _OM}) == 7,
+      [m[0] for m in _OM])
+check("P128: load of a missing key starts at 0", _lom({}) == {"next": 0} and _lom(None) == {"next": 0})
+check("P128: load of unparseable JSON falls back to 0",
+      _lom({"opening_move_rotation": "not json"}) == {"next": 0})
+check("P128: load of a non-object falls back to 0",
+      _lom({"opening_move_rotation": "[3]"}) == {"next": 0})
+check("P128: load of a non-int cursor falls back to 0",
+      _lom({"opening_move_rotation": '{"next": "x"}'}) == {"next": 0})
+check("P128: load of a negative cursor clamps to 0",
+      _lom({"opening_move_rotation": '{"next": -4}'}) == {"next": 0})
+check("P128: load of an out-of-range cursor wraps (9 -> 2)",
+      _lom({"opening_move_rotation": '{"next": 9}'}) == {"next": 2})
+check("P128: load round-trips a saved cursor",
+      _lom({"opening_move_rotation": _json128.dumps({"next": 5})}) == {"next": 5})
+_r128 = {"next": 0}
+_seq128 = []
+for _ in range(8):
+    _seq128.append(_gen217.next_opening_move(_r128)[0])
+    _gen217.advance_opening_move_rotation(_r128, True)
+check("P128: seven produced comments get seven different moves, then it wraps",
+      len(set(_seq128[:7])) == 7 and _seq128[7] == _seq128[0], _seq128)
+_r128 = {"next": 3}
+_gen217.advance_opening_move_rotation(_r128, False)
+check("P128: a dropped comment does NOT advance the cursor", _r128 == {"next": 3}, _r128)
+import re as _re128
+# The only quoted text allowed is the two NEGATIVE examples, each after "not"
+# (a banned construction cannot become a template); a possessive 's is not a quote.
+_p128_quotes = [q for _, d in _OM for q in _re128.findall(r"'(?!s\b)[^']*'", d)]
+check("P128: no move description quotes positive text (P61)",
+      sorted(_p128_quotes) == ["'Curious whether...'", "'I like that ...'"]
+      and all('"' not in d for _, d in _OM)
+      and all(_re128.search(r"\bnot (?:a subject-dropped |an )" + _re128.escape(q), d)
+              for _, d in _OM for q in _p128_quotes if q in d),
+      _p128_quotes)
+check("P128: the clause points at the existing opening-mode list, not a new rule",
+      "OPEN AT THE AUTHOR'S ACTUAL POINT" in _gen217.OPENING_MOVE_CLAUSE
+      and "SHORT MODE" in _gen217.OPENING_MOVE_CLAUSE)
+check("Config.opening_move_rotation_enabled: missing -> TRUE",
+      _Cfg128(raw={}).opening_move_rotation_enabled is True)
+check("Config.opening_move_rotation_enabled: FALSE disables; blank stays ON",
+      _Cfg128(raw={"opening_move_rotation_enabled": "false"}).opening_move_rotation_enabled is False
+      and _Cfg128(raw={"opening_move_rotation_enabled": ""}).opening_move_rotation_enabled is True)
+
+_o_p128 = _gen217.complete_json
+try:
+    _p128_cfg = _NS2(regen_max_cycles=2, stance_critique_enabled=False)
+    _p128_users = []
+    def _p128_cj(script):
+        def f(s, u, max_tokens=2000):
+            _p128_users.append(u)
+            return script.pop(0)
+        return f
+    _p128_ok = {"comment": _P56_GOOD}
+    # _generate_one: the clause is in the first prompt only when a move is given.
+    _gen217.complete_json = _p128_cj([dict(_p128_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p128-a"), 2, {}, {}, 10 ** 6, [],
+                          opening_move=_OM[3])
+    check("P128: an assigned move puts the OPENING MOVE clause in the first prompt",
+          bool(_p128_users) and "OPENING MOVE FOR THIS COMMENT" in _p128_users[0]
+          and _OM[3][1] in _p128_users[0], _p128_users[-1:][0][-400:] if _p128_users else "")
+    _p128_users.clear()
+    _gen217.complete_json = _p128_cj([dict(_p128_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p128-b"), 2, {}, {}, 10 ** 6, [])
+    check("P128: no move -> no OPENING MOVE clause",
+          bool(_p128_users) and "OPENING MOVE FOR THIS COMMENT" not in _p128_users[0])
+    # generate_comments: two rows get two different moves, in rotation order.
+    _p128_users.clear()
+    _rot128 = {"next": 0}
+    _gen217.complete_json = _p128_cj([dict(_p128_ok), dict(_p128_ok)])
+    _e8, _d8, _m8, _p8, _fam8, _v8 = _gen217.generate_comments(
+        [_srow("https://x/p128-1"), _srow("https://x/p128-2")], _p128_cfg,
+        opening_rotation=_rot128)
+    _first_prompts = [u for u in _p128_users if "OPENING MOVE FOR THIS COMMENT" in u]
+    check("P128 wiring: both rows accepted", len(_e8) == 2, f"{_d8} {_fam8}")
+    check("P128 wiring: row 1 gets move 1, row 2 gets move 2",
+          len(_first_prompts) >= 2 and _OM[0][1] in _first_prompts[0]
+          and _OM[1][1] in _first_prompts[1] and _OM[0][1] not in _first_prompts[1])
+    check("P128 wiring: the cursor advanced by the two produced comments",
+          _rot128 == {"next": 2}, _rot128)
+    check("P128 wiring: family_note names the assigned moves and the long-run next",
+          "P128 OPENING MOVES (assigned, never gated): detail, question; long-run next connection"
+          in _fam8, _fam8)
+    # A drop keeps its move for the next row.
+    _p128_users.clear()
+    _rot128 = {"next": 0}
+    _p128_bad = {"comment": _P56_GOOD + "!"}
+    _gen217.complete_json = _p128_cj([dict(_p128_bad)] * 3 + [dict(_p128_ok)])
+    _e8, _d8, _m8, _p8, _fam8, _v8 = _gen217.generate_comments(
+        [_srow("https://x/p128-3"), _srow("https://x/p128-4")], _p128_cfg,
+        opening_rotation=_rot128)
+    check("P128 wiring: first row dropped, second accepted", len(_d8) == 1 and len(_e8) == 1,
+          f"{_d8} {_fam8}")
+    check("P128 wiring: the row after a drop is assigned the SAME move",
+          _rot128 == {"next": 1}
+          and "P128 OPENING MOVES (assigned, never gated): detail; long-run next question" in _fam8,
+          f"{_rot128} {_fam8}")
+    # No rotation -> no clause, no segment.
+    _p128_users.clear()
+    _gen217.complete_json = _p128_cj([dict(_p128_ok)])
+    _e8, _d8, _m8, _p8, _fam8, _v8 = _gen217.generate_comments(
+        [_srow("https://x/p128-5")], _p128_cfg)
+    check("P128 wiring: no rotation -> no clause in any prompt and no P128 segment",
+          len(_e8) == 1 and all("OPENING MOVE FOR THIS COMMENT" not in u for u in _p128_users)
+          and "P128" not in _fam8, _fam8)
+finally:
+    _gen217.complete_json = _o_p128
+
+
+# run(): the cursor is loaded from and saved back to Config.
+def _p128_run(cfg, set_value):
+    _g = _gen217
+    orig = (_g.sheets.verify_schemas, _g.eligible_funnel, _g.mark_expired, _g.read_prior_closers,
+            _g.generate_comments, _g.write_queue, _g.config_mod.set_value)
+    seen = {}
+
+    def _gc(*a, p120_rotation=None, opening_rotation=None, **k):
+        seen["opening_rotation"] = opening_rotation
+        if opening_rotation is not None:
+            _g.advance_opening_move_rotation(opening_rotation, True)
+        return [], [], [], "", "", ""
+    try:
+        _g.sheets.verify_schemas = lambda *s: None
+        _g.eligible_funnel = lambda: ([_srow("https://x/p128-run")],
+                                      {"candidates": 0, "expired_rows": [], "expired_skipped": 0,
+                                       "gist_flagged": 0, "inflight_skipped": 0})
+        _g.mark_expired = lambda rows: 0
+        _g.read_prior_closers = lambda: ({}, [])
+        _g.generate_comments = _gc
+        _g.write_queue = lambda e, c: 0
+        _g.config_mod.set_value = set_value
+        return _g.run(cfg), seen
+    finally:
+        (_g.sheets.verify_schemas, _g.eligible_funnel, _g.mark_expired, _g.read_prior_closers,
+         _g.generate_comments, _g.write_queue, _g.config_mod.set_value) = orig
+
+
+_saved128 = []
+_p128_run(_Cfg128(raw={"opening_move_rotation": '{"next": 6}', "p120_enabled": "FALSE"}),
+          lambda k, v, note="": _saved128.append((k, v)))
+check("P128 run(): ON -> the advanced cursor is saved to Config opening_move_rotation",
+      _saved128 == [("opening_move_rotation", '{"next": 0}')], _saved128)
+_saved128.clear()
+_res128, _seen128 = _p128_run(
+    _Cfg128(raw={"opening_move_rotation_enabled": "FALSE", "p120_enabled": "FALSE"}),
+    lambda k, v, note="": _saved128.append((k, v)))
+check("P128 run(): OFF -> no cursor passed and no write",
+      _saved128 == [] and _seen128.get("opening_rotation") is None, (_saved128, _seen128))
+
+
+def _p128_boom(k, v, note=""):
+    raise RuntimeError("sheets down")
+
+
+try:
+    _p128_run(_Cfg128(raw={"p120_enabled": "FALSE"}), _p128_boom)
+    _ok128 = (True, "")
+except Exception as exc:
+    _ok128 = (False, f"run raised {type(exc).__name__}: {exc}")
+check("P128 run(): a cursor SAVE failure never fails the cycle", *_ok128)
+
 # --- stop-slop: report-only intensifier-adverb flags (slop_flags) ------------
 # REPORT-ONLY, same contract as rule5_flags: these never gate, so the paired
 # assertion is that check_comment() still PASSES the same text. Each positive
