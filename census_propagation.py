@@ -42,11 +42,17 @@ NEAR, FAR_LO, FAR_HI = 8, 40, 48
 NGRAM = 5
 
 
+_CTA_RX = re.compile(r"huddle\s*up|huddleup|community of practice|each other's actual"
+                     r"|fewer,? better meetings|https?://", re.I)
+
+
 def _norm(text: str) -> str:
+    """Drop P120 phrases and any CTA sentence (the fixed Huddle Up lines repeat by
+    design, so they would read as copying)."""
     t = text
     for p in P120_CONNECTION_PHRASES:
         t = t.replace(p, " ")
-    return t
+    return " ".join(s for s in _sentences(t) if not _CTA_RX.search(s))
 
 
 def _grams(text: str) -> set[tuple[str, ...]]:
@@ -67,6 +73,7 @@ _LEX = {
 
 
 def features(text: str) -> set[str]:
+    text = _norm(text)
     f = {f"shape:{s}" for s in run_shapes(text)}
     f |= {f"open:{s}" for s in opener_signature(text)}
     f |= {f"close:{s}" for s in closer_signature(text)}
