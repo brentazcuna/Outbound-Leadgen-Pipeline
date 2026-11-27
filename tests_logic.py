@@ -5236,6 +5236,209 @@ except Exception as exc:
     _ok128 = (False, f"run raised {type(exc).__name__}: {exc}")
 check("P128 run(): a cursor SAVE failure never fails the cycle", *_ok128)
 
+# --- P129: code-assigned contribution + ending, rotated across runs ----------
+# P128's fix applied past sentence 1: one Hormozi part (2) mode and one ending
+# form per comment, from a single Config cursor that runs mod 10.
+import math as _math129
+import re as _re129
+import pathlib as _pl129
+_CM = _gen217.CONTRIBUTION_MOVES
+_EF = _gen217.ENDING_FORMS
+_lmm = _gen217.load_middle_move_rotation
+check("P129: five distinct contribution moves and two ending forms",
+      len(_CM) == 5 and len({m[0] for m in _CM}) == 5
+      and [e[0] for e in _EF] == ["question", "statement"], [m[0] for m in _CM])
+check("P129: the contribution count is coprime with P128's seven opening moves",
+      _math129.gcd(len(_CM), len(_gen217.OPENING_MOVES)) == 1
+      and _math129.gcd(len(_CM), len(_EF)) == 1)
+check("P129: load of a missing key starts at 0", _lmm({}) == {"next": 0} and _lmm(None) == {"next": 0})
+check("P129: load of unparseable JSON falls back to 0",
+      _lmm({"middle_move_rotation": "not json"}) == {"next": 0})
+check("P129: load of a non-object falls back to 0",
+      _lmm({"middle_move_rotation": "[3]"}) == {"next": 0})
+check("P129: load of a non-int cursor falls back to 0",
+      _lmm({"middle_move_rotation": '{"next": "x"}'}) == {"next": 0})
+check("P129: load of a negative cursor clamps to 0",
+      _lmm({"middle_move_rotation": '{"next": -4}'}) == {"next": 0})
+check("P129: load of an out-of-range cursor wraps (13 -> 3)",
+      _lmm({"middle_move_rotation": '{"next": 13}'}) == {"next": 3})
+check("P129: load round-trips a saved cursor",
+      _lmm({"middle_move_rotation": _json128.dumps({"next": 7})}) == {"next": 7})
+_r129 = {"next": 0}
+_seq129 = []
+for _ in range(11):
+    _m = _gen217.next_middle_move(_r129)
+    _seq129.append((_m[0][0], _m[1][0]))
+    _gen217.advance_middle_move_rotation(_r129, True)
+check("P129: ten produced comments get all ten contribution/ending pairs, then it wraps",
+      len(set(_seq129[:10])) == 10 and _seq129[10] == _seq129[0], _seq129)
+check("P129: consecutive comments never share a contribution or an ending",
+      all(a[0] != b[0] and a[1] != b[1] for a, b in zip(_seq129, _seq129[1:])), _seq129)
+_r129 = {"next": 4}
+_gen217.advance_middle_move_rotation(_r129, False)
+check("P129: a dropped comment does NOT advance the cursor", _r129 == {"next": 4}, _r129)
+
+
+def _p129_quoted(d):
+    d = _re129.sub(r"(?<=\w)'(?=\w)", "", d)   # possessives / contractions
+    for neg in ("'made me think'", "'reminded me'"):
+        d = d.replace(neg, "")
+    return "'" in d or '"' in d
+
+
+check("P129: no contribution or ending quotes positive text (P61)",
+      not any(_p129_quoted(d) for _, d in _CM + _EF),
+      [d for _, d in _CM + _EF if _p129_quoted(d)])
+check("P129: the observation and uncertainty moves steer away from the insider guess",
+      all("not a hunch or guess about what the author or their people already know"
+          in d for k, d in _CM if k in ("observation", "uncertainty")))
+_gs129 = (_pl129.Path(__file__).parent / "prompts" / "generation_system.md").read_text(encoding="utf-8")
+check("P129: the clause points only at lists generation_system.md already states",
+      all(h in _gen217.MIDDLE_MOVE_CLAUSE and h in _gs129
+          for h in ("CONVERSATIONAL PURPOSE AND VARIETY", "A CLOSER IS OPTIONAL", "SHORT MODE"))
+      and "part (2)" in _gen217.MIDDLE_MOVE_CLAUSE
+      and "(2) make ONE useful, specific contribution" in _gs129)
+check("P129: the clause yields the ending to a requested P120 closer",
+      "the P120 closer wins for the ending" in _gen217.MIDDLE_MOVE_CLAUSE)
+check("Config.middle_move_rotation_enabled: missing -> TRUE",
+      _Cfg128(raw={}).middle_move_rotation_enabled is True)
+check("Config.middle_move_rotation_enabled: FALSE disables; blank stays ON",
+      _Cfg128(raw={"middle_move_rotation_enabled": "false"}).middle_move_rotation_enabled is False
+      and _Cfg128(raw={"middle_move_rotation_enabled": ""}).middle_move_rotation_enabled is True)
+
+_o_p129 = _gen217.complete_json
+try:
+    _p129_cfg = _NS2(regen_max_cycles=2, stance_critique_enabled=False)
+    _p129_users = []
+
+    def _p129_cj(script):
+        def f(s, u, max_tokens=2000):
+            _p129_users.append(u)
+            return script.pop(0) if script else {"comment": _P56_GOOD}
+        return f
+    _p129_ok = {"comment": _P56_GOOD}
+    _MM3 = (_CM[3], _EF[1])
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p129-a"), 2, {}, {}, 10 ** 6, [],
+                          middle_move=_MM3)
+    check("P129: an assigned pair puts the CONTRIBUTION AND ENDING clause in the first prompt",
+          bool(_p129_users) and "CONTRIBUTION AND ENDING FOR THIS COMMENT" in _p129_users[0]
+          and _CM[3][1] in _p129_users[0] and _EF[1][1] in _p129_users[0],
+          _p129_users[0][-500:] if _p129_users else "")
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p129-b"), 2, {}, {}, 10 ** 6, [])
+    check("P129: no pair -> no CONTRIBUTION AND ENDING clause",
+          bool(_p129_users) and "CONTRIBUTION AND ENDING FOR THIS COMMENT" not in _p129_users[0])
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    try:
+        _gen217._generate_one("GENSYS", _srow("https://x/p129-c"), 2, {}, {}, 10 ** 6, [],
+                              middle_move=_MM3, p120_request=(True, None), p120_stats={})
+    except Exception:
+        pass
+    _u0 = _p129_users[0] if _p129_users else ""
+    check("P129: the clause sits BEFORE the P120 request its precedence line points at",
+          "CONTRIBUTION AND ENDING FOR THIS COMMENT" in _u0 and "P120 REQUESTED" in _u0
+          and _u0.index("CONTRIBUTION AND ENDING FOR THIS COMMENT") < _u0.index("P120 REQUESTED"),
+          _u0[-700:])
+    # generate_comments: two rows get two different pairs, in rotation order.
+    _p129_users.clear()
+    _rot129 = {"next": 0}
+    _gen217.complete_json = _p129_cj([dict(_p129_ok), dict(_p129_ok)])
+    _e9, _d9, _m9, _p9, _fam9, _v9 = _gen217.generate_comments(
+        [_srow("https://x/p129-1"), _srow("https://x/p129-2")], _p129_cfg,
+        middle_rotation=_rot129)
+    _mp = [u for u in _p129_users if "CONTRIBUTION AND ENDING FOR THIS COMMENT" in u]
+    check("P129 wiring: both rows accepted", len(_e9) == 2, f"{_d9} {_fam9}")
+    check("P129 wiring: row 1 gets pair 1, row 2 gets pair 2",
+          len(_mp) >= 2 and _CM[0][1] in _mp[0] and _EF[0][1] in _mp[0]
+          and _CM[1][1] in _mp[1] and _EF[1][1] in _mp[1] and _CM[0][1] not in _mp[1])
+    check("P129 wiring: the cursor advanced by the two produced comments",
+          _rot129 == {"next": 2}, _rot129)
+    check("P129 wiring: family_note names the assigned pairs and the long-run next",
+          "P129 MIDDLE MOVES (assigned, never gated): observation/question, "
+          "connection/statement; long-run next qualification/question" in _fam9, _fam9)
+    # A drop keeps its pair for the next row.
+    _p129_users.clear()
+    _rot129 = {"next": 0}
+    _p129_bad = {"comment": _P56_GOOD + "!"}
+    _gen217.complete_json = _p129_cj([dict(_p129_bad)] * 3 + [dict(_p129_ok)])
+    _e9, _d9, _m9, _p9, _fam9, _v9 = _gen217.generate_comments(
+        [_srow("https://x/p129-3"), _srow("https://x/p129-4")], _p129_cfg,
+        middle_rotation=_rot129)
+    check("P129 wiring: first row dropped, second accepted", len(_d9) == 1 and len(_e9) == 1,
+          f"{_d9} {_fam9}")
+    check("P129 wiring: the row after a drop is assigned the SAME pair",
+          _rot129 == {"next": 1}
+          and "P129 MIDDLE MOVES (assigned, never gated): observation/question; "
+              "long-run next connection/statement" in _fam9,
+          f"{_rot129} {_fam9}")
+    # No rotation -> no clause, no segment.
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _e9, _d9, _m9, _p9, _fam9, _v9 = _gen217.generate_comments(
+        [_srow("https://x/p129-5")], _p129_cfg)
+    check("P129 wiring: no rotation -> no clause in any prompt and no P129 segment",
+          len(_e9) == 1
+          and all("CONTRIBUTION AND ENDING FOR THIS COMMENT" not in u for u in _p129_users)
+          and "P129" not in _fam9, _fam9)
+finally:
+    _gen217.complete_json = _o_p129
+
+
+# run(): the cursor is loaded from and saved back to Config.
+def _p129_run(cfg, set_value):
+    _g = _gen217
+    orig = (_g.sheets.verify_schemas, _g.eligible_funnel, _g.mark_expired, _g.read_prior_closers,
+            _g.generate_comments, _g.write_queue, _g.config_mod.set_value)
+    seen = {}
+
+    def _gc(*a, middle_rotation=None, **k):
+        seen["middle_rotation"] = middle_rotation
+        if middle_rotation is not None:
+            _g.advance_middle_move_rotation(middle_rotation, True)
+        return [], [], [], "", "", ""
+    try:
+        _g.sheets.verify_schemas = lambda *s: None
+        _g.eligible_funnel = lambda: ([_srow("https://x/p129-run")],
+                                      {"candidates": 0, "expired_rows": [], "expired_skipped": 0,
+                                       "gist_flagged": 0, "inflight_skipped": 0})
+        _g.mark_expired = lambda rows: 0
+        _g.read_prior_closers = lambda: ({}, [])
+        _g.generate_comments = _gc
+        _g.write_queue = lambda e, c: 0
+        _g.config_mod.set_value = set_value
+        return _g.run(cfg), seen
+    finally:
+        (_g.sheets.verify_schemas, _g.eligible_funnel, _g.mark_expired, _g.read_prior_closers,
+         _g.generate_comments, _g.write_queue, _g.config_mod.set_value) = orig
+
+
+_saved129 = []
+_p129_run(_Cfg128(raw={"middle_move_rotation": '{"next": 9}', "p120_enabled": "FALSE"}),
+          lambda k, v, note="": _saved129.append((k, v)))
+check("P129 run(): ON -> the advanced cursor is saved to Config middle_move_rotation",
+      _saved129 == [("middle_move_rotation", '{"next": 0}')], _saved129)
+_saved129.clear()
+_res129, _seen129 = _p129_run(
+    _Cfg128(raw={"middle_move_rotation_enabled": "FALSE", "p120_enabled": "FALSE"}),
+    lambda k, v, note="": _saved129.append((k, v)))
+check("P129 run(): OFF -> no cursor passed and no write",
+      _saved129 == [] and _seen129.get("middle_rotation") is None, (_saved129, _seen129))
+
+
+def _p129_boom(k, v, note=""):
+    raise RuntimeError("sheets down")
+
+
+try:
+    _p129_run(_Cfg128(raw={"p120_enabled": "FALSE"}), _p129_boom)
+    _ok129 = (True, "")
+except Exception as exc:
+    _ok129 = (False, f"run raised {type(exc).__name__}: {exc}")
+check("P129 run(): a cursor SAVE failure never fails the cycle", *_ok129)
+
 # --- stop-slop: report-only intensifier-adverb flags (slop_flags) ------------
 # REPORT-ONLY, same contract as rule5_flags: these never gate, so the paired
 # assertion is that check_comment() still PASSES the same text. Each positive
