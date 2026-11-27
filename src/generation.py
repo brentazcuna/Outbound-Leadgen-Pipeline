@@ -141,6 +141,96 @@ def advance_p120_rotation(rot: dict, in_pool: bool, applied: bool, conn_applied:
     rot["pool"] = min(rot["pool"], _p120_pool_ceiling(rot["used"]))
 
 
+# ---- P128: code-assigned opening move, rotated across runs ----------------
+# ROOT CAUSE [2026-11-27, measured]: each comment is sampled INDEPENDENTLY --
+# the generator never sees its siblings' choices except through the style
+# memory, and there is no temperature knob on this model. On the last 600
+# approved comments a repeated construction inside any 7-comment window
+# happened 69.4% of the time against 67.9% with the order SHUFFLED: the
+# repeats are what independent draws from a skewed distribution produce, not
+# copying. That is why every ban (P122-P127) moved the sameness into a new
+# construction instead of removing it: a ban reshapes the distribution, it
+# does not coordinate the draws. The fix is coordination: code assigns each
+# comment ONE opening move, rotating through the modes OPEN AT THE AUTHOR'S
+# ACTUAL POINT already lists, so consecutive comments open differently by
+# construction rather than by chance. The cursor lives in the Config runtime
+# key `opening_move_rotation` (P120 discipline): live runs yield 1-2 comments,
+# so a per-run rotation would restart at the same move every run.
+# STATES NO NEW RULE: the seven modes are generation_system.md's own list; the
+# clause picks one and points there. Code-only, like P122 -- no surface edit.
+# NUDGE, NEVER A GATE: nothing checks the move landed, nothing regenerates, so
+# it cannot feed B4. A DROPPED comment spends nothing (the move is still owed).
+# STATED AS A PROXY: the move governs only how sentence 1 opens; it
+# approximates "consecutive comments are built differently" and knowingly does
+# not touch the middle or the closer (the P122 shapes and closer census still
+# cover those), and cannot see whether the model actually took the move.
+# P61-safe: each description is abstract -- no quoted positive text.
+OPENING_MOVE_ROTATION_KEY = "opening_move_rotation"
+# Ordered so that neighbours differ in kind (statement / question / link /
+# first-person doubt / short / caveat / reaction).
+OPENING_MOVES: tuple[tuple[str, str], ...] = (
+    ("detail", "concrete-detail response: the first sentence takes up one concrete "
+               "detail the post gives (a number, a named step, a schedule, a role, a "
+               "tool) and says something about how it works or what it would take, "
+               "without judging it"),
+    ("question", "genuine question: the first sentence IS a question with its own "
+                 "grammatical subject (not a subject-dropped 'Curious whether...'), "
+                 "about how one specific part of the post works in practice"),
+    ("connection", "connection: the first sentence links one specific idea in the post "
+                   "to a different setting it touches (another role, another point in "
+                   "the school year, another group of staff or students)"),
+    ("uncertainty", "uncertainty: the first sentence says, in the first person, what "
+                    "you are honestly unsure about in one specific part of the post"),
+    ("acknowledgment", "brief acknowledgment: a short first sentence (about 12 words or "
+                       "fewer) that plainly acknowledges what the author did or shared; "
+                       "the substance starts in sentence two"),
+    ("qualification", "respectful qualification: the first sentence accepts the author's "
+                      "point and names one condition or setting where it may play out "
+                      "differently, tentatively, never as a correction"),
+    ("reaction", "direct reaction: the first sentence gives your own plain reaction to "
+                 "one specific claim or result, not an 'I like that ...' praise "
+                 "sentence and not an assessment of a fragment of the post"),
+)
+OPENING_MOVE_CLAUSE = (
+    "\n\nOPENING MOVE FOR THIS COMMENT [P128, code-assigned so consecutive comments "
+    "open differently]: {desc}. This is one of the opening modes listed in OPEN AT "
+    "THE AUTHOR'S ACTUAL POINT; every other rule still applies (NO VERDICT OPENER, "
+    "the opener-structure rules, and REGISTER's stance: take the author's point as "
+    "true, tentative and curious). The move is for the first sentence only. If this "
+    "is a Personal/Milestone post, the milestone SHORT MODE rule wins: open with the "
+    "congratulation and ignore this assignment.")
+
+
+def load_opening_move_rotation(raw: dict | None) -> dict:
+    """PURE. The rotation cursor from the Config runtime cell, or 0 when
+    absent/unparseable (a lost cursor costs one cycle's ordering, never a
+    crash). Always within range of OPENING_MOVES."""
+    base = {"next": 0}
+    try:
+        data = json.loads((raw or {}).get(OPENING_MOVE_ROTATION_KEY, "") or "{}")
+    except (TypeError, ValueError):
+        return base
+    if not isinstance(data, dict):
+        return base
+    try:
+        base["next"] = max(int(data.get("next", 0)), 0) % len(OPENING_MOVES)
+    except (TypeError, ValueError):
+        pass
+    return base
+
+
+def next_opening_move(rot: dict) -> tuple[str, str]:
+    """PURE. The (label, description) the NEXT generated comment is assigned."""
+    return OPENING_MOVES[rot["next"] % len(OPENING_MOVES)]
+
+
+def advance_opening_move_rotation(rot: dict, produced: bool) -> None:
+    """Move the cursor on, in place, only when a comment was produced: a drop
+    spends nothing, so the next row gets the same move."""
+    if produced:
+        rot["next"] = (rot["next"] + 1) % len(OPENING_MOVES)
+
+
 P120_REQUEST_CLAUSE = (
     "\n\nP120 REQUESTED for this comment [code-selected; see the P120 rule]. "
     "First decide whether THIS post is in the P120 pool and declare it as p120_pool. "
@@ -644,7 +734,8 @@ def generate_comments(rows: list[dict], cfg: Config,
                       prior_closers: dict[str, int] | None = None,
                       prior_texts: list[tuple[str, str]] | None = None,
                       prior_openers: dict[str, int] | None = None,
-                      p120_rotation: dict | None = None
+                      p120_rotation: dict | None = None,
+                      opening_rotation: dict | None = None
                       ) -> tuple[list[dict], list[str], list[str], str, str, str]:
     """Returns (queue_entries, dropped_reasons, mirror_log, p36_note,
     family_note, vp_note). Bounded regen on mechanical failures; the verifier
@@ -701,6 +792,8 @@ def generate_comments(rows: list[dict], cfg: Config,
     run_shape_counts: dict[str, int] = {}
     # [P125] Comments that used a shape the clause had named for them.
     run_shape_ignored = 0
+    # [P128] The opening move each ACCEPTED comment was assigned, report-only.
+    opening_moves_used: list[str] = []
     for i, row in enumerate(rows):
         allowance = family_allowance(len(entries) + (len(rows) - i))
         generation_kwargs = {
@@ -734,11 +827,22 @@ def generate_comments(rows: list[dict], cfg: Config,
         if "p120_request" in _generate_one.__code__.co_varnames:
             generation_kwargs["p120_request"] = p120_req
             generation_kwargs["p120_stats"] = p120_stats
+        # [P128] Code-assigned opening move. opening_rotation is None when the
+        # kill switch is off (run() decides): no move is assigned at all.
+        opening_move = (next_opening_move(opening_rotation)
+                        if opening_rotation is not None else None)
+        if opening_move is not None and "opening_move" in _generate_one.__code__.co_varnames:
+            generation_kwargs["opening_move"] = opening_move
         comment, fail_note, mirrored, closer_move, value_prop, retro_blocks, over_soft = _generate_one(
             system, row, cfg.regen_max_cycles, closer_counts,
             family_counts, allowance, recent_families, recent_value_props,
             recent_thesis, **generation_kwargs)
         retroactive_family_blocks += retro_blocks
+        if opening_rotation is not None:
+            # A drop spends nothing: the next row is assigned the same move.
+            advance_opening_move_rotation(opening_rotation, comment is not None)
+            if comment is not None and opening_move is not None:
+                opening_moves_used.append(opening_move[0])
         if p120_rotation is not None:
             _in_pool = p120_stats.get("pool") is True
             _applied = bool(p120_req[0] and _in_pool and comment
@@ -945,6 +1049,16 @@ def generate_comments(rows: list[dict], cfg: Config,
             + f"; used after nudge {run_shape_ignored}"
         )
 
+    # [P128] Assigned opening moves, REPORT-ONLY, same optional-segment
+    # convention: which move each accepted comment was given, and where the
+    # long-run cursor stands for the next run.
+    if opening_rotation is not None and opening_moves_used:
+        family_note += (
+            " | P128 OPENING MOVES (assigned, never gated): "
+            + ", ".join(opening_moves_used)
+            + f"; long-run next {OPENING_MOVES[opening_rotation['next']][0]}"
+        )
+
     # P67: value-proposition spread, REPORTED ONLY -- never a gate. Rubric 2f
     # states the reasoning: a share is a batch property, not a per-comment
     # fault, and gating one is arithmetically unsatisfiable at small batch
@@ -1115,7 +1229,8 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                   verdict_stats: dict | None = None,
                   p120_request: tuple[bool, str | None] | None = None,
                   p120_stats: dict | None = None,
-                  run_shape_counts: dict[str, int] | None = None
+                  run_shape_counts: dict[str, int] | None = None,
+                  opening_move: tuple[str, str] | None = None
                   ) -> tuple[str | None, str, list[str], int | None, int | None, int, bool]:
     """Returns (comment, fail_note, mirrored_terms, closer_move, value_prop,
     retroactive_block_count, over_soft_at_accept) [#223: the 7th element].
@@ -1303,6 +1418,10 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                 + ". Per CONVERSATIONAL PURPOSE AND VARIETY, do not use them in this "
                   "comment; build it a different way."
             ) if used_shapes else ""
+            # [P128] The code-assigned opening move (see the P128 block at the
+            # top of this module). Nudge only, never checked, never regenerated.
+            opening_move_clause = (OPENING_MOVE_CLAUSE.format(desc=opening_move[1])
+                                   if opening_move else "")
             # [#358] The first-attempt message is the shared contract; dynamic
             # negative memory, avoid clauses, and regen feedback are production-only.
             user = (
@@ -1312,6 +1431,7 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                 + opener_avoid_clause
                 + family_clause
                 + run_shape_clause
+                + opening_move_clause
                 + p120_clause
                 + (
                     f"\n\nPrior draft failed mechanical checks: {feedback}. Fix those specifically."
@@ -1921,6 +2041,12 @@ def run(cfg: Config, limit: int | None = None) -> dict:
     generate_kwargs = {}
     if p120_rot is not None and "p120_rotation" in generate_comments.__code__.co_varnames:
         generate_kwargs["p120_rotation"] = p120_rot
+    # [P128] Opening-move cursor, same load/save discipline as P120 above.
+    open_rot = (load_opening_move_rotation(getattr(cfg, "raw", {}) or {})
+                if getattr(cfg, "opening_move_rotation_enabled", False) else None)
+    open_before = dict(open_rot) if open_rot is not None else None
+    if open_rot is not None and "opening_rotation" in generate_comments.__code__.co_varnames:
+        generate_kwargs["opening_rotation"] = open_rot
     entries, dropped, mirror_log, p36_note, family_note, vp_note = generate_comments(
         *generate_args, **generate_kwargs)
     if p120_rot is not None and p120_rot != p120_before:
@@ -1929,6 +2055,12 @@ def run(cfg: Config, limit: int | None = None) -> dict:
                                  note="P120 rotation counters (orchestrator-managed; do not hand-edit).")
         except Exception as exc:  # noqa: BLE001 - counter loss must not fail the cycle
             family_note += f" | P120 rotation save failed ({type(exc).__name__}: {exc})"
+    if open_rot is not None and open_rot != open_before:
+        try:
+            config_mod.set_value(OPENING_MOVE_ROTATION_KEY, json.dumps(open_rot, sort_keys=True),
+                                 note="P128 opening-move rotation (orchestrator-managed; do not hand-edit).")
+        except Exception as exc:  # noqa: BLE001 - cursor loss must not fail the cycle
+            family_note += f" | P128 rotation save failed ({type(exc).__name__}: {exc})"
     written = write_queue(entries, cfg) if entries else 0
     # B4 AFTER the queue write, deliberately [P56]: the survivors passed the
     # same deterministic checks the failures flunked, so discarding them

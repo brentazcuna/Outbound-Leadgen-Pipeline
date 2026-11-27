@@ -333,6 +333,18 @@ class Config:
         return self.raw.get("p120_enabled", "TRUE").strip().upper() != "FALSE"
 
     @property
+    def opening_move_rotation_enabled(self) -> bool:
+        """[P128] Kill switch for the code-assigned opening move (one of the
+        OPEN AT THE AUTHOR'S ACTUAL POINT modes per comment, rotated across
+        runs). Default TRUE, parsed exactly like p120_enabled -- only the one
+        word FALSE turns it off. When OFF, no move is assigned and the cursor
+        is neither read nor written.
+
+        This code default is INERT once the Config tab defines the key: the
+        sheet wins, and no test can see the sheet."""
+        return self.raw.get("opening_move_rotation_enabled", "TRUE").strip().upper() != "FALSE"
+
+    @property
     def author_window_days(self) -> int:
         """[2026-09-26] Rolling window, in days, within which the SAME posting
         account may not comment on the SAME author twice (measured from the
