@@ -1108,6 +1108,43 @@ _RUN_SHAPE_UNSURE_RE = re.compile(
     r"|\bi\s+(?:don['’]t|do\s+not)\s+(?:really\s+)?know\s+"
     r"(?:where|how|whether|what|which|when|if|why)\b")
 _RUN_SHAPE_THAT_SECOND_RE = re.compile(r"(?<!\bat )\bthat\s+second\b")
+# [P133, 2026-11-28] The P132 held run (QIDs 2787-2791) repeated two more
+# constructions: an agreement sentence as the opener (2788, 2789: "I'd agree")
+# and the persistence-after-ending point (2788, 2789, 2790: the work keeps
+# going after an officer retires / a cycle ends / a convening is behind them).
+# The structural causes are fixed in src/generation.py (the P128 move wording
+# and the P133 after-focus axis); these two shapes are the nudge + report half.
+# Never a gate. PROXY, stated as a proxy:
+#  - agree_open approximates "the first sentence announces agreement". It fires
+#    on sentence 1 (not a question) containing I agree / I'd agree / I would
+#    agree / I couldn't agree / I'd have to agree (+ one intensifier), or
+#    opening with Agree / Agreed. It knowingly misses "you're right", "spot
+#    on", "absolutely", "so true", and an agreement in sentence 2 or later; it
+#    fires on a conditional "I'd agree only if" and on "I'm not sure I agree".
+#    The word boundary keeps "disagree" out.
+#  - persistence_after_end approximates "the comment says the work lasts once
+#    something ends". It fires on after / once + up to five words + an ending
+#    verb (end(s), ended, is/are over, retire(s), retired, moves/moved on,
+#    is/are gone, is/are behind them, wraps/wrapped up, winds/wound down), and
+#    on outlast / outlive anywhere. It knowingly misses "after Orlando", "still
+#    going next year", leaves / left / finished (dropped: too often a noun or
+#    adjective), and an ending verb more than five words after the lead; it
+#    fires on a literal schedule ("after school ends") and on the noun "ends"
+#    ("once both ends meet"). generation.py exempts it from the nudge for a
+#    comment assigned the durability after focus, the one slot that asks for
+#    that point.
+_RUN_SHAPE_AGREE_RE = re.compile(
+    r"\bi(?:['’]d|\s+would|\s+could(?:n['’]t|\s+not))?"
+    r"(?:\s+(?:have\s+to|definitely|completely|fully|totally|really|strongly|"
+    r"mostly|largely))?\s+agree\b"
+    r"|^(?:totally\s+|completely\s+|fully\s+)?agreed?\b")
+_RUN_SHAPE_PERSIST_RE = re.compile(
+    r"\b(?:after|once)\s+(?:[a-z'’-]+\s+){0,5}?"
+    r"(?:ends|end|ended|(?:is|are)\s+over|retires|retire|retired"
+    r"|moves\s+on|moved\s+on|(?:is|are)\s+gone"
+    r"|(?:is|are)\s+behind\s+(?:them|us|you|her|him|it)"
+    r"|wraps\s+up|wrapped\s+up|winds\s+down|wound\s+down)\b"
+    r"|\boutlast(?:s|ed|ing)?\b|\boutliv(?:e|es|ed|ing)\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1147,6 +1184,11 @@ RUN_SHAPE_LABELS = {
                      'is ...")'),
     "that_second_callback": ('a "that second ..." callback pointing back to the latter '
                              'of two things named earlier instead of naming it again'),
+    "agree_open": ('an opening sentence that announces agreement ("I agree", "I\'d '
+                   'agree", "Agreed") before saying anything of your own'),
+    "persistence_after_end": ('the point that the work lasts or keeps going once '
+                              'something ends ("after ... retires", "after ... '
+                              'ends", "once ... is behind them", "outlasts")'),
 }
 
 
@@ -1214,6 +1256,12 @@ def run_shapes(text: str) -> tuple[str, ...]:
         out.append("unsure_hedge")
     if _RUN_SHAPE_THAT_SECOND_RE.search(body):
         out.append("that_second_callback")
+    if sents:
+        first = sents[0].strip().lower()
+        if not first.endswith("?") and _RUN_SHAPE_AGREE_RE.search(first):
+            out.append("agree_open")
+    if _RUN_SHAPE_PERSIST_RE.search(body):
+        out.append("persistence_after_end")
     return tuple(out)
 
 
