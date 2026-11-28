@@ -6907,8 +6907,8 @@ check("P132: 'that seconded' / 'thatsecond' are NOT a that_second_callback (word
       "that_second_callback" not in _rs("The board voted on the motion that seconded it. Done.")
       and "that_second_callback" not in _rs("The plan is set. thatsecond is a typo."))
 check("P132/P133: the P132 shapes precede the P133 shapes, then P134's (label order)",
-      list(_RSL)[-6:-2] == ["unsure_hedge", "that_second_callback",
-                            "agree_open", "persistence_after_end"], list(_RSL)[-6:])
+      list(_RSL)[-7:-3] == ["unsure_hedge", "that_second_callback",
+                            "agree_open", "persistence_after_end"], list(_RSL)[-7:])
 check("P132: the labels exist, describe the construction, and the clause can name them",
       "unsure" in _RSL["unsure_hedge"] and "that second" in _RSL["that_second_callback"]
       and _srs({"unsure_hedge": 1, "that_second_callback": 1})
@@ -7062,8 +7062,8 @@ _T2797 = ("National surveys on teen AI use can disagree because they asked diffe
           "door tried. Have you run into a district whose early answer you'd point others "
           "toward?")
 _BR = "belief_relocation"
-check("P134/P135: belief_relocation is second-to-last in label order (P135's after it)",
-      list(_RSL)[-2] == _BR, list(_RSL)[-2:])
+check("P134/P135/P137: belief_relocation is third-to-last in label order (P135, P137 after it)",
+      list(_RSL)[-3] == _BR, list(_RSL)[-3:])
 check("P134: live 2792 'I used to hear' and 2795 'I'd mostly filed' fire belief_relocation",
       _BR in _rs(_T2792) and _BR in _rs(_T2795), (_rs(_T2792), _rs(_T2795)))
 check("P134: live 2793, 2794 ('used to follow'), 2796, 2797 do NOT fire belief_relocation",
@@ -7173,8 +7173,8 @@ check("P135: the spread steer is negative, quotes nothing (P61) and avoids thesi
       and not _p129_quoted(_gen217.AFTER_FOCUS_SPREAD_STEER)
       and not _TVR133.search(_gen217.AFTER_FOCUS_SPREAD_STEER)
       and not _TVR133.search(_SP135))
-check("P135: absent_audience is LAST in label order",
-      list(_RSL)[-1] == _AA, list(_RSL)[-1:])
+check("P135/P137: absent_audience is second-to-last in label order (P137's after it)",
+      list(_RSL)[-2] == _AA, list(_RSL)[-2:])
 check("P135: live 2798, 2801, 2803 fire absent_audience",
       all(_AA in _rs(t) for t in (_T2798, _T2801, _T2803)),
       [_rs(t) for t in (_T2798, _T2801, _T2803)])
@@ -7342,6 +7342,131 @@ try:
           _fam6)
 finally:
     _gen217.complete_json = _o_p136
+
+# P137 (2026-11-29, measured on the P136 held run, QIDs 2812-2819): 4 of 8
+# comments (2812, 2813, 2814, 2819) built the point on one imagined member of a
+# group in a made-up moment and guessed what that person might do. Steer:
+# AFTER_FOCUS_SCENE_STEER on every after-focus clause. Report: run shape
+# role_vignette. Never a gate.
+_RV = "role_vignette"
+_SC137 = _gen217.AFTER_FOCUS_SCENE_STEER
+_L137 = {
+    2812: "How do teachers like these handle the parent at pickup who just heard one of those overhyped stories about what works? I think about the grades you taught before, too. By middle school the single-story pressure can turn into one intervention block a kid gets placed in for the whole year. A seventh grader sitting in that block during fourth period could use the same refusal to stop at one try that you saw in these kindergarten rooms. Maybe the kindergarten teachers are keeping that belief alive for everyone downstream.",
+    2813: "A faculty member grading capstone projects in a nursing program might spot a vulnerability years before any self-study team or accreditor does. That puts more weight for me on how long her concern takes to reach someone who can act on it. It also matters what shape it's in when it gets there: a plain note that the outcomes data is thin, or a line smoothed into an annual report. When you walk with colleges through the bad, who among the people holding the institution together tends to see it first?",
+    2814: "I'm not sure yet what it looks like day to day when principals are part of the co-planning with teachers and Kate's team. It seems likely to show up most during a walkthrough. A principal who helped plan language into a unit is probably looking for whether a newcomer in that science period got to talk the idea through with a partner before writing anything down. For that student, partial English starts counting as taking part in the content instead of a sign she's behind.",
+    2815: "Meeting three, and the pilot teachers' feedback is in the room. The high school teachers trying tools like Canva Code with students probably know best how long an interactive lesson takes to build the first time and how much faster the third one goes. That detail could help the supervisors choose which applications to bring to teachers who haven't been part of the pilot yet. What did the pilot teachers say about how much time it took them to get comfortable?",
+    2816: "The Pivot might land in four rooms on four different days for a team where four teachers share one course across periods. There the follow-up check on whether the move helped carries most of the load, because each teacher runs that check alone with her own section after the meeting ends. I'm interested in how a team keeps those four checks visible to each other between PLC sessions without adding another meeting to do it. Does the next PLC usually restart at Calibrate with fresh work, or do teams pick up at Diagnose with what the check turned up?",
+    2817: "Congrats on leading a breakout at the MCEL National Convening in Orlando. Student data, relationships, and resilient leadership in one Saturday session is a full plate, and the room on December 12 is lucky to have you running it.",
+    2818: "Your first podcast interview, and Brian walked it all the way through the AI Building journey and the mindsets behind the Innovative Solutions work. Nice to see Ernie Molina and Lauren Owens get credit for saying yes to the crazy ideas back when they were still crazy. Well earned.",
+    2819: "Do the teachers who see that homework the next morning ever show up in surveys like these? When an access gap opens, we tend to answer it with a device policy or a new login for every kid. On your question of whose job it is, the people grading the work may have the clearest read. A special ed teacher can often tell which students had AI walk them through a step and which ones turned in an answer with nothing underneath it. That's the kid who gets a second explanation in class while the national surveys are still disagreeing with each other.",
+}
+check("P137: role_vignette is LAST in label order (P135's absent_audience before it)",
+      list(_RSL)[-1] == _RV and list(_RSL)[-2] == "absent_audience", list(_RSL)[-2:])
+check("P137: live 2812, 2813, 2814, 2819 fire role_vignette",
+      all(_RV in _rs(_L137[q]) for q in (2812, 2813, 2814, 2819)),
+      [_rs(_L137[q]) for q in (2812, 2813, 2814, 2819)])
+check("P137: live 2815-2818 do NOT fire role_vignette ('The ... probably', 'The Pivot might')",
+      all(_RV not in _rs(_L137[q]) for q in (2815, 2816, 2817, 2818)),
+      [_rs(_L137[q]) for q in (2815, 2816, 2817, 2818)])
+check("P137: the P135-run texts 2805-2811 do NOT fire role_vignette",
+      all(_RV not in _rs(t) for t in _L136.values()),
+      {q: _rs(t) for q, t in _L136.items() if _RV in _rs(t)})
+check("P137: earlier live 2779-2804 texts do NOT fire role_vignette",
+      all(_RV not in _rs(t) for t in (_T2779, _T2781, _T2783, _T2784, _T2786, _T2787,
+                                      _T2788, _T2789, _T2790, _T2791, _T2792, _T2793,
+                                      _T2794, _T2795, _T2796, _T2797, _T2798, _T2799,
+                                      _T2800, _T2801, _T2802, _T2803, _T2804)))
+check("P137: hedge variants fire (might / could / may / would / can often / can usually / "
+      "will often / will likely / will probably / will usually / is probably / is likely / "
+      "is often / are probably / probably / likely / An ...)",
+      all(_RV in _rs("The plan holds. " + t) for t in (
+          "A teacher might notice it.", "A teacher could notice it.",
+          "A teacher may notice it.", "A teacher would notice it.",
+          "A teacher can often notice it.", "A teacher can usually notice it.",
+          "A teacher will often notice it.", "A teacher will likely notice it.",
+          "A teacher will probably notice it.", "A teacher will usually notice it.",
+          "A teacher is probably noticing it.", "A teacher is likely to notice it.",
+          "A teacher is often the first to notice.", "A pair of teachers are probably noticing.",
+          "A pair of teachers are often first.",
+          "A teacher probably notices it.", "A teacher likely notices it.",
+          "An aide might notice it.")))
+check("P137: apostrophes and hyphens inside the subject (straight and curly) still fire",
+      _RV in _rs("The plan holds. A teacher's aide might notice it.")
+      and _RV in _rs("The plan holds. A teacher’s aide might notice it.")
+      and _RV in _rs("The plan holds. A first-year teacher might notice it."))
+check("P137: pinned misses: no hedge (live 2806 'spends', 2808 'carries'), bare can / will",
+      all(_RV not in _rs(t) for t in (
+          _L136[2806], _L136[2808],
+          "The plan holds. A teacher can tell.",
+          "The plan holds. A teacher will tell.")))
+check("P137: pinned miss: a 'The ...' start (live 2809, 2816) and an 'And a ...' start",
+      _RV not in _rs(_L136[2809]) and _RV not in _rs(_L137[2816])
+      and _RV not in _rs("The plan holds. The teacher might notice it.")
+      and _RV not in _rs("The plan holds. And a teacher might notice it."))
+check("P137: 'A shared calendar could help' fires (proxy misfire pinned)",
+      _RV in _rs("The plan holds. A shared calendar could help the team."))
+check("P137: quantifier starts do not fire (a lot / few / bit / little / couple / number / "
+      "handful)",
+      all(_RV not in _rs("The plan holds. " + t) for t in (
+          "A lot of teachers might agree.", "A few principals could say so.",
+          "A bit of time would help.", "A little prep might help.",
+          "A couple of teachers might agree.", "A number of staff could say so.",
+          "A handful of staff might agree.")))
+check("P137: the quantifier exclusion is word-bounded ('A lottery winner might' fires)",
+      _RV in _rs("The plan holds. A lottery winner might notice it.")
+      and _RV in _rs("The plan holds. A fewer-hours teacher might notice it."))
+check("P137: a question is skipped; a later sentence still fires",
+      _RV not in _rs("The plan holds. A principal might ask this, right?")
+      and _RV in _rs("The plan holds. A principal might ask this. Then what?")
+      and _RV in _rs("The plan holds. It is set. A teacher might notice it."))
+check("P137: anchored at sentence start (a mid-sentence 'a teacher might' does not fire)",
+      _RV not in _rs("The plan holds. Some say a teacher might notice it.")
+      and _RV not in _rs("The plan holds. It is likely a teacher might notice it."))
+check("P137: word window: 12 words before the hedge fire, 13 do not",
+      _RV in _rs("The plan holds. A " + " ".join(["blue"] * 12) + " might go.")
+      and _RV not in _rs("The plan holds. A " + " ".join(["blue"] * 13) + " might go."))
+check("P137: at least one word before the hedge ('A likely story' does not fire)",
+      _RV not in _rs("The plan holds. A likely story spread.")
+      and _RV not in _rs("The plan holds. A probably useful step."))
+check("P137: word boundaries hold ('mighty', 'coulda', 'mayor', 'Andy and a')",
+      all(_RV not in _rs("The plan holds. " + t) for t in (
+          "A mighty team wins.", "A team coulda won.", "A town mayor spoke.",
+          "Andy and a teacher might notice it.")))
+check("P137: one role_vignette per comment (two vignettes count once)",
+      _rs("The plan holds. A teacher might notice. A parent could too.").count(_RV) == 1)
+check("P137: the label is a negative description and the clause can name it",
+      "made-up moment" in _RSL[_RV] and "instead of" in _RSL[_RV]
+      and _srs({_RV: 1}) == [_RV] and _srs({_RV: 0}) == [])
+check("P137: the scene steer is in EVERY after-focus clause, durability included",
+      all(_SC137 in c for c in _cl133.values()) and len(_cl133) == len(_AF), list(_cl133))
+check("P137: the scene steer comes after the persistence steer and the spread steer",
+      all(c.index(_SC137) > c.index(_gen217.AFTER_FOCUS_STEER)
+          for k, c in _cl133.items() if k != "durability")
+      and _cl133["spread"].index(_SC137) > _cl133["spread"].index(
+          _gen217.AFTER_FOCUS_SPREAD_STEER))
+check("P137: the durability clause gets the scene steer but still NOT the persistence steer",
+      _SC137 in _cl133["durability"] and _gen217.AFTER_FOCUS_STEER not in _cl133["durability"])
+check("P137: the scene steer is negative, quote-free (P61) and has no thesis words",
+      _SC137.lstrip().startswith("Do not") and not _p129_quoted(_SC137)
+      and not _TVR133.search(_SC137))
+_o_p137 = _gen217.complete_json
+try:
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p137-a"), 2, {}, {}, 10 ** 6, [],
+                          run_shape_counts={_RV: 1})
+    check("P137 wiring: a used role_vignette is named in the first generation prompt",
+          bool(_p129_users) and "CONSTRUCTIONS ALREADY USED" in _p129_users[0]
+          and _RSL[_RV] in _p129_users[0], _p129_users[0][-500:] if _p129_users else "")
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p137-b"), 2, {}, {}, 10 ** 6, [],
+                          after_focus=_AF[0])
+    check("P137 wiring: an assigned after focus sends the scene steer in the first prompt",
+          bool(_p129_users) and _SC137 in _p129_users[0],
+          _p129_users[0][-500:] if _p129_users else "")
+finally:
+    _gen217.complete_json = _o_p137
 
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",

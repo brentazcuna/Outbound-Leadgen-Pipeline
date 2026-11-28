@@ -484,6 +484,18 @@ def next_after_focus(rot: dict) -> tuple[str, str]:
     return AFTER_FOCI[rot["next"] % len(AFTER_FOCI)]
 
 
+# [P137, 2026-11-29] 4 of 8 comments in the P136 held run (2812, 2813, 2814,
+# 2819, foci near / spread / students) invented one member of a group in a
+# made-up moment and guessed what they might do. It followed the foci, not one
+# opening or middle move, so the steer goes on EVERY focus (the P134-P136
+# lesson: one focus at a time only moves the habit). Negative, no quotes (P61),
+# no thesis words. Report half: run shape role_vignette (mechanical_checks).
+AFTER_FOCUS_SCENE_STEER = (
+    " Do not build the point on one imagined member of a group placed in a "
+    "made-up moment and guess what that person might or could do; stay with the "
+    "people and details the post itself gives.")
+
+
 def after_focus_clause(focus: tuple[str, str] | None) -> str:
     """PURE. [P133] The prompt clause for one focus; empty when none assigned.
     Every focus except durability carries the negative steer off persistence."""
@@ -492,6 +504,7 @@ def after_focus_clause(focus: tuple[str, str] | None) -> str:
     steer = "" if focus[0] == "durability" else AFTER_FOCUS_STEER
     if focus[0] == "spread":
         steer += AFTER_FOCUS_SPREAD_STEER
+    steer += AFTER_FOCUS_SCENE_STEER
     return AFTER_FOCUS_CLAUSE.format(desc=focus[1], steer=steer)
 
 
