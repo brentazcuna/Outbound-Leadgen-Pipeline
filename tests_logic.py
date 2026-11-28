@@ -5645,9 +5645,10 @@ check("P134: the near focus carries no time-span words (first / day / week / set
 check("P134: the near focus names a routine moment, not a span counted from the start",
       "ordinary moment" in _near134 and "rather than a span of time" in _near134)
 _rc134 = dict(_CM)["reconsider"]
-check("P134: reconsider asks for the point as it stands, not how thinking shifted",
-      "shifted your thinking" not in _rc134 and "weigh differently" in _rc134
-      and "state the point as it stands now" in _rc134)
+check("P134/P138: reconsider asks for the point itself, not how thinking shifted or "
+      "a stance announcement (P138 dropped the P134 weigh / stands-now wording)",
+      "shifted your thinking" not in _rc134 and "weigh" not in _rc134
+      and "as it stands" not in _rc134 and "make the point itself" in _rc134)
 check("P134: reconsider steers off the former-view-then-relocation frame",
       "Do not narrate a view you used to hold" in _rc134
       and "moves, relocates or replaces it" in _rc134)
@@ -6634,7 +6635,7 @@ check("P126: live 'Pairing ... got me thinking' opener hits gerund_subject_open"
       "gerund_subject_open" in _rs(_P126_PAIR))
 check("P126: shapes come back in RUN_SHAPE_LABELS order",
       _rs(_P126_GOING) == ("norm_contrast_open", "gerund_subject_open", "insider_guess",
-                           "keep_wish_close"), repr(_rs(_P126_GOING)))
+                           "keep_wish_close", "hope_close"), repr(_rs(_P126_GOING)))
 check("P126: participial lead-in 'Reading your post, I ...' is NOT gerund_subject_open",
       "gerund_subject_open" not in _rs("Reading your post, I kept thinking about the "
                                         "second visit. The plan names it."))
@@ -6907,8 +6908,8 @@ check("P132: 'that seconded' / 'thatsecond' are NOT a that_second_callback (word
       "that_second_callback" not in _rs("The board voted on the motion that seconded it. Done.")
       and "that_second_callback" not in _rs("The plan is set. thatsecond is a typo."))
 check("P132/P133: the P132 shapes precede the P133 shapes, then P134's (label order)",
-      list(_RSL)[-7:-3] == ["unsure_hedge", "that_second_callback",
-                            "agree_open", "persistence_after_end"], list(_RSL)[-7:])
+      list(_RSL)[-9:-5] == ["unsure_hedge", "that_second_callback",
+                            "agree_open", "persistence_after_end"], list(_RSL)[-9:])
 check("P132: the labels exist, describe the construction, and the clause can name them",
       "unsure" in _RSL["unsure_hedge"] and "that second" in _RSL["that_second_callback"]
       and _srs({"unsure_hedge": 1, "that_second_callback": 1})
@@ -7062,8 +7063,9 @@ _T2797 = ("National surveys on teen AI use can disagree because they asked diffe
           "door tried. Have you run into a district whose early answer you'd point others "
           "toward?")
 _BR = "belief_relocation"
-check("P134/P135/P137: belief_relocation is third-to-last in label order (P135, P137 after it)",
-      list(_RSL)[-3] == _BR, list(_RSL)[-3:])
+check("P134/P135/P137/P138: belief_relocation is fifth-to-last in label order "
+      "(P135, P137, P138 after it)",
+      list(_RSL)[-5] == _BR, list(_RSL)[-5:])
 check("P134: live 2792 'I used to hear' and 2795 'I'd mostly filed' fire belief_relocation",
       _BR in _rs(_T2792) and _BR in _rs(_T2795), (_rs(_T2792), _rs(_T2795)))
 check("P134: live 2793, 2794 ('used to follow'), 2796, 2797 do NOT fire belief_relocation",
@@ -7173,8 +7175,9 @@ check("P135: the spread steer is negative, quotes nothing (P61) and avoids thesi
       and not _p129_quoted(_gen217.AFTER_FOCUS_SPREAD_STEER)
       and not _TVR133.search(_gen217.AFTER_FOCUS_SPREAD_STEER)
       and not _TVR133.search(_SP135))
-check("P135/P137: absent_audience is second-to-last in label order (P137's after it)",
-      list(_RSL)[-2] == _AA, list(_RSL)[-2:])
+check("P135/P137/P138: absent_audience is fourth-to-last in label order "
+      "(P137's and P138's after it)",
+      list(_RSL)[-4] == _AA, list(_RSL)[-4:])
 check("P135: live 2798, 2801, 2803 fire absent_audience",
       all(_AA in _rs(t) for t in (_T2798, _T2801, _T2803)),
       [_rs(t) for t in (_T2798, _T2801, _T2803)])
@@ -7360,8 +7363,8 @@ _L137 = {
     2818: "Your first podcast interview, and Brian walked it all the way through the AI Building journey and the mindsets behind the Innovative Solutions work. Nice to see Ernie Molina and Lauren Owens get credit for saying yes to the crazy ideas back when they were still crazy. Well earned.",
     2819: "Do the teachers who see that homework the next morning ever show up in surveys like these? When an access gap opens, we tend to answer it with a device policy or a new login for every kid. On your question of whose job it is, the people grading the work may have the clearest read. A special ed teacher can often tell which students had AI walk them through a step and which ones turned in an answer with nothing underneath it. That's the kid who gets a second explanation in class while the national surveys are still disagreeing with each other.",
 }
-check("P137: role_vignette is LAST in label order (P135's absent_audience before it)",
-      list(_RSL)[-1] == _RV and list(_RSL)[-2] == "absent_audience", list(_RSL)[-2:])
+check("P137/P138: role_vignette follows absent_audience in label order (P138's after it)",
+      list(_RSL)[-3] == _RV and list(_RSL)[-4] == "absent_audience", list(_RSL)[-4:])
 check("P137: live 2812, 2813, 2814, 2819 fire role_vignette",
       all(_RV in _rs(_L137[q]) for q in (2812, 2813, 2814, 2819)),
       [_rs(_L137[q]) for q in (2812, 2813, 2814, 2819)])
@@ -7467,6 +7470,161 @@ try:
           _p129_users[0][-500:] if _p129_users else "")
 finally:
     _gen217.complete_json = _o_p137
+
+# P138 (2026-11-29, measured on the P137 held run, QIDs 2820-2827): the three
+# "reconsider" comments (2822, 2825, 2827) announced a stance change in the
+# P134 wording ("I weigh that trade differently now", "I put more weight on X
+# now"), and 4 of 4 question endings (2821, 2823, 2825, 2827) asked what the
+# author hopes or wants. Steer: reconsider loses its weigh / now words and
+# MIDDLE_MOVE_CLAUSE says the descriptions are not wording. Report: run shapes
+# stance_pivot and hope_close. Never a gate.
+_SP = "stance_pivot"
+_HC = "hope_close"
+_MMC138 = _gen217.MIDDLE_MOVE_CLAUSE
+_NR138 = ("Those descriptions name a kind of move, not wording for the comment: put "
+          "the move in the post's own terms and do not reuse their words.")
+_L138 = {
+    2820: "Your point about kids deserving several ways in and several chances carries over to the curriculum adoption meetings districts hold each spring. A new program shows up as one way. The second and third ways come from teachers like these, built on their own planning time: a different set of letter cards, a center reworked the night before, a small group pulled together because Tuesday's lesson didn't land for four kids. That's what making it work costs in hours, and none of it shows up in the pacing guide.",
+    2821: "I go back and forth on who should carry that knowing between accreditation cycles. A self-study team often builds the sharpest view of where a college is exposed. Then the visit ends, the team disbands, and that view leaves with them. Your focus on the people who keep a college running seems like the link: if registrars, program chairs and advisors hold the vulnerability map, it could still be current five years later. Who do you hope ends up holding that map after you've walked a college through the bad?",
+    2822: "Thanks for giving Kate and the Multilingual Specialists the credit here. The usual way districts spend specialist hours is in front of students, pulling small groups or pushing into a room for a block. With co-planning at the center, more of those hours go to the planning table with teachers and principals instead. I weigh that trade differently now. When language goals get built into a unit at a regular grade-level planning session, every period of core instruction carries them, and the specialists' time shows up in rooms they never walk into that week.",
+    2823: "Copilot as a PLC starter conversation could look different depending on who brings it in. When a supervisor who sat through this committee runs the first one, the team hears the reasoning, not just the output. When the same starter reaches a building PLC lead as a saved prompt and an Excel file, that reasoning thins out. The teacher feedback from the High School AI Pilot might be what travels with it and keeps the purpose attached. What form are you hoping those PLC starters take by the time they reach teacher teams?",
+    2824: "Starting from what students will experience differently in the next lesson would have saved a few PLC hours I've sat through. The plan for checking whether the move helped ties it back to the kids, too. The next round of anonymized responses comes from the same students whose work got sorted, so they're the ones showing the team whether the Pivot landed. How that check stays visible to the whole team between sessions, without waiting on the next PLC to bring it up, is something I think about a lot. What do teams usually bring back as their evidence when they return to it? I'd love to swap ideas on that if you're open to it.",
+    2825: "Your December 12 breakout puts student data and relationships on the same agenda, and in a lot of districts those two live in separate meetings with separate people. Data talk tends to sit with whoever owns accountability, while relationships sit with counselors and teachers. I weigh the shared vision piece more heavily now, because the people who can tell you which kids feel known are often the ones with the least time to help write it. Building that vision with them costs hours we rarely set aside. What do you hope people in that room take home to build a shared vision with their own teams?",
+    2826: "Congratulations on a first podcast, and on the Innovative Solutions story getting told in full. I like the line about people across the state contributing to your lifelong PD, knowingly or not. A generous way to thank a whole network.",
+    2827: "AI help at home sounds a lot like the help some kids already get from a parent or an older sibling at the kitchen table. The tool is open to everyone, but knowing to ask it for a hint before the answer is something some students get shown and others never do. I put more weight on that asking habit now than on device access, since a classroom can teach it during the regular school day. What would you want districts to teach students first if they took that piece on?",
+}
+_EARLY138 = (_T2779, _T2781, _T2783, _T2784, _T2786, _T2787, _T2788, _T2789, _T2790,
+             _T2791, _T2792, _T2793, _T2794, _T2795, _T2796, _T2797, _T2798, _T2799,
+             _T2800, _T2801, _T2802, _T2803, _T2804)
+check("P138: label order ends role_vignette, stance_pivot, hope_close",
+      list(_RSL)[-3:] == [_RV, _SP, _HC], list(_RSL)[-3:])
+check("P138: live 2822, 2825, 2827 fire stance_pivot",
+      all(_SP in _rs(_L138[q]) for q in (2822, 2825, 2827)),
+      [_rs(_L138[q]) for q in (2822, 2825, 2827)])
+check("P138: live 2820, 2821, 2823, 2824, 2826 do NOT fire stance_pivot",
+      all(_SP not in _rs(_L138[q]) for q in (2820, 2821, 2823, 2824, 2826)),
+      [_rs(_L138[q]) for q in (2820, 2821, 2823, 2824, 2826)])
+check("P138: live 2821, 2823, 2825, 2827 fire hope_close",
+      all(_HC in _rs(_L138[q]) for q in (2821, 2823, 2825, 2827)),
+      [_rs(_L138[q]) for q in (2821, 2823, 2825, 2827)])
+check("P138: live 2820, 2822, 2824 (P120 tail stripped), 2826 do NOT fire hope_close",
+      all(_HC not in _rs(_L138[q]) for q in (2820, 2822, 2824, 2826)),
+      [_rs(_L138[q]) for q in (2820, 2822, 2824, 2826)])
+check("P138: the P137-run texts 2812-2819 fire stance_pivot only on 2813 "
+      "('That puts more weight for me on', pinned) and never hope_close",
+      [q for q, t in _L137.items() if _SP in _rs(t)] == [2813]
+      and not [q for q, t in _L137.items() if _HC in _rs(t)])
+check("P138: the P135-run texts 2805-2811 fire neither (2806 'I'd weigh readiness by "
+      "whether' has no comparison)",
+      not [q for q, t in _L136.items() if _SP in _rs(t) or _HC in _rs(t)])
+check("P138: earlier live 2779-2804 never fire stance_pivot; hope_close only on 2790 "
+      "and 2803 (real want-closers)",
+      not [t for t in _EARLY138 if _SP in _rs(t)]
+      and [t for t in _EARLY138 if _HC in _rs(t)] == [_T2790, _T2803])
+check("P138: the P126 want/hope closers fire hope_close (GOING, SPED, ROOM)",
+      all(_HC in _rs(t) for t in (_P126_GOING, _P126_SPED, _P126_ROOM)))
+check("P138: hope_close overlaps keep_wish_close (both fire on a want + keep closer, "
+      "pinned)",
+      all("keep_wish_close" in _rs(t) and _HC in _rs(t)
+          for t in (_P126_GOING, _P126_ROOM, _T2790)))
+check("P138: stance variants fire (I weigh / I'd weigh / I now weigh / I also weigh + "
+      "differently / more / heavily / now; put / puts / give / place + more weight)",
+      all(_SP in _rs("The plan holds. " + t) for t in (
+          "I weigh the trade differently.", "I'd weigh the trade more heavily.",
+          "I now weigh it differently.", "I also weigh the second visit more.",
+          "I weigh that trade now.", "I’d weigh it differently.",
+          "I weigh the habit heavily.",
+          "I put more weight on the habit.", "That puts more weight on the habit.",
+          "I give more weight to the habit.", "I place far more weight on it.",
+          "I'm putting a lot more weight on it.", "Giving much more weight to it helps.")))
+check("P138: stance pinned misses ('I'm weighing', 'counts for more', 'changed for me', "
+      "'I'd weigh X by whether')",
+      all(_SP not in _rs("The plan holds. " + t) for t in (
+          "I'm weighing the trade differently.", "The habit counts for more now.",
+          "The post changed the habit for me.",
+          "I'd weigh readiness by whether the binders travel.")))
+check("P138: stance comparison stays inside one sentence (no reach across a full stop)",
+      _SP not in _rs("I weigh the trade. The plan changes now.")
+      and _SP in _rs("I weigh the trade, and it matters more."))
+check("P138: stance word boundaries hold ('weighed', 'weight more', 'Hi weigh', "
+      "'moreover', 'nowhere', 'know', 'anymore', 'more weightlifting')",
+      all(_SP not in _rs("The plan holds. " + t) for t in (
+          "I weighed it differently.", "I weight it more.", "Hi weigh in differently.",
+          "I weigh it, moreover.", "I weigh it nowhere.",
+          "I weigh what the crew know.", "I weigh it anymore.",
+          "They put more weightlifting in.")))
+check("P138: hope variants fire (hope / hoping / want / wanting / wish / wishing; "
+      "you'd / you're / you’d; most / really / still)",
+      all(_HC in _rs("The plan holds. " + t) for t in (
+          "What do you hope they keep?", "What are you hoping for?",
+          "What do you want next?", "Are you wanting a second visit?",
+          "What do you wish they knew?", "Are you wishing for more?",
+          "What would you'd want?", "What you're hoping for is what?",
+          "What would you’d want?", "What would you most want?",
+          "What do you really hope for?", "What do you still want?")))
+check("P138: hope_close only on a question (a statement closer does not fire)",
+      _HC not in _rs("The plan holds. You hope they keep it.")
+      and _HC not in _rs("What do you hope for? The plan holds."))
+check("P138: hope_close is the LAST sentence only (an earlier hope question does not fire)",
+      _HC not in _rs("What do you hope for? The plan holds. Does it last?"))
+check("P138: hope pinned misfire ('Do you want teams to ...?') and misses ('What's your "
+      "hope', 'What are you after')",
+      _HC in _rs("The plan holds. Do you want teams to try it?")
+      and _HC not in _rs("The plan holds. What's your hope for it?")
+      and _HC not in _rs("The plan holds. What are you after here?"))
+check("P138: hope word boundaries hold ('wanted', 'hopeful', 'young want', 'yours want', "
+      "'bayou want')",
+      all(_HC not in _rs("The plan holds. " + t) for t in (
+          "What have you wanted?", "Are you hopeful?", "Do young want it?",
+          "Is yours wanting?", "Did the bayou want rain?")))
+check("P138: one stance_pivot and one hope_close per comment",
+      _rs("I weigh it differently. I put more weight on it. What do you hope? ").count(_SP) == 1
+      and _rs("I weigh it differently. What do you hope?").count(_HC) == 1)
+check("P138: both labels are negative descriptions and the clause can name them",
+      "instead of" in _RSL[_SP] and "announcing" in _RSL[_SP]
+      and "closing question" in _RSL[_HC] and "hopes or wants" in _RSL[_HC]
+      and _srs({_SP: 1, _HC: 1}) == [_SP, _HC] and _srs({_SP: 0, _HC: 0}) == [])
+_rc138 = dict(_CM)["reconsider"]
+check("P138: reconsider has no weigh / weight / now / stands words",
+      not _re129.search(r"\b(?:weigh\w*|now|stands?)\b", _rc138.lower()), _rc138)
+check("P138: reconsider asks for the point the post changed and the point itself",
+      "specific point the post changed for you" in _rc138
+      and _rc138.endswith("make the point itself"), _rc138)
+check("P138: reconsider keeps the mode name, the bridge ban and the anti-relocation steer",
+      _rc138.startswith("what the post made you reconsider")
+      and "without a 'made me think' or 'reminded me' bridge" in _rc138
+      and "Do not narrate a view you used to hold" in _rc138
+      and "moves, relocates or replaces it" in _rc138)
+check("P138: reconsider has no thesis words",
+      not _TVR133.search(_rc138), _rc138)
+check("P138: MIDDLE_MOVE_CLAUSE carries the no-reuse sentence right after the ending "
+      "and before the part (2) sentence",
+      _NR138 in _MMC138
+      and _MMC138.index("the ending: {ending}.") < _MMC138.index(_NR138)
+      < _MMC138.index("The contribution is one of the modes listed in part (2)"))
+check("P138: the no-reuse sentence is quote-free (P61), negative and has no thesis words",
+      not _p129_quoted(_NR138) and "do not reuse" in _NR138
+      and not _TVR133.search(_NR138))
+_o_p138 = _gen217.complete_json
+try:
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p138-a"), 2, {}, {}, 10 ** 6, [],
+                          middle_move=(("reconsider", _rc138), _gen217.ENDING_FORMS[0]))
+    check("P138 wiring: an assigned reconsider middle move sends the new wording and the "
+          "no-reuse sentence in the first prompt",
+          bool(_p129_users) and _rc138 in _p129_users[0] and _NR138 in _p129_users[0],
+          _p129_users[0][-600:] if _p129_users else "")
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p138-b"), 2, {}, {}, 10 ** 6, [],
+                          run_shape_counts={_SP: 1, _HC: 1})
+    check("P138 wiring: used stance_pivot and hope_close are named in the first prompt",
+          bool(_p129_users) and "CONSTRUCTIONS ALREADY USED" in _p129_users[0]
+          and _RSL[_SP] in _p129_users[0] and _RSL[_HC] in _p129_users[0],
+          _p129_users[0][-600:] if _p129_users else "")
+finally:
+    _gen217.complete_json = _o_p138
 
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",

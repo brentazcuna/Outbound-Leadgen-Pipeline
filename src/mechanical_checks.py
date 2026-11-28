@@ -1210,6 +1210,36 @@ _RUN_SHAPE_VIGNETTE_RE = re.compile(
     r"(?:might|could|may|would|can\s+(?:often|usually)"
     r"|will\s+(?:often|usually)"
     r"|(?:is|are)\s+often|probably|likely)\b")
+# [P138, 2026-11-29, measured] The P137 held run (QIDs 2820-2827): all three
+# comments assigned the "reconsider" contribution (2822, 2825, 2827) announced a
+# stance change instead of making the point ("I weigh that trade differently
+# now", "I put more weight on X now"), echoing the P134 reconsider wording; and
+# 4 of 4 question endings (2821, 2823, 2825, 2827) asked what the author hopes
+# or wants. Steered in src/generation.py (CONTRIBUTION_MOVES reconsider,
+# MIDDLE_MOVE_CLAUSE no-reuse sentence); these two shapes are the nudge + report
+# half. Never a gate.
+# PROXY, stated as a proxy: stance_pivot approximates "announcing that you now
+# weigh a point differently". It fires on "I weigh" / "I'd weigh" / "I now weigh"
+# followed in the same sentence by differently / more / heavily / now, or on
+# put / give / place + "more weight" (any subject). It knowingly misses "I'm
+# weighing", "counts for more" and "the post changed X for me"; it fires on a
+# third-person "puts more weight on" and on "That puts more weight for me on"
+# (P136 run 2813). It does not fire on "I'd weigh X by whether ..." (P135 run
+# 2806, no comparison). All pinned.
+_RUN_SHAPE_STANCE_RE = re.compile(
+    r"\bi(?:['’]d)?\s+(?:now\s+|also\s+)?weigh\b[^.?!]*?\b(?:differently|more|heavily|now)\b"
+    r"|\b(?:put|puts|putting|give|gives|giving|place|places|placing)\s+"
+    r"(?:a\s+lot\s+|much\s+|far\s+)?more\s+weight\b")
+# PROXY, stated as a proxy: hope_close approximates "a closing question about
+# what the author hopes or wants". It fires when the model's own last sentence
+# (P120 tail stripped) is a question containing "you hope / hoping / want /
+# wanting / wish / wishing" (also "you'd", "you're", and most / really / still
+# between). It overlaps keep_wish_close (a want/hope + keep closer fires both);
+# it fires on a genuine "Do you want teams to ...?"; it misses "What's your hope
+# for ...?" and "What are you after ...?". All pinned.
+_RUN_SHAPE_HOPE_RE = re.compile(
+    r"\byou(?:['’](?:d|re))?\s+(?:most\s+|really\s+|still\s+)?"
+    r"(?:hope|hoping|want|wanting|wish|wishing)\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1264,6 +1294,12 @@ RUN_SHAPE_LABELS = {
                       'moment and guesses what that person might or could do ("A '
                       '[role] in [setting] might ...") instead of staying with the '
                       'people the post names'),
+    "stance_pivot": ('announcing that you now weigh a point differently ("I weigh '
+                     'X differently now", "I put more weight on X now") instead of '
+                     'just making the point'),
+    "hope_close": ('a closing question asking what the author hopes or wants '
+                   '("What do you hope ...?", "What would you want ...?", "Who do '
+                   'you hope ...?")'),
 }
 
 
@@ -1346,6 +1382,12 @@ def run_shapes(text: str) -> tuple[str, ...]:
         if not low.endswith("?") and _RUN_SHAPE_VIGNETTE_RE.search(low):
             out.append("role_vignette")
             break
+    if _RUN_SHAPE_STANCE_RE.search(body):
+        out.append("stance_pivot")
+    if sents:
+        last = sents[-1].strip().lower()
+        if last.endswith("?") and _RUN_SHAPE_HOPE_RE.search(last):
+            out.append("hope_close")
     return tuple(out)
 
 
