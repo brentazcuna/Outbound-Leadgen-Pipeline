@@ -5636,6 +5636,26 @@ check("P133: no focus text, clause or steer uses the P74 thesis vocabulary (hard
               [d for _, d in _AF] + list(_cl133.values()) + [_gen217.AFTER_FOCUS_STEER]))
 check("P133: no focus description quotes positive text (P61)",
       not any(_p129_quoted(d) for _, d in _AF) and not _p129_quoted(_gen217.AFTER_FOCUS_STEER))
+# P134: "near" said "first ordinary days ... settle" and both near comments in the
+# P133 held run said "in the first weeks"; "reconsider" asked how a point "shifted
+# your thinking" and both reconsider comments narrated a former belief.
+_near134 = dict(_AF)["near"].lower()
+check("P134: the near focus carries no time-span words (first / day / week / settle)",
+      not _re129.search(r"\b(?:first|days?|weeks?|settle)\b", _near134), _near134)
+check("P134: the near focus names a routine moment, not a span counted from the start",
+      "ordinary moment" in _near134 and "rather than a span of time" in _near134)
+_rc134 = dict(_CM)["reconsider"]
+check("P134: reconsider asks for the point as it stands, not how thinking shifted",
+      "shifted your thinking" not in _rc134 and "weigh differently" in _rc134
+      and "state the point as it stands now" in _rc134)
+check("P134: reconsider steers off the former-view-then-relocation frame",
+      "Do not narrate a view you used to hold" in _rc134
+      and "moves, relocates or replaces it" in _rc134)
+check("P134: reconsider keeps the Hormozi part (2) mode name and the bridge ban",
+      _rc134.startswith("what the post made you reconsider")
+      and "without a 'made me think' or 'reminded me' bridge" in _rc134)
+check("P134: neither reworded text uses the P74 thesis vocabulary (hard gate)",
+      not _TVR133.search(_near134) and not _TVR133.search(_rc134))
 _om133 = dict(_gen217.OPENING_MOVES)
 check("P133: the OPENING_MOVE_CLAUSE says the stance never shows as an agreement sentence",
       "never in a sentence that announces agreement" in _gen217.OPENING_MOVE_CLAUSE)
@@ -6886,9 +6906,9 @@ check("P132: a plain ordinal 'that second visit' fires (proxy misfire pinned)",
 check("P132: 'that seconded' / 'thatsecond' are NOT a that_second_callback (word boundary)",
       "that_second_callback" not in _rs("The board voted on the motion that seconded it. Done.")
       and "that_second_callback" not in _rs("The plan is set. thatsecond is a typo."))
-check("P132/P133: the P132 shapes precede the P133 shapes, which are LAST in label order",
-      list(_RSL)[-4:] == ["unsure_hedge", "that_second_callback",
-                          "agree_open", "persistence_after_end"], list(_RSL)[-4:])
+check("P132/P133: the P132 shapes precede the P133 shapes, then P134's (label order)",
+      list(_RSL)[-5:-1] == ["unsure_hedge", "that_second_callback",
+                            "agree_open", "persistence_after_end"], list(_RSL)[-5:])
 check("P132: the labels exist, describe the construction, and the clause can name them",
       "unsure" in _RSL["unsure_hedge"] and "that second" in _RSL["that_second_callback"]
       and _srs({"unsure_hedge": 1, "that_second_callback": 1})
@@ -6936,8 +6956,9 @@ _T2791 = ("Does the help a kid gets from AI at home depend on what they know to 
 _P133_NEW = ("agree_open", "persistence_after_end")
 check("P133: live 2788 'I'd agree' + 'after ... retires' fires BOTH new shapes",
       _rs(_T2788)[-2:] == _P133_NEW, _rs(_T2788))
-check("P133: live 2789 mid-sentence 'I'd agree' + 'after ... cycle ends' fires BOTH",
-      _rs(_T2789)[-2:] == _P133_NEW, _rs(_T2789))
+check("P133/P134: live 2789 'I'd agree' + 'after ... cycle ends' fires BOTH, then P134's "
+      "belief_relocation ('I'd pictured')",
+      _rs(_T2789)[-3:] == _P133_NEW + ("belief_relocation",), _rs(_T2789))
 check("P133: live 2790 'once the convening is behind them' is persistence only",
       "persistence_after_end" in _rs(_T2790) and "agree_open" not in _rs(_T2790),
       _rs(_T2790))
@@ -6998,6 +7019,91 @@ check("P133: the labels exist, are negative descriptions, and the clause can nam
       "agreement" in _RSL["agree_open"] and "once something ends" in _RSL["persistence_after_end"]
       and _srs({"agree_open": 1, "persistence_after_end": 1}) == list(_P133_NEW)
       and _srs({"agree_open": 0}) == [])
+
+# P134: belief_relocation (held run, QIDs 2792-2797).
+_T2792 = ("That more-than-one-chance idea shows up in middle school too. A seventh grader who "
+          "still can't blend a word gets another shot from his science teacher, usually "
+          "without anyone calling it a reading lesson. I used to hear 'what works' as a "
+          "question about which program a school buys. These kindergarten teachers move it "
+          "into the room for me. It lives in the small calls a teacher makes in the first "
+          "weeks with a new group, when one way in hasn't landed for a kid and the next one "
+          "gets invented on the spot.")
+_T2793 = ("Something I've never had a clear sense of is who at a college notices a weak spot "
+          "first. Often it surfaces as a workaround before it reaches a report. A faculty "
+          "member keeps her own spreadsheet because the official system doesn't capture what "
+          "the standard asks for. A program runs its assessment cycle a term behind and "
+          "patches it by hand at year end. The people doing those workarounds rarely see the "
+          "readiness checklist. Who outside the compliance office do you find yourself "
+          "learning the most from when you go looking for those spots?")
+_T2794 = ("Good to see Kate and the Multilingual Specialists credited by name here. I'd expect "
+          "your recently exited students to feel the co-planning most. After a student exits "
+          "services, the support that used to follow them mostly depends on what their "
+          "teachers planned. Co-planned science and history lessons mean the specialists' "
+          "know-how shows up in rooms they aren't in, so that student keeps meeting the "
+          "language work across the whole school day.")
+_T2795 = ("Using Copilot for PLC starter conversations probably plays out differently in a "
+          "building where teams arrive with the data already pulled than in one where a "
+          "teacher is still building the spreadsheet at 3:15. I'd mostly filed AI under prep "
+          "time for individual teachers. Putting it at the start of a PLC moves it to the "
+          "team table, where it could hand back part of the hour that usually goes to "
+          "whoever is walking everyone through the numbers. What are teachers in the High "
+          "School AI Pilot telling you about where their time goes now?")
+_T2796 = ("I'd be glad to walk out of a PLC with one move to try instead of five. The plan for "
+          "checking whether it helped gives the next meeting something to start from. If the "
+          "team opens next time with what students did after that move, Calibrate starts "
+          "from fresh classroom evidence instead of a new stack of papers. That way each "
+          "cycle hands its results to the next one, even when a different teacher brings the "
+          "samples.")
+_T2797 = ("National surveys on teen AI use can disagree because they asked different teens or "
+          "counted different things as schoolwork help. That makes your whose-job question "
+          "harder for a district to settle from the data alone. Every district is facing it "
+          "this same year. My sense is that in the first weeks of a new homework or AI "
+          "policy, each one works it out on its own without seeing what the district next "
+          "door tried. Have you run into a district whose early answer you'd point others "
+          "toward?")
+_BR = "belief_relocation"
+check("P134: belief_relocation is LAST in label order",
+      list(_RSL)[-1] == _BR, list(_RSL)[-1:])
+check("P134: live 2792 'I used to hear' and 2795 'I'd mostly filed' fire belief_relocation",
+      _BR in _rs(_T2792) and _BR in _rs(_T2795), (_rs(_T2792), _rs(_T2795)))
+check("P134: live 2793, 2794 ('used to follow'), 2796, 2797 do NOT fire belief_relocation",
+      all(_BR not in _rs(t) for t in (_T2793, _T2794, _T2796, _T2797)),
+      [_rs(t) for t in (_T2793, _T2794, _T2796, _T2797)])
+check("P134: earlier live 2787, 2788, 2790, 2791 do NOT fire belief_relocation",
+      all(_BR not in _rs(t) for t in (_T2787, _T2788, _T2790, _T2791)))
+check("P134: belief variants (I used to think / I had always thought / I'd just assumed / "
+      "curly I’d pictured / I always figured / I once thought / I'd long treated)",
+      all(_BR in _rs(t) for t in (
+          "The plan holds. I used to think it was a budget call.",
+          "The plan holds. I had always thought it was a budget call.",
+          "The plan holds. I'd just assumed it was a budget call.",
+          "The plan holds. I’d pictured it as a budget call.",
+          "The plan holds. I always figured it was a budget call.",
+          "The plan holds. I once thought it was a budget call.",
+          "The plan holds. I'd long treated it as a budget call.",
+          "I used to view it as a budget call. The plan holds.")))
+check("P134: belief pinned misses (I used to see / I'd seen / I've always thought / my old view)",
+      all(_BR not in _rs(t) for t in (
+          "The plan holds. I used to see it as a budget call.",
+          "The plan holds. I'd seen it as a budget call.",
+          "The plan holds. I've always thought it was a budget call.",
+          "The plan holds. My old view was that it was a budget call.")))
+check("P134: a literal 'I used to treat patients' and a plan 'I'd thought about applying' "
+      "fire (proxy misfires pinned)",
+      _BR in _rs("The plan holds. I used to treat patients in that clinic.")
+      and _BR in _rs("The plan holds. I'd thought about applying there."))
+check("P134: word boundaries hold ('I used to thinker', 'I'd file', 'hi used to think', "
+      "'I'd thoughtfully')",
+      all(_BR not in _rs(t) for t in (
+          "The plan holds. I used to thinker about it.",
+          "The plan holds. I'd file it under budget.",
+          "The plan holds. Hi used to think it.",
+          "The plan holds. I'd thoughtfully planned it.")))
+check("P134: two adverbs before the verb is a pinned miss ('I'd always just assumed')",
+      _BR not in _rs("The plan holds. I'd always just assumed it was a budget call."))
+check("P134: the label is a negative description and the clause can name it",
+      "used to hold" in _RSL[_BR] and "relocates" in _RSL[_BR]
+      and _srs({_BR: 1}) == [_BR] and _srs({_BR: 0}) == [])
 
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",

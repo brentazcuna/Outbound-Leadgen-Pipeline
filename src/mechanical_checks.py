@@ -1145,6 +1145,31 @@ _RUN_SHAPE_PERSIST_RE = re.compile(
     r"|(?:is|are)\s+behind\s+(?:them|us|you|her|him|it)"
     r"|wraps\s+up|wrapped\s+up|winds\s+down|wound\s+down)\b"
     r"|\boutlast(?:s|ed|ing)?\b|\boutliv(?:e|es|ed|ing)\b")
+# [P134, 2026-11-28] The P133 held run (QIDs 2792-2797) repeated the former-
+# belief-then-relocation frame (2792 "I used to hear ... as ...", 2795 "I'd
+# mostly filed AI under ..."; 2789 in the P132 run, "I'd pictured co-planning
+# mostly as ..."). The structural cause is fixed in src/generation.py (the P129
+# "reconsider" wording); this shape is the nudge + report half. Never a gate.
+# PROXY, stated as a proxy: belief_relocation approximates "the comment
+# narrates a view the writer used to hold". It fires anywhere in the body on
+# "I used to" + a belief verb (think, hear, picture, treat, file, assume, view,
+# believe, imagine, frame, figure), on "I'd / I had" + one optional adverb +
+# a past-perfect belief verb (filed, pictured, thought, treated, imagined,
+# assumed, framed, viewed, figured), and on "I always / I once" + thought,
+# assumed, pictured, figured, imagined, treated. It knowingly misses "I used to
+# see" and "I'd seen / heard / read" (dropped: usually a plain observation or
+# conditional), "my old view was", "before this post I ...", and the
+# relocation half on its own; it does NOT fire on "I've always thought" (a
+# view still held). It fires on a literal "I used to treat patients" and on a
+# plan "I'd thought about applying" (misfires, pinned).
+_RUN_SHAPE_BELIEF_RE = re.compile(
+    r"\bi\s+used\s+to\s+(?:think|hear|picture|treat|file|assume|view|believe|"
+    r"imagine|frame|figure)\b"
+    r"|\bi(?:['’]d|\s+had)\s+(?:(?:mostly|always|largely|usually|long|once|"
+    r"just)\s+)?(?:filed|pictured|thought|treated|imagined|assumed|framed|"
+    r"viewed|figured)\b"
+    r"|\bi\s+(?:always|once)\s+(?:thought|assumed|pictured|figured|imagined|"
+    r"treated)\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1189,6 +1214,9 @@ RUN_SHAPE_LABELS = {
     "persistence_after_end": ('the point that the work lasts or keeps going once '
                               'something ends ("after ... retires", "after ... '
                               'ends", "once ... is behind them", "outlasts")'),
+    "belief_relocation": ('narrating a view you used to hold ("I used to think ...", '
+                          '"I\'d pictured ...", "I\'d filed X under ...") and then '
+                          'saying the post moves or relocates it'),
 }
 
 
@@ -1262,6 +1290,8 @@ def run_shapes(text: str) -> tuple[str, ...]:
             out.append("agree_open")
     if _RUN_SHAPE_PERSIST_RE.search(body):
         out.append("persistence_after_end")
+    if _RUN_SHAPE_BELIEF_RE.search(body):
+        out.append("belief_relocation")
     return tuple(out)
 
 
