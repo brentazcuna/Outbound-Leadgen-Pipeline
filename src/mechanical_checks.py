@@ -1170,6 +1170,25 @@ _RUN_SHAPE_BELIEF_RE = re.compile(
     r"viewed|figured)\b"
     r"|\bi\s+(?:always|once)\s+(?:thought|assumed|pictured|figured|imagined|"
     r"treated)\b")
+# [P135, 2026-11-28] The P134 held run (QIDs 2798-2804) named the audience by
+# its absence three times (2798 "people who weren't there", 2801 "teachers who
+# weren't part of it", 2803 "who never got on a call with you"), close to the
+# old spread after-focus description. The structural cause is fixed in
+# src/generation.py (the spread wording + steer); this shape is the nudge +
+# report half. Never a gate.
+# PROXY, stated as a proxy: absent_audience approximates "the comment names
+# people by the fact that they were absent". It fires anywhere in the body on
+# "who" + a negated be (weren't / wasn't / aren't / isn't / were not / was not
+# / are not / is not) or "never" + an absence word (there, part of, in the
+# room, on the / that / a call, got on, joined, attended, sat in, made it). It
+# knowingly misses "people who missed it", "anyone outside that room", "those
+# absent" and an absence with no "who"; it fires on "a student who isn't there
+# yet" (not ready, not absent) and "who never went" is not covered (dropped:
+# too often a life fact). Both pinned.
+_RUN_SHAPE_ABSENT_RE = re.compile(
+    r"\bwho\s+(?:(?:weren|wasn|aren|isn)['’]t|(?:were|was|are|is)\s+not|never)"
+    r"\s+(?:there|part\s+of|in\s+the\s+room|on\s+(?:the|that|a)\s+call|got\s+on"
+    r"|joined|attended|sat\s+in|made\s+it)\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1217,6 +1236,9 @@ RUN_SHAPE_LABELS = {
     "belief_relocation": ('narrating a view you used to hold ("I used to think ...", '
                           '"I\'d pictured ...", "I\'d filed X under ...") and then '
                           'saying the post moves or relocates it'),
+    "absent_audience": ('naming people by their absence ("people who weren\'t '
+                        'there", "who weren\'t part of it", "who never got on a '
+                        'call") instead of by who they are'),
 }
 
 
@@ -1292,6 +1314,8 @@ def run_shapes(text: str) -> tuple[str, ...]:
         out.append("persistence_after_end")
     if _RUN_SHAPE_BELIEF_RE.search(body):
         out.append("belief_relocation")
+    if _RUN_SHAPE_ABSENT_RE.search(body):
+        out.append("absent_audience")
     return tuple(out)
 
 

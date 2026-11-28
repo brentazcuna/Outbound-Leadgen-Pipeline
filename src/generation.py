@@ -351,10 +351,21 @@ ENDING_FORMS: tuple[tuple[str, str], ...] = (
 # ordinary days ... before anything has had time to settle"). Reworded to a
 # routine moment with no time words; a test pins that first / days / weeks /
 # settle stay out of it.
+# [P135, 2026-11-28, measured] The P134 held run (QIDs 2798-2804): three of seven
+# comments named their audience by its absence, close to the spread description's
+# own words (2798 "people who weren't there", 2801 "teachers who weren't part of
+# it", 2803 "who never got on a call with you"). Cause: the description itself
+# was that relative clause ("the people who were not part of it"), and a
+# description gets reused as text. Reworded to how word travels and the form it
+# arrives in, with no absence clause; spread also carries a negative steer off
+# naming people by their absence. A test pins that "not part of" / "were not" /
+# "weren't" stay out of the description. The run shape "absent_audience"
+# (mechanical_checks) is the report that it did not take.
 AFTER_FOCI: tuple[tuple[str, str], ...] = (
     ("near", "one ordinary moment in the regular routine of the people who do "
              "the work, rather than a span of time counted from when it starts"),
-    ("spread", "how it reaches the people who were not part of it"),
+    ("spread", "how word of it travels on to others, and the form it is in by "
+               "the time it reaches them"),
     ("students", "what it changes for the students or the people the work is for"),
     ("cost", "what it asks of the people who carry it, in time or effort"),
     ("durability", "whether it holds once the event, cycle or person behind it "
@@ -370,6 +381,11 @@ AFTER_FOCUS_CLAUSE = (
 AFTER_FOCUS_STEER = (
     " Do not make the point that the work lasts or keeps going once the event, "
     "cycle or person is gone; other comments are assigned that.")
+# [P135] Spread only: the absence clause was the spread description's own
+# phrasing, so this slot is steered off it. NEGATIVE, no quoted text (P61).
+AFTER_FOCUS_SPREAD_STEER = (
+    " Name the people it reaches by who they are or what they do, never by the "
+    "fact that they were absent, left out or never joined.")
 MIDDLE_MOVE_CYCLE = len(CONTRIBUTION_MOVES) * len(ENDING_FORMS) * len(AFTER_FOCI)
 MIDDLE_MOVE_CLAUSE = (
     "\n\nCONTRIBUTION AND ENDING FOR THIS COMMENT [P129, code-assigned so "
@@ -424,6 +440,8 @@ def after_focus_clause(focus: tuple[str, str] | None) -> str:
     if not focus:
         return ""
     steer = "" if focus[0] == "durability" else AFTER_FOCUS_STEER
+    if focus[0] == "spread":
+        steer += AFTER_FOCUS_SPREAD_STEER
     return AFTER_FOCUS_CLAUSE.format(desc=focus[1], steer=steer)
 
 

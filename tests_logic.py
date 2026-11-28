@@ -6907,8 +6907,8 @@ check("P132: 'that seconded' / 'thatsecond' are NOT a that_second_callback (word
       "that_second_callback" not in _rs("The board voted on the motion that seconded it. Done.")
       and "that_second_callback" not in _rs("The plan is set. thatsecond is a typo."))
 check("P132/P133: the P132 shapes precede the P133 shapes, then P134's (label order)",
-      list(_RSL)[-5:-1] == ["unsure_hedge", "that_second_callback",
-                            "agree_open", "persistence_after_end"], list(_RSL)[-5:])
+      list(_RSL)[-6:-2] == ["unsure_hedge", "that_second_callback",
+                            "agree_open", "persistence_after_end"], list(_RSL)[-6:])
 check("P132: the labels exist, describe the construction, and the clause can name them",
       "unsure" in _RSL["unsure_hedge"] and "that second" in _RSL["that_second_callback"]
       and _srs({"unsure_hedge": 1, "that_second_callback": 1})
@@ -7062,8 +7062,8 @@ _T2797 = ("National surveys on teen AI use can disagree because they asked diffe
           "door tried. Have you run into a district whose early answer you'd point others "
           "toward?")
 _BR = "belief_relocation"
-check("P134: belief_relocation is LAST in label order",
-      list(_RSL)[-1] == _BR, list(_RSL)[-1:])
+check("P134/P135: belief_relocation is second-to-last in label order (P135's after it)",
+      list(_RSL)[-2] == _BR, list(_RSL)[-2:])
 check("P134: live 2792 'I used to hear' and 2795 'I'd mostly filed' fire belief_relocation",
       _BR in _rs(_T2792) and _BR in _rs(_T2795), (_rs(_T2792), _rs(_T2795)))
 check("P134: live 2793, 2794 ('used to follow'), 2796, 2797 do NOT fire belief_relocation",
@@ -7104,6 +7104,118 @@ check("P134: two adverbs before the verb is a pinned miss ('I'd always just assu
 check("P134: the label is a negative description and the clause can name it",
       "used to hold" in _RSL[_BR] and "relocates" in _RSL[_BR]
       and _srs({_BR: 1}) == [_BR] and _srs({_BR: 0}) == [])
+
+# --- P135: spread focus reworded off its own absence clause + absent_audience --
+# The P134 held run (QIDs 2798-2804) named the audience by its absence in 2798,
+# 2801 and 2803, close to the spread description ("the people who were not part
+# of it"). Pins: the wording is gone, the spread-only steer is wired, and the
+# report shape fires on the three live texts and not the other four.
+_T2798 = ("When one of these kindergarten teachers tries a third way in for a kid who "
+          "missed the first two, does anyone outside that room ever hear how it went? The "
+          "stories about what works that travel furthest get told by people who weren't "
+          "there, through a podcast or a headline or a board presentation. Parents and "
+          "school board members mostly meet reading instruction through those versions. "
+          "The teachers you spent the week with carry the fuller account, where a kid gets "
+          "another try and then another. That version rarely leaves the building.")
+_T2799 = ("A department chair who catches the weak course before the student evaluations "
+          "do is running a small version of the same idea. A lot of what an accreditor "
+          "would flag probably reaches students first. A missed advising step turns into a "
+          "junior learning in March that she's short a prerequisite. An outcome nobody "
+          "assesses turns into a graduate who wasn't ready for the licensure exam. Spotting "
+          "those early means the fix can reach students who are still enrolled. In the "
+          "colleges you walk with, which vulnerabilities tend to touch students soonest?")
+_T2800 = ("I'm unsure what leading co-planning looks like for a principal compared with a "
+          "teacher sitting at the same table. Kate's team asking principals to help plan "
+          "connects the work to something every building already runs: the walkthrough and "
+          "the conversation after it. A principal who helped plan a science unit with "
+          "language goals knows what to look for when she visits that room. That's time in "
+          "the planning room on top of the visits, and it seems like the part that makes "
+          "the visits worth more. Which principals took to leading co-planning first?")
+_T2801 = ("Three meetings in, and the pilot is already feeding the committee. Teacher "
+          "feedback from the High School AI Pilot probably carries more weight for the "
+          "supervisors at that table than any of the tool demos, since it comes from your "
+          "own classrooms. Canva Code and Copilot will keep changing. How are you thinking "
+          "about passing those lessons learned on to teachers who weren't part of it?")
+_T2802 = ("Cross-grade teams probably spend longest on Calibrate, since people first have "
+          "to agree on what hitting the target looks like at each level. Once that's "
+          "settled, the next-lesson question gives the protocol a concrete place to land. A "
+          "move a team picks on Tuesday shows up Wednesday in which example goes on the "
+          "board first, or how the teacher words the directions before kids start the task.")
+_T2803 = ("Counting the people who jump on calls with you and look over your artifacts as "
+          "your lifelong PD made me smile, because it's how most of us in this AI work end "
+          "up learning anything. That network runs one call at a time, though. A podcast "
+          "like this hands the same thinking to an AzTEA member or an AZ AI Alliance "
+          "teacher who never got on a call with you. For someone hearing the Innovative "
+          "Solutions mindsets for the first time, what would you want them to try first?")
+_T2804 = ("An AI tool open at home answers whatever a student types, so its help depends "
+          "on the question. A student who asks for step three explained another way gets "
+          "something close to tutoring. One who pastes in the whole problem gets a finished "
+          "answer and nothing to show in class the next day. For students with IEPs who "
+          "already struggle to name where they got stuck, that skill could matter more "
+          "than a login at home.")
+_AA = "absent_audience"
+_SP135 = dict(_AF)["spread"]
+check("P135: the spread description no longer carries an absence clause",
+      not any(w in _SP135.lower() for w in ("not part of", "were not", "weren't", "absent",
+                                             "who were", "left out", "missed")), _SP135)
+check("P135: no live absent_audience text matches the spread description",
+      _AA not in _rs("The plan holds. " + _SP135[0].upper() + _SP135[1:] + "."))
+check("P135: the spread clause (and only it) carries the absence steer",
+      _gen217.AFTER_FOCUS_SPREAD_STEER in _cl133["spread"]
+      and all(_gen217.AFTER_FOCUS_SPREAD_STEER not in _cl133[k]
+              for k in _AF133 if k != "spread"))
+check("P135: spread still carries the P133 persistence steer too",
+      _gen217.AFTER_FOCUS_STEER in _cl133["spread"])
+check("P135: the spread steer is negative, quotes nothing (P61) and avoids thesis words",
+      "never" in _gen217.AFTER_FOCUS_SPREAD_STEER
+      and all(w in _gen217.AFTER_FOCUS_SPREAD_STEER for w in ("absent", "left out",
+                                                             "never joined"))
+      and not _p129_quoted(_gen217.AFTER_FOCUS_SPREAD_STEER)
+      and not _TVR133.search(_gen217.AFTER_FOCUS_SPREAD_STEER)
+      and not _TVR133.search(_SP135))
+check("P135: absent_audience is LAST in label order",
+      list(_RSL)[-1] == _AA, list(_RSL)[-1:])
+check("P135: live 2798, 2801, 2803 fire absent_audience",
+      all(_AA in _rs(t) for t in (_T2798, _T2801, _T2803)),
+      [_rs(t) for t in (_T2798, _T2801, _T2803)])
+check("P135: live 2799 ('who wasn't ready'), 2800, 2802, 2804 do NOT fire absent_audience",
+      all(_AA not in _rs(t) for t in (_T2799, _T2800, _T2802, _T2804)),
+      [_rs(t) for t in (_T2799, _T2800, _T2802, _T2804)])
+check("P135: earlier live 2787-2797 texts do NOT fire absent_audience",
+      all(_AA not in _rs(t) for t in (_T2779, _T2781, _T2783, _T2784, _T2786, _T2787,
+                                      _T2788, _T2789, _T2790, _T2791, _T2792, _T2793,
+                                      _T2794, _T2795, _T2796, _T2797)))
+check("P135: absence variants (curly weren’t / were not there / wasn't in the room / "
+      "never joined / aren't on the call / never attended / is not part of / never sat in / "
+      "never made it)",
+      all(_AA in _rs(t) for t in (
+          "The plan holds. It reaches teachers who weren’t there.",
+          "The plan holds. It reaches teachers who were not there.",
+          "The plan holds. It reaches a parent who wasn't in the room.",
+          "The plan holds. It reaches staff who never joined.",
+          "The plan holds. It reaches staff who aren't on the call.",
+          "The plan holds. It reaches staff who never attended.",
+          "The plan holds. It reaches anyone who is not part of the team.",
+          "The plan holds. It reaches staff who never sat in on one.",
+          "The plan holds. It reaches staff who never made it to the session.")))
+check("P135: absence pinned misses (people who missed it / anyone outside that room / "
+      "those absent / who never went)",
+      all(_AA not in _rs(t) for t in (
+          "The plan holds. It reaches people who missed it.",
+          "The plan holds. It reaches anyone outside that room.",
+          "The plan holds. It reaches those absent that day.",
+          "The plan holds. It reaches a parent who never went to college.")))
+check("P135: 'a student who isn't there yet' fires (proxy misfire pinned)",
+      _AA in _rs("The plan holds. It helps a student who isn't there yet."))
+check("P135: word boundaries hold ('somewho weren't there', 'who weren't therefore', "
+      "'who never joinedup')",
+      all(_AA not in _rs(t) for t in (
+          "The plan holds. somewho weren't there.",
+          "The plan holds. Staff who weren't therefore late.",
+          "The plan holds. Staff who never joinedup.")))
+check("P135: the label is a negative description and the clause can name it",
+      "absence" in _RSL[_AA] and "instead of" in _RSL[_AA]
+      and _srs({_AA: 1}) == [_AA] and _srs({_AA: 0}) == [])
 
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",
