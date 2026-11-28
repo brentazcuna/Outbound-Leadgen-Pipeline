@@ -1240,6 +1240,47 @@ _RUN_SHAPE_STANCE_RE = re.compile(
 _RUN_SHAPE_HOPE_RE = re.compile(
     r"\byou(?:['’](?:d|re))?\s+(?:most\s+|really\s+|still\s+)?"
     r"(?:hope|hoping|want|wanting|wish|wishing)\b")
+# [P139, 2026-11-29, measured] The P138 held run (QIDs 2828-2835) moved the
+# repetition onto three phrasings that P138 did not name: effort put into
+# hours ("That asks for real hours from principals", 2830; "Those are real
+# hours from teachers", 2835; already "costs in hours" / "costs hours" in the
+# P137 run, 2820, 2825), something reaching people "as" a reduced form (2828
+# "it tends to reach people outside the room as ...", 2833 "tends to arrive as
+# a few slides", P137 run 2823), and a "tends to" hedge (2828, 2829, 2833).
+# Stage 4 flagged 2828/2833 as sharing a reach-and-degrade frame. Nudge +
+# report only, never a gate.
+# PROXY, stated as a proxy: cost_hours approximates "pricing the work in
+# hours". It fires on "real hours" anywhere, or on cost / costs / costing
+# followed within 20 characters (same sentence) by "hours". It knowingly
+# misses "time and effort on top of the lesson plan" (P133 run 2771) and a
+# cost with no hours ("what building that vision costs"); it does not fire on
+# "spend specialist hours" or "saved a few PLC hours" (2822, 2824); it
+# misfires on a price comparison ("The license costs less than the hours it
+# saves"). Whole words only: "accost ... hours" and a compound like "costs
+# extra manhours" do not fire (a knowing miss). All pinned.
+_RUN_SHAPE_COST_HOURS_RE = re.compile(
+    r"\breal\s+hours\b|\bcost(?:s|ing)?\b[^.?!]{0,20}?\bhours\b")
+# PROXY, stated as a proxy: reach_as approximates "saying something reaches
+# people as a reduced version of itself". It fires on reach / reaches /
+# reached / reaching or arrive / arrives / arrived / arriving followed within
+# 40 characters (same sentence) by "as". It knowingly misses an "as" before
+# the verb ("surfaces as a workaround before it reaches a report", 2795),
+# other verbs ("the team meets it as", "what shape it's in when it gets
+# there") and an "as" further than 40 characters on; it does not fire on a
+# bare "reaches a report." or "older kids arrive carrying"; it misfires on
+# "arrive as early as 7", "reaches teachers as well as principals" and "as
+# soon as". Whole words only: "reachable as long as", "reaches new ideas"
+# and "reaches principals, who ask" do not fire. All pinned.
+_RUN_SHAPE_REACH_AS_RE = re.compile(
+    r"\b(?:reach(?:es|ed|ing)?|arriv(?:e|es|ed|ing))\b[^.?!]{0,40}?\bas\b")
+# PROXY, stated as a proxy: tends_to approximates "a generalization about how
+# things usually go". It fires on tend / tends / tended + "to" anywhere. It
+# knowingly misses "usually", "often" and "is likely to"; it misfires on the
+# caring sense ("tend to a kid who is upset"); it does not fire on "attends
+# to" or "pretends to", and it knowingly misses "tends toward" (whole word
+# "to" only). It overlaps norm_contrast_open when the hedge sits in
+# a non-question first or second sentence (both fire). All pinned.
+_RUN_SHAPE_TENDS_RE = re.compile(r"\b(?:tends?|tended)\s+to\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1300,6 +1341,12 @@ RUN_SHAPE_LABELS = {
     "hope_close": ('a closing question asking what the author hopes or wants '
                    '("What do you hope ...?", "What would you want ...?", "Who do '
                    'you hope ...?")'),
+    "cost_hours": ('putting the effort into hours ("real hours from ...", "costs '
+                   '... in hours") instead of saying what the work is'),
+    "reach_as": ('saying something reaches or arrives somewhere "as" a reduced '
+                 'version of itself ("reaches X as ...", "tends to arrive as '
+                 '...")'),
+    "tends_to": ('a "tends to" / "tend to" hedge about how things usually go'),
 }
 
 
@@ -1388,6 +1435,12 @@ def run_shapes(text: str) -> tuple[str, ...]:
         last = sents[-1].strip().lower()
         if last.endswith("?") and _RUN_SHAPE_HOPE_RE.search(last):
             out.append("hope_close")
+    if _RUN_SHAPE_COST_HOURS_RE.search(body):
+        out.append("cost_hours")
+    if _RUN_SHAPE_REACH_AS_RE.search(body):
+        out.append("reach_as")
+    if _RUN_SHAPE_TENDS_RE.search(body):
+        out.append("tends_to")
     return tuple(out)
 
 
