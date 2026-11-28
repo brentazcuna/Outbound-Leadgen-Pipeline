@@ -298,10 +298,23 @@ CONTRIBUTION_MOVES: tuple[tuple[str, str], ...] = (
                     "people already know, see or do"),
     ("connection", "one connection between an idea in the post and a related idea, "
                    "setting or group it touches, saying what the link adds"),
-    ("reconsider", "what the post made you reconsider: say plainly how one specific "
-                   "point shifted your thinking, without a 'made me think' or "
-                   "'reminded me' bridge"),
+    ("reconsider", "what the post made you reconsider: say plainly which one "
+                   "specific point you now weigh differently and why it matters in "
+                   "the author's setting, without a 'made me think' or 'reminded me' "
+                   "bridge. Do not narrate a view you used to hold, or a category you "
+                   "had filed the topic under, and then say the post moves, relocates "
+                   "or replaces it; state the point as it stands now"),
 )
+# [P134, 2026-11-28, measured] The P133 held run (QIDs 2792-2797): both comments
+# assigned "reconsider" (2792, 2795) told a former belief and then said the post
+# relocated it ("I used to hear X as Y ... move it into the room", "I'd mostly
+# filed AI under ... moves it to the team table"); 2789 in the P132 run had the
+# same frame. Cause: the old wording asked how a point "shifted your thinking",
+# which invites a before/after narrative, and every reconsider slot drew the
+# same one. The mode is still the Hormozi part (2) "what the post caused you to
+# reconsider"; the wording now asks for the point as it stands and carries a
+# negative steer off the before-then-moved frame. The run shape
+# "belief_relocation" (mechanical_checks) is the report that it did not take.
 ENDING_FORMS: tuple[tuple[str, str], ...] = (
     ("question", "end on one genuine question tied to the author's own words or "
                  "goal, never a gap they did not raise"),
@@ -332,9 +345,15 @@ ENDING_FORMS: tuple[tuple[str, str], ...] = (
 # move"; it cannot see whether the model took the focus, and the run shape
 # "persistence_after_end" (mechanical_checks) is the report that it did not.
 # P61-safe: abstract descriptions; the only quoted text is negative.
+# [P134, 2026-11-28, measured] The P133 held run (QIDs 2792-2797): both comments
+# assigned "near" (2792, 2797; the cursor puts them five apart) said "in the
+# first weeks". Cause: the near description itself was time phrasing ("the first
+# ordinary days ... before anything has had time to settle"). Reworded to a
+# routine moment with no time words; a test pins that first / days / weeks /
+# settle stay out of it.
 AFTER_FOCI: tuple[tuple[str, str], ...] = (
-    ("near", "the first ordinary days of doing it in the daily work, before "
-             "anything has had time to settle"),
+    ("near", "one ordinary moment in the regular routine of the people who do "
+             "the work, rather than a span of time counted from when it starts"),
     ("spread", "how it reaches the people who were not part of it"),
     ("students", "what it changes for the students or the people the work is for"),
     ("cost", "what it asks of the people who carry it, in time or effort"),
