@@ -300,11 +300,11 @@ CONTRIBUTION_MOVES: tuple[tuple[str, str], ...] = (
     ("connection", "one connection between an idea in the post and a related idea, "
                    "setting or group it touches, saying what the link adds"),
     ("reconsider", "what the post made you reconsider: say plainly which one "
-                   "specific point you now weigh differently and why it matters in "
+                   "specific point the post changed for you and why it matters in "
                    "the author's setting, without a 'made me think' or 'reminded me' "
                    "bridge. Do not narrate a view you used to hold, or a category you "
                    "had filed the topic under, and then say the post moves, relocates "
-                   "or replaces it; state the point as it stands now"),
+                   "or replaces it; make the point itself"),
 )
 # [P134, 2026-11-28, measured] The P133 held run (QIDs 2792-2797): both comments
 # assigned "reconsider" (2792, 2795) told a former belief and then said the post
@@ -316,6 +316,12 @@ CONTRIBUTION_MOVES: tuple[tuple[str, str], ...] = (
 # reconsider"; the wording now asks for the point as it stands and carries a
 # negative steer off the before-then-moved frame. The run shape
 # "belief_relocation" (mechanical_checks) is the report that it did not take.
+# [P138, 2026-11-29, measured] The P137 held run (QIDs 2820-2827): all three
+# comments assigned "reconsider" (2822, 2825, 2827) echoed the P134 wording
+# "now weigh differently ... as it stands now" as "I weigh that trade
+# differently now" / "I put more weight on X now". The weigh / now words are
+# gone; MIDDLE_MOVE_CLAUSE now says the descriptions are not wording (the P136
+# after-focus fix, applied to this axis); run shape "stance_pivot" reports it.
 ENDING_FORMS: tuple[tuple[str, str], ...] = (
     ("question", "end on one genuine question tied to the author's own words or "
                  "goal, never a gap they did not raise"),
@@ -433,7 +439,9 @@ MIDDLE_MOVE_CYCLE = len(CONTRIBUTION_MOVES) * len(ENDING_FORMS) * len(AFTER_FOCI
 MIDDLE_MOVE_CLAUSE = (
     "\n\nCONTRIBUTION AND ENDING FOR THIS COMMENT [P129, code-assigned so "
     "consecutive comments are built differently]: the contribution is {contrib}; "
-    "the ending: {ending}. The contribution is one of the modes listed in part (2) "
+    "the ending: {ending}. Those descriptions name a kind of move, not wording for "
+    "the comment: put the move in the post's own terms and do not reuse their "
+    "words. The contribution is one of the modes listed in part (2) "
     "of the Hormozi test, and the ending follows CONVERSATIONAL PURPOSE AND VARIETY "
     "and A CLOSER IS OPTIONAL; every other rule still applies. If a P120 closer is "
     "requested below and this post is in the P120 pool, the P120 closer wins for "
