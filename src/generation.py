@@ -165,6 +165,15 @@ def advance_p120_rotation(rot: dict, in_pool: bool, applied: bool, conn_applied:
 # not touch the middle or the closer (the P122 shapes and closer census still
 # cover those), and cannot see whether the model actually took the move.
 # P61-safe: each description is abstract -- no quoted positive text.
+# [P133, 2026-11-28, measured] The P132 held run (QIDs 2787-2791) opened two
+# of five comments with a literal "I'd agree" (2788 qualification, 2789
+# reaction). Cause: the qualification move said "accepts the author's point"
+# and this clause restated REGISTER's "take the author's point as true" right
+# beside the first-sentence instruction, so the model voiced the stance as an
+# agreement sentence. Both descriptions now say what to build, and the clause
+# names REGISTER without restating it and says the stance never shows as an
+# agreement sentence (quoted text there is negative only, P61-safe). The
+# mechanical_checks run shape "agree_open" reports any recurrence.
 OPENING_MOVE_ROTATION_KEY = "opening_move_rotation"
 # Ordered so that neighbours differ in kind (statement / question / link /
 # first-person doubt / short / caveat / reaction).
@@ -184,19 +193,22 @@ OPENING_MOVES: tuple[tuple[str, str], ...] = (
     ("acknowledgment", "brief acknowledgment: a short first sentence (about 12 words or "
                        "fewer) that plainly acknowledges what the author did or shared; "
                        "the substance starts in sentence two"),
-    ("qualification", "respectful qualification: the first sentence accepts the author's "
-                      "point and names one condition or setting where it may play out "
-                      "differently, tentatively, never as a correction"),
+    ("qualification", "respectful qualification: the first sentence names one condition "
+                      "or setting where the author's point may play out differently, "
+                      "building on the point tentatively, never as a correction and "
+                      "never by first announcing that you agree"),
     ("reaction", "direct reaction: the first sentence gives your own plain reaction to "
                  "one specific claim or result, not an 'I like that ...' praise "
-                 "sentence and not an assessment of a fragment of the post"),
+                 "sentence, not an 'I agree ...' sentence, and not an assessment of "
+                 "a fragment of the post"),
 )
 OPENING_MOVE_CLAUSE = (
     "\n\nOPENING MOVE FOR THIS COMMENT [P128, code-assigned so consecutive comments "
     "open differently]: {desc}. This is one of the opening modes listed in OPEN AT "
     "THE AUTHOR'S ACTUAL POINT; every other rule still applies (NO VERDICT OPENER, "
-    "the opener-structure rules, and REGISTER's stance: take the author's point as "
-    "true, tentative and curious). The move is for the first sentence only. If this "
+    "the opener-structure rules, and REGISTER's stance). REGISTER's stance shows in "
+    "what you build on the author's point, never in a sentence that announces "
+    "agreement ('I agree', 'I'd agree'). The move is for the first sentence only. If this "
     "is a Personal/Milestone post, the milestone SHORT MODE rule wins: open with the "
     "congratulation and ignore this assignment.")
 
@@ -296,7 +308,50 @@ ENDING_FORMS: tuple[tuple[str, str], ...] = (
     ("statement", "end on the contribution itself with NO question: stop once the "
                   "point lands"),
 )
-MIDDLE_MOVE_CYCLE = len(CONTRIBUTION_MOVES) * len(ENDING_FORMS)
+# ---- P133: code-assigned "after focus", a third axis on the P129 cursor ----
+# [2026-11-28, measured] The P132 held run (QIDs 2787-2791): three of five
+# comments made the same move past the post, that the work keeps going once
+# the event, cycle or person is gone (2788 "after its compliance officer
+# retires", 2789 "after any single co-planning cycle ends", 2790 "once the
+# convening is behind them"). Cause: every surface defines the angle as "the
+# after" the author's point leads to (rubric 2a, the governing principle, seven
+# of eight closer families), and nothing per comment varies WHICH after, so
+# independent draws land on the modal one, persistence. The thesis itself is
+# wanted (P51) and the surfaces are Derek's voice, so they are untouched; code
+# assigns each comment ONE kind of after, rotating.
+# STATES NO NEW RULE: it picks which after the existing angle points at, and
+# only IF the comment points past the post at all.
+# ONE CURSOR, three axes: contribution n % 3, ending n % 2, focus n % 5. All
+# pairwise coprime, so the cursor runs mod 30 and every triple appears once
+# per cycle; 5 is also coprime with P128's 7. Stored cursors 0-5 stay valid.
+# The non-durability foci carry an explicit negative steer off the persistence
+# frame, because naming a different after alone left the modal one available.
+# Wording avoids the P74 thesis vocabulary on purpose (that budget is a HARD
+# gate). NUDGE, NEVER A GATE; a drop spends nothing (it shares the P129 cursor).
+# PROXY: approximates "consecutive comments do not all make the same after
+# move"; it cannot see whether the model took the focus, and the run shape
+# "persistence_after_end" (mechanical_checks) is the report that it did not.
+# P61-safe: abstract descriptions; the only quoted text is negative.
+AFTER_FOCI: tuple[tuple[str, str], ...] = (
+    ("near", "the first ordinary days of doing it in the daily work, before "
+             "anything has had time to settle"),
+    ("spread", "how it reaches the people who were not part of it"),
+    ("students", "what it changes for the students or the people the work is for"),
+    ("cost", "what it asks of the people who carry it, in time or effort"),
+    ("durability", "whether it holds once the event, cycle or person behind it "
+                   "is gone"),
+)
+AFTER_FOCUS_CLAUSE = (
+    "\n\nAFTER FOCUS FOR THIS COMMENT [P133, code-assigned so consecutive comments "
+    "do not all point at the same thing past the post]: IF this comment points past "
+    "the post toward what follows from the author's point, point at {desc}.{steer} "
+    "This picks which after, it adds no requirement to point past the post at all, "
+    "and every other rule still applies. If this is a Personal/Milestone post, the "
+    "milestone SHORT MODE rule wins: ignore this assignment.")
+AFTER_FOCUS_STEER = (
+    " Do not make the point that the work lasts or keeps going once the event, "
+    "cycle or person is gone; other comments are assigned that.")
+MIDDLE_MOVE_CYCLE = len(CONTRIBUTION_MOVES) * len(ENDING_FORMS) * len(AFTER_FOCI)
 MIDDLE_MOVE_CLAUSE = (
     "\n\nCONTRIBUTION AND ENDING FOR THIS COMMENT [P129, code-assigned so "
     "consecutive comments are built differently]: the contribution is {contrib}; "
@@ -336,6 +391,21 @@ def next_middle_move(rot: dict, opening_label: str | None = None
     if opening_label is not None and CONTRIBUTION_MOVES[k][0] == opening_label:
         k = (k + 1) % len(CONTRIBUTION_MOVES)
     return (CONTRIBUTION_MOVES[k], ENDING_FORMS[n % len(ENDING_FORMS)])
+
+
+def next_after_focus(rot: dict) -> tuple[str, str]:
+    """PURE. [P133] The (label, description) after focus the NEXT generated
+    comment is assigned, from the shared P129 cursor. The cursor is not touched."""
+    return AFTER_FOCI[rot["next"] % len(AFTER_FOCI)]
+
+
+def after_focus_clause(focus: tuple[str, str] | None) -> str:
+    """PURE. [P133] The prompt clause for one focus; empty when none assigned.
+    Every focus except durability carries the negative steer off persistence."""
+    if not focus:
+        return ""
+    steer = "" if focus[0] == "durability" else AFTER_FOCUS_STEER
+    return AFTER_FOCUS_CLAUSE.format(desc=focus[1], steer=steer)
 
 
 def advance_middle_move_rotation(rot: dict, produced: bool) -> None:
@@ -910,6 +980,7 @@ def generate_comments(rows: list[dict], cfg: Config,
     opening_moves_used: list[str] = []
     # [P129] The contribution/ending each ACCEPTED comment was assigned.
     middle_moves_used: list[str] = []
+    after_foci_used: list[str] = []
     for i, row in enumerate(rows):
         allowance = family_allowance(len(entries) + (len(rows) - i))
         generation_kwargs = {
@@ -956,6 +1027,11 @@ def generate_comments(rows: list[dict], cfg: Config,
                        if middle_rotation is not None else None)
         if middle_move is not None and "middle_move" in _generate_one.__code__.co_varnames:
             generation_kwargs["middle_move"] = middle_move
+        # [P133] The after focus rides the same cursor (third axis).
+        after_focus = (next_after_focus(middle_rotation)
+                       if middle_rotation is not None else None)
+        if after_focus is not None and "after_focus" in _generate_one.__code__.co_varnames:
+            generation_kwargs["after_focus"] = after_focus
         comment, fail_note, mirrored, closer_move, value_prop, retro_blocks, over_soft = _generate_one(
             system, row, cfg.regen_max_cycles, closer_counts,
             family_counts, allowance, recent_families, recent_value_props,
@@ -970,6 +1046,8 @@ def generate_comments(rows: list[dict], cfg: Config,
             advance_middle_move_rotation(middle_rotation, comment is not None)
             if comment is not None and middle_move is not None:
                 middle_moves_used.append(f"{middle_move[0][0]}/{middle_move[1][0]}")
+            if comment is not None and after_focus is not None:
+                after_foci_used.append(after_focus[0])
         if p120_rotation is not None:
             _in_pool = p120_stats.get("pool") is True
             _applied = bool(p120_req[0] and _in_pool and comment
@@ -1194,6 +1272,13 @@ def generate_comments(rows: list[dict], cfg: Config,
             + ", ".join(middle_moves_used)
             + f"; long-run next {_mn[0][0]}/{_mn[1][0]}"
         )
+    # [P133] Assigned after foci, REPORT-ONLY, same convention.
+    if middle_rotation is not None and after_foci_used:
+        family_note += (
+            " | P133 AFTER FOCI (assigned, never gated): "
+            + ", ".join(after_foci_used)
+            + f"; long-run next {next_after_focus(middle_rotation)[0]}"
+        )
 
     # P67: value-proposition spread, REPORTED ONLY -- never a gate. Rubric 2f
     # states the reasoning: a share is a batch property, not a per-comment
@@ -1367,7 +1452,8 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                   p120_stats: dict | None = None,
                   run_shape_counts: dict[str, int] | None = None,
                   opening_move: tuple[str, str] | None = None,
-                  middle_move: tuple[tuple[str, str], tuple[str, str]] | None = None
+                  middle_move: tuple[tuple[str, str], tuple[str, str]] | None = None,
+                  after_focus: tuple[str, str] | None = None
                   ) -> tuple[str | None, str, list[str], int | None, int | None, int, bool]:
     """Returns (comment, fail_note, mirrored_terms, closer_move, value_prop,
     retroactive_block_count, over_soft_at_accept) [#223: the 7th element].
@@ -1549,6 +1635,10 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             # it states no new rule. Nudge only: no gate, no regen, so it cannot
             # feed B4. P61-safe: a negative description of a shape, not text.
             used_shapes = saturated_run_shapes(run_shape_counts or {})
+            # [P133] The durability after focus is the one slot that asks for
+            # the lasts-after-it-ends point, so it is not nudged away there.
+            if after_focus and after_focus[0] == "durability":
+                used_shapes = [s for s in used_shapes if s != "persistence_after_end"]
             run_shape_clause = (
                 "\n\nCONSTRUCTIONS ALREADY USED in the recent comments [P122]: "
                 + "; ".join(RUN_SHAPE_LABELS[s] for s in used_shapes)
@@ -1564,6 +1654,8 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             middle_move_clause = (MIDDLE_MOVE_CLAUSE.format(contrib=middle_move[0][1],
                                                             ending=middle_move[1][1])
                                   if middle_move else "")
+            # [P133] The code-assigned after focus (P133 block above).
+            after_clause = after_focus_clause(after_focus)
             # [#358] The first-attempt message is the shared contract; dynamic
             # negative memory, avoid clauses, and regen feedback are production-only.
             user = (
@@ -1575,6 +1667,7 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                 + run_shape_clause
                 + opening_move_clause
                 + middle_move_clause
+                + after_clause
                 + p120_clause
                 + (
                     f"\n\nPrior draft failed mechanical checks: {feedback}. Fix those specifically."

@@ -5215,7 +5215,7 @@ import re as _re128
 # (a banned construction cannot become a template); a possessive 's is not a quote.
 _p128_quotes = [q for _, d in _OM for q in _re128.findall(r"'(?!s\b)[^']*'", d)]
 check("P128: no move description quotes positive text (P61)",
-      sorted(_p128_quotes) == ["'Curious whether...'", "'I like that ...'"]
+      sorted(_p128_quotes) == ["'Curious whether...'", "'I agree ...'", "'I like that ...'"]
       and all('"' not in d for _, d in _OM)
       and all(_re128.search(r"\bnot (?:a subject-dropped |an )" + _re128.escape(q), d)
               for _, d in _OM for q in _p128_quotes if q in d),
@@ -5371,8 +5371,9 @@ check("P129: load of a non-int cursor falls back to 0",
       _lmm({"middle_move_rotation": '{"next": "x"}'}) == {"next": 0})
 check("P129: load of a negative cursor clamps to 0",
       _lmm({"middle_move_rotation": '{"next": -4}'}) == {"next": 0})
-check("P129/P132: load of an out-of-range cursor wraps (13 -> 1, mod 6)",
-      _lmm({"middle_move_rotation": '{"next": 13}'}) == {"next": 1})
+check("P129/P133: load of an out-of-range cursor wraps (31 -> 1, mod 30)",
+      _lmm({"middle_move_rotation": '{"next": 31}'}) == {"next": 1}
+      and _lmm({"middle_move_rotation": '{"next": 13}'}) == {"next": 13})
 check("P129: load round-trips a saved cursor",
       _lmm({"middle_move_rotation": _json128.dumps({"next": 5})}) == {"next": 5})
 _r129 = {"next": 0}
@@ -5531,7 +5532,7 @@ _saved129 = []
 _p129_run(_Cfg128(raw={"middle_move_rotation": '{"next": 5}', "p120_enabled": "FALSE"}),
           lambda k, v, note="": _saved129.append((k, v)))
 check("P129 run(): ON -> the advanced cursor is saved to Config middle_move_rotation",
-      _saved129 == [("middle_move_rotation", '{"next": 0}')], _saved129)
+      _saved129 == [("middle_move_rotation", '{"next": 6}')], _saved129)
 _saved129.clear()
 _res129, _seen129 = _p129_run(
     _Cfg128(raw={"middle_move_rotation_enabled": "FALSE", "p120_enabled": "FALSE"}),
@@ -5564,8 +5565,8 @@ check("P132: uncertainty and qualification are gone from the contribution list",
       and not any("uncertain" in d or "qualif" in d for _, d in _CM), _CM132)
 check("P132: connection is the only contribution label P128's openings share",
       set(_CM132) & set(_OM132) == {"connection"}, set(_CM132) & set(_OM132))
-check("P132: MIDDLE_MOVE_CYCLE is 3 contributions x 2 endings = 6",
-      _gen217.MIDDLE_MOVE_CYCLE == 6, _gen217.MIDDLE_MOVE_CYCLE)
+check("P132/P133: MIDDLE_MOVE_CYCLE is 3 contributions x 2 endings x 5 after foci = 30",
+      _gen217.MIDDLE_MOVE_CYCLE == 30, _gen217.MIDDLE_MOVE_CYCLE)
 check("P132: 3 is coprime with P128's 7 openings and the 2 endings",
       _math129.gcd(3, len(_gen217.OPENING_MOVES)) == 1 and _math129.gcd(3, len(_EF)) == 1)
 _r132 = {"next": 1}
@@ -5581,7 +5582,7 @@ check("P132: a non-matching opening label changes nothing",
 _sweep132 = [(o, n, _gen217.next_middle_move({"next": n}, o)[0][0])
              for o in _OM132 for n in range(_gen217.MIDDLE_MOVE_CYCLE)]
 check("P132: no opening x cursor pair ever gets the same kind in both slots",
-      len(_sweep132) == 42 and all(o != c for o, _, c in _sweep132),
+      len(_sweep132) == 7 * 30 and all(o != c for o, _, c in _sweep132),
       [x for x in _sweep132 if x[0] == x[2]])
 _o_cm132 = _gen217.CONTRIBUTION_MOVES
 try:
@@ -5592,6 +5593,149 @@ finally:
     _gen217.CONTRIBUTION_MOVES = _o_cm132
 check("P132: a skip from the last contribution wraps to the first",
       _wrap132 == "observation", _wrap132)
+
+# --- P133: code-assigned after focus, a third axis on the P129 cursor ---------
+from src.mechanical_checks import THESIS_VOCAB_RE as _TVR133
+_AF = _gen217.AFTER_FOCI
+_AF133 = [f[0] for f in _AF]
+check("P133: five after foci in order near, spread, students, cost, durability",
+      _AF133 == ["near", "spread", "students", "cost", "durability"], _AF133)
+check("P133: 5 is coprime with the 3 contributions, the 2 endings and P128's 7 openings",
+      _math129.gcd(len(_AF), len(_CM)) == 1 and _math129.gcd(len(_AF), len(_EF)) == 1
+      and _math129.gcd(len(_AF), len(_gen217.OPENING_MOVES)) == 1)
+_tri133 = []
+for _n in range(_gen217.MIDDLE_MOVE_CYCLE):
+    _mm = _gen217.next_middle_move({"next": _n})
+    _tri133.append((_mm[0][0], _mm[1][0], _gen217.next_after_focus({"next": _n})[0]))
+check("P133: all 30 (contribution, ending, focus) triples are distinct over one cycle",
+      len(set(_tri133)) == 30, len(set(_tri133)))
+check("P133: consecutive comments never share an after focus (incl. the wrap)",
+      all(_tri133[i][2] != _tri133[(i + 1) % 30][2] for i in range(30)))
+check("P133: stored cursors 0-5 stay valid and keep their P129 pair",
+      all(_lmm({"middle_move_rotation": _json128.dumps({"next": n})}) == {"next": n}
+          and _gen217.next_middle_move({"next": n}) == (_CM[n % 3], _EF[n % 2])
+          for n in range(6)))
+check("P133: next_after_focus reads the cursor without touching it",
+      _gen217.next_after_focus({"next": 7}) == _AF[2])
+_r133 = {"next": 7}
+_gen217.next_after_focus(_r133)
+check("P133: next_after_focus leaves the cursor alone", _r133 == {"next": 7}, _r133)
+check("P133: no focus -> empty clause", _gen217.after_focus_clause(None) == "")
+_cl133 = {f[0]: _gen217.after_focus_clause(f) for f in _AF}
+check("P133: every clause names its focus and the milestone SHORT MODE override",
+      all("AFTER FOCUS FOR THIS COMMENT" in c and f[1] in c and "SHORT MODE" in c
+          for f, c in zip(_AF, _cl133.values())))
+check("P133: the durability clause carries NO steer off persistence; the other four do",
+      _gen217.AFTER_FOCUS_STEER not in _cl133["durability"]
+      and all(_gen217.AFTER_FOCUS_STEER in _cl133[k] for k in _AF133 if k != "durability"))
+check("P133: the clause adds no requirement to point past the post",
+      "IF this comment points past the post" in _gen217.AFTER_FOCUS_CLAUSE
+      and "it adds no requirement to point past the post at all" in _gen217.AFTER_FOCUS_CLAUSE)
+check("P133: no focus text, clause or steer uses the P74 thesis vocabulary (hard gate)",
+      not any(_TVR133.search(t) for t in
+              [d for _, d in _AF] + list(_cl133.values()) + [_gen217.AFTER_FOCUS_STEER]))
+check("P133: no focus description quotes positive text (P61)",
+      not any(_p129_quoted(d) for _, d in _AF) and not _p129_quoted(_gen217.AFTER_FOCUS_STEER))
+_om133 = dict(_gen217.OPENING_MOVES)
+check("P133: the OPENING_MOVE_CLAUSE says the stance never shows as an agreement sentence",
+      "never in a sentence that announces agreement" in _gen217.OPENING_MOVE_CLAUSE)
+check("P133: the qualification move no longer says it 'accepts the author's point'",
+      "accepts the author's point" not in _om133["qualification"]
+      and "never by first announcing that you agree" in _om133["qualification"])
+check("P133: the reaction move rules out an 'I agree' sentence",
+      "not an 'I agree ...' sentence" in _om133["reaction"])
+
+_o_p133 = _gen217.complete_json
+try:
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    try:
+        _gen217._generate_one("GENSYS", _srow("https://x/p133-a"), 2, {}, {}, 10 ** 6, [],
+                              middle_move=_MM3, after_focus=_AF[1],
+                              p120_request=(True, None), p120_stats={})
+    except Exception:
+        pass
+    _u133 = _p129_users[0] if _p129_users else ""
+    check("P133: the AFTER FOCUS clause sits after CONTRIBUTION AND ENDING, before P120",
+          "AFTER FOCUS FOR THIS COMMENT" in _u133 and _AF[1][1] in _u133
+          and _u133.index("CONTRIBUTION AND ENDING FOR THIS COMMENT")
+          < _u133.index("AFTER FOCUS FOR THIS COMMENT") < _u133.index("P120 REQUESTED"),
+          _u133[-900:])
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p133-b"), 2, {}, {}, 10 ** 6, [],
+                          middle_move=_MM3)
+    check("P133: no focus -> no AFTER FOCUS clause",
+          bool(_p129_users) and "AFTER FOCUS FOR THIS COMMENT" not in _p129_users[0])
+    # Durability exemption: the shape nudge must not forbid what the slot asks for.
+    from src.mechanical_checks import RUN_SHAPE_LABELS as _RSL133
+    _plab = _RSL133["persistence_after_end"]
+    _alab = _RSL133["agree_open"]
+    _shapes133 = {"persistence_after_end": 1, "agree_open": 1}
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p133-c"), 2, {}, {}, 10 ** 6, [],
+                          run_shape_counts=dict(_shapes133), after_focus=_AF[4])
+    _ud = _p129_users[0] if _p129_users else ""
+    check("P133: durability focus drops persistence from CONSTRUCTIONS, keeps the rest",
+          "CONSTRUCTIONS ALREADY USED" in _ud and _plab not in _ud and _alab in _ud, _ud[-900:])
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p133-d"), 2, {}, {}, 10 ** 6, [],
+                          run_shape_counts=dict(_shapes133), after_focus=_AF[0])
+    _un = _p129_users[0] if _p129_users else ""
+    check("P133: a non-durability focus keeps persistence in CONSTRUCTIONS",
+          _plab in _un and _alab in _un, _un[-900:])
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p133-e"), 2, {}, {}, 10 ** 6, [],
+                          run_shape_counts={"persistence_after_end": 1}, after_focus=_AF[4])
+    _ue = _p129_users[0] if _p129_users else ""
+    check("P133: durability with ONLY persistence saturated -> no CONSTRUCTIONS clause at all",
+          bool(_p129_users) and "CONSTRUCTIONS ALREADY USED" not in _ue, _ue[-600:])
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p133-f"), 2, {}, {}, 10 ** 6, [],
+                          run_shape_counts={"persistence_after_end": 1})
+    check("P133: no focus keeps persistence in CONSTRUCTIONS",
+          bool(_p129_users) and _plab in _p129_users[0])
+    # generate_comments: rows get consecutive foci from the shared cursor.
+    _p129_users.clear()
+    _rot133 = {"next": 0}
+    _gen217.complete_json = _p129_cj([dict(_p129_ok), dict(_p129_ok)])
+    _e3, _d3, _m3, _p3, _fam3, _v3 = _gen217.generate_comments(
+        [_srow("https://x/p133-1"), _srow("https://x/p133-2")], _p129_cfg,
+        middle_rotation=_rot133)
+    _ap133 = [u for u in _p129_users if "AFTER FOCUS FOR THIS COMMENT" in u]
+    check("P133 wiring: row 1 gets near, row 2 gets spread",
+          len(_e3) == 2 and len(_ap133) >= 2 and _AF[0][1] in _ap133[0] and _AF[1][1] in _ap133[1]
+          and _AF[0][1] not in _ap133[1], f"{_d3} {_fam3}")
+    check("P133 wiring: family_note names the assigned foci and the long-run next",
+          "P133 AFTER FOCI (assigned, never gated): near, spread; long-run next students"
+          in _fam3, _fam3)
+    check("P133 wiring: the P129 segment is unchanged beside it",
+          "P129 MIDDLE MOVES (assigned, never gated): observation/question, "
+          "connection/statement; long-run next reconsider/question" in _fam3, _fam3)
+    _p129_users.clear()
+    _rot133 = {"next": 0}
+    _gen217.complete_json = _p129_cj([dict(_p129_bad)] * 3 + [dict(_p129_ok)])
+    _e3, _d3, _m3, _p3, _fam3, _v3 = _gen217.generate_comments(
+        [_srow("https://x/p133-3"), _srow("https://x/p133-4")], _p129_cfg,
+        middle_rotation=_rot133)
+    check("P133 wiring: the row after a drop is assigned the SAME focus",
+          len(_d3) == 1 and len(_e3) == 1 and _rot133 == {"next": 1}
+          and "P133 AFTER FOCI (assigned, never gated): near; long-run next spread" in _fam3,
+          f"{_rot133} {_fam3}")
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _e3, _d3, _m3, _p3, _fam3, _v3 = _gen217.generate_comments(
+        [_srow("https://x/p133-5")], _p129_cfg)
+    check("P133 wiring: no rotation -> no AFTER FOCUS clause and no P133 segment",
+          len(_e3) == 1
+          and all("AFTER FOCUS FOR THIS COMMENT" not in u for u in _p129_users)
+          and "P133" not in _fam3, _fam3)
+finally:
+    _gen217.complete_json = _o_p133
 
 _o_p132 = _gen217.complete_json
 try:
@@ -6742,8 +6886,9 @@ check("P132: a plain ordinal 'that second visit' fires (proxy misfire pinned)",
 check("P132: 'that seconded' / 'thatsecond' are NOT a that_second_callback (word boundary)",
       "that_second_callback" not in _rs("The board voted on the motion that seconded it. Done.")
       and "that_second_callback" not in _rs("The plan is set. thatsecond is a typo."))
-check("P132: the new shapes are appended LAST in label order",
-      list(_RSL)[-2:] == ["unsure_hedge", "that_second_callback"], list(_RSL)[-4:])
+check("P132/P133: the P132 shapes precede the P133 shapes, which are LAST in label order",
+      list(_RSL)[-4:] == ["unsure_hedge", "that_second_callback",
+                          "agree_open", "persistence_after_end"], list(_RSL)[-4:])
 check("P132: the labels exist, describe the construction, and the clause can name them",
       "unsure" in _RSL["unsure_hedge"] and "that second" in _RSL["that_second_callback"]
       and _srs({"unsure_hedge": 1, "that_second_callback": 1})
@@ -6751,6 +6896,108 @@ check("P132: the labels exist, describe the construction, and the clause can nam
       and _srs({"unsure_hedge": 0}) == [])
 check("P132: a two-shape live comment reports them in label order",
       _rs(_T2786)[-2:] == ("unsure_hedge", "that_second_callback"), _rs(_T2786))
+
+# P133: agree_open + persistence_after_end (held run, QIDs 2787-2791).
+_T2788 = ("I'd agree, with one wrinkle at smaller colleges where a single compliance "
+          "officer may be the only person holding the list of weak spots. Some of those "
+          "weak spots probably get noticed first by people further from that office: an "
+          "advisor who sees a program requirement applied unevenly, or a department chair "
+          "still chasing assessment data from two terms ago. Bringing those people into the "
+          "readiness work would mean the college still knows where it's vulnerable after "
+          "its compliance officer retires.")
+_T2789 = ("With half the district multilingual, I'd agree language development can't sit "
+          "outside core instruction. I'd pictured co-planning mostly as specialists working "
+          "next to teachers, so having principals in it changed how I see the whole effort. "
+          "If principals are learning to lead and plan for content and language together, "
+          "the capacity Kate's team builds lives with the people running each building and "
+          "can keep growing after any single co-planning cycle ends. What does a principal "
+          "start doing differently in their building once it clicks for them?")
+_T2790 = ("A Saturday breakout in the middle of a three-day convening leaves people a full "
+          "day afterward to keep talking through resilient teams and shared vision before "
+          "they fly home. The shared vision part then travels back to Monday with whoever sat "
+          "in that room. Part of what pulls me in is how the leaders who attend stay "
+          "connected with each other after Orlando, and how the schools working on culture "
+          "and climate keep that work visible to one another without adding another meeting. "
+          "When you think about building resilient teams, what do you want a team to keep "
+          "doing together once the convening is behind them? I'd love to find out how "
+          "you're trying to solve that.")
+_T2787 = ("That's a generous shout-out to kindergarten teachers from a middle school veteran. "
+          "In a kindergarten room, more than one chance often happens inside the same "
+          "morning: the sound a kid missed on the carpet comes back at the writing table, "
+          "then again in line for recess. From the doorway it rarely looks like a second "
+          "lesson. It looks like the day going on. What were these teachers doing this week "
+          "when you saw it happening?")
+_T2791 = ("Does the help a kid gets from AI at home depend on what they know to ask it? That "
+          "reminds me of the older homework gap with search engines. Two students typed into "
+          "the same box, and the one who'd been taught to check a source or rephrase a "
+          "search got something better. Asking a good follow-up is a skill some kids pick up "
+          "at the dinner table and others only get in class. Coming at this from special ed "
+          "and digital literacy, where does your piece land on whose job that teaching is?")
+_P133_NEW = ("agree_open", "persistence_after_end")
+check("P133: live 2788 'I'd agree' + 'after ... retires' fires BOTH new shapes",
+      _rs(_T2788)[-2:] == _P133_NEW, _rs(_T2788))
+check("P133: live 2789 mid-sentence 'I'd agree' + 'after ... cycle ends' fires BOTH",
+      _rs(_T2789)[-2:] == _P133_NEW, _rs(_T2789))
+check("P133: live 2790 'once the convening is behind them' is persistence only",
+      "persistence_after_end" in _rs(_T2790) and "agree_open" not in _rs(_T2790),
+      _rs(_T2790))
+check("P133: live 2787 and 2791 fire neither new shape",
+      not set(_P133_NEW) & set(_rs(_T2787)) and not set(_P133_NEW) & set(_rs(_T2791)),
+      (_rs(_T2787), _rs(_T2791)))
+check("P133: agree_open variants (I agree / I would agree / I'd have to agree / Agreed / curly)",
+      all("agree_open" in _rs(t) for t in (
+          "I agree that the plan holds. It runs in May.",
+          "I would agree with most of it. It runs in May.",
+          "I'd have to agree with the timing. It runs in May.",
+          "I couldn't agree more. It runs in May.",
+          "Agreed, the plan holds. It runs in May.",
+          "Totally agree on the timing. It runs in May.",
+          "I’d agree with the timing. It runs in May.")))
+check("P133: 'disagree', 'agreement' and a third-person 'agree' are NOT agree_open",
+      all("agree_open" not in _rs(t) for t in (
+          "I disagree with the timing. It runs in May.",
+          "Agreement on the timing came late. It runs in May.",
+          "Most teams agree the plan holds. It runs in May.")))
+check("P133: a question opener is excluded from agree_open",
+      "agree_open" not in _rs("Would you agree the plan holds? It runs in May."))
+check("P133: a question opener that says 'I agree' is still excluded (the '?' test, not the regex)",
+      "agree_open" not in _rs("Can I agree with half of this and push on the rest? It runs in May."))
+check("P133: past-tense 'I agreed to ...' is NOT agree_open (trailing word boundary)",
+      "agree_open" not in _rs("I agreed to run the pilot last spring. It runs in May."))
+check("P133: agree_open pinned misses (you're right, agreement in sentence 2)",
+      all("agree_open" not in _rs(t) for t in (
+          "You're right about the timing. It runs in May.",
+          "The plan holds. I agree it runs in May.")))
+check("P133: disagreement softener 'I'm not sure I agree' fires agree_open (proxy misfire pinned)",
+      "agree_open" in _rs("I'm not sure I agree with the timing. It runs in May."))
+check("P133: persistence variants (once ... is over / after ... moves on / outlasts / outlives)",
+      all("persistence_after_end" in _rs(t) for t in (
+          "The plan holds. It keeps going once the grant is over.",
+          "The plan holds. It stays after the coach moves on.",
+          "The plan holds. The habit outlasts the pilot.",
+          "The plan holds. The routine outlives any one principal.",
+          "The plan holds. It keeps going after the training wraps up.",
+          "The plan holds. It stays once the founder’s team is gone.")))
+check("P133: persistence pinned misses (leaves / left / after Orlando / beyond the year)",
+      all("persistence_after_end" not in _rs(t) for t in (
+          "The plan holds. It stays after the coach leaves.",
+          "The plan holds. It stayed after the coach left.",
+          "The plan holds. They stay connected after Orlando.",
+          "The plan holds. It lasts beyond the school year.")))
+check("P133: the lead-to-ending window is five words: 5 fires, 6 is a pinned miss",
+      "persistence_after_end" in _rs("The plan holds. It stops after the long hard spring testing ends.")
+      and "persistence_after_end" not in _rs(
+          "The plan holds. It stops after the long hard spring testing season ends."))
+check("P133: a plain time clause 'after the school day ends' fires (proxy misfire pinned)",
+      "persistence_after_end" in _rs("The plan holds. Tutoring starts after the school day ends."))
+check("P133: 'ending' / 'endless' are NOT persistence (word boundary)",
+      all("persistence_after_end" not in _rs(t) for t in (
+          "The plan holds. After the ending of the year it rests.",
+          "The plan holds. Once the endless meetings start it slips.")))
+check("P133: the labels exist, are negative descriptions, and the clause can name them",
+      "agreement" in _RSL["agree_open"] and "once something ends" in _RSL["persistence_after_end"]
+      and _srs({"agree_open": 1, "persistence_after_end": 1}) == list(_P133_NEW)
+      and _srs({"agree_open": 0}) == [])
 
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",
