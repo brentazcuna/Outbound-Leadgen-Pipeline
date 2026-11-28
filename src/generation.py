@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from datetime import date, timedelta
 from pathlib import Path
@@ -361,6 +362,14 @@ ENDING_FORMS: tuple[tuple[str, str], ...] = (
 # naming people by their absence. A test pins that "not part of" / "were not" /
 # "weren't" stay out of the description. The run shape "absent_audience"
 # (mechanical_checks) is the report that it did not take.
+# [P136, 2026-11-29, measured] The P135 held run (QIDs 2805-2811): the same
+# mechanism on other foci. 2805 (cost) said "time and effort", 2810 (cost) said
+# "carries" and "carrying", 2808 (spread) said "travel". Rewording one
+# description at a time (P134, P135) only moves the echo to the next one, so the
+# clause now says, for every focus, that the description names a kind of after
+# and is not wording to reuse. NEGATIVE, no quoted text (P61), no P74 thesis
+# words. REPORT: focus_echo() below counts description words that reach the
+# comment (Run_Log "P136 FOCUS ECHO"); never a gate.
 AFTER_FOCI: tuple[tuple[str, str], ...] = (
     ("near", "one ordinary moment in the regular routine of the people who do "
              "the work, rather than a span of time counted from when it starts"),
@@ -374,7 +383,9 @@ AFTER_FOCI: tuple[tuple[str, str], ...] = (
 AFTER_FOCUS_CLAUSE = (
     "\n\nAFTER FOCUS FOR THIS COMMENT [P133, code-assigned so consecutive comments "
     "do not all point at the same thing past the post]: IF this comment points past "
-    "the post toward what follows from the author's point, point at {desc}.{steer} "
+    "the post toward what follows from the author's point, point at {desc}. That "
+    "description names a kind of after, not wording for the comment: put it in the "
+    "post's own terms and do not reuse the description's words.{steer} "
     "This picks which after, it adds no requirement to point past the post at all, "
     "and every other rule still applies. If this is a Personal/Milestone post, the "
     "milestone SHORT MODE rule wins: ignore this assignment.")
@@ -386,6 +397,38 @@ AFTER_FOCUS_STEER = (
 AFTER_FOCUS_SPREAD_STEER = (
     " Name the people it reaches by who they are or what they do, never by the "
     "fact that they were absent, left out or never joined.")
+# [P136] Description words that, found in a comment, show it echoed its
+# assigned focus. Each entry is (stem as it appears in the description, regex).
+# PROXY, REPORT-ONLY: approximates "the comment copied the focus wording". It
+# knowingly misses synonyms and paraphrase ("hours" for time, "passes on" for
+# travels), and misfires when the post itself uses the word (a post about a
+# routine, a post that says "effort"). A test pins that every stem is in its
+# description, so this list cannot drift from AFTER_FOCI unseen.
+AFTER_FOCUS_ECHO: dict[str, tuple[tuple[str, str], ...]] = {
+    "near": (("ordinary", r"\bordinary\b"), ("routine", r"\broutines?\b"),
+             ("regular", r"\bregular\b"), ("span", r"\bspans?\b")),
+    "spread": (("travels", r"\btravel(?:s|ed|led|ing|ling)?\b"),
+               ("word of it", r"\bword of it\b"),
+               ("by the time it reaches", r"\bby the time (?:it|they) reach(?:es)?\b")),
+    "students": (("the people the work is for", r"\bthe people the work is for\b"),
+                 ("changes for the students", r"\bchanges? for (?:the )?students\b")),
+    "cost": (("carry", r"\bcarr(?:y|ies|ied|ying)\b"), ("effort", r"\befforts?\b"),
+             ("asks of", r"\b(?:asks?|asked|asking) of\b")),
+    "durability": (("holds once", r"\bholds? (?:up )?once\b"),
+                   ("is gone", r"\b(?:is|are|was) gone\b"),
+                   ("behind it", r"\bbehind it\b")),
+}
+
+
+def focus_echo(text: str, label: str | None) -> list[str]:
+    """PURE. [P136] The AFTER_FOCUS_ECHO stems of focus `label` found in `text`,
+    in list order; empty for no text, no label or an unknown label."""
+    if not text or not label:
+        return []
+    return [stem for stem, rx in AFTER_FOCUS_ECHO.get(label, ())
+            if re.search(rx, text, re.I)]
+
+
 MIDDLE_MOVE_CYCLE = len(CONTRIBUTION_MOVES) * len(ENDING_FORMS) * len(AFTER_FOCI)
 MIDDLE_MOVE_CLAUSE = (
     "\n\nCONTRIBUTION AND ENDING FOR THIS COMMENT [P129, code-assigned so "
@@ -420,12 +463,19 @@ def next_middle_move(rot: dict, opening_label: str | None = None
     """PURE. The (contribution, ending) the NEXT generated comment is assigned.
     [P132] When the comment's P128 opening move has the same label as the
     contribution, the next contribution is given instead, so one comment never
-    gets the same kind twice. The cursor is not touched."""
+    gets the same kind twice. The cursor is not touched.
+    [P136, measured: held run QID 2805 opened on a question and closed on one]
+    A question opening is given the statement ending instead of a question
+    ending, the same skip for the ending slot. A requested P120 closer still
+    wins the ending (MIDDLE_MOVE_CLAUSE says so)."""
     n = rot["next"]
     k = n % len(CONTRIBUTION_MOVES)
     if opening_label is not None and CONTRIBUTION_MOVES[k][0] == opening_label:
         k = (k + 1) % len(CONTRIBUTION_MOVES)
-    return (CONTRIBUTION_MOVES[k], ENDING_FORMS[n % len(ENDING_FORMS)])
+    ending = ENDING_FORMS[n % len(ENDING_FORMS)]
+    if opening_label == "question" and ending[0] == "question":
+        ending = next(e for e in ENDING_FORMS if e[0] == "statement")
+    return (CONTRIBUTION_MOVES[k], ending)
 
 
 def next_after_focus(rot: dict) -> tuple[str, str]:
@@ -1018,6 +1068,8 @@ def generate_comments(rows: list[dict], cfg: Config,
     # [P129] The contribution/ending each ACCEPTED comment was assigned.
     middle_moves_used: list[str] = []
     after_foci_used: list[str] = []
+    # [P136] "label:stem+stem" for each accepted comment that echoed its focus.
+    focus_echoes: list[str] = []
     for i, row in enumerate(rows):
         allowance = family_allowance(len(entries) + (len(rows) - i))
         generation_kwargs = {
@@ -1085,6 +1137,9 @@ def generate_comments(rows: list[dict], cfg: Config,
                 middle_moves_used.append(f"{middle_move[0][0]}/{middle_move[1][0]}")
             if comment is not None and after_focus is not None:
                 after_foci_used.append(after_focus[0])
+                _echo = focus_echo(comment, after_focus[0])
+                if _echo:
+                    focus_echoes.append(f"{after_focus[0]}:{'+'.join(_echo)}")
         if p120_rotation is not None:
             _in_pool = p120_stats.get("pool") is True
             _applied = bool(p120_req[0] and _in_pool and comment
@@ -1315,6 +1370,12 @@ def generate_comments(rows: list[dict], cfg: Config,
             " | P133 AFTER FOCI (assigned, never gated): "
             + ", ".join(after_foci_used)
             + f"; long-run next {next_after_focus(middle_rotation)[0]}"
+        )
+        # [P136] Focus wording that reached the comment, REPORT-ONLY.
+        family_note += (
+            f" | P136 FOCUS ECHO (report-only): {len(focus_echoes)}/"
+            f"{len(after_foci_used)}"
+            + (f" ({', '.join(focus_echoes)})" if focus_echoes else "")
         )
 
     # P67: value-proposition spread, REPORTED ONLY -- never a gate. Rubric 2f
