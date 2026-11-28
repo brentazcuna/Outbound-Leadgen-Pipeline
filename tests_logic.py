@@ -7217,6 +7217,132 @@ check("P135: the label is a negative description and the clause can name it",
       "absence" in _RSL[_AA] and "instead of" in _RSL[_AA]
       and _srs({_AA: 1}) == [_AA] and _srs({_AA: 0}) == [])
 
+# P136 (2026-11-29, measured on the P135 held run 46161891336, QIDs 2805-2811):
+# (a) 2805 opened on a question and ended on the same question again; (b) three
+# comments reused words from their own after-focus description (2805 cost
+# "effort", 2808 spread "travel", 2810 cost "carrying"). Fix (a): a question
+# opening gets a statement ending. Fix (b): the focus clause forbids reusing the
+# description's words, and focus_echo() reports reuse into Run_Log (never gates).
+_CYC136 = _gen217.MIDDLE_MOVE_CYCLE
+_OPL136 = [m[0] for m in _gen217.OPENING_MOVES]
+check("P136: a question opening never gets a question ending, at any cursor value",
+      all(_gen217.next_middle_move({"next": n}, "question")[1][0] == "statement"
+          for n in range(_CYC136)))
+check("P136: every non-question opening keeps the cursor's own ending",
+      all(_gen217.next_middle_move({"next": n}, lab)[1] == _EF[n % 2]
+          for n in range(_CYC136) for lab in _OPL136 if lab != "question"))
+check("P136: with no opening label the cursor's ending is unchanged",
+      all(_gen217.next_middle_move({"next": n})[1] == _EF[n % 2] for n in range(_CYC136)))
+check("P136: the question swap leaves the contribution exactly as without it",
+      all(_gen217.next_middle_move({"next": n}, "question")[0]
+          == _gen217.next_middle_move({"next": n}, "detail")[0] for n in range(_CYC136)))
+_r136 = {"next": 4}
+_gen217.next_middle_move(_r136, "question")
+check("P136: the ending swap does not touch the cursor", _r136 == {"next": 4}, _r136)
+check("P136: the swapped ending is the real statement form, not a new string",
+      _gen217.next_middle_move({"next": 0}, "question")[1]
+      == next(e for e in _EF if e[0] == "statement"))
+_NR136 = "do not reuse the description's words"
+check("P136: every focus clause carries the no-reuse sentence",
+      all(_NR136 in c for c in _cl133.values()))
+check("P136: the no-reuse sentence sits right after the description, before any steer",
+      all(c.index(f[1]) < c.index(_NR136)
+          and (_gen217.AFTER_FOCUS_STEER not in c
+               or c.index(_NR136) < c.index(_gen217.AFTER_FOCUS_STEER))
+          and (_gen217.AFTER_FOCUS_SPREAD_STEER not in c
+               or c.index(_NR136) < c.index(_gen217.AFTER_FOCUS_SPREAD_STEER))
+          for f, c in zip(_AF, _cl133.values())))
+check("P136: the no-reuse sentence quotes nothing (P61) and avoids thesis words",
+      not _p129_quoted(_gen217.AFTER_FOCUS_CLAUSE.split("{steer}")[0].split("{desc}")[1])
+      and not any(_TVR133.search(c) for c in _cl133.values()))
+_ECH136 = _gen217.AFTER_FOCUS_ECHO
+check("P136: the echo table covers exactly the five after-focus labels",
+      sorted(_ECH136) == sorted(_AF133), sorted(_ECH136))
+check("P136: every echo stem is taken from its own focus description",
+      all(stem.split()[0][:4] in dict(_AF)[k].lower()
+          for k, pairs in _ECH136.items() for stem, _ in pairs),
+      [(k, s) for k, p in _ECH136.items() for s, _ in p
+       if s.split()[0][:4] not in dict(_AF)[k].lower()])
+check("P136: every echo regex matches its own stem",
+      all(_re129.search(rx, stem, _re129.I) for pairs in _ECH136.values()
+          for stem, rx in pairs))
+_P135L = {2805: "cost", 2806: "durability", 2807: "near", 2808: "spread",
+          2809: "students", 2810: "cost", 2811: "durability"}
+_L136 = {
+    2805: "When a kindergartner misses on the first try, where does the teacher's second way in come from in the middle of a busy morning? Giving kids several ways in and several chances means having the next approach ready before the first one misses. Five-year-olds give you about two minutes to switch before the moment is gone. That readiness is time and effort on top of the lesson plan everyone sees. From your week with these teachers, where does that extra preparation seem to come from for them?",
+    2806: "A self-study committee spends most of a year learning exactly where a college is thin, and then the visit ends and everyone goes back to their own offices. If readiness means knowing the vulnerabilities, that knowledge is the most useful thing the committee produces. Most of it lives with the dozen or so people who served on it. Between reaffirmation cycles, I'd weigh readiness by whether the next provost or a new assessment director inherits that map along with the binders.",
+    2807: "From a lesson plan alone I'd have trouble telling whether language development was built into the content or tacked on at the end. The finished co-planned lesson probably carries your multilingual lens further than any written description of it can. A science lab where the sentence frames sit right inside the procedure shows a teacher what integral looks like. That's the page she opens during Tuesday prep when she's deciding how to word the lab directions. When Kate and the Multilingual Specialists finish co-planning with a team, what does the plan on the table usually look like?",
+    2808: "Thanks for sharing the Excel and Copilot work for PLC starter conversations. That piece seems likely to travel furthest. A supervisor who builds one in Copilot carries it into a PLC, and the team meets it as a few questions about their own students' numbers. I'm curious how the supervisors on the committee and the High School AI Pilot teachers keep what they're each learning visible to one another between meetings, without adding one more to the calendar. What has the pilot feedback changed so far in how the committee picks which tools to try next? I'd be interested in learning more about how you're thinking about it, if you're open to it.",
+    2809: 'The next-lesson question might play out differently in a self-contained elementary room, where the teacher can loop back to the same kids that afternoon. There, the anonymized responses could travel back with her. Students almost never get to see how three classmates went after the same learning target, and seeing that with no names attached might help them catch the misconception before the teacher points to it. That would make the Diagnose step something kids do too. Have teams you work with brought the sorted work back to students as part of the Pivot?',
+    2810: "I'd sign up for a session that puts student data and relationships in one conversation, since accountability work usually handles them in separate meetings. The shared vision piece carries more weight for me now. A vision feels shared to the teachers, counselors and front office staff when their read on students went into it, and gathering that read takes real hours from people already carrying the culture and climate work. In a school trying to know every student, those are the people who know students best, so making time to hear from them is a big part of what building that vision costs.",
+    2811: 'Surveys like these mostly ask teens to report their own AI use, so two of them can land in different places depending on whether help means checking an answer or having it written. Two students can both say yes to using AI and come away with very different nights of homework. The difference seems to come down to whether someone at home sits next to the kid and works through a wrong answer with them. From what you dug into, who looked best placed to take that job on?',
+}
+check("P136: live 2805 (cost) echoes 'effort' ('time and effort')",
+      _gen217.focus_echo(_L136[2805], "cost") == ["effort"], _gen217.focus_echo(_L136[2805], "cost"))
+check("P136: live 2808 (spread) echoes 'travels' ('likely to travel furthest')",
+      _gen217.focus_echo(_L136[2808], "spread") == ["travels"])
+check("P136: live 2810 (cost) echoes 'carry' ('carries more weight', 'carrying')",
+      _gen217.focus_echo(_L136[2810], "cost") == ["carry"])
+check("P136: live 2806, 2807, 2809, 2811 do NOT echo their own focus",
+      all(_gen217.focus_echo(_L136[q], _P135L[q]) == [] for q in (2806, 2807, 2809, 2811)),
+      [(q, _gen217.focus_echo(_L136[q], _P135L[q])) for q in (2806, 2807, 2809, 2811)])
+check("P136: cross-focus hits pinned (the check reads only the ASSIGNED focus)",
+      _gen217.focus_echo(_L136[2805], "durability") == ["is gone"]
+      and _gen217.focus_echo(_L136[2807], "cost") == ["carry"]
+      and _gen217.focus_echo(_L136[2809], "spread") == ["travels"])
+check("P136: proxy misfire pinned: 'travel back with her' fires under spread",
+      _gen217.focus_echo("She will travel back with her notes.", "spread") == ["travels"])
+check("P136: proxy miss pinned: a paraphrase ('hours', 'load') does not fire under cost",
+      _gen217.focus_echo("It costs the office hours and adds load to every week.", "cost") == [])
+check("P136: empty text, no label or an unknown label -> []",
+      _gen217.focus_echo("", "cost") == [] and _gen217.focus_echo("carry", None) == []
+      and _gen217.focus_echo("carry", "nope") == [])
+check("P136: matching is case-insensitive",
+      _gen217.focus_echo("Effort matters.", "cost") == ["effort"])
+check("P136: word boundaries hold (carryover is a word, so is spans; ordinarily / extraordinary / ordinaryness / "
+      "spaniel / gonely / behind itself do not fire)",
+      _gen217.focus_echo("It is ordinarily fine, like a spaniel.", "near") == []
+      and _gen217.focus_echo("An extraordinary week.", "near") == []
+      and _gen217.focus_echo("The ordinaryness of it.", "near") == []
+      and _gen217.focus_echo("The plan is gonely and behind itself.", "durability") == []
+      and _gen217.focus_echo("It spans the term.", "near") == ["span"])
+check("P136: several stems in one text are all named, in table order",
+      _gen217.focus_echo("It carries real effort.", "cost") == ["carry", "effort"])
+check("P136: durability stems fire on their own wording",
+      _gen217.focus_echo("Once the coach is gone, nothing behind it holds once the year ends.",
+                         "durability") == ["holds once", "is gone", "behind it"])
+check("P136: students stems fire on their own wording",
+      _gen217.focus_echo("What changes for students is the point.", "students")
+      == ["changes for the students"])
+
+_o_p136 = _gen217.complete_json
+try:
+    _P136_ECHO = _P56_GOOD.replace("the same training day", "the same regular training day")
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([{"comment": _P136_ECHO}, dict(_p129_ok)])
+    _e6, _d6, _m6, _p6, _fam6, _v6 = _gen217.generate_comments(
+        [_srow("https://x/p136-1"), _srow("https://x/p136-2")], _p129_cfg,
+        middle_rotation={"next": 0})
+    check("P136 wiring: family_note reports the echo count and which stem echoed",
+          len(_e6) == 2 and "P136 FOCUS ECHO (report-only): 1/2 (near:regular)" in _fam6,
+          f"{_d6} {_fam6}")
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok), dict(_p129_ok)])
+    _e6, _d6, _m6, _p6, _fam6, _v6 = _gen217.generate_comments(
+        [_srow("https://x/p136-3"), _srow("https://x/p136-4")], _p129_cfg,
+        middle_rotation={"next": 0})
+    check("P136 wiring: no echo -> '0/2' with no list",
+          len(_e6) == 2 and "P136 FOCUS ECHO (report-only): 0/2" in _fam6
+          and "P136 FOCUS ECHO (report-only): 0/2 (" not in _fam6, _fam6)
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _e6, _d6, _m6, _p6, _fam6, _v6 = _gen217.generate_comments(
+        [_srow("https://x/p136-5")], _p129_cfg)
+    check("P136 wiring: no rotation -> no P136 segment", len(_e6) == 1 and "P136" not in _fam6,
+          _fam6)
+finally:
+    _gen217.complete_json = _o_p136
+
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",
       SEMANTIC_CHECK_ENFORCING is False)
