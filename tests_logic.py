@@ -5099,9 +5099,10 @@ try:
             _p122_users.append(u)
             return script.pop(0)
         return f
+    # P139: fixture says 'slips first', not 'tends to slip first' (tends_to is its own shape now)
     _p122_pos = [
         {"comment": "The rollout is real. The plan names a follow-up visit for every "
-                    "school. Which part tends to slip first once the visits stop?"},
+                    "school. Which part slips first once the visits stop?"},
         {"comment": "Coaches keep buying new materials every fall. The follow-through "
                     "gets a plan of its own here. Which step do teams find hardest to keep going?"}]
     _gen217.complete_json = _p122_cj(_p122_pos)
@@ -5143,8 +5144,9 @@ try:
                    "the work.")
     _p125_plain = [("a%d" % i, "The schedule names one visit per school in March and "
                                "another in May, %d." % i) for i in range(8)]
+    # P139: fixture says 'slips first', not 'tends to slip first' (tends_to is its own shape now)
     _p125_new = {"comment": "The rollout is real. The plan names a follow-up visit for "
-                            "every school. Which part tends to slip first once the visits stop?"}
+                            "every school. Which part slips first once the visits stop?"}
     _gen217.complete_json = _p125_cj([dict(_p125_new)])
     _e_q, _d_q, _m_q, _p_q, _fam_q, _v_q = _gen217.generate_comments(
         [_srow("https://x/p125-1")], _p125_cfg,
@@ -6378,9 +6380,10 @@ check("P60xP120: phrase-only text has no closer to compare",
 #     superlative "Which ...?" question and 3 used a "made me think" bridge.
 from src.mechanical_checks import (run_shapes as _rs, saturated_run_shapes as _srs,
                                    RUN_SHAPE_LABELS as _RSL)
+# P139: fixture says 'surprises', not 'tends to surprise' (tends_to is its own shape now)
 check("P122: superlative 'Which ... most ...?' closer is detected",
-      _rs("Good list. Which item on it tends to surprise teachers most when you walk them through it?")
-      == ("which_superlative_close",), repr(_rs("Good list. Which item on it tends to surprise teachers most?")))
+      _rs("Good list. Which item on it surprises teachers most when you walk them through it?")
+      == ("which_superlative_close",), repr(_rs("Good list. Which item on it surprises teachers most?")))
 check("P122: a 'Which' question with no superlative is NOT detected",
       _rs("Good list. Which grade band are you starting with?") == ())
 check("P122: a superlative question not opening with 'Which' is NOT detected (proxy pinned)",
@@ -6908,8 +6911,8 @@ check("P132: 'that seconded' / 'thatsecond' are NOT a that_second_callback (word
       "that_second_callback" not in _rs("The board voted on the motion that seconded it. Done.")
       and "that_second_callback" not in _rs("The plan is set. thatsecond is a typo."))
 check("P132/P133: the P132 shapes precede the P133 shapes, then P134's (label order)",
-      list(_RSL)[-9:-5] == ["unsure_hedge", "that_second_callback",
-                            "agree_open", "persistence_after_end"], list(_RSL)[-9:])
+      list(_RSL)[-12:-8] == ["unsure_hedge", "that_second_callback",
+                             "agree_open", "persistence_after_end"], list(_RSL)[-12:])
 check("P132: the labels exist, describe the construction, and the clause can name them",
       "unsure" in _RSL["unsure_hedge"] and "that second" in _RSL["that_second_callback"]
       and _srs({"unsure_hedge": 1, "that_second_callback": 1})
@@ -7063,9 +7066,9 @@ _T2797 = ("National surveys on teen AI use can disagree because they asked diffe
           "door tried. Have you run into a district whose early answer you'd point others "
           "toward?")
 _BR = "belief_relocation"
-check("P134/P135/P137/P138: belief_relocation is fifth-to-last in label order "
-      "(P135, P137, P138 after it)",
-      list(_RSL)[-5] == _BR, list(_RSL)[-5:])
+check("P134/P135/P137/P138/P139: belief_relocation is eighth-to-last in label order "
+      "(P135, P137, P138, P139 after it)",
+      list(_RSL)[-8] == _BR, list(_RSL)[-8:])
 check("P134: live 2792 'I used to hear' and 2795 'I'd mostly filed' fire belief_relocation",
       _BR in _rs(_T2792) and _BR in _rs(_T2795), (_rs(_T2792), _rs(_T2795)))
 check("P134: live 2793, 2794 ('used to follow'), 2796, 2797 do NOT fire belief_relocation",
@@ -7175,9 +7178,9 @@ check("P135: the spread steer is negative, quotes nothing (P61) and avoids thesi
       and not _p129_quoted(_gen217.AFTER_FOCUS_SPREAD_STEER)
       and not _TVR133.search(_gen217.AFTER_FOCUS_SPREAD_STEER)
       and not _TVR133.search(_SP135))
-check("P135/P137/P138: absent_audience is fourth-to-last in label order "
-      "(P137's and P138's after it)",
-      list(_RSL)[-4] == _AA, list(_RSL)[-4:])
+check("P135/P137/P138/P139: absent_audience is seventh-to-last in label order "
+      "(P137's, P138's and P139's after it)",
+      list(_RSL)[-7] == _AA, list(_RSL)[-7:])
 check("P135: live 2798, 2801, 2803 fire absent_audience",
       all(_AA in _rs(t) for t in (_T2798, _T2801, _T2803)),
       [_rs(t) for t in (_T2798, _T2801, _T2803)])
@@ -7363,8 +7366,9 @@ _L137 = {
     2818: "Your first podcast interview, and Brian walked it all the way through the AI Building journey and the mindsets behind the Innovative Solutions work. Nice to see Ernie Molina and Lauren Owens get credit for saying yes to the crazy ideas back when they were still crazy. Well earned.",
     2819: "Do the teachers who see that homework the next morning ever show up in surveys like these? When an access gap opens, we tend to answer it with a device policy or a new login for every kid. On your question of whose job it is, the people grading the work may have the clearest read. A special ed teacher can often tell which students had AI walk them through a step and which ones turned in an answer with nothing underneath it. That's the kid who gets a second explanation in class while the national surveys are still disagreeing with each other.",
 }
-check("P137/P138: role_vignette follows absent_audience in label order (P138's after it)",
-      list(_RSL)[-3] == _RV and list(_RSL)[-4] == "absent_audience", list(_RSL)[-4:])
+check("P137/P138/P139: role_vignette follows absent_audience in label order "
+      "(P138's and P139's after it)",
+      list(_RSL)[-6] == _RV and list(_RSL)[-7] == "absent_audience", list(_RSL)[-7:])
 check("P137: live 2812, 2813, 2814, 2819 fire role_vignette",
       all(_RV in _rs(_L137[q]) for q in (2812, 2813, 2814, 2819)),
       [_rs(_L137[q]) for q in (2812, 2813, 2814, 2819)])
@@ -7496,8 +7500,9 @@ _L138 = {
 _EARLY138 = (_T2779, _T2781, _T2783, _T2784, _T2786, _T2787, _T2788, _T2789, _T2790,
              _T2791, _T2792, _T2793, _T2794, _T2795, _T2796, _T2797, _T2798, _T2799,
              _T2800, _T2801, _T2802, _T2803, _T2804)
-check("P138: label order ends role_vignette, stance_pivot, hope_close",
-      list(_RSL)[-3:] == [_RV, _SP, _HC], list(_RSL)[-3:])
+check("P138/P139: label order has role_vignette, stance_pivot, hope_close just before "
+      "the P139 shapes",
+      list(_RSL)[-6:-3] == [_RV, _SP, _HC], list(_RSL)[-6:])
 check("P138: live 2822, 2825, 2827 fire stance_pivot",
       all(_SP in _rs(_L138[q]) for q in (2822, 2825, 2827)),
       [_rs(_L138[q]) for q in (2822, 2825, 2827)])
@@ -7625,6 +7630,160 @@ try:
           _p129_users[0][-600:] if _p129_users else "")
 finally:
     _gen217.complete_json = _o_p138
+
+# P139 (2026-11-29, measured on the P138 held run, QIDs 2828-2835): the
+# repetition moved onto three phrasings P138 did not name. Effort put into
+# hours (2830 "real hours from principals", 2835 "real hours from teachers"),
+# something reaching people "as" a reduced form (2828, 2833), and a "tends to"
+# hedge (2828, 2829, 2833). Report: run shapes cost_hours, reach_as, tends_to,
+# named back to the generator by the existing clause. Never a gate.
+_CH = "cost_hours"
+_RA = "reach_as"
+_TT = "tends_to"
+_L139 = dict(zip(range(2828, 2836), __import__("json").loads(r'''
+["I'm unsure how much of what these kindergarten teachers did this week could ever fit into a story. A tidy account of what works travels well because it's one method and one ending, which is easy for a school board member or a parent to retell. Several ways and several chances for the same child is harder to say in a sentence, so it tends to reach people outside the room as \"they're great teachers\" instead of as what they did. That shorthand credits personality and drops the part where they make it work.", "Thanks for framing readiness around knowing your own weak spots first. When a college finds a vulnerability before the accreditor does, the fix can happen while students are still in the program that needs it. Found during a visit, the same gap tends to get patched to close the finding. By then a cohort or two has already moved through. Which vulnerabilities do the colleges you walk with usually catch on their own first?", "Principals with calendars full of coverage and discipline might come to co-planning later than their teachers do. Having them at the table is a big part of what makes this work different, though. A principal who has planned a unit's language goals alongside a Multilingual Specialist walks into that classroom already knowing what the lesson is trying to do for multilingual students, so the conversation afterward starts from the plan. That asks for real hours from principals in a season that rarely has spare ones. Those hours seem like some of the best spent in the whole effort.", "Three meetings in, and the High School AI Pilot is still getting real time on the agenda next to the new Copilot and Canva Code demos. The lessons learned from that pilot could matter as much to the high school teachers who start after it ends as they do to this committee. Maybe more, if they stay in the pilot teachers' own words. What are those teachers saying they'd pass along first to colleagues who come after them?", "Keeping it to one learning target and a few anonymized responses means a team can calibrate in the first ten minutes and still have time left to pivot. The plan for checking whether the move helped can stay small too. An exit slip written against that same target at the end of the next lesson could carry the check. Then the next PLC opens with fresh responses from the same students rather than a new pile to sort.", "Will the leaders in your Saturday breakout be working with their own schools' student data? What reaches their teachers and counselors back home tends to arrive as a few slides or a quick recap, and a shared vision gets built from whatever form it arrives in. I've been thinking about how leaders who meet in Orlando could keep trading what they're trying with each other, and how the school teams putting it to work could see each other's attempts without another meeting on the calendar. What have past attendees told you helped them bring this home to their staff?", "A first podcast interview, and you used the post to thank Ernie Molina and everyone else who said yes to the crazy ideas along the way. Those early yeses built a lot. Well deserved spotlight for the Innovative Solutions team and the AI Building work.", "I go back and forth on whether the gap you describe shows up at home or the next morning in class. Homework that comes back polished tells a teacher very little about whether the student understood it or the tool did. Sorting that out kid by kid means extra conferring time, quick oral checks, and tasks rebuilt so the thinking happens in the room. Those are real hours from teachers already stretched thin, which makes your whose-job question a practical one. In your own classes, who has ended up carrying it so far?"]
+''')))
+check("P139: label order ends hope_close, cost_hours, reach_as, tends_to",
+      list(_RSL)[-4:] == [_HC, _CH, _RA, _TT], list(_RSL)[-4:])
+check("P139: live 2828-2835 report exactly the measured shapes",
+      [_rs(_L139[q]) for q in range(2828, 2836)] == [
+          ("unsure_hedge", _RA, _TT),
+          ("which_superlative_close", _TT),
+          (_CH,),
+          ("persistence_after_end",),
+          ("gerund_subject_open",),
+          ("norm_contrast_open", _RA, _TT),
+          (),
+          (_CH,)],
+      [_rs(_L139[q]) for q in range(2828, 2836)])
+check("P139: live 2830 and 2835 ('real hours from') fire cost_hours, the other six do not",
+      [q for q, t in _L139.items() if _CH in _rs(t)] == [2830, 2835])
+check("P139: live 2828 and 2833 ('reach ... as', 'arrive as') fire reach_as, the other six "
+      "do not",
+      [q for q, t in _L139.items() if _RA in _rs(t)] == [2828, 2833])
+check("P139: live 2828, 2829, 2833 fire tends_to, the other five do not",
+      [q for q, t in _L139.items() if _TT in _rs(t)] == [2828, 2829, 2833])
+_C139 = {"L136[%d]" % q: t for q, t in _L136.items()}
+_C139.update({"L137[%d]" % q: t for q, t in _L137.items()})
+_C139.update({"L138[%d]" % q: t for q, t in _L138.items()})
+_C139.update({"EARLY[%d]" % i: t for i, t in enumerate(_EARLY138)})
+check("P139: earlier corpus fires cost_hours only on 2810 ('real hours'), 2820 ('costs in "
+      "hours') and 2825 ('costs hours')",
+      sorted(k for k, t in _C139.items() if _CH in _rs(t))
+      == ["L136[2810]", "L138[2820]", "L138[2825]"],
+      sorted(k for k, t in _C139.items() if _CH in _rs(t)))
+check("P139: earlier corpus fires reach_as only on 2823 ('reaches a building PLC lead as')",
+      sorted(k for k, t in _C139.items() if _RA in _rs(t)) == ["L138[2823]"],
+      sorted(k for k, t in _C139.items() if _RA in _rs(t)))
+check("P139: earlier corpus fires tends_to only on 2799, 2813, 2819, 2825",
+      sorted(k for k, t in _C139.items() if _TT in _rs(t))
+      == ["EARLY[17]", "L137[2813]", "L137[2819]", "L138[2825]"]
+      and _EARLY138[17] is _T2799,
+      sorted(k for k, t in _C139.items() if _TT in _rs(t)))
+# Non-fires stated in the PROXY notes.
+check("P139: 'spend specialist hours' and 'saved a few PLC hours' do NOT fire cost_hours",
+      _CH not in _rs("The usual way districts spend specialist hours is in front of "
+                     "students. It works.")
+      and _CH not in _rs("That would have saved a few PLC hours. Good plan."))
+check("P139: a bare 'reaches a report.' and 'older kids arrive carrying' do NOT fire "
+      "reach_as",
+      _RA not in _rs("The concern finally reaches a report. Then it stalls.")
+      and _RA not in _rs("Older kids arrive carrying their own habits. That matters."))
+check("P139: 'attends to' and 'pretends to' do NOT fire tends_to",
+      _TT not in _rs("The coach attends to the schedule first. It helps.")
+      and _TT not in _rs("Nobody pretends to have it solved. Good."))
+# Misses, pinned.
+check("P139: cost_hours knowingly misses 'time and effort' and a cost with no hours",
+      _CH not in _rs("It takes time and effort on top of the lesson plan. Worth it.")
+      and _CH not in _rs("Few districts price what building that vision costs. It shows."))
+check("P139: reach_as knowingly misses an 'as' before the verb, other verbs, and an 'as' "
+      "more than 40 characters on",
+      _RA not in _rs("A gap surfaces as a workaround before it reaches a report. Common.")
+      and _RA not in _rs("The team meets it as a checklist. Then it fades.")
+      and _RA not in _rs("It matters what shape it's in when it gets there. Agreed.")
+      and _RA not in _rs("It reaches " + "a" * 39 + " as a note. Fine."))
+check("P139: tends_to knowingly misses 'usually', 'often' and 'is likely to'",
+      _TT not in _rs("Data talk usually sits with accountability. Fine.")
+      and _TT not in _rs("Data talk often sits with accountability. Fine.")
+      and _TT not in _rs("Data talk is likely to sit with accountability. Fine."))
+# Misfires, pinned.
+check("P139: cost_hours misfires on a price comparison (pinned)",
+      _CH in _rs("The license costs less than the hours it saves. Good deal."))
+check("P139: reach_as misfires on 'arrive as early as', 'as well as', 'as soon as' (pinned)",
+      _RA in _rs("Older kids arrive as early as 7 most days. Busy mornings.")
+      and _RA in _rs("The memo reaches teachers as well as principals. Good.")
+      and _RA in _rs("The note reaches her as soon as it is filed. Fast."))
+check("P139: tends_to misfires on the caring sense (pinned)",
+      _TT in _rs("Someone has to tend to a kid who is upset. That is the job."))
+# Bounds.
+check("P139: cost_hours stays inside a sentence ('costs. Hours' does not fire)",
+      _CH not in _rs("It costs. Hours pass anyway. Fine."))
+check("P139: reach_as stays inside a sentence ('reaches. As' does not fire)",
+      _RA not in _rs("It finally reaches. As planned, it lands. Fine."))
+check("P139: cost_hours window is 20 characters (20 fires, 21 does not)",
+      _CH in _rs("It costs " + "x" * 18 + " hours. Fine.")
+      and _CH not in _rs("It costs " + "x" * 19 + " hours. Fine."))
+check("P139: reach_as window is 40 characters (40 fires, 41 does not)",
+      _RA in _rs("It reaches " + "a" * 38 + " as a note. Fine.")
+      and _RA not in _rs("It reaches " + "a" * 39 + " as a note. Fine."))
+check("P139: word boundaries ('unreal hours', 'costume hours', 'overreaches as', "
+      "'extends to') do NOT fire",
+      _CH not in _rs("Those were unreal hours for the staff. Fine.")
+      and _CH not in _rs("The costume hours ran long. Fine.")
+      and _RA not in _rs("The plan overreaches as written. Fine.")
+      and _TT not in _rs("The rule extends to every school. Fine."))
+check("P139: whole words only ('real hourslong', 'accost ... hours', 'costs extra "
+      "manhours', 'reachable as', 'reaches new ideas', 'reaches ... who ask', "
+      "'tends toward') do NOT fire",
+      _CH not in _rs("They logged real hourslong shifts. Fine.")
+      and _CH not in _rs("Parents accost staff for hours. Fine.")
+      and _CH not in _rs("It costs extra manhours. Fine.")
+      and _RA not in _rs("That target is reachable as long as visits continue. Fine.")
+      and _RA not in _rs("The survey reaches new ideas. Fine.")
+      and _RA not in _rs("It reaches principals, who ask why. Fine.")
+      and _TT not in _rs("The team tends toward caution. Fine."))
+check("P139: costing / costs / cost all fire cost_hours",
+      all(_CH in _rs("It %s us hours. Fine." % v) for v in ("cost", "costs", "costing")))
+check("P139: reached / reaching / arrives / arrived / arriving all fire reach_as",
+      all(_RA in _rs("It %s them as a summary. Fine." % v)
+          for v in ("reach", "reached", "reaching", "arrives", "arrived", "arriving")))
+check("P139: tend / tended fire tends_to",
+      _TT in _rs("Teams tend to skip it. Fine.") and _TT in _rs("Teams tended to skip it. Fine."))
+check("P139: tends_to overlaps norm_contrast_open on a non-question opener (both fire, "
+      "pinned on 2833's construction)",
+      {"norm_contrast_open", _TT} <= set(_rs(
+          "Data talk tends to sit with accountability. Your plan pairs it with relationships.")))
+check("P139: each shape is reported once per comment however often it recurs",
+      _rs("Real hours from teachers. Real hours from aides. It costs hours.").count(_CH) == 1
+      and _rs("It reaches them as notes. It arrives as slides.").count(_RA) == 1
+      and _rs("Teams tend to skip it. Leads tend to rush it.").count(_TT) == 1)
+check("P139: labels describe the construction negatively and the clause can name them",
+      "instead of saying what the work is" in _RSL[_CH]
+      and "reduced" in _RSL[_RA] and "tends to" in _RSL[_TT]
+      and _srs({_CH: 1, _RA: 1, _TT: 1}) == [_CH, _RA, _TT]
+      and _srs({_CH: 0, _RA: 0, _TT: 0}) == [])
+check("P139: the three labels have no thesis words",
+      not any(_TVR133.search(_RSL[k]) for k in (_CH, _RA, _TT)),
+      [_RSL[k] for k in (_CH, _RA, _TT)])
+_o_p139 = _gen217.complete_json
+try:
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p139-a"), 2, {}, {}, 10 ** 6, [],
+                          run_shape_counts={_CH: 1, _RA: 1, _TT: 1})
+    check("P139 wiring: used cost_hours, reach_as and tends_to are named in the first prompt",
+          bool(_p129_users) and "CONSTRUCTIONS ALREADY USED" in _p129_users[0]
+          and all(_RSL[k] in _p129_users[0] for k in (_CH, _RA, _TT)),
+          _p129_users[0][-600:] if _p129_users else "")
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p139-b"), 2, {}, {}, 10 ** 6, [],
+                          run_shape_counts={_CH: 0, _RA: 0, _TT: 0})
+    check("P139 wiring: unused P139 shapes are NOT named in the first prompt",
+          bool(_p129_users) and not any(_RSL[k] in _p129_users[0] for k in (_CH, _RA, _TT)),
+          _p129_users[0][-600:] if _p129_users else "")
+finally:
+    _gen217.complete_json = _o_p139
 
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",
