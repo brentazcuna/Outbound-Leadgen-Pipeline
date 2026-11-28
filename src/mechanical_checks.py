@@ -1189,6 +1189,27 @@ _RUN_SHAPE_ABSENT_RE = re.compile(
     r"\bwho\s+(?:(?:weren|wasn|aren|isn)['’]t|(?:were|was|are|is)\s+not|never)"
     r"\s+(?:there|part\s+of|in\s+the\s+room|on\s+(?:the|that|a)\s+call|got\s+on"
     r"|joined|attended|sat\s+in|made\s+it)\b")
+# [P137, 2026-11-29] The P136 held run (QIDs 2812-2819) built the point on one
+# imagined member of a group in a made-up moment in 4 of 8 comments (2812, 2813,
+# 2814, 2819): the declarative successor of the banned "Picture / Imagine / Walk
+# into" opener (IMAGINED_SCENE_CLOSER_RE). Steered in src/generation.py
+# (AFTER_FOCUS_SCENE_STEER); this shape is the nudge + report half. Never a gate.
+# PROXY, stated as a proxy: role_vignette approximates "a sentence that invents
+# one person of a kind and guesses what they might do". It fires on a
+# non-question sentence that STARTS with "A"/"An", then 1-12 plain words (no
+# punctuation), then a hedge (might / could / may / would / can often|usually /
+# will often|usually / is|are often / a bare probably or likely, which also
+# covers "will probably" and "is likely"). Quantifier starts (a lot / few /
+# bit / little / couple / number / handful) are excluded. It knowingly misses a vignette with no hedge ("A
+# committee spends ...", "A supervisor who builds one carries it"), a bare
+# "will", a bare "can", and one that starts with "The" or "And a"; it fires on a
+# non-person subject ("A shared calendar could help"). All pinned.
+_RUN_SHAPE_VIGNETTE_RE = re.compile(
+    r"^an?\s+(?!(?:lot|few|bit|little|couple|number|handful)\b)"
+    r"(?:[a-z'’-]+\s+){1,12}?"
+    r"(?:might|could|may|would|can\s+(?:often|usually)"
+    r"|will\s+(?:often|usually)"
+    r"|(?:is|are)\s+often|probably|likely)\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1239,6 +1260,10 @@ RUN_SHAPE_LABELS = {
     "absent_audience": ('naming people by their absence ("people who weren\'t '
                         'there", "who weren\'t part of it", "who never got on a '
                         'call") instead of by who they are'),
+    "role_vignette": ('a sentence that invents one member of a group in a made-up '
+                      'moment and guesses what that person might or could do ("A '
+                      '[role] in [setting] might ...") instead of staying with the '
+                      'people the post names'),
 }
 
 
@@ -1316,6 +1341,11 @@ def run_shapes(text: str) -> tuple[str, ...]:
         out.append("belief_relocation")
     if _RUN_SHAPE_ABSENT_RE.search(body):
         out.append("absent_audience")
+    for sent in sents:
+        low = sent.strip().lower()
+        if not low.endswith("?") and _RUN_SHAPE_VIGNETTE_RE.search(low):
+            out.append("role_vignette")
+            break
     return tuple(out)
 
 
