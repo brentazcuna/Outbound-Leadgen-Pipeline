@@ -1097,6 +1097,23 @@ def generate_comments(rows: list[dict], cfg: Config,
             "stance_critique": cfg.stance_critique_enabled,
             "recent_style_comments": [text for _, text in corpus],
         }
+        # [P140, 2026-11-29, measured] The FULL-families clause is told one
+        # drop of slack: it lists a family once it reaches the allowance of a
+        # batch one row smaller than projected. The P139 held run projected 8
+        # (allowance 3), dropped 2, realized 6 (allowance 2), and family 0 went
+        # UNPREVENTED at 3x: the clause never named it because 2 < 3 when
+        # those comments were written. The hard check below (P101, advisory)
+        # keeps the real `allowance`, so nothing new is dropped or regenerated;
+        # only the up-front nudge tightens.
+        # PROXY, stated as a proxy: one drop of slack approximates "the batch
+        # this run will actually realize". It knowingly misses two or more
+        # drops (the realized allowance can still fall below what the clause
+        # used) and over-nudges when nothing drops (a family is named full one
+        # comment early). Seam convention as below: only threaded when the
+        # active callable accepts it.
+        nudge_allowance = family_allowance(len(entries) + (len(rows) - i) - 1)
+        if "nudge_allowance" in _generate_one.__code__.co_varnames:
+            generation_kwargs["nudge_allowance"] = nudge_allowance
         # Existing offline harnesses monkeypatch _generate_one with the older
         # signature. Thread opener history when the active callable supports it,
         # while preserving that test/extension seam.
@@ -1572,7 +1589,8 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                   run_shape_counts: dict[str, int] | None = None,
                   opening_move: tuple[str, str] | None = None,
                   middle_move: tuple[tuple[str, str], tuple[str, str]] | None = None,
-                  after_focus: tuple[str, str] | None = None
+                  after_focus: tuple[str, str] | None = None,
+                  nudge_allowance: int | None = None
                   ) -> tuple[str | None, str, list[str], int | None, int | None, int, bool]:
     """Returns (comment, fail_note, mirrored_terms, closer_move, value_prop,
     retroactive_block_count, over_soft_at_accept) [#223: the 7th element].
@@ -1727,16 +1745,23 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             # family used to surface only as an UNPREVENTED line after the
             # fact (family 8 at 5x against 4 on 2026-11-25). The set is derived
             # from check_family_budget itself, so the clause and the gate
-            # cannot disagree. No extra call, no drop: P101 is untouched.
+            # cannot disagree (since P140 the clause may be stricter by one
+            # drop of slack, never looser). No extra call, no drop: P101 is
+            # untouched.
             # ALSO sent when P120 is requested [2026-11-26]: omitting it there
             # let family 1 reach 4x against 2 (live 2026-11-25), because a
             # requested post that is not in the pool writes its normal closer
             # with no family guidance. The P120 closer itself is carved out
             # in the wording, so the two clauses do not contradict.
             # P61-safe: a negative list of family numbers.
+            # [P140] The clause uses the tighter of the real allowance and the
+            # one-drop-slack nudge_allowance (see the row loop in
+            # generate_comments); the hard check further down keeps `allowance`.
+            clause_allowance = (min(allowance, nudge_allowance)
+                                if nudge_allowance is not None else allowance)
             full_families = [
                 f for f in range(0, 9)
-                if not check_family_budget(f, family_counts or {}, allowance,
+                if not check_family_budget(f, family_counts or {}, clause_allowance,
                                            recent_families or []).ok]
             family_clause = (
                 "\n\nCLOSER FAMILIES ALREADY FULL this run [P59]: "
