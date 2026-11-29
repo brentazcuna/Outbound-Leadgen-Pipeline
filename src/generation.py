@@ -534,6 +534,22 @@ AFTER_FOCUS_SCENE_STEER = (
     "made-up moment and guess what that person might or could do; stay with the "
     "people and details the post itself gives.")
 
+# [P149] The dash-repair fix text. It used to offer parentheses as a dash
+# replacement; it now asks for a period or comma and says not to make a
+# parenthetical (negative, no quotes).
+DASH_REPAIR_FIX = ("replace the em dash or en dash with a period or comma, and do "
+                   "not turn the aside into a parenthetical (rule 5 -- no em/en "
+                   "dashes)")
+
+# [P149, 2026-11-29] 4 of 7 comments in the P148 held run (2897, 2898, 2900,
+# 2903) set an example or aside inside parentheses mid-sentence, a device at
+# 1 of 213 in approved production. Like P137 it is not tied to one focus, so
+# the steer goes on EVERY focus. Negative, no quotes (P61), no thesis words.
+# Report half: run shape paren_aside (mechanical_checks).
+AFTER_FOCUS_PAREN_STEER = (
+    " Do not set an example or aside inside parentheses in the middle of a "
+    "sentence; if the detail matters, give it a sentence of its own.")
+
 
 def after_focus_clause(focus: tuple[str, str] | None) -> str:
     """PURE. [P133] The prompt clause for one focus; empty when none assigned.
@@ -543,7 +559,7 @@ def after_focus_clause(focus: tuple[str, str] | None) -> str:
     steer = "" if focus[0] == "durability" else AFTER_FOCUS_STEER
     if focus[0] == "spread":
         steer += AFTER_FOCUS_SPREAD_STEER
-    steer += AFTER_FOCUS_SCENE_STEER
+    steer += AFTER_FOCUS_SCENE_STEER + AFTER_FOCUS_PAREN_STEER
     return AFTER_FOCUS_CLAUSE.format(desc=focus[1], steer=steer)
 
 
@@ -2122,7 +2138,9 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         # It was report-only (rule5_flags), so dashes leaked to the live account
         # (11.3% of the 2026-09-19 census). A dash is a trivially repairable
         # cosmetic AI-tell (repair_system.md permits replacing it with a period,
-        # comma, or parentheses), so it routes a hard-clean draft through the SAME
+        # comma, or parentheses; [P149] the fix text below asks for a period or
+        # comma only, since parenthetical asides became a run habit), so it
+        # routes a hard-clean draft through the SAME
         # never-drop fallback path the soft cap uses -- NOT into hard_ok, NOT into
         # the drop set. A dash that repair cannot strip is QUEUED with the dash,
         # never dropped, so this adds no new B4 exposure at cap 45 >> supply.
@@ -2158,8 +2176,7 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                 over_soft_seen = True   # [C1] soft-cap telemetry: soft ONLY, not dash
                 fixes.append(f"shorten to at most {COMMENT_SOFT_MAX_WORDS} words (currently {soft})")
             if has_dash:
-                fixes.append("replace the em dash or en dash with a period, comma, "
-                             "or parentheses (rule 5 -- no em/en dashes)")
+                fixes.append(DASH_REPAIR_FIX)
             if verdict_shape:
                 fixes.append(VERDICT_OPENER_FIX.format(shape=verdict_shape))
             if not p120c.ok:
