@@ -1430,6 +1430,24 @@ _RUN_SHAPE_OWN_TIME_RE = re.compile(
     r"|\bwithout\s+giving\s+(?:[a-z'’]+\s+){0,3}?(?:time|hours|minutes)\b"
     r"|\bunpaid\b"
     r"|\boff\s+the\s+clock\b")
+# [P145, 2026-11-29, measured] The P144 held run (2871-2875) restated the
+# author's question as the comment's subject again in 2875 ("your question
+# about ..."), the frame 2714, 2770, 2797, 2819, 2835, 2840, 2841, 2849, 2854,
+# 2856 and 2870 already used (12 of 176 since 2700, 7 of the last 36). No
+# earlier run shape caught it.
+# PROXY, stated as a proxy: question_callback approximates "the sentence
+# hinges on pointing back at the author's question instead of making its own
+# point". It fires on a STATEMENT sentence (a sentence ending in "?" is
+# skipped) that has "your" + up to three words + "question" or "questions"
+# ("your question about ...", "your whose-job question", "your opening
+# question"). It knowingly misses "You asked whether ..." (2719), "the
+# question you asked", "that question" with no "your", four or more words
+# between "your" and "question", and the frame asked as a question; it
+# misfires on questions that are not the author's own ("your students'
+# questions"). Whole words only: "your questioning" and "your questionnaire"
+# do not fire. "your point about" does not fire, by design. All pinned.
+_RUN_SHAPE_QUESTION_CALLBACK_RE = re.compile(
+    r"\byour\s+(?:[a-z'’-]+\s+){0,3}?questions?\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1512,6 +1530,10 @@ RUN_SHAPE_LABELS = {
                         '("on the teacher\'s own time", "on top of the ...", "already '
                         'spoken for", "comes out of a week", "without giving ... any '
                         'hours") instead of saying what the work does'),
+    "question_callback": ('pointing back at the author\'s question ("your question '
+                          'about ...", "your ... question", "on your question of '
+                          '...") and hanging the sentence on it instead of making '
+                          'your point directly'),
 }
 
 
@@ -1621,6 +1643,11 @@ def run_shapes(text: str) -> tuple[str, ...]:
         low = sent.strip().lower()
         if not low.endswith("?") and _RUN_SHAPE_OWN_TIME_RE.search(low):
             out.append("own_time_burden")
+            break
+    for sent in sents:
+        low = sent.strip().lower()
+        if not low.endswith("?") and _RUN_SHAPE_QUESTION_CALLBACK_RE.search(low):
+            out.append("question_callback")
             break
     return tuple(out)
 
