@@ -11,7 +11,11 @@ backoff. Retry policy is split by failure class because they differ in safety:
     have committed before the error surfaced -> retried ONLY for idempotent
     ops (get / update a fixed range); never for a non-idempotent append, which
     a blind retry would duplicate.
-  - 4xx: deterministic, re-raised immediately.
+  - 409 ABORTED ("The operation was aborted."): Google's transient concurrency
+    abort, not a real conflict. It crashed Stage 4 of run 46302466243 on the
+    idempotent header GET in verify_header. Treated like a 5xx: retried for
+    idempotent ops only, since an aborted write is not proven uncommitted.
+  - other 4xx: deterministic, re-raised immediately.
 """
 from __future__ import annotations
 
@@ -40,6 +44,8 @@ SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 WRITE_BATCH_ROWS = 34  # existing pipeline limit, kept
 
 RETRY_5XX = frozenset({500, 502, 503, 504})
+RETRY_ABORTED = frozenset({409})  # ABORTED: transient, idempotent ops only (P150)
+RETRY_IDEMPOTENT_ONLY = RETRY_5XX | RETRY_ABORTED
 MAX_RETRIES = 6            # ~1+2+4+8+16+30 ≈ 61s worst case ≈ one write-quota window
 BASE_DELAY_S = 1.0
 MAX_DELAY_S = 30.0
@@ -122,7 +128,7 @@ def _execute(request, *, idempotent: bool):
             return result
         except HttpError as exc:
             status = _status(exc)
-            retryable = status == 429 or (status in RETRY_5XX and idempotent)
+            retryable = status == 429 or (status in RETRY_IDEMPOTENT_ONLY and idempotent)
             if not retryable or attempt == MAX_RETRIES:
                 raise
             wait = _retry_after_s(exc)

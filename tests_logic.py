@@ -1561,6 +1561,48 @@ r = _FakeReq([_incident_err, _incident_err, {"ok": 1}])
 check("real incident 429 (W96 idempotent write-back) now retries -> recovers",
       sheets._execute(r, idempotent=True) == {"ok": 1} and r.calls == 3, str(r.calls))
 
+# P150: 409 ABORTED is Google's transient concurrency abort. Run 46302466243
+# crashed Stage 4 on it at the idempotent header GET (verify_header on
+# Comment_Review_Queue). Reconstructed from that run's Actions log. Retried like
+# a 5xx: idempotent ops only, never an append that may have committed.
+_p150_body = b'{"error": {"code": 409, "message": "The operation was aborted.", "status": "ABORTED"}}'
+_p150_err = HttpError(httplib2.Response({"status": 409}), _p150_body)
+check("P150: _status reads 409 off the real ABORTED error object",
+      sheets._status(_p150_err) == 409, str(sheets._status(_p150_err)))
+r = _FakeReq([_p150_err, {"ok": 1}])
+check("P150: real incident 409 ABORTED on an idempotent GET retries -> recovers",
+      sheets._execute(r, idempotent=True) == {"ok": 1} and r.calls == 2, str(r.calls))
+r = _FakeReq([_httperr(409), _httperr(409), {"ok": 1}])
+check("P150: 409 twice then success (idempotent)",
+      sheets._execute(r, idempotent=True) == {"ok": 1} and r.calls == 3, str(r.calls))
+r = _FakeReq([_httperr(409), {"ok": 1}])
+try:
+    sheets._execute(r, idempotent=False); check("P150: 409 on append re-raises immediately", False)
+except HttpError:
+    check("P150: 409 on append re-raises immediately (no dup risk)", r.calls == 1, str(r.calls))
+r = _FakeReq([_httperr(409)] * (sheets.MAX_RETRIES + 5))
+try:
+    sheets._execute(r, idempotent=True); check("P150: persistent 409 exhausts then raises", False)
+except HttpError:
+    check("P150: persistent 409 exhausts then raises (fail-closed)",
+          r.calls == sheets.MAX_RETRIES + 1, str(r.calls))
+for _p150_code in (403, 404, 408, 410):
+    r = _FakeReq([_httperr(_p150_code), {"ok": 1}])
+    try:
+        sheets._execute(r, idempotent=True); check(f"P150: {_p150_code} still not retried", False)
+    except HttpError:
+        check(f"P150: {_p150_code} still not retried (only 409 joins the idempotent set)",
+              r.calls == 1, str(r.calls))
+sheets.reset_retry_stats()
+sheets._execute(_FakeReq([_httperr(409), {"ok": 1}]), idempotent=True)
+check("P150: stats key a 409 retry on its status",
+      sheets.snapshot_retry_stats()["by_status"] == {"409": 1},
+      str(sheets.snapshot_retry_stats()["by_status"]))
+check("P150: RETRY_5XX unchanged and 409 kept in its own set",
+      sheets.RETRY_5XX == frozenset({500, 502, 503, 504})
+      and sheets.RETRY_IDEMPOTENT_ONLY == sheets.RETRY_5XX | {409}, "")
+sheets.reset_retry_stats()
+
 # Retry-After clamp: an absurd server value is bounded to one quota window,
 # never honored verbatim (would otherwise hang the run past its job timeout).
 r = _FakeReq([_httperr(429, retry_after=120), {"ok": 1}]); _waited = []
