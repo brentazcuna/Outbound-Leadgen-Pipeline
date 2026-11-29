@@ -6912,8 +6912,8 @@ check("P132: 'that seconded' / 'thatsecond' are NOT a that_second_callback (word
       "that_second_callback" not in _rs("The board voted on the motion that seconded it. Done.")
       and "that_second_callback" not in _rs("The plan is set. thatsecond is a typo."))
 check("P132/P133: the P132 shapes precede the P133 shapes, then P134's (label order)",
-      list(_RSL)[-14:-10] == ["unsure_hedge", "that_second_callback",
-                             "agree_open", "persistence_after_end"], list(_RSL)[-14:])
+      list(_RSL)[-15:-11] == ["unsure_hedge", "that_second_callback",
+                             "agree_open", "persistence_after_end"], list(_RSL)[-15:])
 check("P132: the labels exist, describe the construction, and the clause can name them",
       "unsure" in _RSL["unsure_hedge"] and "that second" in _RSL["that_second_callback"]
       and _srs({"unsure_hedge": 1, "that_second_callback": 1})
@@ -7067,9 +7067,9 @@ _T2797 = ("National surveys on teen AI use can disagree because they asked diffe
           "door tried. Have you run into a district whose early answer you'd point others "
           "toward?")
 _BR = "belief_relocation"
-check("P134/P135/P137/P138/P139/P140/P141: belief_relocation is tenth-to-last in label order "
-      "(P135, P137, P138, P139, P140, P141 after it)",
-      list(_RSL)[-10] == _BR, list(_RSL)[-10:])
+check("P134/P135/P137/P138/P139/P140/P141/P143: belief_relocation is eleventh-to-last in "
+      "label order (P135, P137, P138, P139, P140, P141, P143 after it)",
+      list(_RSL)[-11] == _BR, list(_RSL)[-11:])
 check("P134: live 2792 'I used to hear' and 2795 'I'd mostly filed' fire belief_relocation",
       _BR in _rs(_T2792) and _BR in _rs(_T2795), (_rs(_T2792), _rs(_T2795)))
 check("P134: live 2793, 2794 ('used to follow'), 2796, 2797 do NOT fire belief_relocation",
@@ -7179,9 +7179,9 @@ check("P135: the spread steer is negative, quotes nothing (P61) and avoids thesi
       and not _p129_quoted(_gen217.AFTER_FOCUS_SPREAD_STEER)
       and not _TVR133.search(_gen217.AFTER_FOCUS_SPREAD_STEER)
       and not _TVR133.search(_SP135))
-check("P135/P137/P138/P139/P140/P141: absent_audience is ninth-to-last in label order "
-      "(P137's, P138's, P139's, P140's and P141's after it)",
-      list(_RSL)[-9] == _AA, list(_RSL)[-9:])
+check("P135/P137/P138/P139/P140/P141/P143: absent_audience is tenth-to-last in label order "
+      "(P137's, P138's, P139's, P140's, P141's and P143's after it)",
+      list(_RSL)[-10] == _AA, list(_RSL)[-10:])
 check("P135: live 2798, 2801, 2803 fire absent_audience",
       all(_AA in _rs(t) for t in (_T2798, _T2801, _T2803)),
       [_rs(t) for t in (_T2798, _T2801, _T2803)])
@@ -7367,9 +7367,9 @@ _L137 = {
     2818: "Your first podcast interview, and Brian walked it all the way through the AI Building journey and the mindsets behind the Innovative Solutions work. Nice to see Ernie Molina and Lauren Owens get credit for saying yes to the crazy ideas back when they were still crazy. Well earned.",
     2819: "Do the teachers who see that homework the next morning ever show up in surveys like these? When an access gap opens, we tend to answer it with a device policy or a new login for every kid. On your question of whose job it is, the people grading the work may have the clearest read. A special ed teacher can often tell which students had AI walk them through a step and which ones turned in an answer with nothing underneath it. That's the kid who gets a second explanation in class while the national surveys are still disagreeing with each other.",
 }
-check("P137/P138/P139/P140/P141: role_vignette follows absent_audience in label order "
-      "(P138's, P139's, P140's and P141's after it)",
-      list(_RSL)[-8] == _RV and list(_RSL)[-9] == "absent_audience", list(_RSL)[-9:])
+check("P137/P138/P139/P140/P141/P143: role_vignette follows absent_audience in label order "
+      "(P138's, P139's, P140's, P141's and P143's after it)",
+      list(_RSL)[-9] == _RV and list(_RSL)[-10] == "absent_audience", list(_RSL)[-10:])
 check("P137: live 2812, 2813, 2814, 2819 fire role_vignette",
       all(_RV in _rs(_L137[q]) for q in (2812, 2813, 2814, 2819)),
       [_rs(_L137[q]) for q in (2812, 2813, 2814, 2819)])
@@ -7501,9 +7501,9 @@ _L138 = {
 _EARLY138 = (_T2779, _T2781, _T2783, _T2784, _T2786, _T2787, _T2788, _T2789, _T2790,
              _T2791, _T2792, _T2793, _T2794, _T2795, _T2796, _T2797, _T2798, _T2799,
              _T2800, _T2801, _T2802, _T2803, _T2804)
-check("P138/P139/P140: label order has role_vignette, stance_pivot, hope_close just "
+check("P138/P139/P140/P143: label order has role_vignette, stance_pivot, hope_close just "
       "before the P139 shapes",
-      list(_RSL)[-8:-5] == [_RV, _SP, _HC], list(_RSL)[-8:])
+      list(_RSL)[-9:-6] == [_RV, _SP, _HC], list(_RSL)[-9:])
 check("P138: live 2822, 2825, 2827 fire stance_pivot",
       all(_SP in _rs(_L138[q]) for q in (2822, 2825, 2827)),
       [_rs(_L138[q]) for q in (2822, 2825, 2827)])
@@ -7644,9 +7644,9 @@ _TT = "tends_to"
 _L139 = dict(zip(range(2828, 2836), __import__("json").loads(r'''
 ["I'm unsure how much of what these kindergarten teachers did this week could ever fit into a story. A tidy account of what works travels well because it's one method and one ending, which is easy for a school board member or a parent to retell. Several ways and several chances for the same child is harder to say in a sentence, so it tends to reach people outside the room as \"they're great teachers\" instead of as what they did. That shorthand credits personality and drops the part where they make it work.", "Thanks for framing readiness around knowing your own weak spots first. When a college finds a vulnerability before the accreditor does, the fix can happen while students are still in the program that needs it. Found during a visit, the same gap tends to get patched to close the finding. By then a cohort or two has already moved through. Which vulnerabilities do the colleges you walk with usually catch on their own first?", "Principals with calendars full of coverage and discipline might come to co-planning later than their teachers do. Having them at the table is a big part of what makes this work different, though. A principal who has planned a unit's language goals alongside a Multilingual Specialist walks into that classroom already knowing what the lesson is trying to do for multilingual students, so the conversation afterward starts from the plan. That asks for real hours from principals in a season that rarely has spare ones. Those hours seem like some of the best spent in the whole effort.", "Three meetings in, and the High School AI Pilot is still getting real time on the agenda next to the new Copilot and Canva Code demos. The lessons learned from that pilot could matter as much to the high school teachers who start after it ends as they do to this committee. Maybe more, if they stay in the pilot teachers' own words. What are those teachers saying they'd pass along first to colleagues who come after them?", "Keeping it to one learning target and a few anonymized responses means a team can calibrate in the first ten minutes and still have time left to pivot. The plan for checking whether the move helped can stay small too. An exit slip written against that same target at the end of the next lesson could carry the check. Then the next PLC opens with fresh responses from the same students rather than a new pile to sort.", "Will the leaders in your Saturday breakout be working with their own schools' student data? What reaches their teachers and counselors back home tends to arrive as a few slides or a quick recap, and a shared vision gets built from whatever form it arrives in. I've been thinking about how leaders who meet in Orlando could keep trading what they're trying with each other, and how the school teams putting it to work could see each other's attempts without another meeting on the calendar. What have past attendees told you helped them bring this home to their staff?", "A first podcast interview, and you used the post to thank Ernie Molina and everyone else who said yes to the crazy ideas along the way. Those early yeses built a lot. Well deserved spotlight for the Innovative Solutions team and the AI Building work.", "I go back and forth on whether the gap you describe shows up at home or the next morning in class. Homework that comes back polished tells a teacher very little about whether the student understood it or the tool did. Sorting that out kid by kid means extra conferring time, quick oral checks, and tasks rebuilt so the thinking happens in the room. Those are real hours from teachers already stretched thin, which makes your whose-job question a practical one. In your own classes, who has ended up carrying it so far?"]
 ''')))
-check("P139/P140: label order has hope_close, cost_hours, reach_as, tends_to just "
+check("P139/P140/P143: label order has hope_close, cost_hours, reach_as, tends_to just "
       "before the P140 shape",
-      list(_RSL)[-6:-2] == [_HC, _CH, _RA, _TT], list(_RSL)[-6:])
+      list(_RSL)[-7:-3] == [_HC, _CH, _RA, _TT], list(_RSL)[-7:])
 check("P139: live 2828-2835 report exactly the measured shapes",
       [_rs(_L139[q]) for q in range(2828, 2836)] == [
           ("unsure_hedge", _RA, _TT),
@@ -7799,8 +7799,9 @@ _TP = "that_pivot"
 _L140 = dict(zip(range(2836, 2842), __import__("json").loads(r'''
 ["You handed kindergarten teachers the crown, coming from middle school yourself. Their more-than-one-chance stance connects for me to the spring hand-off into first grade. These teachers know which kids needed a second or third way in, and that knowledge mostly lives in their heads. If a few notes on what they tried travel with each child, next year's teacher starts from the chances already used and the ones that worked rather than starting the story over.", "A college where one small office writes the whole self-study might only know the vulnerabilities that make it to that office. The people who'd spot a weak point first could be the ones doing routine work, like a registrar checking transcripts or a program chair signing off on syllabi each term. That puts readiness inside checks people already run, which fits your idea of investing in the people who hold the institution together. Who on a campus have you seen catch a weak spot before compliance ever hears about it?", "Half your students are multilingual or recently exited, so making co-planning the everyday home for that lens makes a lot of sense to me. Kate's team has a lot of buildings to cover. That makes the unit plan a team walks out with a big part of how the lens spreads. When the language goal and the reason for each support are written into the plan in the teachers' own words, a grade team across town picks up the thinking along with the materials. Principals reading that plan can see language development sitting inside core instruction right on the page.", "Excel and Copilot drafting the PLC starter conversation puts a first read of the data on the table before the team sits down. That could move the time a PLC spends sorting numbers over to the students those numbers point to, like which kids get pulled for a reteach next week. When your committee tried it, what did Copilot surface from the data that pointed to specific students faster than a team would have on its own?", "How much does the Calibrate step have to settle before a team can sort responses with any confidence? Keeping the exit point to one instructional move changes what the team asks of each teacher afterward. Trying one move in the next lesson, then looking back at a few responses, is a load a teacher can carry on a regular Tuesday. A list of five changes would sit in the PLC notes. One move gets an answer to your opening question by the next lesson.", "Your question about whether every student gets the same help from AI at home runs right into the assistive tech conversations special ed teams have every year. Having a tool on the device doesn't mean a student knows how to ask it for what they need, and that difference can go unnoticed by the adults around them for a long time. I'd guess the clearest read comes from the students, by asking them what they typed and what came back. As districts work out who closes that gap, which students would you want to hear from first?"]
 ''')))
-check("P140/P141: that_pivot is second-to-last in label order (P141's after it)",
-      list(_RSL)[-2] == _TP, list(_RSL)[-3:])
+check("P140/P141/P143: that_pivot is third-to-last in label order (P141's and P143's "
+      "after it)",
+      list(_RSL)[-3] == _TP, list(_RSL)[-3:])
 check("P140: live 2836-2841 report exactly the measured shapes",
       [_rs(_L140[q]) for q in range(2836, 2842)] == [
           ("successor_handoff",),  # P141: "the spring hand-off"
@@ -7808,7 +7809,8 @@ check("P140: live 2836-2841 report exactly the measured shapes",
           ("detail_verdict", _TP),
           ("condition_lead_close", _TP),
           ("role_vignette",),
-          ("insider_guess", "hope_close")],
+          ("insider_guess", "hope_close",
+           "unnoticed_problem")],  # P143: "can go unnoticed by the adults"
       [_rs(_L140[q]) for q in range(2836, 2842)])
 check("P140: live 2837, 2838, 2839 fire that_pivot, the other three do not",
       [q for q, t in _L140.items() if _TP in _rs(t)] == [2837, 2838, 2839])
@@ -7970,8 +7972,8 @@ _SH = "successor_handoff"
 _L141 = dict(zip(range(2842, 2850), __import__("json").loads(r'''
 ["I'm unsure where the line falls between a story about what works and an oversimplified one, since most stories worth telling start in one classroom that got something right. Your more-than-one-way point shows up in kindergarten at the small-group table, where a sound that didn't land gets a second try with a new picture or hand motion before kids head back to centers. A published story about what works gets told once. At that table it gets retold several times a morning, shaped to whichever five kids are sitting there.", "You boiled accreditation readiness down to two sentences here. Knowing where you're vulnerable depends a lot on the shape a weak spot is in by the time it reaches the provost or the board. Two missed assessment cycles in one program can turn into \"refining our process\" after a few retellings. Leadership then hears the plain version from the site visit team. At the colleges you've walked with, what did an early warning look like when it finally reached the people deciding what to fix?", "Co-planning around language may run differently in secondary buildings, where a science or history team plans by content and the language goal has to fit inside a lab or a document analysis. A specialist at that planning table puts language support inside the task students are graded on, so the wording of a lab report gets taught while they write one. My own interest is in how Kate's specialists and the teachers and principals in each building keep that planning visible to each other between sessions without adding another meeting. How does a tough unit one school works out make its way to the next school planning it? I'd be interested in finding out how you're approaching it.", "Seeing the High School AI Pilot feedback alongside Canva Code and Copilot made me think about the pilot teachers' prep time. Those teachers are trying new tools inside lessons they still teach the next morning, and the feedback they send up costs them planning time. When supervisors build an interactive PowerPoint in Copilot themselves, they feel that same learning curve and read the feedback knowing what it took. What did the pilot teachers tell you about how long it ran before a tool saved them time instead of costing it?", "A plan for checking whether the move helped gives the team its next pile of student work. The check is where the protocol keeps going after the PLC ends. If the few responses a teacher collects after trying the move come back as the student work for the following meeting, the team starts at Calibrate with evidence from its own Pivot. Then the protocol no longer leans on someone walking the team through it each time, because every cycle hands the next one its material.", "Congratulations on leading a breakout session at the MCEL 2026 National Convening. Student data, relationships, and resilient leadership in one Saturday conversation is a lot to bring, and the educators in that Orlando room get the benefit of it.", "Counting the people who hop on calls and review artifacts as part of your PD would change how a lot of instructional coaches describe their own year. Most of us would list the conferences. Your list puts the principal who said yes to a crazy idea right next to them, and that's a truer record of where the learning came from. A podcast like this one hands the next district's innovation team those mindsets in your own words, long before they've tried any of it.", "I can't tell how much weight a teen's own answer carries when a survey asks whether AI helped with homework. Students who got a confident wrong explanation and students who got a solid one could check the same box. So your question about whether every student gets the same help reaches past access, into which students a district reads as doing fine from national numbers. Which students did you find the surveys left out?"]
 ''')))
-check("P141: successor_handoff is the last run-shape label",
-      list(_RSL)[-1] == _SH, list(_RSL)[-3:])
+check("P141/P143: successor_handoff is second-to-last in label order (P143's after it)",
+      list(_RSL)[-2] == _SH, list(_RSL)[-3:])
 check("P141: live 2842-2849 report exactly the measured shapes",
       [_rs(_L141[q]) for q in range(2842, 2850)] == [
           ("unsure_hedge",),
@@ -8154,6 +8156,130 @@ try:
           _ST142[1] in _u142h and _SE142 not in _u142h, _u142h[-900:])
 finally:
     _gen217.complete_json = _o_p142
+
+# [P143, 2026-11-29, measured] The P142 held run (2857-2864) closed 2858 and
+# 2864 on the same frame: a problem stays hidden from, or unnoticed by, the
+# people who should catch it. The census back to 2700 has it mid-comment on
+# 2708, 2717, 2741 and 2841 (6 of 165, 3 of the last 24). P74 does not see it
+# (THESIS_VOCAB_RE lists no hide / notice); widening P74 is a thesis call left
+# to Derek, so this is a run-shape nudge only.
+_UP = "unnoticed_problem"
+_L143 = dict(zip(range(2850, 2865), __import__("json").loads(r'''
+["That's generous praise coming from an upper-elementary and middle school teacher. Giving kids more than one way tends to mean a kindergarten teacher walks in with a second and third approach to counting or letter formation already planned. Those backups get built on her own time, often after the kids have gone home. The overhyped stories about what works rarely count that preparation, and it's a big part of how teachers like these make it work.", "At a smaller college, knowing where the institution is vulnerable might live in one or two long-serving people. Often it's the assessment coordinator who remembers why a program review came up thin six years ago. That memory is the vulnerability map you're describing, and almost none of it sits in the documentation. Reaffirmation cycles run long enough that those people retire or move on in between. What have you seen colleges do to keep that awareness alive after the person carrying it walks out the door?", "It makes sense to me that Kate's team builds principals' capacity along with teachers', given how many of your students are multilingual. A principal who has co-planned a content unit with language goals built in will look for that language work during an ordinary classroom visit, and bring it up in the feedback conversation afterward. That puts the multilingual lens inside a routine principals already run every week, so core instruction keeps getting that attention whether or not a specialist is in the building that day.", "PLC starter conversations built in Excel and Copilot would land at a table teachers already sit at, which means the AI work arrives without asking for a new block of time. By the time a starter reaches that table, teachers mostly get the prompt and the chart without the committee's reasoning about why it was framed that way. I'm interested in how the supervisors' committee and the High School AI Pilot teachers keep each other's learning visible between your meetings without adding another one. When pilot teacher feedback comes in, where does it go so the supervisors building those PLC starters can see it?", "Does the one move a team settles on at Pivot usually come from whatever showed up most often in the Sort? I ask because those anonymized responses could travel back into the next lesson. Opening that lesson with two of them (one that hit the learning target, one that missed it the way half the class did) would let students watch the team's Diagnose step play out on their own work. Your first question about what students experience differently would have a literal answer. They'd be looking at their own thinking on the board.", "Those calls and artifact reviews from people in other districts are what a teacher gets when the colleague across the hall reads her unit before she teaches it, only stretched across a whole state. The reviewers outside Agua Fria giving that time aren't on your payroll, and they still keep your department from learning every AI lesson alone. A good share of the cost of district AI work sits on other people's calendars, an hour here and there given because someone asked. Which of those outside reviews changed an AI Building artifact the most before it reached your teachers?", "I go back and forth on your question of whose job it is to close that gap. In class a teacher can sit next to a student and ask what the AI told them and whether it holds up. Homework happens at a kitchen table where that teacher isn't. A student who learned to push back on an AI answer in October still has to do it alone in March. I'd guess much of the closing has to happen in what students carry home from class, more than in who can open the app.", "You're offering that praise as someone who taught the older grades yourself. Giving kids another shot at learning shows up in middle school too, mostly as retakes and reworked assignments. Up there a second try often gets argued about as lowering the bar. In a kindergarten room it's part of an ordinary morning at the small-group table, and nobody calls it a policy. Where have you seen that kindergarten habit carry up into the grades you taught?", "Spotting the weak places early might be harder on a campus where the first people to notice are program chairs, several reporting levels away from whoever drafts the self-study. Their worries about thin assessment data get summarized by a dean and folded into a provost's update. Each pass makes the concern read more like documentation. By the time the accreditation team sees it, a real vulnerability has been written up as a strength in progress. On campuses like that, polished paperwork can be what keeps the weak spot hidden from the people writing the self-study.", "With half the district multilingual or recently exited, treating language as an add-on would leave half the kids on the margins. Recently exited students are where I'd expect co-planning to show up first. They've left specialist support, but every science or history lesson keeps asking for academic language they're still building. When Kate's team helps teachers plan content and language together, those students get support inside the regular lesson without being pulled aside. What would you want those students to notice in their classes as this lens becomes the way the whole district plans?", "Canva Code for interactive lessons asks a supervisor to build something before any teacher can try it, and that build time comes out of a week already full of other duties. Your third meeting sounds like where those hours start paying off, since each person's experiment gets seen by the whole group at once. I'd like to know more about how the supervisors on the committee and the High School AI Pilot teachers keep their work visible to each other between meetings, without adding another one to anyone's calendar. Who usually carries the pilot teachers' feedback back to the supervisors? I'd love to find out how you're trying to solve that.", "When your team writes the plan for checking whether the move helped, does that check come back to the same PLC the next time it meets? That one step gives the team a reason to sit down with fresh student work and a question already attached. Pivot gets a second half. A team that brings the next round of responses to see whether its move worked is building on its own earlier decision, so the move can last past the meeting where it was picked.", "Congrats on leading a Saturday breakout at MCEL in Orlando. Pulling student data, relationships, and resilient leadership into one session is an ambitious slate. The people who choose your room on December 12 are in for a good morning.", "I'm not sure whether a podcast counts as lifelong PD for the person being interviewed, but it seems to work that way in reverse here. The people across the state who look over your artifacts and get on calls with you see your thinking in pieces, one draft at a time. An interview gives them the mindsets behind your department in one sitting, plus how the early yeses got you here. Did talking it through with Brian change how you'd explain AI Building to the next district that calls?", "Thanks for digging into surveys that don't line up with each other. With national numbers pointing different ways, no district gets to lean on one headline to tell which of its students are getting real help at home. Neighboring districts are likely drafting AI homework guidance the same winter, each tracking down the same left-out kids on its own. When every district works that out alone, the students getting the least from AI at home wait longest for someone to notice them."]
+''')))
+_E143 = dict(zip((2708, 2717, 2741), __import__("json").loads(r'''
+["Asking who is responsible for the data before building on it made me think of how something as ordinary as a tardy gets recorded. One building marks it at the bell and another at five minutes past. Once both land on the same dashboard they look equally official, and moving that faster mostly makes the difference harder to notice. Which definition has been the toughest to get everyone in Fulton County to agree on?", "Older kids who still struggle with decoding get good at hiding it, which may be part of why the supports stop after the early grades. By seventh grade a student can guess from context well enough that it looks like a comprehension problem, and the help matches that. Most secondary teachers I know were trained to teach their subject and never shown how to help a kid sound out a word, so the default becomes more reading strategies. Did the explainer get into what decoding training for middle and high school teachers should look like?", "Knowing the soft spots before the accreditor does asks for a different kind of honesty than assembling binders. A tidy self-study can still hide the program review that slipped two years running. Reading your headline, I'd guess the people who hold the institution together often know where those soft spots are long before anything reaches a report. How do you help a college get those folks comfortable saying it out loud early?"]
+''')))
+check("P143: unnoticed_problem is the last run-shape label, successor_handoff before it",
+      list(_RSL)[-1] == _UP and list(_RSL)[-2] == _SH, list(_RSL)[-3:])
+check("P143: live 2850-2864 report exactly the measured shapes",
+      [_rs(_L143[q]) for q in range(2850, 2865)] == [
+          ("norm_contrast_open", "tends_to"),
+          ("norm_contrast_open",),
+          ("detail_verdict", "that_pivot"),
+          ("condition_lead_close",),
+          (),
+          ("which_superlative_close",),
+          ("insider_guess",),
+          (),
+          ("gerund_subject_open", _UP),
+          ("hope_close",),
+          (),
+          (),
+          ("celebration_open",),
+          ("unsure_hedge",),
+          (_UP,)],
+      [_rs(_L143[q]) for q in range(2850, 2865)])
+check("P143: live 2858 and 2864 fire unnoticed_problem, the other 13 do not",
+      [q for q in range(2850, 2865) if _UP in _rs(_L143[q])] == [2858, 2864],
+      [q for q in range(2850, 2865) if _UP in _rs(_L143[q])])
+check("P143: census 2708 ('harder to notice'), 2717 ('hiding it'), 2741 ('hide the "
+      "program review') fire unnoticed_problem",
+      [q for q, t in _E143.items() if _UP in _rs(t)] == [2708, 2717, 2741])
+_C143 = dict(_C141)
+_C143.update({"L141[%d]" % q: t for q, t in _L141.items()})
+check("P143: earlier corpus fires unnoticed_problem only on L140[2841] ('can go unnoticed "
+      "by the adults')",
+      sorted(k for k, t in _C143.items() if _UP in _rs(t)) == ["L140[2841]"],
+      sorted(k for k, t in _C143.items() if _UP in _rs(t)))
+_P143_FIRE = (
+    "The gap goes unnoticed.", "That difference can go unnoticed by the adults.",
+    "It stays mostly hidden for years.", "It stays almost entirely hidden.",
+    "The problem can sit unseen in the data.",
+    "Those errors remained largely overlooked.", "Small gaps went unremarked.",
+    "Being gone unseen is the risk.", "It is staying hidden.",
+    "The format keeps the gap hidden.", "That kept it out of sight of the board.",
+    "Paperwork keeping every weak spot unseen is the risk.",
+    "Students hide the struggle.", "A report that hides the gap is worse.",
+    "Kids get good at hiding it.",
+    "The gap is hidden from leadership.", "It gets hard to notice.",
+    "Moving faster makes it harder to notice.", "They wait for anyone to notice.",
+    "The students wait longest for someone to notice them.",
+    "It waits for somebody to notice.", "It grows before anyone notices.",
+    "Nobody notices the gap.", "No one notices it.", "It is unnoticed for a term.")
+check("P143: every listed form fires unnoticed_problem",
+      all(_UP in _rs(s) for s in _P143_FIRE),
+      [s for s in _P143_FIRE if _UP not in _rs(s)])
+# Noticers do NOT fire: the shape keys on the problem going unnoticed.
+_P143_NOTICER = (
+    "The teacher who notices a lesson didn't reach a child is who I'd want in the room.",
+    "The people who know are the adjunct who notices which syllabi never got updated.",
+    "Those are the people who notice a weak spot months before a site visit.",
+    "Some weak spots probably get noticed first by people further from that office.",
+    "I've never had a clear sense of who at a college notices a weak spot first.",
+    "A noticeable gap opened.", "The binder stayed on the shelf.")
+check("P143: someone noticing does NOT fire (2707, 2723, 2772, 2788, 2793 forms)",
+      all(_UP not in _rs(s) for s in _P143_NOTICER),
+      [s for s in _P143_NOTICER if _UP in _rs(s)])
+# Misses and misfires, pinned (the PROXY note in mechanical_checks.py).
+_P143_MISS = (
+    "The gap slips through.", "It stays under the radar.", "Nobody hears about it.",
+    "It sits out of view.", "No one catches it.", "The hidden cost adds up.",
+    "It stays quiet for years.",
+    "It keeps the binder, the notes, the forms and the old lists of names hidden.",
+    "It keeps the 2.5 GPA students hidden.",
+    "A hideous chart.", "The hideout stayed empty.")
+check("P143: unnoticed_problem knowingly misses the PROXY-listed forms, a keep more than 40 "
+      "characters or a period (a decimal) away from hidden, and whole-word neighbours "
+      "(hideous, hideout)",
+      all(_UP not in _rs(s) for s in _P143_MISS),
+      [s for s in _P143_MISS if _UP in _rs(s)])
+check("P143: a literal hiding and a kept secret misfire (pinned)",
+      _UP in _rs("Kids hide their phones in class.")
+      and _UP in _rs("They keep the surprise hidden until Friday."))
+check("P143: a question is skipped; the same frame as a statement in another sentence fires",
+      _UP not in _rs("Does the gap go unnoticed by the adults?")
+      and _UP not in _rs("First one here. Who notices before anyone notices?")
+      and _UP in _rs("The gap goes unnoticed. Who would catch it?"))
+check("P143: the first sentence counts (no sentence is exempt by position)",
+      _UP in _rs("The gap goes unnoticed. Then the team meets."))
+check("P143: unnoticed_problem is reported once per comment however often it recurs",
+      _rs("It goes unnoticed. It stays hidden. Nobody notices.").count(_UP) == 1)
+check("P143: label describes the construction negatively, has no thesis words, and the "
+      "clause can name it",
+      "instead of saying who would act on it" in _RSL[_UP]
+      and not _TVR133.search(_RSL[_UP])
+      and _srs({_UP: 1}) == [_UP] and _srs({_UP: 0}) == [],
+      _RSL[_UP])
+_o_p143 = _gen217.complete_json
+try:
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p143-a"), 2, {}, {}, 10 ** 6, [],
+                          run_shape_counts={_UP: 1})
+    check("P143 wiring: a used unnoticed_problem is named in the first prompt",
+          bool(_p129_users) and "CONSTRUCTIONS ALREADY USED" in _p129_users[0]
+          and _RSL[_UP] in _p129_users[0],
+          _p129_users[0][-600:] if _p129_users else "")
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p143-b"), 2, {}, {}, 10 ** 6, [],
+                          run_shape_counts={_UP: 0})
+    check("P143 wiring: an unused unnoticed_problem is NOT named in the first prompt",
+          bool(_p129_users) and _RSL[_UP] not in _p129_users[0],
+          _p129_users[0][-600:] if _p129_users else "")
+finally:
+    _gen217.complete_json = _o_p143
 
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",

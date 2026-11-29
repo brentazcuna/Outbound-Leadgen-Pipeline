@@ -1357,6 +1357,48 @@ _RUN_SHAPE_SUCCESSOR_RE = re.compile(
     r"|\b(?:hand[-\s]?offs?|handed\s+off|handing\s+off)\b"
     r"|\bnext\s+year['’]s\s+[a-z'’-]+\s+(?:starts?|begins?|picks?\s+up|"
     r"inherits?)\b")
+# [P143, 2026-11-29, measured] The P142 held run (QIDs 2857-2864) closed two
+# comments on the same frame: a problem stays hidden from, or unnoticed by,
+# the people who should catch it ("keeps the weak spot hidden from the people
+# writing the self-study", 2858; "wait longest for someone to notice them",
+# 2864). The census back to 2700 has it mid-comment on 2708 ("harder to
+# notice"), 2717 ("get good at hiding it"), 2741 ("can still hide the program
+# review") and 2841 ("can go unnoticed by the adults"): 6 of 165, 3 of the
+# last 24. It is a synonym route around the P74 thesis budget (THESIS_VOCAB_RE
+# does not list hide or notice); widening P74 is a thesis call and is NOT done
+# here. Nudge + report only, never a gate.
+# PROXY, stated as a proxy: unnoticed_problem approximates "the problem goes
+# unnoticed by the people responsible". It fires on a STATEMENT sentence (a
+# sentence ending in "?" is skipped) that has (a) go / goes / went / gone /
+# going / stay(s/ed/ing) / remain(s/ed) / sit(s) / sat + up to two words +
+# unnoticed / unseen / overlooked / unremarked / hidden; (b) keep(s) / kept /
+# keeping followed within 40 characters (same sentence) by hidden / unseen /
+# "out of sight"; (c) hide / hides / hiding; (d) "hidden from"; (e) "hard(er)
+# to notice"; (f) "for someone / anyone / somebody to notice"; (g) "before
+# anyone / someone / anybody notices"; (h) "nobody / no one notices"; (i)
+# unnoticed anywhere. It keys on the problem going unnoticed, NOT on someone
+# noticing: "the teacher who notices" (2707), "the adjunct who notices"
+# (2723), "the people who notice a weak spot" (2772) and "get noticed first by
+# people" (2788) do not fire. It knowingly misses "slips through", "under the
+# radar", "nobody hears about it", "out of view", "stays quiet", "no one
+# catches it", a bare "hidden" ("the hidden cost"), a keep whose window holds a
+# period ("keeps the 2.5 GPA students hidden") and the same frame asked as a
+# question; it misfires on a literal hiding ("kids hide their phones") and a
+# kept secret ("keeps the surprise hidden"). Whole words only: "hideous",
+# "hideout" and "noticeable" do not fire. All pinned.
+_RUN_SHAPE_UNNOTICED_RE = re.compile(
+    r"\b(?:go|goes|went|gone|going|stay|stays|stayed|staying|remain|remains|"
+    r"remained|sit|sits|sat)\s+(?:[a-z'’]+\s+){0,2}?(?:unnoticed|unseen|"
+    r"overlooked|unremarked|hidden)\b"
+    r"|\b(?:keeps?|kept|keeping)\b[^.?!]{0,40}?\b(?:hidden|unseen|out\s+of\s+"
+    r"sight)\b"
+    r"|\bhid(?:e|es|ing)\b"
+    r"|\bhidden\s+from\b"
+    r"|\b(?:harder|hard)\s+to\s+notice\b"
+    r"|\bfor\s+(?:someone|anyone|somebody)\s+to\s+notice\b"
+    r"|\bbefore\s+(?:anyone|someone|anybody)\s+notices\b"
+    r"|\b(?:nobody|no\s+one)\s+notices\b"
+    r"|\bunnoticed\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1430,6 +1472,11 @@ RUN_SHAPE_LABELS = {
                           'whoever comes next ("hands the next ... its ...", "inherits '
                           '...", "the spring handoff", "who come after them") instead '
                           'of saying what it does for the people the post names'),
+    "unnoticed_problem": ('saying a problem goes unnoticed, stays hidden from the '
+                          'people responsible, or waits for someone to notice it ("can '
+                          'go unnoticed by ...", "keeps ... hidden from ...", "harder '
+                          'to notice", "for someone to notice") instead of saying who '
+                          'would act on it'),
 }
 
 
@@ -1530,6 +1577,11 @@ def run_shapes(text: str) -> tuple[str, ...]:
             break
     if _RUN_SHAPE_SUCCESSOR_RE.search(body):
         out.append("successor_handoff")
+    for sent in sents:
+        low = sent.strip().lower()
+        if not low.endswith("?") and _RUN_SHAPE_UNNOTICED_RE.search(low):
+            out.append("unnoticed_problem")
+            break
     return tuple(out)
 
 
