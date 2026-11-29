@@ -1451,6 +1451,21 @@ _RUN_SHAPE_OWN_TIME_RE = re.compile(
 # do not fire. "your point about" does not fire, by design. All pinned.
 _RUN_SHAPE_QUESTION_CALLBACK_RE = re.compile(
     r"\byour\s+(?:[a-z'’-]+\s+){0,3}?questions?\b")
+# [P149, 2026-11-29, measured] The P148 held run (2897-2903) set an example or
+# aside inside parentheses mid-sentence in 4 of 7 comments (2897 "(swapping a
+# book or ...)", 2898, 2900, 2903), up from 1 of 213 approved production
+# comments and 3% of earlier held runs. The dash rule and the dash-repair fix
+# text both offered parentheses as the dash replacement. Steer half:
+# AFTER_FOCUS_PAREN_STEER (generation.py) and a dash-repair fix text that no
+# longer offers parentheses. A run-shape nudge only, never a gate.
+# PROXY, stated as a proxy: paren_aside approximates "an example or aside
+# tucked inside parentheses instead of given its own sentence". It fires on a
+# parenthesis pair holding three or more whitespace-separated words, anywhere
+# in the comment (sentence position is not tested, so an aside at a sentence
+# end fires too). It knowingly misses one- and two-word parentheticals ("(K-3)",
+# "(grades 3-5)"), nested parentheses and an unclosed "(", and it misfires on
+# a three-word date or title in parentheses ("(Dec 12, 2026)"). All pinned.
+_RUN_SHAPE_PAREN_RE = re.compile(r"\((?:[^()\s]+\s+){2,}[^()\s]+\s*\)")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1535,6 +1550,9 @@ RUN_SHAPE_LABELS = {
                           'about ...", "your ... question", "on your question of '
                           '...") and hanging the sentence on it instead of making '
                           'your point directly'),
+    "paren_aside": ('setting an example or aside inside parentheses in the middle '
+                    'of a sentence instead of giving that detail a sentence of its '
+                    'own'),
 }
 
 
@@ -1650,6 +1668,8 @@ def run_shapes(text: str) -> tuple[str, ...]:
         if not low.endswith("?") and _RUN_SHAPE_QUESTION_CALLBACK_RE.search(low):
             out.append("question_callback")
             break
+    if _RUN_SHAPE_PAREN_RE.search(body):
+        out.append("paren_aside")
     return tuple(out)
 
 
