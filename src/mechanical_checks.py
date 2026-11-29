@@ -1399,6 +1399,37 @@ _RUN_SHAPE_UNNOTICED_RE = re.compile(
     r"|\bbefore\s+(?:anyone|someone|anybody)\s+notices\b"
     r"|\b(?:nobody|no\s+one)\s+notices\b"
     r"|\bunnoticed\b")
+# [P144, 2026-11-29, measured] The P143 held run closed 2865 and 2870 on the
+# same frame as 2800, 2805, 2820, 2835, 2850 and 2860: the work lands on
+# someone's own or already-full time (8 of 171 since 2700, 5 of the last 21).
+# cost_hours caught only 2835 ("real hours").
+# PROXY, stated as a proxy: own_time_burden approximates "the cost is put on
+# someone's own or already-full time". It fires on a STATEMENT sentence (a
+# sentence ending in "?" is skipped) that has (a) "on" + one or two words +
+# "own" + an optional word + "time" ("on the teacher's own time", "on her own
+# planning time"); (b) time / effort / hours / work followed within 40
+# characters (same sentence) by "on top of"; (c) "already" + spoken for / full
+# / stretched / packed / stacked / booked; (d) come(s) / coming "out of" + one
+# or two words + week / day / time / evening(s) / weekend(s) / prep /
+# planning; (e) "without giving" + up to three words + time / hours / minutes;
+# (f) unpaid; (g) "off the clock". It knowingly misses "people with full
+# plates" (2720), "stretched thin" without "already", "their own time" without
+# "on", "carved out of the week", a time word more than 40 characters or a
+# period (a decimal) before "on top of", and the frame asked as a question;
+# it misfires on a literal
+# full room ("the room was already full"), a stacked schedule that is not a
+# cost, and "on top of" after "work" in an unrelated sense ("the work on top
+# of the shelf"). "without adding another meeting" (P120) does not fire, by
+# design. All pinned.
+_RUN_SHAPE_OWN_TIME_RE = re.compile(
+    r"\bon\s+(?:[a-z'’]+\s+){1,2}?own\s+(?:[a-z]+\s+)?time\b"
+    r"|\b(?:time|effort|hours|work)\b[^.?!]{0,40}?\bon\s+top\s+of\b"
+    r"|\balready\s+(?:spoken\s+for|full|stretched|packed|stacked|booked)\b"
+    r"|\bcom(?:e|es|ing)\s+out\s+of\s+(?:[a-z'’]+\s+){1,2}?(?:week|day|time|"
+    r"evenings?|weekends?|prep|planning)\b"
+    r"|\bwithout\s+giving\s+(?:[a-z'’]+\s+){0,3}?(?:time|hours|minutes)\b"
+    r"|\bunpaid\b"
+    r"|\boff\s+the\s+clock\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1477,6 +1508,10 @@ RUN_SHAPE_LABELS = {
                           'go unnoticed by ...", "keeps ... hidden from ...", "harder '
                           'to notice", "for someone to notice") instead of saying who '
                           'would act on it'),
+    "own_time_burden": ('saying the work lands on someone\'s own or already-full time '
+                        '("on the teacher\'s own time", "on top of the ...", "already '
+                        'spoken for", "comes out of a week", "without giving ... any '
+                        'hours") instead of saying what the work does'),
 }
 
 
@@ -1581,6 +1616,11 @@ def run_shapes(text: str) -> tuple[str, ...]:
         low = sent.strip().lower()
         if not low.endswith("?") and _RUN_SHAPE_UNNOTICED_RE.search(low):
             out.append("unnoticed_problem")
+            break
+    for sent in sents:
+        low = sent.strip().lower()
+        if not low.endswith("?") and _RUN_SHAPE_OWN_TIME_RE.search(low):
+            out.append("own_time_burden")
             break
     return tuple(out)
 
