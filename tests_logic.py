@@ -7026,6 +7026,93 @@ check("P127: the labels exist, are negative descriptions, and the clause can nam
       and _srs({"like_that_open": 1, "has_yet_close": 1})
       == ["like_that_open", "has_yet_close"])
 
+# P152: "so far" closers + the P120 interested repeat (P151 held run 46306063748, QIDs 2912-2918).
+_L152 = {
+    2912: "I'm unsure what these kindergarten teachers did this week that brought it home for you, though I'd bet it happened mid-lesson. The line about students deserving more than one way changed where I'd look for the answer. The what-works argument is mostly fought over which program a district buys. In kindergarten the choice that matters comes when kids miss a sound and their teacher reaches for a second way in, right there on the carpet. No story about a program can capture that call, and these teachers make it dozens of times a day.",
+    2913: "You moved readiness away from the binder and toward the institution itself. Once a college names a weak spot, a program director or department chair usually ends up changing how their own unit runs to close it. A thin assessment cycle in one program gets fixed by that program's faculty, in their own courses. Your headline talks about investing in the people who hold the institution together. What have you seen help those chairs and directors take ownership of a vulnerability someone else surfaced?",
+    2914: "A high school algebra or chemistry team might take to this lens differently, since the content load is heavy and a language goal can feel like one more thing to fit. Those rooms could be where your point about language not being an add-on matters most for students. A multilingual student there gets the grade-level lab or proof with language support planned into it, rather than catching up somewhere else later. I'm interested in how Kate's specialists and your principals stay connected between co-planning cycles, and how teachers in different buildings keep their planning visible to each other without another meeting. What has co-planning looked like so far in your secondary schools? I'd be interested in finding out how you're approaching it.",
+    2915: "Using Excel and Copilot to open PLC conversations from data surprised me, in a good way. In a data meeting, a lot of the hour goes to someone turning a spreadsheet into a question the team can talk about. If Copilot drafts that first question, teachers get those minutes back for deciding what to change in their own classrooms. That keeps their judgment where your post puts it, at the center. How have the supervisors on the committee been using those starter conversations with their own teams so far?",
+    2916: "A team can get through Calibrate, Sort, Diagnose and Pivot in one PLC block when it brings only one learning target and a few anonymized responses. The checking plan is the step that leaves the room with each teacher. In my experience it holds best when the team names the exact student work everyone will bring back before they leave. Then the next PLC opens on whether the move helped, and the cycle keeps going from evidence rather than starting over with a fresh target.",
+    2917: "How do student data and meaningful relationships come together inside your session, since they so often get separate PD days? Your hope that every student is known connects for me to the point where a teacher opens one student's results. Knowing the kid behind the number shapes which support comes next. An accountability picture that tracked what happened for each student after that choice, beyond the score, would let relationships count as achievement work.",
+    2918: "Congrats on your first podcast interview. Ernie, Lauren and the district leaders who said yes to those early crazy ideas deserve the shout-out, and so do the folks across the state who've become your lifelong PD.",
+}
+check("P152: live 2914 'What has co-planning looked like so far ...?' closer hits has_yet_close "
+      "(the P120 tail is stripped first)",
+      "has_yet_close" in _rs(_L152[2914]), _rs(_L152[2914]))
+check("P152: live 2915 '... with their own teams so far?' closer hits has_yet_close",
+      "has_yet_close" in _rs(_L152[2915]), _rs(_L152[2915]))
+check("P152: the P151 held run fires has_yet_close on exactly 2914 and 2915",
+      sorted(q for q, t in _L152.items() if "has_yet_close" in _rs(t)) == [2914, 2915],
+      sorted(q for q, t in _L152.items() if "has_yet_close" in _rs(t)))
+check("P152: 'so far' anywhere in the final question fires, incl. a leading 'So far,'",
+      "has_yet_close" in _rs("The plan is set. So far, what has changed for the team?")
+      and "has_yet_close" in _rs("The plan is set. What has the team tried so far?"))
+check("P152: a closing statement with 'so far' is NOT has_yet_close",
+      "has_yet_close" not in _rs("The plan is set. So far it has gone well."))
+check("P152: a 'so far' question that is NOT final is NOT has_yet_close",
+      "has_yet_close" not in _rs("What has the team tried so far? The plan is set."))
+check("P152: 'sofar' / 'so farther' do not fire (word boundaries)",
+      "has_yet_close" not in _rs("The plan is set. Was the sofar step useful?")
+      and "has_yet_close" not in _rs("The plan is set. Could it go so farther out?"))
+check("P152: 'also far' does not fire (leading word boundary)",
+      "has_yet_close" not in _rs("The plan is set. Is the second site also far from it?"))
+check("P152: 'to date' / 'until now' / 'up to now' are NOT detected (proxy miss pinned)",
+      not any("has_yet_close" in _rs("The plan is set. " + q) for q in (
+          "How has it gone to date?", "How has it gone until now?",
+          "What has changed up to now?")))
+check("P152: 'in so far as' and degree 'so far from' DO fire (proxy misfire pinned)",
+      "has_yet_close" in _rs("The plan is set. Does it hold, in so far as May allows?")
+      and "has_yet_close" in _rs("The plan is set. Is the school so far from the office?"))
+check("P152: the label still names 'has ... yet' and now names 'so far'",
+      "has ... yet" in _RSL["has_yet_close"] and '"so far"' in _RSL["has_yet_close"])
+_P152_INT = [p for p in _P127_P120 if "interested" in p.lower()]
+_P152_LOVE = [p for p in _P127_P120 if "interested" not in p.lower()]
+check("P152: two approved phrases use 'interested', two do not",
+      len(_P152_INT) == 2 and len(_P152_LOVE) == 2, (_P152_INT, _P152_LOVE))
+check("P152: the interested steer follows exactly the two 'interested' phrases",
+      all(_gen217.P120_INTERESTED_STEER in _gen217.p120_conn_clause(p) for p in _P152_INT)
+      and not any(_gen217.P120_INTERESTED_STEER in _gen217.p120_conn_clause(p)
+                  for p in _P152_LOVE))
+check("P152: the steer sits right after the verbatim phrase",
+      all(_gen217.p120_conn_clause(p) == _gen217.P120_CONN_CLAUSE.format(phrase=p)
+          + _gen217.P120_INTERESTED_STEER for p in _P152_INT)
+      and all(_gen217.p120_conn_clause(p) == _gen217.P120_CONN_CLAUSE.format(phrase=p)
+              for p in _P152_LOVE))
+check("P152: the interested key is case-insensitive (a capitalised phrase still gets the steer)",
+      _gen217.P120_INTERESTED_STEER in _gen217.p120_conn_clause("Interested to hear how it goes.")
+      and _gen217.P120_INTERESTED_STEER in _gen217.p120_conn_clause("I'd be INTERESTED to hear more."))
+check("P152: no phrase means the no-connection clause and no steer",
+      _gen217.p120_conn_clause(None) == _gen217.P120_NO_CONN_CLAUSE
+      and _gen217.p120_conn_clause("") == _gen217.P120_NO_CONN_CLAUSE)
+check("P152: the steer forbids both interested and interest, is quote-free, paren-free "
+      "and free of thesis words",
+      "interested or interest" in _gen217.P120_INTERESTED_STEER
+      and not _p129_quoted(_gen217.P120_INTERESTED_STEER)
+      and "(" not in _gen217.P120_INTERESTED_STEER
+      and not _TVR133.search(_gen217.P120_INTERESTED_STEER))
+_o_p152 = _gen217.complete_json
+try:
+    _p152_u = {}
+    for _p152_ph in (_P152_INT[0], _P152_LOVE[0], None):
+        _p129_users.clear()
+        _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+        try:
+            _gen217._generate_one("GENSYS", _srow("https://x/p152"), 2, {}, {}, 10 ** 6, [],
+                                  p120_request=(True, _p152_ph), p120_stats={})
+        except Exception:
+            pass
+        _p152_u[_p152_ph] = _p129_users[0] if _p129_users else ""
+    check("P152: wiring: an 'interested' phrase puts the steer in the first prompt",
+          "P120 REQUESTED" in _p152_u[_P152_INT[0]]
+          and _gen217.P120_INTERESTED_STEER in _p152_u[_P152_INT[0]], _p152_u[_P152_INT[0]][-600:])
+    check("P152: wiring: a 'love' phrase or no phrase leaves the steer out",
+          "P120 REQUESTED" in _p152_u[_P152_LOVE[0]]
+          and _gen217.P120_INTERESTED_STEER not in _p152_u[_P152_LOVE[0]]
+          and "P120 REQUESTED" in _p152_u[None]
+          and _gen217.P120_INTERESTED_STEER not in _p152_u[None])
+finally:
+    _gen217.complete_json = _o_p152
+
 # P132: unsure_hedge + that_second_callback (held run 45996521496, QIDs 2779-2786).
 _T2779 = ("I don't know where a story about what works crosses from helpful into "
           "oversimplified, especially for someone in their first year of teaching. Your "
@@ -7892,7 +7979,8 @@ check("P139: live 2828-2835 report exactly the measured shapes",
           ("gerund_subject_open",),
           ("norm_contrast_open", _RA, _TT),
           (),
-          (_CH, "own_time_burden",  # P144: "teachers already stretched thin"
+          ("has_yet_close",  # P152: "who has ended up carrying it so far?"
+           _CH, "own_time_burden",  # P144: "teachers already stretched thin"
            "question_callback")],  # P145: "makes your whose-job question"
       [_rs(_L139[q]) for q in range(2828, 2836)])
 check("P139: live 2830 and 2835 ('real hours from') fire cost_hours, the other six do not",
@@ -8746,6 +8834,15 @@ _C149.update({"L145[%d]" % q: t for q, t in _L145.items()})
 check("P149: earlier corpus fires paren_aside only on the measured rows",
       sorted(k for k, t in _C149.items() if _PA in _rs(t)) == ["L143[2854]"],
       sorted(k for k, t in _C149.items() if _PA in _rs(t)))
+_C152 = dict(_C149)
+_C152.update({"L149[%d]" % q: t for q, t in _L149.items()})
+# KATE is the P127 has-yet closer. 2808 "What has the pilot feedback changed so
+# far ...?" (before its P120 tail) and 2835 "who has ended up carrying it so
+# far?" are the same so-far ask: true positives, not misfires.
+check("P152: earlier corpus fires has_yet_close only on the measured rows",
+      sorted(k for k, t in _C152.items() if "has_yet_close" in _rs(t))
+      == ["KATE", "L136[2808]", "L139[2835]"],
+      sorted(k for k, t in _C152.items() if "has_yet_close" in _rs(t)))
 _P149_FIRE = (
     "The calls a teacher makes (swapping a book) rarely get told.",
     "A weak spot (thin evidence for one program, say) goes to the chair.",

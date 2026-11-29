@@ -1021,8 +1021,15 @@ def saturated_openers(prior_counts: dict[str, int],
 #    done the thing yet". It fires on a final question that STARTS with has /
 #    have / had (after an optional and / so) and contains the word "yet". It
 #    knowingly misses the same ask in another frame ("Did anyone try it yet?",
-#    "Which teams have started yet?", "Has anyone tried it so far?") and fires
-#    on "yet" used as a conjunction ("Has the plan changed, yet kept its core?").
+#    "Which teams have started yet?") and fires on "yet" used as a conjunction
+#    ("Has the plan changed, yet kept its core?").
+#    [P152, 2026-11-30, measured] The P151 held run (QIDs 2912-2918) closed two
+#    of seven on the same progress ask in its "so far" frame: 2914 "What has
+#    co-planning looked like so far ...?" and 2915 "How have the supervisors ...
+#    been using those ... so far?". The verifier named both as one repeated
+#    closer. The shape now also fires on a final question containing "so far"
+#    anywhere. It knowingly misses "to date", "until now" and "up to now", and
+#    fires on "in so far as" and on degree "so far from" / "so far away".
 #
 # [P132, 2026-11-28] With P128/P129 live (P131 held run 45996521496, 8
 # comments, QIDs 2779-2786) two constructions repeated that no shape measured:
@@ -1104,6 +1111,7 @@ _RUN_SHAPE_LIKE_THAT_RE = re.compile(
     r"^i\s+(?:really\s+|also\s+|especially\s+)?"
     r"(?:like|liked|love|loved|appreciate|appreciated)\s+(?:that|how)\b")
 _RUN_SHAPE_HAS_YET_RE = re.compile(r"^(?:(?:and|so),?\s+)?(?:has|have|had)\b[^?]*\byet\b")
+_RUN_SHAPE_SO_FAR_RE = re.compile(r"\bso far\b")  # [P152] the same ask, "so far" frame
 _RUN_SHAPE_UNSURE_RE = re.compile(
     r"\bi(?:['’]m| am)\s+(?:still\s+|honestly\s+)?"
     r"(?:not\s+sure|not\s+certain|unsure|uncertain)\b"
@@ -1499,7 +1507,8 @@ RUN_SHAPE_LABELS = {
                        'praising a choice in the post, often against what it replaced '
                        '("not only ...", "instead of ...")'),
     "has_yet_close": ('a closing question asking whether someone "has ... yet" '
-                      'done the thing the post describes'),
+                      'done the thing the post describes, or how it has gone '
+                      '"so far"'),
     "unsure_hedge": ('a first-person hedge naming what you are unsure of ("I\'m '
                      'unsure where ...", "I don\'t know how ...", "Where I\'m unsure '
                      'is ...")'),
@@ -1614,7 +1623,8 @@ def run_shapes(text: str) -> tuple[str, ...]:
         if not opener.endswith("?") and _RUN_SHAPE_LIKE_THAT_RE.match(opener):
             out.append("like_that_open")
         closer = sents[-1].strip().lower()
-        if closer.endswith("?") and _RUN_SHAPE_HAS_YET_RE.match(closer):
+        if closer.endswith("?") and (_RUN_SHAPE_HAS_YET_RE.match(closer)
+                                     or _RUN_SHAPE_SO_FAR_RE.search(closer)):
             out.append("has_yet_close")
     if _RUN_SHAPE_UNSURE_RE.search(body):
         out.append("unsure_hedge")
