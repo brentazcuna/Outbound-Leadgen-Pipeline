@@ -7113,6 +7113,84 @@ try:
 finally:
     _gen217.complete_json = _o_p152
 
+# P153: credential-frame opener "In the rooms I know," (P152 held run 46308502079, QIDs 2919-2926).
+_L153 = {
+    2919: "I'm unsure how much of the national fight over what works ever makes it into a kindergarten room by mid-morning. In the rooms I know, a second chance at learning shows up within minutes. A teacher sees some kids miss the sound on the first pass and tries it again with their hands, a song or a mirror before snack. Those kids get their second try today instead of waiting weeks for an intervention group to open. Could you share a moment from this week where these teachers gave their students another way in?",
+    2920: "You've framed accreditation readiness around knowing your weak spots early. That fits how you describe your own work, since the staff who keep a college running are usually the ones who already know where it's vulnerable. A program coordinator can tell you which assessment results were gathered all year and which were pulled together the week before a report was due. Surfacing that early costs those staff time in the middle of a semester, and it asks leaders to hear it as useful information instead of a mark against whoever spoke up.",
+    2921: "I'd guess co-planning moves fastest in buildings where a Multilingual Specialist is in the room every week. Buildings that see Kate's team less often might take longer to plan language and content together. That's why principals learning to lead the planning matters to me. If they can run it themselves, the multilingual lens keeps showing up in core instruction when the specialists are elsewhere. I'm interested in how teachers keep that planning visible across buildings. What have principals been doing differently in co-planning since Kate's team started working alongside them?",
+    2922: "I'd want to try the Excel and Copilot piece for PLC starter conversations before anything else on that list. In the PLCs I've sat in, a lot of the first ten minutes goes to someone sharing a screen while the group tries to agree on what the columns mean. A drafted starter question skips that and puts teachers on their own students while the meeting still has energy. That leaves more of the hour for the part only teachers can do, deciding what to try next with the kids in those rows.",
+    2923: "One learning target and a handful of anonymized responses is a small enough pile for a team to get all the way through Diagnose before the hour runs out. The students in the next lesson are the ones who pick up whatever the team decides at Pivot. They often know before the checking plan does whether the new move helped, and a quick question at the end of class can capture it. How have teams you've worked with brought what students say about the new move into their plan for checking whether it helped?",
+    2924: "How do relationships sit next to student data when a school decides what it's accountable for? I'd put your point about every student being known in the middle of that. An accountability report can tell a principal how a student scored. I rarely see one showing whether any adult knows that student well. The people who could answer (teachers, coaches, front office staff) are often not in the room when targets get set. Counting their answer would let a school see which kids have nobody yet, while there's still a year left to change that.",
+    2925: 'Congrats on your first podcast interview. Your thank-you list runs from your principal to district leaders to people across the state who hop on calls and review artifacts. It says a lot about how the Innovative Solutions work got built at Agua Fria. Glad Ernie Molina and Lauren Owens said yes early on.',
+    2926: "I go back and forth on your question about who should close the gap when every student can open AI at home. Kids brought different help home before AI, depending on who sat at the kitchen table. AI may be its newest version. I'd worry most about kids who only use it well beside a teacher. Districts usually start with equal access, a login for every student. Access doesn't follow a kid home the way the habit of asking AI better questions does, and school builds that habit while a teacher is nearby.",
+}
+_T2775_P153 = "I hadn't thought of using Excel and Copilot to get a PLC's data conversation started. I'd mostly filed AI under building things for students, like the Canva Code and PowerPoint pieces you mention. Pointing it at the opening minutes of a team's data talk is a different job. In the PLCs I've sat in, that first stretch when everyone stares at a spreadsheet waiting for someone to go first can eat much of the time. Are any of the High School AI Pilot teachers trying those starter prompts in their own PLCs yet?"
+check("P153: live 2919 'In the rooms I know,' now fires norm_contrast_open",
+      "norm_contrast_open" in _rs(_L153[2919]), _rs(_L153[2919]))
+check("P153: live 2922 'In the PLCs I've sat in,' now fires norm_contrast_open",
+      "norm_contrast_open" in _rs(_L153[2922]), _rs(_L153[2922]))
+check("P153: the P152 held run fires norm_contrast_open on exactly 2919-2922",
+      sorted(q for q, t in _L153.items() if "norm_contrast_open" in _rs(t)) == [2919, 2920, 2921, 2922],
+      sorted(q for q, t in _L153.items() if "norm_contrast_open" in _rs(t)))
+check("P153: the P152 held run's full shape sets are pinned",
+      {q: _rs(t) for q, t in _L153.items()} == {
+          2919: ("norm_contrast_open", "unsure_hedge"), 2920: ("norm_contrast_open",),
+          2921: ("norm_contrast_open", "insider_guess"), 2922: ("norm_contrast_open", "that_pivot"),
+          2923: (), 2924: ("paren_aside",), 2925: ("celebration_open",),
+          2926: ("question_callback",)},
+      {q: _rs(t) for q, t in _L153.items()})
+check("P153: live 2775 (frame in sentence 4) is NOT newly fired (two-sentence window, miss pinned)",
+      _rs(_T2775_P153) == ("belief_relocation",), _rs(_T2775_P153))
+check("P153: the P151 batch shapes are unchanged (incl. 2916 'In my experience')",
+      {q: _rs(t) for q, t in _L152.items()} == {
+          2912: ("unsure_hedge",), 2913: ("norm_contrast_open",),
+          2914: ("has_yet_close", "role_vignette"),
+          2915: ("gerund_subject_open", "has_yet_close", "that_pivot"),
+          2916: (), 2917: (), 2918: ("celebration_open",)},
+      {q: _rs(t) for q, t in _L152.items()})
+_P153_FIRE = ("In the PLCs I've sat in, the hour goes fast.",
+              "In the rooms I know, kids get a second try.",
+              "In the rooms I\u2019ve seen, kids get a second try.",
+              "In the schools I have visited, it shows.",
+              "Across the districts I've worked with, it shows.",
+              "From my years I've coached, it shows.",
+              "In every building I've led, it shows.",
+              "In our middle school PLCs I've sat in, it shows.",
+              "In the K-8 schools I've visited, it shows.",
+              "In my district’s schools I know, it shows.")
+check("P153: the credential opener fires as sentence 1 (curly apostrophe, 'I have', across/from/every, "
+      "up to three words)",
+      all("norm_contrast_open" in _rs(x + " It works.") for x in _P153_FIRE),
+      [x for x in _P153_FIRE if "norm_contrast_open" not in _rs(x + " It works.")])
+check("P153: the credential opener fires as sentence 2",
+      all("norm_contrast_open" in _rs("The point holds. " + x) for x in _P153_FIRE),
+      [x for x in _P153_FIRE if "norm_contrast_open" not in _rs("The point holds. " + x)])
+check("P153: past sentence 2 does NOT fire (miss pinned)",
+      "norm_contrast_open" not in _rs("The point holds. It still holds. In the rooms I know, it holds."))
+check("P153: four or more words before 'I' do NOT fire (miss pinned)",
+      "norm_contrast_open" not in _rs("In our three middle school PLCs I've sat in, it shows. It works."))
+check("P153: a leading word, 'in my experience', 'where I've worked', 'at the schools I know' "
+      "and 'within' do NOT fire (misses pinned)",
+      not any("norm_contrast_open" in _rs(x + " It works.") for x in (
+          "And in the rooms I know, kids get a second try.", "In my experience it holds.",
+          "Where I've worked, it holds.", "At the schools I know, it holds.",
+          "Within the rooms I know, it holds.")))
+check("P153: a question sentence does NOT fire",
+      "norm_contrast_open" not in _rs("In the rooms I know, does it hold? It works."))
+check("P153: word boundaries: 'I knowingly', 'I knows' and 'she knows' do NOT fire",
+      not any("norm_contrast_open" in _rs(x + " It works.") for x in (
+          "In the rooms I knowingly skip, it holds.", "In the rooms I knows, it holds.",
+          "In the rooms she knows, it holds.")))
+check("P153: a literal location and 'In the post I know you mention' DO fire (misfires pinned)",
+      "norm_contrast_open" in _rs("In the office I've worked in, the printer jams. It works.")
+      and "norm_contrast_open" in _rs("In the post I know you mention a plan. It works."))
+check("P153: the label now names 'in the X I know' and 'in the X I've sat in', and still "
+      "'I've seen' and 'what is usual elsewhere'",
+      '"in the X I know"' in _RSL["norm_contrast_open"]
+      and "\"in the X I've sat in\"" in _RSL["norm_contrast_open"]
+      and "I've seen" in _RSL["norm_contrast_open"]
+      and "what is usual elsewhere" in _RSL["norm_contrast_open"])
+
 # P132: unsure_hedge + that_second_callback (held run 45996521496, QIDs 2779-2786).
 _T2779 = ("I don't know where a story about what works crosses from helpful into "
           "oversimplified, especially for someone in their first year of teaching. Your "
