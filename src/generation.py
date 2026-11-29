@@ -588,6 +588,28 @@ P120_REQUEST_CLAUSE = (
     "for this post; do not name HuddleUp and do not pitch.")
 P120_CONN_CLAUSE = (" Then (3) end with this exact sentence, verbatim: \"{phrase}\"")
 P120_NO_CONN_CLAUSE = (" Do NOT add any connection or follow-up sentence.")
+# [P152, 2026-11-30, measured] The P151 held run's 2914 wrote "I'm interested in
+# how ..." for the statement of interest and then ended on the code-chosen
+# "I'd be interested in finding out how you're approaching it." -- the same word
+# twice in the last three sentences, which the verifier named. The clause asks
+# for a statement of "interest", so the word is primed; two of the four approved
+# phrases use "interested". When the chosen phrase does, this steer follows it.
+# Negative and quote-free (P61). Proxy: it keys on the word "interested" in the
+# phrase only; the "love" phrases can collide the same way, unmeasured, so no
+# steer for them.
+P120_INTERESTED_STEER = (" That sentence already uses the word interested, so the first "
+                         "part of this closer must not use the words interested or "
+                         "interest; say it another way.")
+
+
+def p120_conn_clause(phrase: str | None) -> str:
+    """PURE [P152]: the connection part of the P120 request for this comment."""
+    if not phrase:
+        return P120_NO_CONN_CLAUSE
+    out = P120_CONN_CLAUSE.format(phrase=phrase)
+    if "interested" in phrase.lower():
+        out += P120_INTERESTED_STEER
+    return out
 P120_FIX = ("fix the P120 closer: {fails}. Keep the rest of the comment unchanged")
 
 
@@ -1786,9 +1808,8 @@ def _generate_one(system: str, row: dict, max_cycles: int,
     p120_pool_decl: bool | None = None
     p120_wanted = bool(p120_request and p120_request[0])
     p120_phrase = p120_request[1] if p120_wanted else None
-    p120_clause = (P120_REQUEST_CLAUSE.format(
-        conn=(P120_CONN_CLAUSE.format(phrase=p120_phrase) if p120_phrase else P120_NO_CONN_CLAUSE))
-        if p120_wanted else "")
+    p120_clause = (P120_REQUEST_CLAUSE.format(conn=p120_conn_clause(p120_phrase))
+                   if p120_wanted else "")
     # [P146] The budget is max_cycles + 1 attempts, plus at most ONE extra
     # repair attempt (see the docstring); `limit` grows by one when granted.
     limit = max_cycles + 1
