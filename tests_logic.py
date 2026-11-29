@@ -8092,6 +8092,69 @@ try:
 finally:
     _gen217.complete_json = _o_p141
 
+# [P142, 2026-11-29, measured] The P141 held run (QIDs 2850-2856): family 0 hit
+# 3 of 7 against an allowance of 2; 3 of the 4 statement-ending comments
+# declared family 0. When family 0 is on the FULL-families clause's list, the
+# P129 statement ending is given STATEMENT_ENDING_FAMILY0_FULL instead.
+_SE142 = _gen217.STATEMENT_ENDING_FAMILY0_FULL
+_ST142 = next(e for e in _EF if e[0] == "statement")
+_QE142 = next(e for e in _EF if e[0] == "question")
+check("P142: the plain statement ending text is unchanged",
+      _ST142[1] == "end on the contribution itself with NO question: stop once the "
+                   "point lands", _ST142[1])
+check("P142: the amended ending keeps NO question, names family 0 as full, points at "
+      "CLOSERS, and has no thesis words or quoted wording",
+      "NO question" in _SE142 and "family 0" in _SE142 and "is full this run" in _SE142
+      and "one closing family from CLOSERS" in _SE142 and "not listed as full" in _SE142
+      and not _TVR133.search(_SE142) and '"' not in _SE142, _SE142)
+_o_p142 = _gen217.complete_json
+try:
+    def _p142_user(fc, allowance, ending, recent=None, mm=True, **kw):
+        _p129_users.clear()
+        _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+        if mm:
+            kw["middle_move"] = (_CM[0], ending)
+        _gen217._generate_one("GENSYS", _srow("https://x/p142"), 2, {}, fc, allowance,
+                              recent or [], **kw)
+        return _p129_users[0] if _p129_users else ""
+    _u142 = _p142_user({0: 2}, 3, _ST142, nudge_allowance=2)
+    check("P142: statement ending + family 0 full (2 of nudge 2) sends the amended "
+          "ending, not the plain one",
+          _SE142 in _u142 and _ST142[1] not in _u142, _u142[-900:])
+    check("P142: the amended ending sits in the CONTRIBUTION AND ENDING clause, after "
+          "the FULL-families clause it points 'above' at",
+          "the ending: " + _SE142 + "." in _u142
+          and 0 <= _u142.find("CLOSER FAMILIES ALREADY FULL") < _u142.find(_SE142),
+          _u142[-900:])
+    _u142b = _p142_user({0: 1}, 3, _ST142, nudge_allowance=2)
+    check("P142: family 0 under the allowance (1 of 2) keeps the plain statement ending",
+          _ST142[1] in _u142b and _SE142 not in _u142b, _u142b[-900:])
+    _u142c = _p142_user({0: 2}, 3, _QE142, nudge_allowance=2)
+    check("P142: a question ending is untouched when family 0 is full",
+          _QE142[1] in _u142c and _SE142 not in _u142c, _u142c[-900:])
+    _u142d = _p142_user({3: 2, 8: 2}, 3, _ST142, nudge_allowance=2)
+    check("P142: other full families (3, 8) do not amend the statement ending",
+          "family 3" in _u142d and _ST142[1] in _u142d and _SE142 not in _u142d,
+          _u142d[-900:])
+    _u142e = _p142_user({}, 10 ** 6, _ST142, recent=[0, 0])
+    check("P142: family 0 full by two-in-a-row (P59 run rule) also amends",
+          "family 0" in _u142e and _SE142 in _u142e, _u142e[-900:])
+    _u142f = _p142_user({0: 2}, 3, _ST142, mm=False, nudge_allowance=2)
+    check("P142: no middle move means no ending text at all",
+          _SE142 not in _u142f and "CONTRIBUTION AND ENDING" not in _u142f,
+          _u142f[-900:])
+    _u142g = _p142_user({0: 2}, 3, _ST142, nudge_allowance=2,
+                        p120_request=(True, None), p120_stats={})
+    check("P142: with a P120 request the amended ending keeps the P120-wins line",
+          _SE142 in _u142g and "the P120 closer wins for the ending" in _u142g,
+          _u142g[-900:])
+    _u142h = _p142_user({0: 2}, 3, _ST142)
+    check("P142: without nudge_allowance, family 0 at 2 of 3 is not full and the "
+          "plain ending stays",
+          _ST142[1] in _u142h and _SE142 not in _u142h, _u142h[-900:])
+finally:
+    _gen217.complete_json = _o_p142
+
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",
       SEMANTIC_CHECK_ENFORCING is False)
