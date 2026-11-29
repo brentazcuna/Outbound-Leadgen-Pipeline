@@ -328,6 +328,28 @@ ENDING_FORMS: tuple[tuple[str, str], ...] = (
     ("statement", "end on the contribution itself with NO question: stop once the "
                   "point lands"),
 )
+# [P142, 2026-11-29, measured] The P141 held run (QIDs 2850-2856): family 0
+# (ends without a closer) reached 3 of 7 against an allowance of 2, and all
+# three family-0 comments (2850, 2852, 2854) had been
+# assigned the statement ending above; 3 of the 4 statement-ending comments
+# declared family 0. "NO question: stop once the point lands" together with A
+# CLOSER IS OPTIONAL reads as family 0, and the statement ending comes up on
+# about half the comments (more since P136), above the 40% family allowance, so
+# the slot and the P59 FULL-families clause pulled in opposite directions. When
+# family 0 is in that clause's full list, the statement ending is given this
+# text instead: still no question, but the last sentence does one listed
+# family's job. The CLOSERS guidance on which family to prefer (3 SPARINGLY)
+# still applies; it is pointed at, not restated.
+# PROXY: "family 0 is full" is check_family_budget at the clause allowance, the
+# same set the FULL-families clause names; it knowingly misses a run that
+# would only overrun after a later drop shrinks the batch past P140's one drop
+# of slack. P61-safe: no closing wording, only which kinds are off the table.
+STATEMENT_ENDING_FAMILY0_FULL = (
+    "end on the contribution itself with NO question, and let the last sentence "
+    "do the job of one closing family from CLOSERS that is not listed as full "
+    "above (the CLOSERS guidance on which family to prefer still applies): family "
+    "0, ending without a closer, is full this run, so stopping once the point "
+    "lands with no closing move is not available for this comment")
 # ---- P133: code-assigned "after focus", a third axis on the P129 cursor ----
 # [2026-11-28, measured] The P132 held run (QIDs 2787-2791): three of five
 # comments made the same move past the post, that the work keeps going once
@@ -1795,8 +1817,13 @@ def _generate_one(system: str, row: dict, max_cycles: int,
                                    if opening_move else "")
             # [P129] The code-assigned contribution + ending (P129 block above).
             # Placed BEFORE p120_clause, which its precedence line points at.
+            # [P142] A statement ending while family 0 is full gets the
+            # amended ending (STATEMENT_ENDING_FAMILY0_FULL above).
+            ending_desc = middle_move[1][1] if middle_move else ""
+            if middle_move and middle_move[1][0] == "statement" and 0 in full_families:
+                ending_desc = STATEMENT_ENDING_FAMILY0_FULL
             middle_move_clause = (MIDDLE_MOVE_CLAUSE.format(contrib=middle_move[0][1],
-                                                            ending=middle_move[1][1])
+                                                            ending=ending_desc)
                                   if middle_move else "")
             # [P133] The code-assigned after focus (P133 block above).
             after_clause = after_focus_clause(after_focus)
