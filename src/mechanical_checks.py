@@ -941,6 +941,19 @@ def saturated_openers(prior_counts: dict[str, int],
 #    ambiguous with superlatives) and any generalization past sentence 2 (live
 #    2731 put it in sentence 4). It fires on a first-person habit ("I usually
 #    start with ...") and on "Most important, ..." that are not field norms.
+#    [P153, 2026-11-30] Also fires on a sentence that OPENS on a first-person
+#    credential setting up the norm: in / across / from, then the / my / our /
+#    every, up to three more words, then "I" (or "I've" / "I have") and an experience
+#    verb (know, knew, sat, seen, visited, worked, been, coached, led, taught,
+#    supported). The P152 held run (46308502079) put it in 2 of 8 ("In the
+#    rooms I know," / "In the PLCs I've sat in,"), the verifier named the
+#    shared frame, and no shape counted it, so the nudge could not name it.
+#    Same two-sentence window. It knowingly misses the frame past sentence 2
+#    (live 2775 put it in sentence 4), behind a leading word ("And in the
+#    rooms I know"), with four or more words before "I", "in my experience",
+#    "where I've worked" and "at the schools I know". It misfires on a literal
+#    location ("In the office I've worked in, the printer ...") and on "In the post
+#    I know you mention ...". All pinned.
 #  - condition_lead_close approximates "the closing question is staged behind a
 #    time condition". It fires on a final question opening with once / after /
 #    when whose main clause starts after a comma with a wh-word. It misses the
@@ -1075,6 +1088,10 @@ _RUN_SHAPE_QUANT_OPEN_RE = re.compile(
     r"^(?:in\s+)?" + _RUN_SHAPE_QUANT + r"\s+(?!" + _RUN_SHAPE_NOT_BARE + r"\b)[a-z]")
 _RUN_SHAPE_SEEN_RE = re.compile(
     r"(?<!the )\b" + _RUN_SHAPE_QUANT + r"\b[^.?!]*\bi(?:['\u2019]ve| have) seen\b")
+_RUN_SHAPE_CREDENTIAL_RE = re.compile(  # [P153] "In the rooms I know," opener
+    r"^(?:in|across|from)\s+(?:the|my|our|every)\s+(?:[a-z0-9'\u2019-]+\s+){0,3}"
+    r"i(?:['\u2019]ve|\s+have)?\s+"
+    r"(?:know|knew|sat|seen|visited|worked|been|coached|led|taught|supported)\b")
 _RUN_SHAPE_CONDITION_LEADS = ("once", "after", "when")
 _RUN_SHAPE_CONDITION_MAIN_RE = re.compile(r",\s+(?:what|how|which|who|where|why)\b")
 _RUN_SHAPE_CELEBRATION_RE = re.compile(
@@ -1487,7 +1504,8 @@ RUN_SHAPE_LABELS = {
                        'from the post to your point'),
     "norm_contrast_open": ('an opening that states what is usual elsewhere ("most X '
                            'I hear about", "X usually ...", "in many X I\'ve seen", '
-                           '"the usual move ...") before turning to the post'),
+                           '"the usual move ...", "in the X I know", "in the X I\'ve '
+                           'sat in") before turning to the post'),
     "condition_lead_close": ('a closing question staged behind a time condition '
                              '("Once ..., what ...?", "After ..., how ...?")'),
     "celebration_open": ('an opening that leads with "Congrats on", "Congratulations" '
@@ -1590,7 +1608,8 @@ def run_shapes(text: str) -> tuple[str, ...]:
         if (_RUN_SHAPE_HEARSAY_RE.search(low)
                 or _RUN_SHAPE_FREQ_RE.search(low)
                 or _RUN_SHAPE_QUANT_OPEN_RE.search(low)
-                or _RUN_SHAPE_SEEN_RE.search(low)):
+                or _RUN_SHAPE_SEEN_RE.search(low)
+                or _RUN_SHAPE_CREDENTIAL_RE.search(low)):
             out.append("norm_contrast_open")
             break
     if sents:
