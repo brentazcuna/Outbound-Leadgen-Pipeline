@@ -5686,8 +5686,9 @@ check("P133: no focus description quotes positive text (P61)",
 _near134 = dict(_AF)["near"].lower()
 check("P134: the near focus carries no time-span words (first / day / week / settle)",
       not _re129.search(r"\b(?:first|days?|weeks?|settle)\b", _near134), _near134)
-check("P134: the near focus names a routine moment, not a span counted from the start",
-      "ordinary moment" in _near134 and "rather than a span of time" in _near134)
+check("P134/P151: the near focus names one moment, not a span counted from the start "
+      "(P151 dropped the ordinary / regular / routine wording)",
+      "single moment" in _near134 and "rather than a span of time" in _near134)
 _rc134 = dict(_CM)["reconsider"]
 check("P134/P138: reconsider asks for the point itself, not how thinking shifted or "
       "a stance announcement (P138 dropped the P134 weigh / stands-now wording)",
@@ -7478,14 +7479,15 @@ check("P136: live 2805 (cost) echoes 'effort' ('time and effort')",
 check("P136/P146: live 2808 (spread) no longer echoes: P146 retired the 'travels' stem "
       "with the travel wording",
       _gen217.focus_echo(_L136[2808], "spread") == [], _gen217.focus_echo(_L136[2808], "spread"))
-check("P136: live 2810 (cost) echoes 'carry' ('carries more weight', 'carrying')",
-      _gen217.focus_echo(_L136[2810], "cost") == ["carry"])
+check("P136/P151: live 2810 (cost) no longer echoes: P151 retired the 'carry' stem "
+      "with the carry wording",
+      _gen217.focus_echo(_L136[2810], "cost") == [], _gen217.focus_echo(_L136[2810], "cost"))
 check("P136: live 2806, 2807, 2809, 2811 do NOT echo their own focus",
       all(_gen217.focus_echo(_L136[q], _P135L[q]) == [] for q in (2806, 2807, 2809, 2811)),
       [(q, _gen217.focus_echo(_L136[q], _P135L[q])) for q in (2806, 2807, 2809, 2811)])
 check("P136: cross-focus hits pinned (the check reads only the ASSIGNED focus)",
       _gen217.focus_echo(_L136[2805], "durability") == ["is gone"]
-      and _gen217.focus_echo(_L136[2807], "cost") == ["carry"]
+      and _gen217.focus_echo(_L136[2807], "cost") == []
       and _gen217.focus_echo(_L136[2809], "spread") == [])
 check("P146: proxy misfire pinned: 'picks them up' about objects fires under spread",
       _gen217.focus_echo("She picks them up from the copier at noon.", "spread")
@@ -7520,9 +7522,35 @@ check("P136: word boundaries hold (carryover is a word, so is spans; ordinarily 
       and _gen217.focus_echo("An extraordinary week.", "near") == []
       and _gen217.focus_echo("The ordinaryness of it.", "near") == []
       and _gen217.focus_echo("The plan is gonely and behind itself.", "durability") == []
+      and _gen217.focus_echo("A single momentum.", "near") == []
       and _gen217.focus_echo("It spans the term.", "near") == ["span"])
-check("P136: several stems in one text are all named, in table order",
-      _gen217.focus_echo("It carries real effort.", "cost") == ["carry", "effort"])
+check("P136/P151: several stems in one text are all named, in table order",
+      _gen217.focus_echo("It demands of them real effort.", "cost")
+      == ["demands of", "effort"])
+# [P151] The P150 held run echoed cost "carry" (2905) and near "ordinary" (2907).
+_P151_OLD = ("carry", "carries", "carrying", "ordinary", "regular", "routine", "asks of")
+check("P151: no focus description carries the retired carry / ordinary / regular / "
+      "routine / asks-of wording",
+      not any(_re129.search(r"\b" + w + r"\b", d.lower()) for _, d in _AF for w in _P151_OLD),
+      [(k, w) for k, d in _AF for w in _P151_OLD if _re129.search(r"\b" + w + r"\b", d.lower())])
+check("P151: the near and cost descriptions are quote-free, paren-free and free of thesis words",
+      all(not _p129_quoted(dict(_AF)[k]) and "(" not in dict(_AF)[k]
+          and not _TVR133.search(dict(_AF)[k]) for k in ("near", "cost")),
+      [dict(_AF)[k] for k in ("near", "cost")])
+check("P151: retired stems are gone from the echo table",
+      not any(s in ("carry", "ordinary", "regular", "routine", "asks of")
+              for pairs in _gen217.AFTER_FOCUS_ECHO.values() for s, _ in pairs))
+check("P151: live P150 rows 2905 / 2907 wording no longer echoes under its own focus",
+      _gen217.focus_echo("Someone has to carry something like that through a busy week.",
+                         "cost") == []
+      and _gen217.focus_echo("On an ordinary Tuesday in the regular routine of the room.",
+                             "near") == [])
+check("P151: new stems fire on their own wording",
+      _gen217.focus_echo("What it demands of the people doing it.", "cost") == ["demands of"]
+      and _gen217.focus_echo("One single moment in the week.", "near") == ["single moment"]
+      and _gen217.focus_echo("It demanded of her two evenings.", "cost") == ["demands of"])
+check("P151: proxy miss pinned: 'asks of' no longer fires under cost",
+      _gen217.focus_echo("It asks of every teacher one more hour.", "cost") == [])
 check("P136: durability stems fire on their own wording",
       _gen217.focus_echo("Once the coach is gone, nothing behind it holds once the year ends.",
                          "durability") == ["holds once", "is gone", "behind it"])
@@ -7532,14 +7560,14 @@ check("P136: students stems fire on their own wording",
 
 _o_p136 = _gen217.complete_json
 try:
-    _P136_ECHO = _P56_GOOD.replace("the same training day", "the same regular training day")
+    _P136_ECHO = _P56_GOOD.replace("the same training day", "the same single moment of the training day")
     _p129_users.clear()
     _gen217.complete_json = _p129_cj([{"comment": _P136_ECHO}, dict(_p129_ok)])
     _e6, _d6, _m6, _p6, _fam6, _v6 = _gen217.generate_comments(
         [_srow("https://x/p136-1"), _srow("https://x/p136-2")], _p129_cfg,
         middle_rotation={"next": 0})
     check("P136 wiring: family_note reports the echo count and which stem echoed",
-          len(_e6) == 2 and "P136 FOCUS ECHO (report-only): 1/2 (near:regular)" in _fam6,
+          len(_e6) == 2 and "P136 FOCUS ECHO (report-only): 1/2 (near:single moment)" in _fam6,
           f"{_d6} {_fam6}")
     _p129_users.clear()
     _gen217.complete_json = _p129_cj([dict(_p129_ok), dict(_p129_ok)])

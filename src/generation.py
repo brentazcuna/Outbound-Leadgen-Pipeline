@@ -406,12 +406,21 @@ STATEMENT_ENDING_FAMILY0_FULL = (
 # what they do with it, with no travel or arrival wording; the spread steer also
 # rules out contrasting the passed-along version with what drops out on the way.
 # A test pins that travels / by the time it reaches / form it is in stay out.
+# [P151, 2026-11-30, measured] The P150 held run (QIDs 2904-2911) echoed its own
+# focus twice: 2905 (cost) said "carry" and 2907 (near) said "ordinary". The
+# carry family was in 32 of the 176 held-run comments, fed by the cost wording
+# "the people who carry it" on top of the rubric's own carries-forward line.
+# Near's "ordinary moment in the regular routine" put ordinary / regular /
+# routine in the same comments. Same move as P134 / P146: reword the two
+# descriptions, retire the old stems with the old words, and pin that the old
+# words stay out of every description. The rubric is a surface and is not
+# touched here.
 AFTER_FOCI: tuple[tuple[str, str], ...] = (
-    ("near", "one ordinary moment in the regular routine of the people who do "
-             "the work, rather than a span of time counted from when it starts"),
+    ("near", "a single moment inside the work of the people who do it, rather "
+             "than a span of time counted from when it starts"),
     ("spread", "who picks it up next and what they do with it in their own work"),
     ("students", "what it changes for the students or the people the work is for"),
-    ("cost", "what it asks of the people who carry it, in time or effort"),
+    ("cost", "what it demands of the people doing it, in time or effort"),
     ("durability", "whether it holds once the event, cycle or person behind it "
                    "is gone"),
 )
@@ -441,16 +450,15 @@ AFTER_FOCUS_SPREAD_STEER = (
 # routine, a post that says "effort"). A test pins that every stem is in its
 # description, so this list cannot drift from AFTER_FOCI unseen.
 AFTER_FOCUS_ECHO: dict[str, tuple[tuple[str, str], ...]] = {
-    "near": (("ordinary", r"\bordinary\b"), ("routine", r"\broutines?\b"),
-             ("regular", r"\bregular\b"), ("span", r"\bspans?\b")),
+    # [P151] Near and cost stems follow the reworded descriptions.
+    "near": (("single moment", r"\bsingle moments?\b"), ("span", r"\bspans?\b")),
     # [P146] Stems follow the reworded description.
     "spread": (("picks it up", r"\bpick(?:s|ed|ing)? (?:it|them|that) up\b"),
                ("what they do with it", r"\bwhat (?:they|she|he) (?:do|does|did) with it\b"),
                ("their own work", r"\btheir own work\b")),
     "students": (("the people the work is for", r"\bthe people the work is for\b"),
                  ("changes for the students", r"\bchanges? for (?:the )?students\b")),
-    "cost": (("carry", r"\bcarr(?:y|ies|ied|ying)\b"), ("effort", r"\befforts?\b"),
-             ("asks of", r"\b(?:asks?|asked|asking) of\b")),
+    "cost": (("demands of", r"\bdemand(?:s|ed|ing)? of\b"), ("effort", r"\befforts?\b")),
     "durability": (("holds once", r"\bholds? (?:up )?once\b"),
                    ("is gone", r"\b(?:is|are|was) gone\b"),
                    ("behind it", r"\bbehind it\b")),
