@@ -5956,10 +5956,69 @@ try:
     # 2. persistently long: the SAME over-soft hard-clean draft on every
     #    attempt (ladder exhausted). Queued anyway -- never dropped, never
     #    part of the B4 drop set.
-    _soft_seq2 = [{"comment": _soft_over}] * 3
-    _gen217.complete_json = lambda s, u, max_tokens=2000: _soft_seq2.pop(0)
+    #    [P146] The ladder is now 3 budgeted attempts + ONE extra repair of
+    #    the last fresh draft, so 4 calls; the mock holds 6 to prove the
+    #    extra is granted exactly once (a 5th call would consume one).
+    _soft_seq2 = [{"comment": _soft_over}] * 6
+    _soft_calls2: list[tuple[str, str]] = []
+    def _soft_mock2(s, u, max_tokens=2000):
+        _soft_calls2.append((s, u))
+        return _soft_seq2.pop(0)
+    _gen217.complete_json = _soft_mock2
     _e_s2, _d_s2, _m_s2, _p_s2, _fam_s2, _v_s2 = _gen217.generate_comments(
         [_srow("https://x/soft-2")], _soft_cfg)
+    _rep146 = lambda u: "Edit the draft MINIMALLY" in u
+    check("P146 soft cap: a stubbornly long ladder makes exactly 4 calls "
+          "(fresh, repair, fresh, EXTRA repair) -- the extra is granted once",
+          len(_soft_calls2) == 4
+          and [_rep146(u) for _s, u in _soft_calls2] == [False, True, False, True],
+          [_rep146(u) for _s, u in _soft_calls2])
+    check("P146 soft cap: the extra repair carries the shorten-to-95 target",
+          len(_soft_calls2) == 4 and "shorten to at most 95 words" in _soft_calls2[3][1],
+          f"n_calls={len(_soft_calls2)}")
+
+    # [P146] A regen's long output is now shortened: hard-fail, hard-fail
+    # (repair), long hard-clean (fresh regen), short (EXTRA repair) -> the
+    # short one is queued. Before P146 the long regen was queued long.
+    _soft_seq4 = [{"comment": _hard_fail}, {"comment": _hard_fail},
+                  {"comment": _soft_over}, {"comment": _P56_GOOD}]
+    _soft_calls4: list[tuple[str, str]] = []
+    def _soft_mock4(s, u, max_tokens=2000):
+        _soft_calls4.append((s, u))
+        return _soft_seq4.pop(0)
+    _gen217.complete_json = _soft_mock4
+    _e_s4, _d_s4, *_r4 = _gen217.generate_comments(
+        [_srow("https://x/soft-4")], _soft_cfg)
+    check("P146 soft cap: a long full-regen output is REPAIRED short and queued short",
+          len(_e_s4) == 1 and _e_s4[0]["comment"] == _P56_GOOD and _d_s4 == []
+          and len(_soft_calls4) == 4 and _rep146(_soft_calls4[3][1]),
+          ([e["comment"][:40] for e in _e_s4], _d_s4, len(_soft_calls4)))
+
+    # [P146] An extra repair that comes back HARD-failing never displaces the
+    # hard-clean long fallback: the long draft is still queued.
+    _soft_seq5 = [{"comment": _hard_fail}, {"comment": _hard_fail},
+                  {"comment": _soft_over}, {"comment": _hard_fail}]
+    _gen217.complete_json = lambda s, u, max_tokens=2000: _soft_seq5.pop(0)
+    _e_s5, _d_s5, *_r5 = _gen217.generate_comments(
+        [_srow("https://x/soft-5")], _soft_cfg)
+    check("P146 soft cap: a hard-failing extra repair keeps the long fallback queued",
+          len(_e_s5) == 1 and _e_s5[0]["comment"] == _soft_over and _d_s5 == []
+          and _soft_seq5 == [], ([e["comment"][:40] for e in _e_s5], _d_s5))
+
+    # [P146] No extra after a repair: with max_cycles 1 the last budgeted
+    # attempt IS the repair, so the ladder stops at 2 calls, long queued.
+    _soft_seq6 = [{"comment": _soft_over}] * 4
+    _soft_calls6: list[tuple[str, str]] = []
+    def _soft_mock6(s, u, max_tokens=2000):
+        _soft_calls6.append((s, u))
+        return _soft_seq6.pop(0)
+    _gen217.complete_json = _soft_mock6
+    _e_s6, _d_s6, *_r6 = _gen217.generate_comments(
+        [_srow("https://x/soft-6")],
+        _NS2(regen_max_cycles=1, stance_critique_enabled=False))
+    check("P146 soft cap: NO extra repair when the last budgeted attempt was itself a repair",
+          len(_soft_calls6) == 2 and len(_e_s6) == 1 and _e_s6[0]["comment"] == _soft_over,
+          len(_soft_calls6))
     check("soft cap: a stubbornly over-soft draft is QUEUED, not dropped",
           len(_e_s2) == 1 and _e_s2[0]["comment"] == _soft_over,
           [e["comment"] for e in _e_s2])
@@ -5968,12 +6027,14 @@ try:
 
     # 3. genuine hard failure: the soft path must not weaken a real hard
     #    failure -- still drops, exactly as before this ticket.
-    _soft_seq3 = [{"comment": _hard_fail}] * 3
+    _soft_seq3 = [{"comment": _hard_fail}] * 5
     _gen217.complete_json = lambda s, u, max_tokens=2000: _soft_seq3.pop(0)
     _e_s3, _d_s3, _m_s3, _p_s3, _fam_s3, _v_s3 = _gen217.generate_comments(
         [_srow("https://x/soft-3")], _soft_cfg)
     check("soft cap: a genuine hard failure still drops (soft path does not weaken hard checks)",
           _e_s3 == [] and len(_d_s3) == 1, (_e_s3, _d_s3))
+    check("P146 soft cap: a genuine hard failure gets NO extra attempt (3 calls, not 4)",
+          len(_soft_seq3) == 2, len(_soft_seq3))
 finally:
     _gen217.complete_json = _o_soft
 
@@ -7287,8 +7348,9 @@ _L136 = {
 }
 check("P136: live 2805 (cost) echoes 'effort' ('time and effort')",
       _gen217.focus_echo(_L136[2805], "cost") == ["effort"], _gen217.focus_echo(_L136[2805], "cost"))
-check("P136: live 2808 (spread) echoes 'travels' ('likely to travel furthest')",
-      _gen217.focus_echo(_L136[2808], "spread") == ["travels"])
+check("P136/P146: live 2808 (spread) no longer echoes: P146 retired the 'travels' stem "
+      "with the travel wording",
+      _gen217.focus_echo(_L136[2808], "spread") == [], _gen217.focus_echo(_L136[2808], "spread"))
 check("P136: live 2810 (cost) echoes 'carry' ('carries more weight', 'carrying')",
       _gen217.focus_echo(_L136[2810], "cost") == ["carry"])
 check("P136: live 2806, 2807, 2809, 2811 do NOT echo their own focus",
@@ -7297,9 +7359,27 @@ check("P136: live 2806, 2807, 2809, 2811 do NOT echo their own focus",
 check("P136: cross-focus hits pinned (the check reads only the ASSIGNED focus)",
       _gen217.focus_echo(_L136[2805], "durability") == ["is gone"]
       and _gen217.focus_echo(_L136[2807], "cost") == ["carry"]
-      and _gen217.focus_echo(_L136[2809], "spread") == ["travels"])
-check("P136: proxy misfire pinned: 'travel back with her' fires under spread",
-      _gen217.focus_echo("She will travel back with her notes.", "spread") == ["travels"])
+      and _gen217.focus_echo(_L136[2809], "spread") == [])
+check("P146: proxy misfire pinned: 'picks them up' about objects fires under spread",
+      _gen217.focus_echo("She picks them up from the copier at noon.", "spread")
+      == ["picks it up"])
+check("P146: the spread description drops the travel / arrival frame",
+      not any(w in dict(_AF)["spread"].lower() for w in (
+          "travel", "by the time", "form it is in", "reaches", "word of it")),
+      dict(_AF)["spread"])
+check("P146: the spread steer rules out the passed-along-vs-lost contrast, quote-free, "
+      "no thesis words",
+      "Do not contrast" in _gen217.AFTER_FOCUS_SPREAD_STEER
+      and "passed along" in _gen217.AFTER_FOCUS_SPREAD_STEER
+      and not _p129_quoted(_gen217.AFTER_FOCUS_SPREAD_STEER)
+      and not _TVR133.search(_gen217.AFTER_FOCUS_SPREAD_STEER))
+check("P146: live 2878 / 2883 travel wording no longer echoes under spread (stems moved)",
+      _gen217.focus_echo("A version that travels arrives in a different form by the time "
+                         "it reaches them.", "spread") == [])
+check("P146: new spread stems fire on their own wording",
+      _gen217.focus_echo("Who picks it up next, and what they do with it in their own "
+                         "work.", "spread")
+      == ["picks it up", "what they do with it", "their own work"])
 check("P136: proxy miss pinned: a paraphrase ('hours', 'load') does not fire under cost",
       _gen217.focus_echo("It costs the office hours and adds load to every week.", "cost") == [])
 check("P136: empty text, no label or an unknown label -> []",
@@ -8164,9 +8244,9 @@ finally:
 # [P143, 2026-11-29, measured] The P142 held run (2857-2864) closed 2858 and
 # 2864 on the same frame: a problem stays hidden from, or unnoticed by, the
 # people who should catch it. The census back to 2700 has it mid-comment on
-# 2708, 2717, 2741 and 2841 (6 of 165, 3 of the last 24). P74 does not see it
-# (THESIS_VOCAB_RE lists no hide / notice); widening P74 is a thesis call left
-# to Derek, so this is a run-shape nudge only.
+# 2708, 2717, 2741 and 2841 (6 of 165, 3 of the last 24). At P143 P74 did not
+# see it; P146 widened THESIS_VOCAB_RE to the hide / notice families, and this
+# run shape stays as the per-batch nudge (P74 blocks only a third in a row).
 _UP = "unnoticed_problem"
 _L143 = dict(zip(range(2850, 2865), __import__("json").loads(r'''
 ["That's generous praise coming from an upper-elementary and middle school teacher. Giving kids more than one way tends to mean a kindergarten teacher walks in with a second and third approach to counting or letter formation already planned. Those backups get built on her own time, often after the kids have gone home. The overhyped stories about what works rarely count that preparation, and it's a big part of how teachers like these make it work.", "At a smaller college, knowing where the institution is vulnerable might live in one or two long-serving people. Often it's the assessment coordinator who remembers why a program review came up thin six years ago. That memory is the vulnerability map you're describing, and almost none of it sits in the documentation. Reaffirmation cycles run long enough that those people retire or move on in between. What have you seen colleges do to keep that awareness alive after the person carrying it walks out the door?", "It makes sense to me that Kate's team builds principals' capacity along with teachers', given how many of your students are multilingual. A principal who has co-planned a content unit with language goals built in will look for that language work during an ordinary classroom visit, and bring it up in the feedback conversation afterward. That puts the multilingual lens inside a routine principals already run every week, so core instruction keeps getting that attention whether or not a specialist is in the building that day.", "PLC starter conversations built in Excel and Copilot would land at a table teachers already sit at, which means the AI work arrives without asking for a new block of time. By the time a starter reaches that table, teachers mostly get the prompt and the chart without the committee's reasoning about why it was framed that way. I'm interested in how the supervisors' committee and the High School AI Pilot teachers keep each other's learning visible between your meetings without adding another one. When pilot teacher feedback comes in, where does it go so the supervisors building those PLC starters can see it?", "Does the one move a team settles on at Pivot usually come from whatever showed up most often in the Sort? I ask because those anonymized responses could travel back into the next lesson. Opening that lesson with two of them (one that hit the learning target, one that missed it the way half the class did) would let students watch the team's Diagnose step play out on their own work. Your first question about what students experience differently would have a literal answer. They'd be looking at their own thinking on the board.", "Those calls and artifact reviews from people in other districts are what a teacher gets when the colleague across the hall reads her unit before she teaches it, only stretched across a whole state. The reviewers outside Agua Fria giving that time aren't on your payroll, and they still keep your department from learning every AI lesson alone. A good share of the cost of district AI work sits on other people's calendars, an hour here and there given because someone asked. Which of those outside reviews changed an AI Building artifact the most before it reached your teachers?", "I go back and forth on your question of whose job it is to close that gap. In class a teacher can sit next to a student and ask what the AI told them and whether it holds up. Homework happens at a kitchen table where that teacher isn't. A student who learned to push back on an AI answer in October still has to do it alone in March. I'd guess much of the closing has to happen in what students carry home from class, more than in who can open the app.", "You're offering that praise as someone who taught the older grades yourself. Giving kids another shot at learning shows up in middle school too, mostly as retakes and reworked assignments. Up there a second try often gets argued about as lowering the bar. In a kindergarten room it's part of an ordinary morning at the small-group table, and nobody calls it a policy. Where have you seen that kindergarten habit carry up into the grades you taught?", "Spotting the weak places early might be harder on a campus where the first people to notice are program chairs, several reporting levels away from whoever drafts the self-study. Their worries about thin assessment data get summarized by a dean and folded into a provost's update. Each pass makes the concern read more like documentation. By the time the accreditation team sees it, a real vulnerability has been written up as a strength in progress. On campuses like that, polished paperwork can be what keeps the weak spot hidden from the people writing the self-study.", "With half the district multilingual or recently exited, treating language as an add-on would leave half the kids on the margins. Recently exited students are where I'd expect co-planning to show up first. They've left specialist support, but every science or history lesson keeps asking for academic language they're still building. When Kate's team helps teachers plan content and language together, those students get support inside the regular lesson without being pulled aside. What would you want those students to notice in their classes as this lens becomes the way the whole district plans?", "Canva Code for interactive lessons asks a supervisor to build something before any teacher can try it, and that build time comes out of a week already full of other duties. Your third meeting sounds like where those hours start paying off, since each person's experiment gets seen by the whole group at once. I'd like to know more about how the supervisors on the committee and the High School AI Pilot teachers keep their work visible to each other between meetings, without adding another one to anyone's calendar. Who usually carries the pilot teachers' feedback back to the supervisors? I'd love to find out how you're trying to solve that.", "When your team writes the plan for checking whether the move helped, does that check come back to the same PLC the next time it meets? That one step gives the team a reason to sit down with fresh student work and a question already attached. Pivot gets a second half. A team that brings the next round of responses to see whether its move worked is building on its own earlier decision, so the move can last past the meeting where it was picked.", "Congrats on leading a Saturday breakout at MCEL in Orlando. Pulling student data, relationships, and resilient leadership into one session is an ambitious slate. The people who choose your room on December 12 are in for a good morning.", "I'm not sure whether a podcast counts as lifelong PD for the person being interviewed, but it seems to work that way in reverse here. The people across the state who look over your artifacts and get on calls with you see your thinking in pieces, one draft at a time. An interview gives them the mindsets behind your department in one sitting, plus how the early yeses got you here. Did talking it through with Brian change how you'd explain AI Building to the next district that calls?", "Thanks for digging into surveys that don't line up with each other. With national numbers pointing different ways, no district gets to lean on one headline to tell which of its students are getting real help at home. Neighboring districts are likely drafting AI homework guidance the same winter, each tracking down the same left-out kids on its own. When every district works that out alone, the students getting the least from AI at home wait longest for someone to notice them."]
@@ -10935,6 +11015,26 @@ check("P74 thesis: detects the vocabulary it claims to", all(
 check("P74 thesis: KNOWINGLY misses synonyms (the stated proxy boundary)",
       not any(_utv(t) for t in ["nobody can tell", "it never surfaces",
                                 "shows up months later", "the signal goes quiet"]))
+# [P146] Widened to the hide and notice families (the P143 census routes).
+check("P146 thesis: the hide and notice families are now detected", all(
+      _utv(t) for t in ["it stays hidden from the team", "they hide it well",
+                        "a kid hides the gap", "good at hiding it",
+                        "it can go unnoticed", "the work goes unseen",
+                        "harder to notice", "before anyone notices",
+                        "nobody noticed", "noticing the pattern"]))
+check("P146 thesis: whole words only ('noticeable', 'hideous', 'hideout', "
+      "'hidebound', 'notification', 'chiding', 'rawhide' do not fire)",
+      not any(_utv(t) for t in ["a noticeable change", "a hideous font",
+                                "the old hideout", "a hidebound office",
+                                "the notification went out",
+                                "a chiding tone", "a rawhide chew"]))
+check("P146 thesis: own-time words stay OUT of P74 (a different argument)",
+      not any(_utv(t) for t in ["on her own time", "an already-full week",
+                                "spare time after school"]))
+check("P146 thesis: KNOWINGLY misfires on a neutral notice and a literal hide (pinned)",
+      _utv("I noticed your post") and _utv("kids hide their phones"))
+check("P146 thesis: the failure text names the widened words",
+      "'hidden', 'notice'" in _tb("see", [True, True]).failures[0])
 check("P74 thesis: 'seed' does not false-positive on the \\bsee\\b boundary", not _utv("seed"))
 check("P74 thesis: 'oversee' does not false-positive", not _utv("oversee the rollout"))
 check("P74 thesis: third consecutive is blocked", not _tb("you cannot see it", [True, True]).ok)
