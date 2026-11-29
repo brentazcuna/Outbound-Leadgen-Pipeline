@@ -1364,9 +1364,12 @@ _RUN_SHAPE_SUCCESSOR_RE = re.compile(
 # 2864). The census back to 2700 has it mid-comment on 2708 ("harder to
 # notice"), 2717 ("get good at hiding it"), 2741 ("can still hide the program
 # review") and 2841 ("can go unnoticed by the adults"): 6 of 165, 3 of the
-# last 24. It is a synonym route around the P74 thesis budget (THESIS_VOCAB_RE
-# does not list hide or notice); widening P74 is a thesis call and is NOT done
-# here. Nudge + report only, never a gate.
+# last 24. It was a synonym route around the P74 thesis budget; P146 widened
+# THESIS_VOCAB_RE to the hide and notice families, so most forms below are now
+# ALSO in the hard P74 window. This run shape stays as the per-batch nudge and
+# report (P74 only blocks a third in a row). Nudge + report only, never a gate.
+# [P146] The label no longer quotes the hide / notice forms: they are thesis
+# words now, and labels carry none.
 # PROXY, stated as a proxy: unnoticed_problem approximates "the problem goes
 # unnoticed by the people responsible". It fires on a STATEMENT sentence (a
 # sentence ending in "?" is skipped) that has (a) go / goes / went / gone /
@@ -1521,11 +1524,9 @@ RUN_SHAPE_LABELS = {
                           'whoever comes next ("hands the next ... its ...", "inherits '
                           '...", "the spring handoff", "who come after them") instead '
                           'of saying what it does for the people the post names'),
-    "unnoticed_problem": ('saying a problem goes unnoticed, stays hidden from the '
-                          'people responsible, or waits for someone to notice it ("can '
-                          'go unnoticed by ...", "keeps ... hidden from ...", "harder '
-                          'to notice", "for someone to notice") instead of saying who '
-                          'would act on it'),
+    "unnoticed_problem": ('saying a problem slips past the people responsible, stays '
+                          'out of their sight, or sits waiting for someone to catch '
+                          'it, instead of saying who would act on it'),
     "own_time_burden": ('saying the work lands on someone\'s own or already-full time '
                         '("on the teacher\'s own time", "on top of the ...", "already '
                         'spoken for", "comes out of a week", "without giving ... any '
@@ -2052,7 +2053,22 @@ def check_vp_why_not(value_prop: int | None, vp_why_not: str | None,
 # the tell becoming more expensive. The measurement that matters is the
 # verifier's run-level flag rate, which is meaning-level and cannot be fooled
 # this way.
-THESIS_VOCAB_RE = re.compile(r"visib|invisibl|\bsee\b|seeing|watch", re.I)
+# [P146, 2026-11-29, measured] WIDENED to the hide and notice families, whole
+# words: hide / hides / hidden / hiding, unnoticed, unseen, notice / notices /
+# noticed / noticing. The P143 census found the same argument routed through
+# them ("keeps the weak spot hidden from", "can go unnoticed by", "harder to
+# notice", "for someone to notice"); the corpus back to 2700 (184 comments) has
+# the hide family on 4 and the notice family on 13, and simulating the window
+# on it adds 6 third-in-a-row blocks (53 -> 64 of 184 use the vocabulary), an
+# affordable regeneration cost. Still a proxy: it now ALSO fires on a neutral
+# "I noticed" and a literal "kids hide their phones", and it still misses
+# "surfaces", "shows up", "slips through", "nobody can tell". Whole words keep
+# "noticeable", "hideous" and "hideout" out. Own-time words ("on her own time")
+# are a different argument and stay with the own_time_burden run shape.
+THESIS_VOCAB_RE = re.compile(
+    r"visib|invisibl|\bsee\b|seeing|watch"
+    r"|\bhid(?:e|es|den|ing)\b|\bunnoticed\b|\bunseen\b"
+    r"|\bnotic(?:e|es|ed|ing)\b", re.I)
 
 # Deliberately EQUAL to the closer and value-prop windows. A third distinct
 # number would assert a difference nobody has measured, and the arithmetic is
@@ -2093,7 +2109,8 @@ def check_thesis_budget(text: str, recent: list[bool]) -> CheckResult:
             and len(tail) == THESIS_MAX_CONSECUTIVE - 1 and all(tail)):
         return CheckResult(ok=False, failures=[
             f"P74 the last {THESIS_MAX_CONSECUTIVE - 1} comments already argued "
-            "from visibility ('visible', 'see', 'watch'). Make THIS comment's "
+            "from visibility ('visible', 'see', 'watch', 'hidden', 'notice'). "
+            "Make THIS comment's "
             "point without that vocabulary -- and without simply swapping in a "
             "synonym for it, which is the same argument wearing a different "
             "word. If the only thing you have to say about this post is that "
@@ -2324,7 +2341,7 @@ def family_share_report(moves: list[tuple[str, int]], texts: list[str]) -> str:
         # reporting it against none.
         f"statement closers {statements}/{len(texts)} ({statements / len(texts):.0%}); "
         f"expertise-ask proxy f1 {expertise}/{len(moves)} ({expertise / len(moves):.0%}); "
-        f"thesis words (visible/see) {thesis}/{len(texts)} ({thesis / len(texts):.0%}); "
+        f"thesis words (visible/see/hide/notice) {thesis}/{len(texts)} ({thesis / len(texts):.0%}); "
         f"dash separators {dashes} (all reported, none gated)"
     )
     if undeclared:

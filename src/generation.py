@@ -398,11 +398,18 @@ STATEMENT_ENDING_FAMILY0_FULL = (
 # and is not wording to reuse. NEGATIVE, no quoted text (P61), no P74 thesis
 # words. REPORT: focus_echo() below counts description words that reach the
 # comment (Run_Log "P136 FOCUS ECHO"); never a gate.
+# [P146, 2026-11-29, measured] The P145 held run (QIDs 2876-2883): both spread
+# comments (2878, 2883) still built the same frame, a version that travels and
+# the shape it is in by the time it reaches people, with a loss along the way.
+# The P136 "do not reuse the words" clause did not stop it because the FRAME was
+# the description: travel plus arrival form. Reworded to who picks it up and
+# what they do with it, with no travel or arrival wording; the spread steer also
+# rules out contrasting the passed-along version with what drops out on the way.
+# A test pins that travels / by the time it reaches / form it is in stay out.
 AFTER_FOCI: tuple[tuple[str, str], ...] = (
     ("near", "one ordinary moment in the regular routine of the people who do "
              "the work, rather than a span of time counted from when it starts"),
-    ("spread", "how word of it travels on to others, and the form it is in by "
-               "the time it reaches them"),
+    ("spread", "who picks it up next and what they do with it in their own work"),
     ("students", "what it changes for the students or the people the work is for"),
     ("cost", "what it asks of the people who carry it, in time or effort"),
     ("durability", "whether it holds once the event, cycle or person behind it "
@@ -424,7 +431,8 @@ AFTER_FOCUS_STEER = (
 # phrasing, so this slot is steered off it. NEGATIVE, no quoted text (P61).
 AFTER_FOCUS_SPREAD_STEER = (
     " Name the people it reaches by who they are or what they do, never by the "
-    "fact that they were absent, left out or never joined.")
+    "fact that they were absent, left out or never joined. Do not contrast the "
+    "version that gets passed along with what drops out of it on the way.")
 # [P136] Description words that, found in a comment, show it echoed its
 # assigned focus. Each entry is (stem as it appears in the description, regex).
 # PROXY, REPORT-ONLY: approximates "the comment copied the focus wording". It
@@ -435,9 +443,10 @@ AFTER_FOCUS_SPREAD_STEER = (
 AFTER_FOCUS_ECHO: dict[str, tuple[tuple[str, str], ...]] = {
     "near": (("ordinary", r"\bordinary\b"), ("routine", r"\broutines?\b"),
              ("regular", r"\bregular\b"), ("span", r"\bspans?\b")),
-    "spread": (("travels", r"\btravel(?:s|ed|led|ing|ling)?\b"),
-               ("word of it", r"\bword of it\b"),
-               ("by the time it reaches", r"\bby the time (?:it|they) reach(?:es)?\b")),
+    # [P146] Stems follow the reworded description.
+    "spread": (("picks it up", r"\bpick(?:s|ed|ing)? (?:it|them|that) up\b"),
+               ("what they do with it", r"\bwhat (?:they|she|he) (?:do|does|did) with it\b"),
+               ("their own work", r"\btheir own work\b")),
     "students": (("the people the work is for", r"\bthe people the work is for\b"),
                  ("changes for the students", r"\bchanges? for (?:the )?students\b")),
     "cost": (("carry", r"\bcarr(?:y|ies|ied|ying)\b"), ("effort", r"\befforts?\b"),
@@ -1657,7 +1666,17 @@ def _generate_one(system: str, row: dict, max_cycles: int,
     [P77] Repair is ALSO skipped -- even with a draft in hand -- when the
     failure that needs fixing is a closer-type one (check_closer_novelty or
     check_family_budget). See the comment directly above the `repairing =`
-    assignment below for why."""
+    assignment below for why.
+
+    [P146] ONE exception to "at most once": when the LAST budgeted attempt was
+    a fresh generation that came back hard-clean but still needs a never-drop
+    fix (over the soft cap, a dash, a verdict opener, a P120 miss), the ladder
+    grants exactly one extra attempt and spends it on a repair of that draft.
+    Before P146 a full regen's output could never be repaired (repair ran only
+    on attempt 1), so a long regen was queued long: the soft cap was a
+    suggestion at the very attempt most likely to need it. Bounded: at most one
+    extra call per comment, never granted after a repair, never for a hard
+    failure (those still drop on the original budget)."""
     feedback = ""
     draft = ""                       # last failing draft (repair input)
     draft_mirrored: list[str] = []
@@ -1690,7 +1709,16 @@ def _generate_one(system: str, row: dict, max_cycles: int,
     p120_clause = (P120_REQUEST_CLAUSE.format(
         conn=(P120_CONN_CLAUSE.format(phrase=p120_phrase) if p120_phrase else P120_NO_CONN_CLAUSE))
         if p120_wanted else "")
-    for attempt in range(max_cycles + 1):
+    # [P146] The budget is max_cycles + 1 attempts, plus at most ONE extra
+    # repair attempt (see the docstring); `limit` grows by one when granted.
+    limit = max_cycles + 1
+    extra_repair_granted = False
+    soft_repair_due = False
+    attempt = -1
+    while True:
+        attempt += 1
+        if attempt >= limit:
+            break
         # [P77] D1: repair is contradiction-bound on a closer-type failure.
         # prompts/repair_system.md tells the repair pass to preserve the
         # draft's closer/wording wherever a failure does not force a change,
@@ -1711,7 +1739,9 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         # structure -- which are genuinely minimal edits that never touch the
         # closer, so this gate only removes the one case repair could not
         # have honestly satisfied anyway.
-        repairing = attempt == 1 and bool(draft) and not draft_needs_new_closer
+        repairing = ((attempt == 1 or soft_repair_due) and bool(draft)
+                     and not draft_needs_new_closer)
+        soft_repair_due = False
         if repairing:
             call_system = REPAIR_SYSTEM_PATH.read_text(encoding="utf-8")
             user = (
@@ -2083,6 +2113,20 @@ def _generate_one(system: str, row: dict, max_cycles: int,
             draft_vp_anchor = vp_anchor
             draft_vp_why_not = vp_why_not
             draft_needs_new_closer = False
+            # [P146] The last budgeted attempt was a FRESH generation that came
+            # back hard-clean but unfixed: grant one extra attempt and make it a
+            # repair. Not after a repair (that minimal edit already had its go),
+            # and only once per comment. The `not extra_repair_granted` guard and
+            # the `soft_repair_due = False` reset above are DEFENSIVE: today the
+            # extra attempt is always a repair (draft is this hard-clean comment
+            # and draft_needs_new_closer is False), so `not repairing` alone
+            # already bounds the ladder and mutation testing cannot tell either
+            # one apart (equivalent mutants). They stay so that a future change
+            # which lets the extra attempt be a fresh call cannot loop forever.
+            if attempt == limit - 1 and not repairing and not extra_repair_granted:
+                extra_repair_granted = True
+                limit += 1
+                soft_repair_due = True
             continue
         feedback = "; ".join(check.failures + novelty.failures + budget.failures
                              + vp_budget.failures + thesis.failures + anchor.failures

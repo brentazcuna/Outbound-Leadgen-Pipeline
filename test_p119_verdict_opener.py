@@ -116,12 +116,15 @@ try:
 
     # 3. NEVER DROP: repair and regen both keep the shape -> the draft is QUEUED, not dropped.
     _calls.clear(); stats = {}
-    _gen.complete_json = _script([VERD, VERD, VERD])
+    # [P146] 4 calls: fresh, repair, fresh, then ONE extra repair of the last
+    # fresh draft (the last budgeted attempt was a fresh generation, hard-clean, unfixed).
+    _gen.complete_json = _script([VERD, VERD, VERD, VERD])
     c, note, *_ = _gen._generate_one("GENSYS", ROW, 2, verdict_repair=True, verdict_stats=stats)
     check("ladder NEVER DROPS: an unfixable verdict opener is QUEUED (comment returned, not None)",
-          c == VERD and len(_calls) == 3, f"c={c!r} note={note!r} calls={len(_calls)}")
+          c == VERD and len(_calls) == 4 and "mechanical-repair" in _calls[3][0],
+          f"c={c!r} note={note!r} calls={len(_calls)}")
     check("ladder: the later full regen carries the same named fix as feedback",
-          len(_calls) == 3 and _calls[2][0] == "GENSYS" and "rewrite ONLY the first sentence" in _calls[2][1])
+          len(_calls) == 4 and _calls[2][0] == "GENSYS" and "rewrite ONLY the first sentence" in _calls[2][1])
 
     # 4. A repair that ADDS a hard failure does not lose the queued fallback.
     _calls.clear()

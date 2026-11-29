@@ -169,10 +169,12 @@ try:
           c == P120_CONN and len(calls) == 2, f"c={c!r} calls={len(calls)}")
 
     calls.clear()
-    _gen.complete_json = script([{"comment": NORMAL + " " + PH[2], "p120_pool": False}] * 3)
+    # [P146] 4 calls: fresh, repair, fresh, then ONE extra repair of the last fresh draft.
+    _gen.complete_json = script([{"comment": NORMAL + " " + PH[2], "p120_pool": False}] * 4)
     c, note, *_ = _gen._generate_one("GENSYS", ROW, 2, p120_request=(False, None), p120_stats={})
     check("ladder: UNREQUESTED connection language is routed to repair and, if it persists, QUEUED -- never dropped",
-          c is not None and len(calls) == 3 and "not requested" in calls[1][1], f"c={c!r} calls={len(calls)}")
+          c is not None and len(calls) == 4 and "not requested" in calls[1][1]
+          and "mechanical-repair" in calls[3][0] and "not requested" in calls[3][1], f"c={c!r} calls={len(calls)}")
 
     calls.clear()
     _gen.complete_json = script([P120_OK, P120_OK, P120_OK])  # spares: a lost exemption fails, not crashes
@@ -182,7 +184,8 @@ try:
           c == P120_OK and len(calls) == 1, f"calls={len(calls)}")
     calls.clear()
     _gen.complete_json = script([{"comment": P120_OK, "p120_pool": True}, {"comment": P120_OK, "p120_pool": True},
-                                 {"comment": P120_OK, "p120_pool": True}])
+                                 {"comment": P120_OK, "p120_pool": True},
+                                 {"comment": P120_OK, "p120_pool": True}])  # [P146] spare for the extra repair
     c, *_ = _gen._generate_one("GENSYS", ROW, 2, recent_thesis=[True, True, True],
                                p120_request=(False, None), p120_stats={})
     check("ladder: the SAME visibility-vocabulary comment WITHOUT a request is still held to the P74 budget",
