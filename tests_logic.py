@@ -6891,10 +6891,10 @@ check("P132: certainty and a non-wh 'don't know' are NOT unsure_hedge",
       and "unsure_hedge" not in _rs("The plan is set. They are unsure where it goes."))
 check("P132: 'uncertainty' as a noun is NOT unsure_hedge (word boundary)",
       "unsure_hedge" not in _rs("The plan is set. I am uncertainty-averse by habit."))
-check("P132: unsure_hedge pinned misses (it's not clear to me, I can't tell, I wonder)",
+check("P132: unsure_hedge pinned misses (it's not clear to me, a bare I can't tell, I wonder)",
       all("unsure_hedge" not in _rs(t) for t in (
           "The plan is set. It's not clear to me where it goes.",
-          "The plan is set. I can't tell how it scales.",
+          "The plan is set. I can't tell.",
           "The plan is set. I wonder where it goes.",
           "The plan is set. I don't have a clear picture of May.")))
 check("P132: disagreement softener 'I'm not sure I agree' fires (proxy misfire pinned)",
@@ -6912,8 +6912,8 @@ check("P132: 'that seconded' / 'thatsecond' are NOT a that_second_callback (word
       "that_second_callback" not in _rs("The board voted on the motion that seconded it. Done.")
       and "that_second_callback" not in _rs("The plan is set. thatsecond is a typo."))
 check("P132/P133: the P132 shapes precede the P133 shapes, then P134's (label order)",
-      list(_RSL)[-13:-9] == ["unsure_hedge", "that_second_callback",
-                             "agree_open", "persistence_after_end"], list(_RSL)[-13:])
+      list(_RSL)[-14:-10] == ["unsure_hedge", "that_second_callback",
+                             "agree_open", "persistence_after_end"], list(_RSL)[-14:])
 check("P132: the labels exist, describe the construction, and the clause can name them",
       "unsure" in _RSL["unsure_hedge"] and "that second" in _RSL["that_second_callback"]
       and _srs({"unsure_hedge": 1, "that_second_callback": 1})
@@ -7067,9 +7067,9 @@ _T2797 = ("National surveys on teen AI use can disagree because they asked diffe
           "door tried. Have you run into a district whose early answer you'd point others "
           "toward?")
 _BR = "belief_relocation"
-check("P134/P135/P137/P138/P139/P140: belief_relocation is ninth-to-last in label order "
-      "(P135, P137, P138, P139, P140 after it)",
-      list(_RSL)[-9] == _BR, list(_RSL)[-9:])
+check("P134/P135/P137/P138/P139/P140/P141: belief_relocation is tenth-to-last in label order "
+      "(P135, P137, P138, P139, P140, P141 after it)",
+      list(_RSL)[-10] == _BR, list(_RSL)[-10:])
 check("P134: live 2792 'I used to hear' and 2795 'I'd mostly filed' fire belief_relocation",
       _BR in _rs(_T2792) and _BR in _rs(_T2795), (_rs(_T2792), _rs(_T2795)))
 check("P134: live 2793, 2794 ('used to follow'), 2796, 2797 do NOT fire belief_relocation",
@@ -7179,9 +7179,9 @@ check("P135: the spread steer is negative, quotes nothing (P61) and avoids thesi
       and not _p129_quoted(_gen217.AFTER_FOCUS_SPREAD_STEER)
       and not _TVR133.search(_gen217.AFTER_FOCUS_SPREAD_STEER)
       and not _TVR133.search(_SP135))
-check("P135/P137/P138/P139/P140: absent_audience is eighth-to-last in label order "
-      "(P137's, P138's, P139's and P140's after it)",
-      list(_RSL)[-8] == _AA, list(_RSL)[-8:])
+check("P135/P137/P138/P139/P140/P141: absent_audience is ninth-to-last in label order "
+      "(P137's, P138's, P139's, P140's and P141's after it)",
+      list(_RSL)[-9] == _AA, list(_RSL)[-9:])
 check("P135: live 2798, 2801, 2803 fire absent_audience",
       all(_AA in _rs(t) for t in (_T2798, _T2801, _T2803)),
       [_rs(t) for t in (_T2798, _T2801, _T2803)])
@@ -7367,9 +7367,9 @@ _L137 = {
     2818: "Your first podcast interview, and Brian walked it all the way through the AI Building journey and the mindsets behind the Innovative Solutions work. Nice to see Ernie Molina and Lauren Owens get credit for saying yes to the crazy ideas back when they were still crazy. Well earned.",
     2819: "Do the teachers who see that homework the next morning ever show up in surveys like these? When an access gap opens, we tend to answer it with a device policy or a new login for every kid. On your question of whose job it is, the people grading the work may have the clearest read. A special ed teacher can often tell which students had AI walk them through a step and which ones turned in an answer with nothing underneath it. That's the kid who gets a second explanation in class while the national surveys are still disagreeing with each other.",
 }
-check("P137/P138/P139/P140: role_vignette follows absent_audience in label order "
-      "(P138's, P139's and P140's after it)",
-      list(_RSL)[-7] == _RV and list(_RSL)[-8] == "absent_audience", list(_RSL)[-8:])
+check("P137/P138/P139/P140/P141: role_vignette follows absent_audience in label order "
+      "(P138's, P139's, P140's and P141's after it)",
+      list(_RSL)[-8] == _RV and list(_RSL)[-9] == "absent_audience", list(_RSL)[-9:])
 check("P137: live 2812, 2813, 2814, 2819 fire role_vignette",
       all(_RV in _rs(_L137[q]) for q in (2812, 2813, 2814, 2819)),
       [_rs(_L137[q]) for q in (2812, 2813, 2814, 2819)])
@@ -7503,7 +7503,7 @@ _EARLY138 = (_T2779, _T2781, _T2783, _T2784, _T2786, _T2787, _T2788, _T2789, _T2
              _T2800, _T2801, _T2802, _T2803, _T2804)
 check("P138/P139/P140: label order has role_vignette, stance_pivot, hope_close just "
       "before the P139 shapes",
-      list(_RSL)[-7:-4] == [_RV, _SP, _HC], list(_RSL)[-7:])
+      list(_RSL)[-8:-5] == [_RV, _SP, _HC], list(_RSL)[-8:])
 check("P138: live 2822, 2825, 2827 fire stance_pivot",
       all(_SP in _rs(_L138[q]) for q in (2822, 2825, 2827)),
       [_rs(_L138[q]) for q in (2822, 2825, 2827)])
@@ -7646,13 +7646,13 @@ _L139 = dict(zip(range(2828, 2836), __import__("json").loads(r'''
 ''')))
 check("P139/P140: label order has hope_close, cost_hours, reach_as, tends_to just "
       "before the P140 shape",
-      list(_RSL)[-5:-1] == [_HC, _CH, _RA, _TT], list(_RSL)[-5:])
+      list(_RSL)[-6:-2] == [_HC, _CH, _RA, _TT], list(_RSL)[-6:])
 check("P139: live 2828-2835 report exactly the measured shapes",
       [_rs(_L139[q]) for q in range(2828, 2836)] == [
           ("unsure_hedge", _RA, _TT),
           ("which_superlative_close", _TT),
           (_CH, "that_pivot"),  # P140: "That asks for real hours" is a real that_pivot
-          ("persistence_after_end",),
+          ("persistence_after_end", "successor_handoff"),  # P141: "colleagues who come after"
           ("gerund_subject_open",),
           ("norm_contrast_open", _RA, _TT),
           (),
@@ -7799,11 +7799,11 @@ _TP = "that_pivot"
 _L140 = dict(zip(range(2836, 2842), __import__("json").loads(r'''
 ["You handed kindergarten teachers the crown, coming from middle school yourself. Their more-than-one-chance stance connects for me to the spring hand-off into first grade. These teachers know which kids needed a second or third way in, and that knowledge mostly lives in their heads. If a few notes on what they tried travel with each child, next year's teacher starts from the chances already used and the ones that worked rather than starting the story over.", "A college where one small office writes the whole self-study might only know the vulnerabilities that make it to that office. The people who'd spot a weak point first could be the ones doing routine work, like a registrar checking transcripts or a program chair signing off on syllabi each term. That puts readiness inside checks people already run, which fits your idea of investing in the people who hold the institution together. Who on a campus have you seen catch a weak spot before compliance ever hears about it?", "Half your students are multilingual or recently exited, so making co-planning the everyday home for that lens makes a lot of sense to me. Kate's team has a lot of buildings to cover. That makes the unit plan a team walks out with a big part of how the lens spreads. When the language goal and the reason for each support are written into the plan in the teachers' own words, a grade team across town picks up the thinking along with the materials. Principals reading that plan can see language development sitting inside core instruction right on the page.", "Excel and Copilot drafting the PLC starter conversation puts a first read of the data on the table before the team sits down. That could move the time a PLC spends sorting numbers over to the students those numbers point to, like which kids get pulled for a reteach next week. When your committee tried it, what did Copilot surface from the data that pointed to specific students faster than a team would have on its own?", "How much does the Calibrate step have to settle before a team can sort responses with any confidence? Keeping the exit point to one instructional move changes what the team asks of each teacher afterward. Trying one move in the next lesson, then looking back at a few responses, is a load a teacher can carry on a regular Tuesday. A list of five changes would sit in the PLC notes. One move gets an answer to your opening question by the next lesson.", "Your question about whether every student gets the same help from AI at home runs right into the assistive tech conversations special ed teams have every year. Having a tool on the device doesn't mean a student knows how to ask it for what they need, and that difference can go unnoticed by the adults around them for a long time. I'd guess the clearest read comes from the students, by asking them what they typed and what came back. As districts work out who closes that gap, which students would you want to hear from first?"]
 ''')))
-check("P140: that_pivot is the last run-shape label",
-      list(_RSL)[-1] == _TP, list(_RSL)[-3:])
+check("P140/P141: that_pivot is second-to-last in label order (P141's after it)",
+      list(_RSL)[-2] == _TP, list(_RSL)[-3:])
 check("P140: live 2836-2841 report exactly the measured shapes",
       [_rs(_L140[q]) for q in range(2836, 2842)] == [
-          (),
+          ("successor_handoff",),  # P141: "the spring hand-off"
           ("role_vignette", _TP),
           ("detail_verdict", _TP),
           ("condition_lead_close", _TP),
@@ -7961,6 +7961,136 @@ try:
           _p140_old == [False, False], _p140_old)
 finally:
     _gen217._generate_one = _o_p140g
+
+# [P141, 2026-11-29, measured] successor_handoff: the work handed, passed or
+# inherited forward to whoever comes next. The census back to 2740 fires on
+# 2748, 2771, 2796, 2806, 2831, 2836 and, in the P140 held run, 2846 and 2848.
+# Also: unsure_hedge now catches "I can't tell + wh-word" (2849).
+_SH = "successor_handoff"
+_L141 = dict(zip(range(2842, 2850), __import__("json").loads(r'''
+["I'm unsure where the line falls between a story about what works and an oversimplified one, since most stories worth telling start in one classroom that got something right. Your more-than-one-way point shows up in kindergarten at the small-group table, where a sound that didn't land gets a second try with a new picture or hand motion before kids head back to centers. A published story about what works gets told once. At that table it gets retold several times a morning, shaped to whichever five kids are sitting there.", "You boiled accreditation readiness down to two sentences here. Knowing where you're vulnerable depends a lot on the shape a weak spot is in by the time it reaches the provost or the board. Two missed assessment cycles in one program can turn into \"refining our process\" after a few retellings. Leadership then hears the plain version from the site visit team. At the colleges you've walked with, what did an early warning look like when it finally reached the people deciding what to fix?", "Co-planning around language may run differently in secondary buildings, where a science or history team plans by content and the language goal has to fit inside a lab or a document analysis. A specialist at that planning table puts language support inside the task students are graded on, so the wording of a lab report gets taught while they write one. My own interest is in how Kate's specialists and the teachers and principals in each building keep that planning visible to each other between sessions without adding another meeting. How does a tough unit one school works out make its way to the next school planning it? I'd be interested in finding out how you're approaching it.", "Seeing the High School AI Pilot feedback alongside Canva Code and Copilot made me think about the pilot teachers' prep time. Those teachers are trying new tools inside lessons they still teach the next morning, and the feedback they send up costs them planning time. When supervisors build an interactive PowerPoint in Copilot themselves, they feel that same learning curve and read the feedback knowing what it took. What did the pilot teachers tell you about how long it ran before a tool saved them time instead of costing it?", "A plan for checking whether the move helped gives the team its next pile of student work. The check is where the protocol keeps going after the PLC ends. If the few responses a teacher collects after trying the move come back as the student work for the following meeting, the team starts at Calibrate with evidence from its own Pivot. Then the protocol no longer leans on someone walking the team through it each time, because every cycle hands the next one its material.", "Congratulations on leading a breakout session at the MCEL 2026 National Convening. Student data, relationships, and resilient leadership in one Saturday conversation is a lot to bring, and the educators in that Orlando room get the benefit of it.", "Counting the people who hop on calls and review artifacts as part of your PD would change how a lot of instructional coaches describe their own year. Most of us would list the conferences. Your list puts the principal who said yes to a crazy idea right next to them, and that's a truer record of where the learning came from. A podcast like this one hands the next district's innovation team those mindsets in your own words, long before they've tried any of it.", "I can't tell how much weight a teen's own answer carries when a survey asks whether AI helped with homework. Students who got a confident wrong explanation and students who got a solid one could check the same box. So your question about whether every student gets the same help reaches past access, into which students a district reads as doing fine from national numbers. Which students did you find the surveys left out?"]
+''')))
+check("P141: successor_handoff is the last run-shape label",
+      list(_RSL)[-1] == _SH, list(_RSL)[-3:])
+check("P141: live 2842-2849 report exactly the measured shapes",
+      [_rs(_L141[q]) for q in range(2842, 2850)] == [
+          ("unsure_hedge",),
+          (),
+          (),
+          ("made_me_bridge", "gerund_subject_open"),
+          ("persistence_after_end", _SH),
+          ("celebration_open",),
+          ("gerund_subject_open", _SH),
+          ("unsure_hedge",)],
+      [_rs(_L141[q]) for q in range(2842, 2850)])
+check("P141: live 2846 and 2848 fire successor_handoff, the other six do not",
+      [q for q, t in _L141.items() if _SH in _rs(t)] == [2846, 2848])
+check("P141: live 2836 (spring hand-off) fires successor_handoff",
+      _rs(_L140[2836]) == (_SH,), _rs(_L140[2836]))
+check("P141: 2849 'I can't tell how much weight' fires unsure_hedge",
+      "unsure_hedge" in _rs(_L141[2849]))
+_C141 = dict(_C140)
+_C141.update({"L140[%d]" % q: t for q, t in _L140.items()})
+_P141_FIRE = sorted(k for k, t in _C141.items() if _SH in _rs(t))
+check("P141: earlier corpus fires successor_handoff only on EARLY[14] (2796), 2806, 2831, 2836",
+      _P141_FIRE == ["EARLY[14]", "L136[2806]", "L139[2831]", "L140[2836]"], _P141_FIRE)
+check("P141: every verb form + successor target fires",
+      all(_SH in _rs("First one here. " + s) for s in (
+          "Each cycle hands the next one its notes.",
+          "She handed it to the next teacher.",
+          "Handing the binder to the next principal is the job.",
+          "Hand it to the next teacher.",
+          "Hand the next team the binder.",
+          "They pass it along to whoever comes next.",
+          "He passes them on to next year's class.",
+          "We passed that down to the people who come after.",
+          "It goes into the hands of the next principal.",
+          "The new hire inherits that map.",
+          "The spring handoff matters.",
+          "The spring hand-off matters.",
+          "They handed off the plan in May.",
+          "Next year's teacher starts from the notes.")),
+      [s for s in ("Each cycle hands the next one its notes.",
+                   "They pass it along to whoever comes next.",
+                   "The spring hand-off matters.",
+                   "Next year's teacher starts from the notes.")
+       if _SH not in _rs("First one here. " + s)])
+check("P141: successor_handoff knowingly misses successor-before-verb, bare 'hands off', "
+      "no-verb successors and unlisted targets (pinned)",
+      all(_SH not in _rs("First one here. " + s) for s in (
+          "The next teacher gets handed the notes.",
+          "She hands off the binder.",
+          "Teachers who come after them pick it up.",
+          "I'd pass on the next lesson.",
+          "It gives the next meeting a start.")))
+check("P141: successor_handoff misfires on a non-relay inheritance and a service handoff "
+      "(pinned)",
+      _SH in _rs("First one here. She inherited a budget deficit.")
+      and _SH in _rs("First one here. A warm handoff to the counselor helps."))
+check("P141: whole words only ('hands-off', 'inheritance', 'hand-me-down', 'on the other "
+      "hand') do NOT fire",
+      all(_SH not in _rs("First one here. " + s) for s in (
+          "A hands-off approach works.", "Inheritance law is dense.",
+          "It was a hand-me-down plan.", "On the other hand, the next meeting starts over.")))
+check("P141: the verb-to-successor window is 40 characters and one sentence (a farther "
+      "successor and one in the next sentence are knowing misses, pinned)",
+      _SH not in _rs("First one here. She hands the binder, the notes, the folders and the old "
+                     "grade books to the next teacher.")
+      and _SH not in _rs("First one here. She hands it in. The next teacher reads it."))
+check("P141: a bare 'hand' fires only before the listed words ('a hand to the next group' "
+      "does not fire)",
+      _SH not in _rs("First one here. Give a hand to the next group.")
+      and _SH in _rs("First one here. I'd hand the next group a map."))
+check("P141: the successor noun and the inherit / handoff words are whole words "
+      "('the next personnel', 'disinherited', 'secondhand off-ramp' do NOT fire)",
+      all(_SH not in _rs("First one here. " + s) for s in (
+          "She hands it to the next personnel office.", "The heir was disinherited.",
+          "We took the secondhand off-ramp.")))
+check("P141: successor_handoff is reported once per comment however often it recurs",
+      _rs("First one here. She inherits it. He hands the next one the map. The handoff "
+          "lands.").count(_SH) == 1)
+check("P141: label describes the construction negatively, has no thesis words, and the "
+      "clause can name it",
+      _RSL[_SH].startswith("framing the work as handed")
+      and _RSL[_SH].endswith("instead of saying what it does for the people the post names")
+      and not _TVR133.search(_RSL[_SH])
+      and _srs({_SH: 1}) == [_SH] and _srs({_SH: 0}) == [],
+      _RSL[_SH])
+check("P141: unsure_hedge fires on I can't / cannot / can not (+ quite / really) tell + wh-word",
+      all("unsure_hedge" in _rs("The plan is set. " + s) for s in (
+          "I can't tell how it scales.", "I cannot tell whether it holds.",
+          "I can not tell where it goes.", "I can't quite tell which one wins.",
+          "I can’t really tell if it works.")))
+check("P141: unsure_hedge does not fire on 'you can't tell' or 'I can't tell you'",
+      "unsure_hedge" not in _rs("The plan is set. You can't tell how it scales.")
+      and "unsure_hedge" not in _rs("The plan is set. I can't tell you enough."))
+_o_p141 = _gen217.complete_json
+try:
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p141-a"), 2, {}, {}, 10 ** 6, [],
+                          run_shape_counts={_SH: 1})
+    check("P141 wiring: a used successor_handoff is named in the first prompt",
+          bool(_p129_users) and "CONSTRUCTIONS ALREADY USED" in _p129_users[0]
+          and _RSL[_SH] in _p129_users[0],
+          _p129_users[0][-600:] if _p129_users else "")
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p141-b"), 2, {}, {}, 10 ** 6, [],
+                          run_shape_counts={_SH: 0})
+    check("P141 wiring: an unused successor_handoff is NOT named in the first prompt",
+          bool(_p129_users) and _RSL[_SH] not in _p129_users[0],
+          _p129_users[0][-600:] if _p129_users else "")
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p141-c"), 2, {}, {}, 10 ** 6, [],
+                          run_shape_counts={_SH: 1},
+                          after_focus=("durability", "whether it holds"))
+    check("P141 wiring: durability focus does NOT exempt successor_handoff",
+          bool(_p129_users) and _RSL[_SH] in _p129_users[0],
+          _p129_users[0][-600:] if _p129_users else "")
+finally:
+    _gen217.complete_json = _o_p141
 
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",

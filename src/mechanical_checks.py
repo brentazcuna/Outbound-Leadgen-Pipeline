@@ -1035,10 +1035,12 @@ def saturated_openers(prior_counts: dict[str, int],
 #  - unsure_hedge approximates "a sentence hedges by naming what I am unsure
 #    of". It fires anywhere on I'm / I am (+ still / honestly) + not sure / not
 #    certain / unsure / uncertain, and on I don't / do not (+ really) know +
-#    where / how / whether / what / which / when / if / why. It knowingly
-#    misses "it's not clear to me", "I can't tell", "I wonder", "I don't have
-#    a clear picture" (2784's second hedge), and fires on a disagreement
-#    softener ("I'm not sure I agree").
+#    where / how / whether / what / which / when / if / why, and (P141) on I
+#    can't / cannot / can not (+ quite / really) tell + the same wh-words
+#    (2849: "I can't tell how much weight ..."). It knowingly misses "it's not
+#    clear to me", "I wonder", "I don't have a clear picture" (2784's second
+#    hedge) and a bare "I can't tell." with no wh-word, and fires on a
+#    disagreement softener ("I'm not sure I agree").
 #  - that_second_callback approximates "a later sentence points back to the
 #    second of two things with 'that second' instead of naming it". It fires
 #    on "that second" anywhere except "at that second" (time). It knowingly
@@ -1106,6 +1108,8 @@ _RUN_SHAPE_UNSURE_RE = re.compile(
     r"\bi(?:['’]m| am)\s+(?:still\s+|honestly\s+)?"
     r"(?:not\s+sure|not\s+certain|unsure|uncertain)\b"
     r"|\bi\s+(?:don['’]t|do\s+not)\s+(?:really\s+)?know\s+"
+    r"(?:where|how|whether|what|which|when|if|why)\b"
+    r"|\bi\s+(?:can['’]t|cannot|can\s+not)\s+(?:quite\s+|really\s+)?tell\s+"
     r"(?:where|how|whether|what|which|when|if|why)\b")
 _RUN_SHAPE_THAT_SECOND_RE = re.compile(r"(?<!\bat )\bthat\s+second\b")
 # [P133, 2026-11-28] The P132 held run (QIDs 2787-2791) repeated two more
@@ -1304,6 +1308,55 @@ _RUN_SHAPE_THAT_PIVOT_RE = re.compile(
     r"^(?:(?:and|so)\s+)?that\s+(?:puts|makes|asks|could|would|can|might|may|"
     r"means|gives|turns|moves|leaves|lets|shifts|changes|keeps|opens|takes|"
     r"will|should)\b")
+# [P141, 2026-11-29, measured] The P140 held run (QIDs 2842-2849) and the
+# census back to 2740 repeat a successor frame: the work is handed, passed or
+# inherited forward to a next person, team or cycle ("every cycle hands the
+# next one its material", 2846; "hands the next district's innovation team",
+# 2848; "each cycle hands its results to the next one", 2796; "inherits that
+# map", 2806; "inherit whatever kindergarten built", 2748; "the spring
+# handoff", 2771 and 2836; "pass along first to colleagues who come after
+# them", 2831). It is the cousin of persistence_after_end (the work outlives
+# its origin) and is not exempted for the durability slot: that slot asks
+# whether the work holds, not for a relay to a successor. Nudge + report only,
+# never a gate.
+# PROXY, stated as a proxy: successor_handoff approximates "the work is passed
+# forward to whoever comes next". It fires on (a) hands / handed / handing, a
+# bare "hand" directly before it / them / that / this / those / these / over /
+# on / down / forward / the next, or pass / passes / passed / passing (+ it /
+# them / that / this) + on / along / down / forward, followed within 40
+# characters (same sentence) by "the next" + a successor noun (one, person,
+# people, group, cohort, team, teacher(s), principal(s), leader(s), provost,
+# director, cycle, class, year, school, district, generation, grade; 's
+# allowed), "next year's", "who come(s) after" or "whoever comes next"; (b)
+# inherit / inherits / inherited / inheriting anywhere; (c) handoff / hand-off
+# / hand off(s) / handed off / handing off; (d) "next year's" + one word +
+# starts / begins / picks up / inherits. It knowingly misses a successor named
+# before the verb ("the next teacher gets handed the notes"), "gives the next
+# meeting", "what the next group of teachers will want" (2801), "she hands off
+# the binder" (dropped: "hands off" is usually the adjective), a lateral
+# pickup ("a grade team across town picks up the thinking", 2838), the P120
+# connection sentence (stripped before this runs) and "the next" + a noun
+# outside the list ("pass on the next lesson" does not fire), a successor
+# more than 40 characters after the verb or in the next sentence, and a bare
+# "hand" before an unlisted word ("a hand to the next group"); it misfires on
+# an inheritance that is not a relay ("she inherited a budget deficit") and a
+# service handoff ("a warm handoff to the counselor"). Whole words only:
+# "hands-off approach", "inheritance" and "hand-me-down" do not fire. All
+# pinned.
+_RUN_SHAPE_SUCCESSOR_TARGET = (
+    r"(?:the\s+next\s+(?:one|ones|person|people|group|cohort|team|teachers?|"
+    r"principals?|leaders?|provost|director|cycle|class|year|school|district|"
+    r"generation|grade)(?:['’]s)?|next\s+year['’]s|who\s+comes?\s+after"
+    r"|whoever\s+comes\s+next)\b")
+_RUN_SHAPE_SUCCESSOR_RE = re.compile(
+    r"\b(?:hands|handed|handing|hand(?=\s+(?:it|them|that|this|those|these|over|"
+    r"on|down|forward|the\s+next)\b)|pass(?:es|ed|ing)?\s+(?:(?:it|them|that|"
+    r"this)\s+)?(?:on|along|down|forward))\b[^.?!]{0,40}?\b"
+    + _RUN_SHAPE_SUCCESSOR_TARGET
+    + r"|\binherit(?:s|ed|ing)?\b"
+    r"|\b(?:hand[-\s]?offs?|handed\s+off|handing\s+off)\b"
+    r"|\bnext\s+year['’]s\s+[a-z'’-]+\s+(?:starts?|begins?|picks?\s+up|"
+    r"inherits?)\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1373,6 +1426,10 @@ RUN_SHAPE_LABELS = {
     "that_pivot": ('a later sentence that opens with "That" plus a verb ("That '
                    'puts ...", "That makes ...", "That could ...") and uses the '
                    'sentence before as its subject instead of naming the thing'),
+    "successor_handoff": ('framing the work as handed, passed or inherited forward to '
+                          'whoever comes next ("hands the next ... its ...", "inherits '
+                          '...", "the spring handoff", "who come after them") instead '
+                          'of saying what it does for the people the post names'),
 }
 
 
@@ -1471,6 +1528,8 @@ def run_shapes(text: str) -> tuple[str, ...]:
         if _RUN_SHAPE_THAT_PIVOT_RE.search(sent.strip().lower()):
             out.append("that_pivot")
             break
+    if _RUN_SHAPE_SUCCESSOR_RE.search(body):
+        out.append("successor_handoff")
     return tuple(out)
 
 
