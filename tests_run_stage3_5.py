@@ -177,6 +177,10 @@ check("S10 no --hold -> blank hold", R.parse_hold(["run_stage3_5.py", "--live"])
 _h = R.parse_hold(["run_stage3_5.py", "--live", "--hold"])
 check("S10 --hold -> dated 'Skipped: test hold (no post) DATE'",
       _h == f"Skipped: test hold (no post) {date.today().isoformat()}", _h)
+# [P147] the stamp is built from generation.TEST_HOLD_PREFIX, the same constant
+# the census exclusion matches on, so a held row can never re-enter the census.
+from src.generation import TEST_HOLD_PREFIX as _thp
+check("S10 P147 the --hold value starts with generation.TEST_HOLD_PREFIX", _h.startswith(_thp), _h)
 try:
     _chk(_h)
     check("S10 the --hold value passes generation.check_hold_note", True)

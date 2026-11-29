@@ -803,6 +803,12 @@ def read_inflight_keys() -> set[str]:
 
 CLOSER_CENSUS_RECENT_COMMENTS = 100
 
+# [P147, 2026-11-29, measured] The Posted_Status a run_stage3_5.py --hold run
+# stamps on every queue row it writes (P131). ONE definition: parse_hold builds
+# the stamp from it and _recent_approved excludes by it, so the two cannot
+# drift apart.
+TEST_HOLD_PREFIX = "Skipped: test hold"
+
 
 def _recent_approved(queue_rows: list[dict],
                      recent_n: int = CLOSER_CENSUS_RECENT_COMMENTS) -> list[dict]:
@@ -831,9 +837,25 @@ def _recent_approved(queue_rows: list[dict],
 
     Rejected comments are deliberately not counted here -- they were already
     judged bad, and counting them would penalise a novel closer that happens
-    to share a scaffold with something we threw away."""
+    to share a scaffold with something we threw away.
+
+    [P147, 2026-11-29, measured] TEST-HOLD rows are excluded too. A held row
+    (Posted_Status starting TEST_HOLD_PREFIX, written by a run_stage3_5.py
+    --hold wording run) never reaches LinkedIn, and it is a draft for a post
+    the next held run regenerates. By the P146 held run all 100 rows of this
+    window (queue rows 2791-2890) were held drafts on the same eight test posts,
+    so P57, P60, the opener census and the style memory were scoring each run
+    against its own earlier drafts of the SAME posts: 2 of 8 dropped on a P57
+    scaffold "used 2x in recent comments" that no reader ever saw. Production
+    writes no held rows, so this changes nothing there; it makes a held run
+    see the corpus a production run would.
+    STATED AS A PROXY: the prefix stands in for "test draft". It knowingly
+    misses a test row stamped some other way (a hand-written "Skipped:
+    superseded" over a test draft stays counted) and would wrongly drop a
+    production row someone hand-stamped with this exact prefix."""
     approved = [r for r in queue_rows
-                if str(r.get("Reviewer_Decision", "")).strip() == "Approve"]
+                if str(r.get("Reviewer_Decision", "")).strip() == "Approve"
+                and not str(r.get("Posted_Status", "")).strip().startswith(TEST_HOLD_PREFIX)]
     return approved[-recent_n:]
 
 
