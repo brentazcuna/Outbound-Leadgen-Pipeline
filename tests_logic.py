@@ -6783,7 +6783,8 @@ check("P127: live 'Has anyone from the pilot ... yet?' closer hits has_yet_close
 check("P127: live 'How does your Pivot step ...?' closer is NOT has_yet_close",
       "has_yet_close" not in _rs(_P127_PIVOT))
 check("P127: shapes come back in RUN_SHAPE_LABELS order",
-      _rs(_P127_KATE) == ("like_that_open", "has_yet_close"), repr(_rs(_P127_KATE)))
+      _rs(_P127_KATE) == ("like_that_open", "has_yet_close", "that_pivot"),
+      repr(_rs(_P127_KATE)))  # P140: live "That turns ..." is a real that_pivot
 check("P127: 'I love how' and 'I really like that' hit like_that_open",
       "like_that_open" in _rs("I love how the schedule gives each school two visits. "
                               "The plan names them.")
@@ -6911,8 +6912,8 @@ check("P132: 'that seconded' / 'thatsecond' are NOT a that_second_callback (word
       "that_second_callback" not in _rs("The board voted on the motion that seconded it. Done.")
       and "that_second_callback" not in _rs("The plan is set. thatsecond is a typo."))
 check("P132/P133: the P132 shapes precede the P133 shapes, then P134's (label order)",
-      list(_RSL)[-12:-8] == ["unsure_hedge", "that_second_callback",
-                             "agree_open", "persistence_after_end"], list(_RSL)[-12:])
+      list(_RSL)[-13:-9] == ["unsure_hedge", "that_second_callback",
+                             "agree_open", "persistence_after_end"], list(_RSL)[-13:])
 check("P132: the labels exist, describe the construction, and the clause can name them",
       "unsure" in _RSL["unsure_hedge"] and "that second" in _RSL["that_second_callback"]
       and _srs({"unsure_hedge": 1, "that_second_callback": 1})
@@ -7066,9 +7067,9 @@ _T2797 = ("National surveys on teen AI use can disagree because they asked diffe
           "door tried. Have you run into a district whose early answer you'd point others "
           "toward?")
 _BR = "belief_relocation"
-check("P134/P135/P137/P138/P139: belief_relocation is eighth-to-last in label order "
-      "(P135, P137, P138, P139 after it)",
-      list(_RSL)[-8] == _BR, list(_RSL)[-8:])
+check("P134/P135/P137/P138/P139/P140: belief_relocation is ninth-to-last in label order "
+      "(P135, P137, P138, P139, P140 after it)",
+      list(_RSL)[-9] == _BR, list(_RSL)[-9:])
 check("P134: live 2792 'I used to hear' and 2795 'I'd mostly filed' fire belief_relocation",
       _BR in _rs(_T2792) and _BR in _rs(_T2795), (_rs(_T2792), _rs(_T2795)))
 check("P134: live 2793, 2794 ('used to follow'), 2796, 2797 do NOT fire belief_relocation",
@@ -7178,9 +7179,9 @@ check("P135: the spread steer is negative, quotes nothing (P61) and avoids thesi
       and not _p129_quoted(_gen217.AFTER_FOCUS_SPREAD_STEER)
       and not _TVR133.search(_gen217.AFTER_FOCUS_SPREAD_STEER)
       and not _TVR133.search(_SP135))
-check("P135/P137/P138/P139: absent_audience is seventh-to-last in label order "
-      "(P137's, P138's and P139's after it)",
-      list(_RSL)[-7] == _AA, list(_RSL)[-7:])
+check("P135/P137/P138/P139/P140: absent_audience is eighth-to-last in label order "
+      "(P137's, P138's, P139's and P140's after it)",
+      list(_RSL)[-8] == _AA, list(_RSL)[-8:])
 check("P135: live 2798, 2801, 2803 fire absent_audience",
       all(_AA in _rs(t) for t in (_T2798, _T2801, _T2803)),
       [_rs(t) for t in (_T2798, _T2801, _T2803)])
@@ -7366,9 +7367,9 @@ _L137 = {
     2818: "Your first podcast interview, and Brian walked it all the way through the AI Building journey and the mindsets behind the Innovative Solutions work. Nice to see Ernie Molina and Lauren Owens get credit for saying yes to the crazy ideas back when they were still crazy. Well earned.",
     2819: "Do the teachers who see that homework the next morning ever show up in surveys like these? When an access gap opens, we tend to answer it with a device policy or a new login for every kid. On your question of whose job it is, the people grading the work may have the clearest read. A special ed teacher can often tell which students had AI walk them through a step and which ones turned in an answer with nothing underneath it. That's the kid who gets a second explanation in class while the national surveys are still disagreeing with each other.",
 }
-check("P137/P138/P139: role_vignette follows absent_audience in label order "
-      "(P138's and P139's after it)",
-      list(_RSL)[-6] == _RV and list(_RSL)[-7] == "absent_audience", list(_RSL)[-7:])
+check("P137/P138/P139/P140: role_vignette follows absent_audience in label order "
+      "(P138's, P139's and P140's after it)",
+      list(_RSL)[-7] == _RV and list(_RSL)[-8] == "absent_audience", list(_RSL)[-8:])
 check("P137: live 2812, 2813, 2814, 2819 fire role_vignette",
       all(_RV in _rs(_L137[q]) for q in (2812, 2813, 2814, 2819)),
       [_rs(_L137[q]) for q in (2812, 2813, 2814, 2819)])
@@ -7500,9 +7501,9 @@ _L138 = {
 _EARLY138 = (_T2779, _T2781, _T2783, _T2784, _T2786, _T2787, _T2788, _T2789, _T2790,
              _T2791, _T2792, _T2793, _T2794, _T2795, _T2796, _T2797, _T2798, _T2799,
              _T2800, _T2801, _T2802, _T2803, _T2804)
-check("P138/P139: label order has role_vignette, stance_pivot, hope_close just before "
-      "the P139 shapes",
-      list(_RSL)[-6:-3] == [_RV, _SP, _HC], list(_RSL)[-6:])
+check("P138/P139/P140: label order has role_vignette, stance_pivot, hope_close just "
+      "before the P139 shapes",
+      list(_RSL)[-7:-4] == [_RV, _SP, _HC], list(_RSL)[-7:])
 check("P138: live 2822, 2825, 2827 fire stance_pivot",
       all(_SP in _rs(_L138[q]) for q in (2822, 2825, 2827)),
       [_rs(_L138[q]) for q in (2822, 2825, 2827)])
@@ -7643,13 +7644,14 @@ _TT = "tends_to"
 _L139 = dict(zip(range(2828, 2836), __import__("json").loads(r'''
 ["I'm unsure how much of what these kindergarten teachers did this week could ever fit into a story. A tidy account of what works travels well because it's one method and one ending, which is easy for a school board member or a parent to retell. Several ways and several chances for the same child is harder to say in a sentence, so it tends to reach people outside the room as \"they're great teachers\" instead of as what they did. That shorthand credits personality and drops the part where they make it work.", "Thanks for framing readiness around knowing your own weak spots first. When a college finds a vulnerability before the accreditor does, the fix can happen while students are still in the program that needs it. Found during a visit, the same gap tends to get patched to close the finding. By then a cohort or two has already moved through. Which vulnerabilities do the colleges you walk with usually catch on their own first?", "Principals with calendars full of coverage and discipline might come to co-planning later than their teachers do. Having them at the table is a big part of what makes this work different, though. A principal who has planned a unit's language goals alongside a Multilingual Specialist walks into that classroom already knowing what the lesson is trying to do for multilingual students, so the conversation afterward starts from the plan. That asks for real hours from principals in a season that rarely has spare ones. Those hours seem like some of the best spent in the whole effort.", "Three meetings in, and the High School AI Pilot is still getting real time on the agenda next to the new Copilot and Canva Code demos. The lessons learned from that pilot could matter as much to the high school teachers who start after it ends as they do to this committee. Maybe more, if they stay in the pilot teachers' own words. What are those teachers saying they'd pass along first to colleagues who come after them?", "Keeping it to one learning target and a few anonymized responses means a team can calibrate in the first ten minutes and still have time left to pivot. The plan for checking whether the move helped can stay small too. An exit slip written against that same target at the end of the next lesson could carry the check. Then the next PLC opens with fresh responses from the same students rather than a new pile to sort.", "Will the leaders in your Saturday breakout be working with their own schools' student data? What reaches their teachers and counselors back home tends to arrive as a few slides or a quick recap, and a shared vision gets built from whatever form it arrives in. I've been thinking about how leaders who meet in Orlando could keep trading what they're trying with each other, and how the school teams putting it to work could see each other's attempts without another meeting on the calendar. What have past attendees told you helped them bring this home to their staff?", "A first podcast interview, and you used the post to thank Ernie Molina and everyone else who said yes to the crazy ideas along the way. Those early yeses built a lot. Well deserved spotlight for the Innovative Solutions team and the AI Building work.", "I go back and forth on whether the gap you describe shows up at home or the next morning in class. Homework that comes back polished tells a teacher very little about whether the student understood it or the tool did. Sorting that out kid by kid means extra conferring time, quick oral checks, and tasks rebuilt so the thinking happens in the room. Those are real hours from teachers already stretched thin, which makes your whose-job question a practical one. In your own classes, who has ended up carrying it so far?"]
 ''')))
-check("P139: label order ends hope_close, cost_hours, reach_as, tends_to",
-      list(_RSL)[-4:] == [_HC, _CH, _RA, _TT], list(_RSL)[-4:])
+check("P139/P140: label order has hope_close, cost_hours, reach_as, tends_to just "
+      "before the P140 shape",
+      list(_RSL)[-5:-1] == [_HC, _CH, _RA, _TT], list(_RSL)[-5:])
 check("P139: live 2828-2835 report exactly the measured shapes",
       [_rs(_L139[q]) for q in range(2828, 2836)] == [
           ("unsure_hedge", _RA, _TT),
           ("which_superlative_close", _TT),
-          (_CH,),
+          (_CH, "that_pivot"),  # P140: "That asks for real hours" is a real that_pivot
           ("persistence_after_end",),
           ("gerund_subject_open",),
           ("norm_contrast_open", _RA, _TT),
@@ -7784,6 +7786,181 @@ try:
           _p129_users[0][-600:] if _p129_users else "")
 finally:
     _gen217.complete_json = _o_p139
+
+# [P140, 2026-11-29, measured] Two findings from the P139 held run (2836-2841).
+# (a) that_pivot: a later sentence opening "That puts/makes/could ..." that uses
+# the sentence before as its subject. 2837, 2838, 2839 all carried it, and the
+# earlier corpus has it on 2809, 2813, 2797 (twice in EARLY) and 2830.
+# (b) family 0 went UNPREVENTED at 3x: the FULL-families clause used the
+# projected allowance (3 of 8) while two drops realized 6 (allowance 2). The
+# clause now gets one drop of slack via nudge_allowance; the gate keeps the
+# real allowance.
+_TP = "that_pivot"
+_L140 = dict(zip(range(2836, 2842), __import__("json").loads(r'''
+["You handed kindergarten teachers the crown, coming from middle school yourself. Their more-than-one-chance stance connects for me to the spring hand-off into first grade. These teachers know which kids needed a second or third way in, and that knowledge mostly lives in their heads. If a few notes on what they tried travel with each child, next year's teacher starts from the chances already used and the ones that worked rather than starting the story over.", "A college where one small office writes the whole self-study might only know the vulnerabilities that make it to that office. The people who'd spot a weak point first could be the ones doing routine work, like a registrar checking transcripts or a program chair signing off on syllabi each term. That puts readiness inside checks people already run, which fits your idea of investing in the people who hold the institution together. Who on a campus have you seen catch a weak spot before compliance ever hears about it?", "Half your students are multilingual or recently exited, so making co-planning the everyday home for that lens makes a lot of sense to me. Kate's team has a lot of buildings to cover. That makes the unit plan a team walks out with a big part of how the lens spreads. When the language goal and the reason for each support are written into the plan in the teachers' own words, a grade team across town picks up the thinking along with the materials. Principals reading that plan can see language development sitting inside core instruction right on the page.", "Excel and Copilot drafting the PLC starter conversation puts a first read of the data on the table before the team sits down. That could move the time a PLC spends sorting numbers over to the students those numbers point to, like which kids get pulled for a reteach next week. When your committee tried it, what did Copilot surface from the data that pointed to specific students faster than a team would have on its own?", "How much does the Calibrate step have to settle before a team can sort responses with any confidence? Keeping the exit point to one instructional move changes what the team asks of each teacher afterward. Trying one move in the next lesson, then looking back at a few responses, is a load a teacher can carry on a regular Tuesday. A list of five changes would sit in the PLC notes. One move gets an answer to your opening question by the next lesson.", "Your question about whether every student gets the same help from AI at home runs right into the assistive tech conversations special ed teams have every year. Having a tool on the device doesn't mean a student knows how to ask it for what they need, and that difference can go unnoticed by the adults around them for a long time. I'd guess the clearest read comes from the students, by asking them what they typed and what came back. As districts work out who closes that gap, which students would you want to hear from first?"]
+''')))
+check("P140: that_pivot is the last run-shape label",
+      list(_RSL)[-1] == _TP, list(_RSL)[-3:])
+check("P140: live 2836-2841 report exactly the measured shapes",
+      [_rs(_L140[q]) for q in range(2836, 2842)] == [
+          (),
+          ("role_vignette", _TP),
+          ("detail_verdict", _TP),
+          ("condition_lead_close", _TP),
+          ("role_vignette",),
+          ("insider_guess", "hope_close")],
+      [_rs(_L140[q]) for q in range(2836, 2842)])
+check("P140: live 2837, 2838, 2839 fire that_pivot, the other three do not",
+      [q for q, t in _L140.items() if _TP in _rs(t)] == [2837, 2838, 2839])
+_C140 = dict(_C139)
+_C140.update({"L139[%d]" % q: t for q, t in _L139.items()})
+_C140["T2797"] = _T2797
+_C140["KATE"] = _P127_KATE
+check("P140: earlier corpus fires that_pivot only on 2809, 2813, EARLY[15] (2797), 2830, "
+      "_T2797 and KATE",
+      sorted(k for k, t in _C140.items() if _TP in _rs(t))
+      == sorted(["L136[2809]", "L137[2813]", "EARLY[15]", "L139[2830]", "T2797", "KATE"]),
+      sorted(k for k, t in _C140.items() if _TP in _rs(t)))
+check("P140: every listed verb fires that_pivot",
+      all(_TP in _rs("First one here. That %s it." % v)
+          for v in ("puts", "makes", "asks", "could", "would", "can", "might", "may",
+                    "means", "gives", "turns", "moves", "leaves", "lets", "shifts",
+                    "changes", "keeps", "opens", "takes", "will", "should")),
+      [v for v in ("puts", "makes", "asks", "could", "would", "can", "might", "may",
+                   "means", "gives", "turns", "moves", "leaves", "lets", "shifts",
+                   "changes", "keeps", "opens", "takes", "will", "should")
+       if _TP not in _rs("First one here. That %s it." % v)])
+check("P140: an 'And' or 'So' lead still fires that_pivot",
+      _TP in _rs("First one here. And that puts it on the table.")
+      and _TP in _rs("First one here. So that makes sense."))
+# Misses, pinned (the PROXY note in mechanical_checks.py).
+check("P140: that_pivot knowingly misses 'This puts', 'Which means', 'It makes', copulas "
+      "and unlisted verbs",
+      all(_TP not in _rs("First one here. " + s) for s in (
+          "This puts it on the table.", "Which means more time.", "It makes sense.",
+          "That is the point.", "That was the point.", "That's the point.",
+          "That matters a lot.", "That sounds right.")))
+check("P140: the first sentence is excluded (a first-sentence pivot does not fire)",
+      _TP not in _rs("That puts it on the table. Then nothing."))
+check("P140: anchored to the sentence start ('They said that makes sense.' does not fire)",
+      _TP not in _rs("First one here. They said that makes sense."))
+check("P140: a determiner 'That plan works' does not fire; 'That can of worms' misfires "
+      "(pinned)",
+      _TP not in _rs("First one here. That plan works for us.")
+      and _TP in _rs("First one here. That can of worms stays shut."))
+check("P140: whole words only ('That makeshift', 'That cannot') do NOT fire",
+      _TP not in _rs("First one here. That makeshift plan held.")
+      and _TP not in _rs("First one here. That cannot hold."))
+check("P140: that_pivot is reported once per comment however often it recurs",
+      _rs("First one here. That puts it there. That makes it stick. That could last.")
+      .count(_TP) == 1)
+check("P140: label describes the construction negatively, has no thesis words, and the "
+      "clause can name it",
+      "instead of naming the thing" in _RSL[_TP]
+      and not _TVR133.search(_RSL[_TP])
+      and _srs({_TP: 1}) == [_TP] and _srs({_TP: 0}) == [],
+      _RSL[_TP])
+_o_p140 = _gen217.complete_json
+try:
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p140-a"), 2, {}, {}, 10 ** 6, [],
+                          run_shape_counts={_TP: 1})
+    check("P140 wiring: a used that_pivot is named in the first prompt",
+          bool(_p129_users) and "CONSTRUCTIONS ALREADY USED" in _p129_users[0]
+          and _RSL[_TP] in _p129_users[0],
+          _p129_users[0][-600:] if _p129_users else "")
+    _p129_users.clear()
+    _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+    _gen217._generate_one("GENSYS", _srow("https://x/p140-b"), 2, {}, {}, 10 ** 6, [],
+                          run_shape_counts={_TP: 0})
+    check("P140 wiring: an unused that_pivot is NOT named in the first prompt",
+          bool(_p129_users) and _RSL[_TP] not in _p129_users[0],
+          _p129_users[0][-600:] if _p129_users else "")
+    # (b) The FULL-families clause takes min(allowance, nudge_allowance).
+    _FC140 = "CLOSER FAMILIES ALREADY FULL this run [P59]"
+    def _p140_clause(fc, allowance, **kw):
+        _p129_users.clear()
+        _gen217.complete_json = _p129_cj([dict(_p129_ok)])
+        _gen217._generate_one("GENSYS", _srow("https://x/p140-fam"), 2, {}, fc,
+                              allowance, [], **kw)
+        u = _p129_users[0] if _p129_users else ""
+        return u[u.find(_FC140):u.find(_FC140) + 200] if _FC140 in u else ""
+    check("P140 slack: family 0 at 2 against allowance 3 is named full when "
+          "nudge_allowance is 2",
+          "family 0" in _p140_clause({0: 2}, 3, nudge_allowance=2),
+          _p140_clause({0: 2}, 3, nudge_allowance=2))
+    check("P140 slack: with no nudge_allowance the same counts name nothing (pre-P140 "
+          "behaviour)",
+          _p140_clause({0: 2}, 3) == "", _p140_clause({0: 2}, 3))
+    check("P140 slack: min never loosens (allowance 2, nudge 3, family 0 at 2 is named)",
+          "family 0" in _p140_clause({0: 2}, 2, nudge_allowance=3),
+          _p140_clause({0: 2}, 2, nudge_allowance=3))
+    check("P140 slack: one under the nudge allowance is not named (family 0 at 1, nudge 2)",
+          _p140_clause({0: 1}, 3, nudge_allowance=2) == "",
+          _p140_clause({0: 1}, 3, nudge_allowance=2))
+    # The gate keeps the real allowance: the retro-block count reads `allowance`.
+    def _p140_retro(fc, allowance, **kw):
+        _p129_users.clear()
+        _gen217.complete_json = _p129_cj([dict(_p129_ok, closer_move=0)] * 3)
+        return _gen217._generate_one("GENSYS", _srow("https://x/p140-retro"), 2, {}, fc,
+                                     allowance, [], **kw)[5]
+    check("P140 slack: the hard/retro budget keeps the real allowance (family 0 at 3: "
+          "allowance 3 + nudge 2 counts no retro block, allowance 2 does)",
+          _p140_retro({0: 3}, 3, nudge_allowance=2) == 0
+          and _p140_retro({0: 3}, 2) >= 1,
+          (_p140_retro({0: 3}, 3, nudge_allowance=2), _p140_retro({0: 3}, 2)))
+    # The budget's failure text reaches the retry prompt only when another check
+    # fails the same attempt (budget.ok is not in hard_ok, P101). It must use the
+    # real allowance: family 0 at 2 is inside allowance 3 even with nudge 2.
+    _P59T = "P59 closer family 0 already used"
+    def _p140_retry(fc, allowance, **kw):
+        _p129_users.clear()
+        _gen217.complete_json = _p129_cj([{"comment": _P56_BAD, "closer_move": 0},
+                                          {"comment": _P56_GOOD, "closer_move": 0}])
+        _gen217._generate_one("GENSYS", _srow("https://x/p140-retry"), 2, {}, fc,
+                              allowance, [], **kw)
+        return _p129_users[1] if len(_p129_users) > 1 else ""
+    check("P140 slack: the budget text in the retry prompt keeps the real allowance "
+          "(family 0 at 2: allowance 3 + nudge 2 sends none, allowance 2 sends it)",
+          _P59T not in _p140_retry({0: 2}, 3, nudge_allowance=2)
+          and _P59T in _p140_retry({0: 2}, 2),
+          (_P59T in _p140_retry({0: 2}, 3, nudge_allowance=2), _P59T in _p140_retry({0: 2}, 2)))
+finally:
+    _gen217.complete_json = _o_p140
+# Loop wiring: generate_comments threads nudge_allowance = allowance of a batch
+# one row smaller, and still runs an older fake without the parameter.
+_o_p140g = _gen217._generate_one
+try:
+    _p140_seen = []
+    def _p140_fake(system, row, max_cycles, closer_counts, family_counts, allowance,
+                   recent_families, *a, nudge_allowance=None, **kw):
+        _p140_seen.append((allowance, nudge_allowance))
+        return (None, "fake drop", [], None, None, 0, False)
+    _gen217._generate_one = _p140_fake
+    _p140_cfg = _NS2(regen_max_cycles=2, stance_critique_enabled=False)
+    _gen217.generate_comments([_srow("https://x/p140-l%d" % k) for k in range(8)], _p140_cfg)
+    _fa140 = _gen217.family_allowance
+    check("P140 loop: each row gets nudge_allowance = family_allowance(projected - 1)",
+          _p140_seen == [(_fa140(8 - i), _fa140(7 - i)) for i in range(8)], _p140_seen)
+    # 8 rows cannot tell one drop of slack from two (fa(7) == fa(6) == 2); 13 can
+    # (fa(10) = 4, fa(9) = 3 at i = 2).
+    _p140_seen.clear()
+    _gen217.generate_comments([_srow("https://x/p140-m%d" % k) for k in range(13)], _p140_cfg)
+    check("P140 loop: exactly one drop of slack on a 13-row batch",
+          _p140_seen == [(_fa140(13 - i), _fa140(12 - i)) for i in range(13)]
+          and _p140_seen[2] == (_fa140(11), 4) and _fa140(9) == 3, _p140_seen)
+    _p140_old = []
+    def _p140_fake_old(system, row, max_cycles, closer_counts, family_counts, allowance,
+                       recent_families, *a, **kw):
+        _p140_old.append("nudge_allowance" in kw)
+        return (None, "fake drop", [], None, None, 0, False)
+    _gen217._generate_one = _p140_fake_old
+    _gen217.generate_comments([_srow("https://x/p140-o%d" % k) for k in range(2)], _p140_cfg)
+    check("P140 loop: an older callable without the parameter still runs and is not sent it",
+          _p140_old == [False, False], _p140_old)
+finally:
+    _gen217._generate_one = _o_p140g
 
 # 3. Report-only on first cycle -- the flag is the whole switch, so pin it.
 check("P60: semantic check ships REPORT-ONLY (flip is one constant)",

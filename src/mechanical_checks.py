@@ -1281,6 +1281,29 @@ _RUN_SHAPE_REACH_AS_RE = re.compile(
 # "to" only). It overlaps norm_contrast_open when the hedge sits in
 # a non-question first or second sentence (both fire). All pinned.
 _RUN_SHAPE_TENDS_RE = re.compile(r"\b(?:tends?|tended)\s+to\b")
+# [P140, 2026-11-29, measured] The P139 held run (QIDs 2836-2841) moved the
+# repetition onto a consequence pivot: a later sentence that opens with "That"
+# plus a verb and points back at the sentence before ("That puts readiness
+# inside checks people already run", 2837; "That makes the unit plan a team
+# walks out with a big part of how the lens spreads", 2838; "That could move
+# the time a PLC spends sorting numbers over to the students", 2839), already
+# seen earlier ("That asks for real hours", 2830; "That puts more weight",
+# 2813; "That makes your whose-job question harder", 2797). Nudge + report
+# only, never a gate.
+# PROXY, stated as a proxy: that_pivot approximates "a sentence whose subject
+# is the previous sentence, pointed at with 'That'". It fires when a sentence
+# after the first opens with "That" (optionally after "And" / "So") followed
+# by one listed verb or modal. It knowingly misses other pointers ("This puts",
+# "Which means", "It makes"), copulas ("That is", "That was", "That's"), verbs
+# not in the list ("That matters", "That sounds"), and a pivot in the first
+# sentence; it does not fire on a determiner before a noun ("That plan works");
+# it misfires on a determiner before a listed word used as a noun ("That can
+# of worms stays shut"). Whole words only: "That makeshift plan" and "That
+# cannot" do not fire. All pinned.
+_RUN_SHAPE_THAT_PIVOT_RE = re.compile(
+    r"^(?:(?:and|so)\s+)?that\s+(?:puts|makes|asks|could|would|can|might|may|"
+    r"means|gives|turns|moves|leaves|lets|shifts|changes|keeps|opens|takes|"
+    r"will|should)\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1347,6 +1370,9 @@ RUN_SHAPE_LABELS = {
                  'version of itself ("reaches X as ...", "tends to arrive as '
                  '...")'),
     "tends_to": ('a "tends to" / "tend to" hedge about how things usually go'),
+    "that_pivot": ('a later sentence that opens with "That" plus a verb ("That '
+                   'puts ...", "That makes ...", "That could ...") and uses the '
+                   'sentence before as its subject instead of naming the thing'),
 }
 
 
@@ -1441,6 +1467,10 @@ def run_shapes(text: str) -> tuple[str, ...]:
         out.append("reach_as")
     if _RUN_SHAPE_TENDS_RE.search(body):
         out.append("tends_to")
+    for sent in sents[1:]:
+        if _RUN_SHAPE_THAT_PIVOT_RE.search(sent.strip().lower()):
+            out.append("that_pivot")
+            break
     return tuple(out)
 
 
