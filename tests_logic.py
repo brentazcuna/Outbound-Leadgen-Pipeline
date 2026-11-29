@@ -6348,6 +6348,55 @@ check("P147: the window is the last 100 NON-held approved rows (held rows do not
       and _p147_win[0]["Queue_ID"] == "N5" and _p147_win[-1]["Queue_ID"] == "N104",
       f"len={len(_p147_win)} first={_p147_win[0].get('Queue_ID') if _p147_win else None}")
 
+# [P148] LEGACY test stamps (hand-written before --hold existed) are excluded
+# too: the P147 held run still dropped a draft on P57 "used 2x", both uses being
+# old "Skipped: superseded (P12x regen test <date>)" drafts of the same post.
+_P148_LEGACY = ["Skipped: superseded (P122 regen test 2026-11-20)",
+                "Skipped: superseded (P129 regen test 2026-11-24)",
+                "Skipped: superseded (P131 held retest 2026-11-25)"]
+_p148_legacy = [_p147_row(f"L{i}", _p147_dup, st) for i, st in enumerate(_P148_LEGACY)]
+check("P148: each legacy test stamp (regen test / held retest) is excluded from _recent_approved",
+      all(_gen._recent_approved([r]) == [] for r in _p148_legacy),
+      str([r["Posted_Status"] for r in _p148_legacy if _gen._recent_approved([r])]))
+check("P148: legacy test rows feed no closer count, no template text, no opener count",
+      _gen._closer_counts(_p148_legacy) == {} and _gen._closer_texts(_p148_legacy) == []
+      and _gen._opener_counts(_p148_legacy) == {},
+      str((_gen._closer_counts(_p148_legacy), _gen._opener_counts(_p148_legacy))))
+check("P148: a legacy stamp with surrounding whitespace is still excluded",
+      _gen._recent_approved([_p147_row("LW", _p147_dup, "  " + _P148_LEGACY[0] + " ")]) == [])
+_p148_real = [_p147_row("R1", _p147_dup, "Skipped: superseded (manual reset)"),
+              _p147_row("R2", _p147_dup, "Skipped: superseded (P78 sweep)"),
+              _p147_row("R3", _p147_dup, "Skipped: superseded (regen test, no P number)"),
+              _p147_row("R4", _p147_dup, "Skipped: superseded (P122 regenerated 2026-11-20)"),
+              _p147_row("R5", _p147_dup, "Note: Skipped: superseded (P122 regen test 2026-11-20)")]
+check("P148: real resets and near-miss stamps are still counted (P number + exact test phrase, anchored)",
+      [r["Queue_ID"] for r in _gen._recent_approved(_p148_real)] == ["R1", "R2", "R3", "R4", "R5"],
+      str([r["Queue_ID"] for r in _gen._recent_approved(_p148_real)]))
+check("P148: 'regen tests' / 'held retesting' do not match (whole phrase, word boundary)",
+      _gen._recent_approved([_p147_row("WB1", _p147_dup, "Skipped: superseded (P122 regen tests)"),
+                             _p147_row("WB2", _p147_dup, "Skipped: superseded (P131 held retesting)")])
+      .__len__() == 2)
+_p148_pub = [_p147_row("E1", _p147_dup, _P148_LEGACY[0]),
+             _p147_row("E2", _p147_dup, _P147_HOLD),
+             _p147_row("E3", _p147_dup, _P148_LEGACY[2])]
+_p148_pub[0]["Posted_Comment_ID"] = "7400000000000000001"
+_p148_pub[1]["Posted_At"] = "2026-11-20 10:15:00"
+_p148_pub[2]["Posted_At"] = "  "
+check("P148: a test-stamped row WITH posting evidence (comment id or Posted_At) is still counted",
+      [r["Queue_ID"] for r in _gen._recent_approved(_p148_pub)] == ["E1", "E2"],
+      str([r["Queue_ID"] for r in _gen._recent_approved(_p148_pub)]))
+check("P148: _is_test_draft tolerates missing / None fields (a bare row is not a test draft)",
+      _gen._is_test_draft({}) is False
+      and _gen._is_test_draft({"Posted_Status": None, "Posted_At": None}) is False)
+_p148_mix = ([_p147_row(f"M{i}", f"Comment {i}.") for i in range(103)]
+             + [_p147_row(f"LX{i}", f"Legacy {i}.", _P148_LEGACY[i % 3]) for i in range(62)]
+             + [_p147_row(f"HY{i}", f"Held {i}.", _P147_HOLD) for i in range(30)])
+_p148_win = _gen._recent_approved(_p148_mix)
+check("P148: the window is the last 100 NON-test rows (legacy and held rows use no slots)",
+      len(_p148_win) == _gen.CLOSER_CENSUS_RECENT_COMMENTS
+      and _p148_win[0]["Queue_ID"] == "M3" and _p148_win[-1]["Queue_ID"] == "M102",
+      f"len={len(_p148_win)} first={_p148_win[0].get('Queue_ID') if _p148_win else None}")
+
 # 8. Column-position guard. Scored Posts W/X and the queue's U/V/X are written
 #    by hardcoded letter across generation.py, queue_sync.py and poster.py, so
 #    an INSERT (rather than an append) silently corrupts live state.

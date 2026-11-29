@@ -809,6 +809,28 @@ CLOSER_CENSUS_RECENT_COMMENTS = 100
 # drift apart.
 TEST_HOLD_PREFIX = "Skipped: test hold"
 
+# [P148, 2026-11-29, measured] The stamp earlier wording-test sessions wrote by
+# hand BEFORE --hold existed: "Skipped: superseded (P122 regen test <date>)",
+# "... (P131 held retest <date>)". Measured over queue rows 2200-2885 these are
+# the ONLY two test forms (P122-P129 "regen test", P131 "held retest", 67 rows);
+# every other "Skipped: superseded (...)" is a real reset and stays counted.
+LEGACY_TEST_STAMP_RE = re.compile(
+    r"^Skipped: superseded \(P\d+ (?:regen test|held retest)\b")
+
+
+def _is_test_draft(r: dict) -> bool:
+    """PURE [P147/P148]: True when a queue row is a wording-test draft that never
+    reached LinkedIn: a --hold stamp (TEST_HOLD_PREFIX) or a legacy hand-written
+    test stamp (LEGACY_TEST_STAMP_RE). A row with ANY posting evidence
+    (Posted_At or Posted_Comment_ID non-blank) is never a test draft, whatever
+    its status says: a public comment always counts toward the census, the same
+    union rule the cap ledger uses (status and evidence, never status alone)."""
+    if (str(r.get("Posted_At", "") or "").strip()
+            or str(r.get("Posted_Comment_ID", "") or "").strip()):
+        return False
+    status = str(r.get("Posted_Status", "") or "").strip()
+    return status.startswith(TEST_HOLD_PREFIX) or bool(LEGACY_TEST_STAMP_RE.match(status))
+
 
 def _recent_approved(queue_rows: list[dict],
                      recent_n: int = CLOSER_CENSUS_RECENT_COMMENTS) -> list[dict]:
@@ -852,10 +874,22 @@ def _recent_approved(queue_rows: list[dict],
     STATED AS A PROXY: the prefix stands in for "test draft". It knowingly
     misses a test row stamped some other way (a hand-written "Skipped:
     superseded" over a test draft stays counted) and would wrongly drop a
-    production row someone hand-stamped with this exact prefix."""
+    production row someone hand-stamped with this exact prefix.
+
+    [P148, 2026-11-29, measured] ...and the LEGACY test stamps too
+    (LEGACY_TEST_STAMP_RE). After P147 the P147 held run still dropped a draft
+    on a P57 scaffold "used 2x": both uses were pre-hold test drafts of the same
+    post, stamped "Skipped: superseded (P12x regen test <date>)". 62 of the 100
+    window rows carried those stamps. A row with posting evidence is never
+    excluded (see _is_test_draft).
+    STATED AS A PROXY: the regex stands in for "a session's own test draft". It
+    knowingly misses a test draft stamped in any other wording, and it trusts
+    that no real reset was ever written as "P<n> regen test" / "P<n> held
+    retest"; a real reset in other words ("manual reset", "P78 sweep") stays
+    counted."""
     approved = [r for r in queue_rows
                 if str(r.get("Reviewer_Decision", "")).strip() == "Approve"
-                and not str(r.get("Posted_Status", "")).strip().startswith(TEST_HOLD_PREFIX)]
+                and not _is_test_draft(r)]
     return approved[-recent_n:]
 
 
