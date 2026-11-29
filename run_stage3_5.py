@@ -110,7 +110,7 @@ def parse_hold(argv: list[str]) -> str:
     stamped at append time, so the hourly poster never sees the row unheld."""
     if "--hold" not in argv:
         return ""
-    return f"Skipped: test hold (no post) {date.today().isoformat()}"
+    return f"{generation.TEST_HOLD_PREFIX} (no post) {date.today().isoformat()}"
 
 
 def main() -> int:

@@ -6312,6 +6312,42 @@ check("P76: a row with an empty Generated_Comment contributes no _closer_texts e
       len(_gen._closer_texts([{"Reviewer_Decision": "Approve", "Queue_ID": "E1",
                                "Generated_Comment": ""}])) == 0)
 
+# [P147] TEST-HOLD rows never enter the census. By the P146 held run all 100
+# rows of the window were held drafts of the same eight test posts, so the run
+# was scored against its own earlier drafts (2 of 8 dropped on P57 "used 2x").
+_P147_HOLD = _gen.TEST_HOLD_PREFIX + " (no post) 2026-11-29"
+_p147_dup = "Walk into the building. What holds past October?"
+def _p147_row(qid, text, status=""):
+    return {"Reviewer_Decision": "Approve", "Queue_ID": qid,
+            "Generated_Comment": text, "Posted_Status": status}
+_p147_held = [_p147_row(f"H{i}", _p147_dup, _P147_HOLD) for i in range(3)]
+check("P147: TEST_HOLD_PREFIX is the stamp run_stage3_5 writes ('Skipped: test hold')",
+      _gen.TEST_HOLD_PREFIX == "Skipped: test hold"
+      and _gen.TEST_HOLD_PREFIX.startswith(_gen.HOLD_PREFIX))
+check("P147: held Approve rows are excluded from _recent_approved",
+      _gen._recent_approved(_p147_held) == [], str(_gen._recent_approved(_p147_held)))
+check("P147: held rows feed no closer count, no template text, no opener count",
+      _gen._closer_counts(_p147_held) == {} and _gen._closer_texts(_p147_held) == []
+      and _gen._opener_counts(_p147_held) == {},
+      str((_gen._closer_counts(_p147_held), _gen._opener_counts(_p147_held))))
+check("P147: the same rows UNHELD are still counted (the exclusion is the stamp, not the text)",
+      _gen._closer_counts([dict(r, Posted_Status="") for r in _p147_held]).get("walk into") == 3)
+check("P147: a held row with surrounding whitespace is still excluded",
+      _gen._recent_approved([_p147_row("W1", _p147_dup, "  " + _P147_HOLD + " ")]) == [])
+_p147_other = [_p147_row("S1", _p147_dup, "Skipped: superseded (manual reset)"),
+               _p147_row("P1", _p147_dup, "Posted"),
+               _p147_row("B1", _p147_dup, "")]
+check("P147: non-hold Skipped, Posted and blank rows are all still counted",
+      [r["Queue_ID"] for r in _gen._recent_approved(_p147_other)] == ["S1", "P1", "B1"],
+      str([r["Queue_ID"] for r in _gen._recent_approved(_p147_other)]))
+_p147_mix = ([_p147_row(f"N{i}", f"Comment {i}.") for i in range(105)]
+             + [_p147_row(f"HX{i}", f"Held {i}.", _P147_HOLD) for i in range(50)])
+_p147_win = _gen._recent_approved(_p147_mix)
+check("P147: the window is the last 100 NON-held approved rows (held rows do not use up slots)",
+      len(_p147_win) == _gen.CLOSER_CENSUS_RECENT_COMMENTS
+      and _p147_win[0]["Queue_ID"] == "N5" and _p147_win[-1]["Queue_ID"] == "N104",
+      f"len={len(_p147_win)} first={_p147_win[0].get('Queue_ID') if _p147_win else None}")
+
 # 8. Column-position guard. Scored Posts W/X and the queue's U/V/X are written
 #    by hardcoded letter across generation.py, queue_sync.py and poster.py, so
 #    an INSERT (rather than an append) silently corrupts live state.
