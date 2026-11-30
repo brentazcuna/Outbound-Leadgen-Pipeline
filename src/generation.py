@@ -572,12 +572,25 @@ AFTER_FOCUS_TRANSFER_STEER = (
     "to another group or carried into another setting; another comment is "
     "assigned that.")
 
+# [P157, 2026-11-30, measured] 4 of 6 comments in the P156 held run
+# 46382356668 (2951, 2952, 2953, 2956; four different foci) set the people
+# doing the work against a written record of it and said they know first. The
+# verifier flagged it. It is not tied to one focus, so like P137 and P149 the
+# steer goes on EVERY focus. Negative, no quotes (P61), names no record type
+# (P68: no document, plan or survey words to import), no thesis words.
+# Report half: run shape before_the_record (mechanical_checks).
+AFTER_FOCUS_RECORD_STEER = (
+    " Do not make the point that the people doing the work know something "
+    "before, or better than, any written record or measure of it.")
+
 
 def after_focus_clause(focus: tuple[str, str] | None) -> str:
     """PURE. [P133] The prompt clause for one focus; empty when none assigned.
     Every focus except durability carries the negative steer off persistence.
     [P156] Every focus except spread carries the negative steer off handing the
-    work on to another group or setting (that move is spread's own point)."""
+    work on to another group or setting (that move is spread's own point).
+    [P157] Every focus carries the negative steer off the people doing the work
+    knowing before, or better than, a written record of it."""
     if not focus:
         return ""
     steer = "" if focus[0] == "durability" else AFTER_FOCUS_STEER
@@ -585,6 +598,7 @@ def after_focus_clause(focus: tuple[str, str] | None) -> str:
         steer += AFTER_FOCUS_SPREAD_STEER
     else:
         steer += AFTER_FOCUS_TRANSFER_STEER
+    steer += AFTER_FOCUS_RECORD_STEER
     steer += AFTER_FOCUS_SCENE_STEER + AFTER_FOCUS_PAREN_STEER
     return AFTER_FOCUS_CLAUSE.format(desc=focus[1], steer=steer)
 
