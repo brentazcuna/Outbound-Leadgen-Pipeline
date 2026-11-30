@@ -1491,6 +1491,27 @@ _RUN_SHAPE_QUESTION_CALLBACK_RE = re.compile(
 # "(grades 3-5)"), nested parentheses and an unclosed "(", and it misfires on
 # a three-word date or title in parentheses ("(Dec 12, 2026)"). All pinned.
 _RUN_SHAPE_PAREN_RE = re.compile(r"\((?:[^()\s]+\s+){2,}[^()\s]+\s*\)")
+# [P154, 2026-11-30, measured] The P153 held run (46310740420, QIDs 2927-2934)
+# named a moment or step as the place the real thing happens in 3 of 8
+# comments (2927 "it's where a lot of a kindergarten day gets spent", 2931
+# "That return trip seems like where Pivot pays off", 2932 "That moment is
+# where every student being known turns into ..."), up from 3 of 176 (2%) in
+# the earlier held-run corpus (2713, 2759, 2846). No shape counted it, so the
+# nudge could not name it. A run-shape nudge only, never a gate.
+# PROXY, stated as a proxy: where_payoff approximates "the sentence locates the
+# payoff instead of stating it". It fires on a non-question sentence holding
+# is / was / 's / seem(s|ed) like / feel(s) like / look(s) like / become(s) /
+# became, at most one adverb (exactly, usually, often, probably, really, also,
+# likely, just, still), then the whole word "where", not followed by "to". It
+# knowingly misses "where" behind two or more words ("is the place where",
+# "is right where"), "is when", and the frame inside a question. It misfires
+# on a literal location ("The library is where kids go after lunch"). All
+# pinned.
+_RUN_SHAPE_WHERE_PAYOFF_RE = re.compile(
+    r"\b(?:is|was|['\u2019]s|seems?\s+like|seemed\s+like|feels?\s+like|looks?\s+like"
+    r"|becomes?|became)\s+"
+    r"(?:(?:exactly|usually|often|probably|really|also|likely|just|still)\s+)?"
+    r"where\b(?!\s+to\b)")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1580,6 +1601,9 @@ RUN_SHAPE_LABELS = {
     "paren_aside": ('setting an example or aside inside parentheses in the middle '
                     'of a sentence instead of giving that detail a sentence of its '
                     'own'),
+    "where_payoff": ('naming a moment or step as the place the real thing happens '
+                     '("that X is where ...", "it\'s where ...", "seems like where '
+                     '...") instead of saying what actually happens there'),
 }
 
 
@@ -1699,6 +1723,11 @@ def run_shapes(text: str) -> tuple[str, ...]:
             break
     if _RUN_SHAPE_PAREN_RE.search(body):
         out.append("paren_aside")
+    for sent in sents:
+        low = sent.strip().lower()
+        if not low.endswith("?") and _RUN_SHAPE_WHERE_PAYOFF_RE.search(low):
+            out.append("where_payoff")
+            break
     return tuple(out)
 
 
