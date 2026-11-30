@@ -1573,6 +1573,47 @@ _RUN_SHAPE_CARRY_INTO_RE = re.compile(
     r"(?!\s+(?:account|consideration|focus|question|play|being|view)\b)"
     r"|\bpass(?:es|ed|ing)?\s+(?:(?:it|that|them|this)\s+)?along\b"
     r"|\breach(?:es|ed|ing)?\s+the\s+next\b")
+# [P157, 2026-11-30, measured] The P156 held run (46382356668) set the people
+# doing the work against a record of it in 4 of 6 comments: 2951 "no program
+# can hand her that judgment", 2952 "well before any document reflects it",
+# 2953 "long before it shows up in a strategic plan", 2956 "A national survey
+# shows ... The homework on a teacher's desk shows ...". The verifier flagged
+# the repeat. Earlier held runs made it 9 times in 222 (2723, 2741, 2756, 2793,
+# 2813, 2829, 2923, 2944, 2948). No shape counted it, so the nudge could not
+# name it. A run-shape nudge only, never a gate.
+# PROXY, stated as a proxy: before_the_record approximates "the comment makes
+# the point that the people doing the work know something before, or better
+# than, a written record or measure of it". Record nouns: document(ation),
+# report, plan, self-study, survey, data, dashboard, score, numbers,
+# accreditor, spreadsheet, program, policy, audit, curriculum, script. It
+# fires, case-insensitive and questions included, on: (A) long / well / years /
+# months / weeks + "before" + up to 40 characters with no sentence end + a
+# record noun; (B) "before" + the / any / a / an + up to two words + a record
+# noun + does / do / did / shows / showed / reflects / catches / picks / flags
+# / reads / says / knows / finds / notices / sees; (C) "no" + up to one word +
+# a record noun + can / could / will; (D) a record noun + "shows" and, in the
+# next sentence within 100 characters, another "shows"; (E) "before" + it /
+# anything / they / that + reaches / shows up in / appears in / lands in /
+# makes it into + the / any / a / an + up to two words + a record noun. It
+# knowingly misses a record word outside the list ("binder", "rubric", "the
+# official system"), "ahead of", "first, then the report", and an A span over
+# 40 characters. It misfires on a plain time order with a lead word ("weeks
+# before the report was due"), on "no plan can" that is not about the people
+# doing the work, and on a two-"shows" contrast that is not a record versus
+# practice. All pinned.
+_P157_REC = (r"(?:documents?|documentation|reports?|plans?|self-stud(?:y|ies)|surveys?"
+             r"|data|dashboards?|scores?|numbers|accreditors?|spreadsheets?|programs?"
+             r"|polic(?:y|ies)|audits?|curriculum|scripts?)")
+_RUN_SHAPE_BEFORE_RECORD_RE = re.compile(
+    r"\b(?:long|well|years|months|weeks)\s+before\b[^.?!]{0,40}?\b" + _P157_REC + r"\b"
+    r"|\bbefore\s+(?:the|any|a|an)\s+(?:[\w-]+\s+){0,2}?" + _P157_REC
+    + r"\s+(?:does|do|did|shows?|showed|reflects?|catch(?:es)?|picks?|flags?|reads?"
+    r"|says?|knows?|finds?|notices?|sees?)\b"
+    r"|\bno\s+(?:[\w-]+\s+)?" + _P157_REC + r"\s+(?:can|could|will)\b"
+    r"|\b" + _P157_REC + r"\s+shows?\b[^.?!]{0,100}[.?!]\s+[^.?!]{0,100}\bshows?\b"
+    r"|\bbefore\s+(?:it|anything|they|that)\s+(?:reach(?:es)?|shows?\s+up\s+in"
+    r"|appears?\s+in|lands?\s+in|makes?\s+it\s+into)\s+(?:the|any|a|an)\s+"
+    r"(?:[\w-]+\s+){0,2}?" + _P157_REC + r"\b", re.I)
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1671,6 +1712,10 @@ RUN_SHAPE_LABELS = {
     "carry_into": ('making the point that what one group learns or builds gets '
                    'carried, passed along or brought into another group or '
                    'setting, instead of staying with what the post itself says'),
+    "before_the_record": ('making the point that the people doing the work know '
+                          'something before, or better than, a written record or '
+                          'measure of it, instead of staying with what the post '
+                          'itself says'),
 }
 
 
@@ -1801,6 +1846,8 @@ def run_shapes(text: str) -> tuple[str, ...]:
             out.append("hedged_since_open")
     if _RUN_SHAPE_CARRY_INTO_RE.search(body):
         out.append("carry_into")
+    if _RUN_SHAPE_BEFORE_RECORD_RE.search(body):
+        out.append("before_the_record")
     return tuple(out)
 
 

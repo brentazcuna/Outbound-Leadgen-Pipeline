@@ -7136,7 +7136,8 @@ check("P153: the P152 held run's full shape sets are pinned",
       {q: _rs(t) for q, t in _L153.items()} == {
           2919: ("norm_contrast_open", "unsure_hedge"), 2920: ("norm_contrast_open",),
           2921: ("norm_contrast_open", "insider_guess"), 2922: ("norm_contrast_open", "that_pivot"),
-          2923: ("carry_into",),  # P156: "brought what students say ... into their plan" (pinned borderline)
+          2923: ("carry_into",  # P156: "brought what students say ... into their plan" (pinned borderline)
+                 "before_the_record"),  # P157: "They often know before the checking plan does"
           2924: ("paren_aside",), 2925: ("celebration_open",),
           2926: ("question_callback",)},
       {q: _rs(t) for q, t in _L153.items()})
@@ -7288,7 +7289,7 @@ check("P154: the label names the frame and asks for what happens there",
       and '"seems like where ..."' in _RSL["where_payoff"]
       and "what actually happens there" in _RSL["where_payoff"])
 check("P154/P155: where_payoff follows paren_aside (P155's after it)",
-      list(_RSL)[-3] == "where_payoff" and list(_RSL)[-4] == "paren_aside", list(_RSL)[-5:])
+      list(_RSL)[-4] == "where_payoff" and list(_RSL)[-5] == "paren_aside", list(_RSL)[-6:])
 
 # --- P155 (2026-11-30): hedged_since_open + modal "be where" ------------------
 # The P154 held run (46372410208, QIDs 2935-2942) opened 3 of 8 comments with a
@@ -7384,7 +7385,7 @@ check("P155: hedged_since_open label names the hedge, the since prop, and the al
       _HS in _RSL and "might, could, may or would" in _RSL[_HS]
       and '", since ..."' in _RSL[_HS] and "something the post says" in _RSL[_HS], _RSL.get(_HS))
 check("P155/P156: hedged_since_open follows where_payoff (P156's carry_into after it)",
-      list(_RSL)[-2] == _HS and list(_RSL)[-3] == "where_payoff", list(_RSL)[-4:])
+      list(_RSL)[-3] == _HS and list(_RSL)[-4] == "where_payoff", list(_RSL)[-5:])
 
 # P132: unsure_hedge + that_second_callback (held run 45996521496, QIDs 2779-2786).
 _T2779 = ("I don't know where a story about what works crosses from helpful into "
@@ -7461,8 +7462,8 @@ check("P132: 'that seconded' / 'thatsecond' are NOT a that_second_callback (word
       "that_second_callback" not in _rs("The board voted on the motion that seconded it. Done.")
       and "that_second_callback" not in _rs("The plan is set. thatsecond is a typo."))
 check("P132/P133: the P132 shapes precede the P133 shapes, then P134's (label order)",
-      list(_RSL)[-21:-17] == ["unsure_hedge", "that_second_callback",
-                             "agree_open", "persistence_after_end"], list(_RSL)[-21:])
+      list(_RSL)[-22:-18] == ["unsure_hedge", "that_second_callback",
+                             "agree_open", "persistence_after_end"], list(_RSL)[-22:])
 check("P132: the labels exist, describe the construction, and the clause can name them",
       "unsure" in _RSL["unsure_hedge"] and "that second" in _RSL["that_second_callback"]
       and _srs({"unsure_hedge": 1, "that_second_callback": 1})
@@ -7619,7 +7620,7 @@ _BR = "belief_relocation"
 check("P134/P135/P137/P138/P139/P140/P141/P143/P144/P145/P149: belief_relocation is "
       "fourteenth-to-last in label order (P135, P137, P138, P139, P140, P141, P143, P144, "
       "P145, P149 after it)",
-      list(_RSL)[-17] == _BR, list(_RSL)[-17:])
+      list(_RSL)[-18] == _BR, list(_RSL)[-18:])
 check("P134: live 2792 'I used to hear' and 2795 'I'd mostly filed' fire belief_relocation",
       _BR in _rs(_T2792) and _BR in _rs(_T2795), (_rs(_T2792), _rs(_T2795)))
 check("P134: live 2793, 2794 ('used to follow'), 2796, 2797 do NOT fire belief_relocation",
@@ -7731,7 +7732,7 @@ check("P135: the spread steer is negative, quotes nothing (P61) and avoids thesi
       and not _TVR133.search(_SP135))
 check("P135/P137/P138/P139/P140/P141/P143/P144/P145/P149: absent_audience is thirteenth-to-last in "
       "label order (P137's, P138's, P139's, P140's, P141's, P143's, P144's, P145's and P149's after it)",
-      list(_RSL)[-16] == _AA, list(_RSL)[-16:])
+      list(_RSL)[-17] == _AA, list(_RSL)[-17:])
 check("P135: live 2798, 2801, 2803 fire absent_audience",
       all(_AA in _rs(t) for t in (_T2798, _T2801, _T2803)),
       [_rs(t) for t in (_T2798, _T2801, _T2803)])
@@ -7965,7 +7966,7 @@ _L137 = {
 }
 check("P137/P138/P139/P140/P141/P143/P144/P145/P149: role_vignette follows absent_audience in "
       "label order (P138's, P139's, P140's, P141's, P143's, P144's, P145's and P149's after it)",
-      list(_RSL)[-15] == _RV and list(_RSL)[-16] == "absent_audience", list(_RSL)[-16:])
+      list(_RSL)[-16] == _RV and list(_RSL)[-17] == "absent_audience", list(_RSL)[-17:])
 check("P137: live 2812, 2813, 2814, 2819 fire role_vignette",
       all(_RV in _rs(_L137[q]) for q in (2812, 2813, 2814, 2819)),
       [_rs(_L137[q]) for q in (2812, 2813, 2814, 2819)])
@@ -8099,7 +8100,7 @@ _EARLY138 = (_T2779, _T2781, _T2783, _T2784, _T2786, _T2787, _T2788, _T2789, _T2
              _T2800, _T2801, _T2802, _T2803, _T2804)
 check("P138/P139/P140/P143/P144/P145/P149: label order has role_vignette, stance_pivot, "
       "hope_close just before the P139 shapes",
-      list(_RSL)[-15:-12] == [_RV, _SP, _HC], list(_RSL)[-15:])
+      list(_RSL)[-16:-13] == [_RV, _SP, _HC], list(_RSL)[-16:])
 check("P138: live 2822, 2825, 2827 fire stance_pivot",
       all(_SP in _rs(_L138[q]) for q in (2822, 2825, 2827)),
       [_rs(_L138[q]) for q in (2822, 2825, 2827)])
@@ -8242,11 +8243,12 @@ _L139 = dict(zip(range(2828, 2836), __import__("json").loads(r'''
 ''')))
 check("P139/P140/P143/P144/P145/P149: label order has hope_close, cost_hours, reach_as, "
       "tends_to just before the P140 shape",
-      list(_RSL)[-13:-9] == [_HC, _CH, _RA, _TT], list(_RSL)[-13:])
+      list(_RSL)[-14:-10] == [_HC, _CH, _RA, _TT], list(_RSL)[-14:])
 check("P139: live 2828-2835 report exactly the measured shapes",
       [_rs(_L139[q]) for q in range(2828, 2836)] == [
           ("unsure_hedge", _RA, _TT),
-          ("which_superlative_close", _TT),
+          ("which_superlative_close", _TT,
+           "before_the_record"),  # P157: "before the accreditor does"
           (_CH, "that_pivot"),  # P140: "That asks for real hours" is a real that_pivot
           ("persistence_after_end", "successor_handoff",  # P141: "colleagues who come after"
            "carry_into"),  # P156: "they'd pass along first to colleagues"
@@ -8400,7 +8402,7 @@ _L140 = dict(zip(range(2836, 2842), __import__("json").loads(r'''
 ''')))
 check("P140/P141/P143/P144/P145/P149: that_pivot is sixth-to-last in label order (P141's, "
       "P143's, P144's, P145's and P149's after it)",
-      list(_RSL)[-9] == _TP, list(_RSL)[-9:])
+      list(_RSL)[-10] == _TP, list(_RSL)[-10:])
 check("P140: live 2836-2841 report exactly the measured shapes",
       [_rs(_L140[q]) for q in range(2836, 2842)] == [
           ("successor_handoff",),  # P141: "the spring hand-off"
@@ -8574,7 +8576,7 @@ _L141 = dict(zip(range(2842, 2850), __import__("json").loads(r'''
 ''')))
 check("P141/P143/P144/P145/P149: successor_handoff is fifth-to-last in label order (P143's, "
       "P144's, P145's and P149's after it)",
-      list(_RSL)[-8] == _SH, list(_RSL)[-8:])
+      list(_RSL)[-9] == _SH, list(_RSL)[-9:])
 check("P141: live 2842-2849 report exactly the measured shapes",
       [_rs(_L141[q]) for q in range(2842, 2850)] == [
           ("unsure_hedge",),
@@ -8774,7 +8776,7 @@ _E143 = dict(zip((2708, 2717, 2741), __import__("json").loads(r'''
 ''')))
 check("P143/P144/P145/P149: unnoticed_problem is fourth-to-last in label order, "
       "successor_handoff before it (P144's, P145's and P149's after it)",
-      list(_RSL)[-7] == _UP and list(_RSL)[-8] == _SH, list(_RSL)[-8:])
+      list(_RSL)[-8] == _UP and list(_RSL)[-9] == _SH, list(_RSL)[-9:])
 check("P143: live 2850-2864 report exactly the measured shapes",
       [_rs(_L143[q]) for q in range(2850, 2865)] == [
           ("norm_contrast_open", "tends_to", "own_time_burden"),  # P144: "on her own time"
@@ -8897,7 +8899,7 @@ _E144 = dict(zip((2800, 2805, 2820), __import__("json").loads(r'''
 ''')))
 check("P144/P145/P149: own_time_burden is third-to-last in label order, unnoticed_problem "
       "before it (P145's and P149's after it)",
-      list(_RSL)[-6] == _OT and list(_RSL)[-7] == _UP, list(_RSL)[-7:])
+      list(_RSL)[-7] == _OT and list(_RSL)[-8] == _UP, list(_RSL)[-8:])
 check("P144: live 2865-2870 report exactly the measured shapes",
       [_rs(_L144[q]) for q in range(2865, 2871)] == [
           ("which_superlative_close", "norm_contrast_open", _OT),
@@ -9009,7 +9011,7 @@ _E145 = dict(zip((2714, 2770, 2797, 2819), __import__("json").loads(r'''
 ''')))
 check("P145/P149: question_callback is second-to-last in label order, own_time_burden "
       "before it (P149's after it)",
-      list(_RSL)[-5] == _QC and list(_RSL)[-6] == _OT, list(_RSL)[-6:])
+      list(_RSL)[-6] == _QC and list(_RSL)[-7] == _OT, list(_RSL)[-7:])
 check("P145: live 2871-2875 report exactly the measured shapes",
       [_rs(_L145[q]) for q in range(2871, 2876)] == [("condition_lead_close",), (), ("hope_close",), ("detail_verdict",), ("question_callback",)],
       [_rs(_L145[q]) for q in range(2871, 2876)])
@@ -9099,7 +9101,7 @@ _L149 = dict(zip(range(2897, 2904), __import__("json").loads(r'''
 ["The line about students deserving more than one chance applies to the middle school rooms you taught in too, where a second try is harder to fit into a bell schedule. Your point that teachers make it work changes where I'd look for evidence. Stories about what works give the program the credit. The calls a kindergarten teacher makes during a center rotation (swapping a book or pulling two kids back) rarely get told, and those calls are where the second chance happens. How did these teachers describe those choices to you this week?", "I'm unsure who does the knowing in your version of readiness, the compliance office or the departments themselves. It seems to hold up best when a weak spot (thin assessment evidence for one program, say) goes straight to the chair and faculty who run that program while there's still a semester to work on it. Then the self-study can describe a fix they made in their own courses, and the accreditor reads it as their work.", "Good to see Kate and her Multilingual Specialists get the credit here. With half your students multilingual, planning content and language together means a kid meets the language of a science lab in the lab itself, from the teacher who knows it best. I'm interested in how principals stay connected, and how co-planning teachers keep what they're learning visible to colleagues in other buildings without adding another meeting. What have Kate's specialists seen change for multilingual students where co-planning has taken hold? I'd love to swap ideas on that if you're open to it.", "Copilot as a PLC starter probably plays out differently for a team whose data already sits in one shared sheet than for one where each teacher tracks scores their own way. That piece of your list is where AI could save the most, since the minutes come out of a team's shared hour instead of one teacher's evening. The setup that makes it work (pulling everyone's scores into a sheet Copilot can read) is the kind of prep a supervisor committee like yours could take off teachers' plates before they ever sit down together.", "I'd have wanted that opening question taped above the table in every student-work meeting I've sat in. The plan for checking whether the move helped is the piece I'd expect teams to carry furthest, because it gives the next PLC its starting point. The team comes back with responses on the same learning target from after the pivot. Then Calibrate starts from what changed in those lessons. How do you set teams up to bring that follow-up work into the next round?", "Congrats on your first podcast interview, and on getting Ernie, Lauren and the district to say yes all those years. Every artifact your Innovative Solutions team puts in front of folks around the AZ AI Alliance probably saves another district from starting its own AI Building work from scratch.", "How much of the difference you're describing comes down to what a student types into the tool? If the help a teen gets depends on how they ask, part of the answer to whose job it is sits where students learn what to ask for. Teachers could build that into the homework (ask the tool to check your second step and explain why). For special education students that may look like the scaffolds already in their plans, which makes closing the gap a homework design problem a teacher can start on this week."]
 ''')))
 check("P149: paren_aside is the last run-shape label, question_callback before it",
-      list(_RSL)[-4] == _PA and list(_RSL)[-5] == _QC, list(_RSL)[-6:])
+      list(_RSL)[-5] == _PA and list(_RSL)[-6] == _QC, list(_RSL)[-7:])
 
 # P155 cross-batch check: placed after the last earlier batch dict is defined.
 _P155_PRIOR = {}
@@ -9129,9 +9131,12 @@ _L156 = {
 }
 check("P156: the P155 held run's full shape sets are pinned",
       {q: _rs(t) for q, t in _L156.items()} == {
-          2943: (_CI,), 2944: ("norm_contrast_open", "where_payoff"),
+          2943: (_CI,), 2944: ("norm_contrast_open", "where_payoff",
+                               "before_the_record"),  # P157: "years before any accreditor"
           2945: ("hope_close", _CI), 2946: (_CI,), 2947: ("unsure_hedge", _CI),
-          2948: ("role_vignette", "tends_to", _CI), 2949: ("celebration_open",),
+          2948: ("role_vignette", "tends_to", _CI,
+                 "before_the_record"),  # P157: "before the data shows it"
+          2949: ("celebration_open",),
           2950: ("insider_guess", "that_pivot")},
       {q: _rs(t) for q, t in _L156.items()})
 check("P156: the P155 held run fires carry_into on exactly 2943, 2945, 2946, 2947, 2948",
@@ -9210,8 +9215,8 @@ check("P156: carry_into label names the move and the alternative, and no thesis 
       _CI in _RSL and "carried, passed along or brought" in _RSL[_CI]
       and "what the post itself says" in _RSL[_CI] and not _TVR133.search(_RSL[_CI]),
       _RSL.get(_CI))
-check("P156: carry_into is the last label, hedged_since_open before it",
-      list(_RSL)[-1] == _CI and list(_RSL)[-2] == _HS, list(_RSL)[-3:])
+check("P156/P157: carry_into follows hedged_since_open (P157's before_the_record after it)",
+      list(_RSL)[-2] == _CI and list(_RSL)[-3] == _HS, list(_RSL)[-4:])
 _TS156 = _gen217.AFTER_FOCUS_TRANSFER_STEER
 check("P156: the transfer steer is on every after-focus clause except spread",
       all(_TS156 in _cl133[k] for k in _AF133 if k != "spread")
@@ -9257,6 +9262,222 @@ check("P156: a people noun blocks only as a whole word (\"usage\", \"herbal\" st
 check("P156: an idiom blocks only as a whole word (\"playground\", \"accountability\" still fire)",
       _CI in _rs("Coaches carry the routine into playground duty.")
       and _CI in _rs("Teams carry it into accountability work."))
+# [P157] before_the_record: the people doing the work set against a written
+# record or measure of it ("well before any document reflects it"). Measured
+# on the P156 held run 46382356668: 4 of 6 (2951, 2952, 2953, 2956).
+_BR157 = "before_the_record"
+_L157 = {
+    2951: "One way, one story, one chance is a lot to hang on a single attempt with a five-year-old. In kindergarten a kid who misses the first explanation needs a second and third, and the teachers you spent the week with sound like they build that into the day instead of treating it as a detour. That puts the call about what works with the teacher reading the child in front of her, and no program can hand her that judgment. How were they deciding, in the moment, that a child needed a different way in?",
+    2952: "Where does a weak spot first show up on a campus, long before anyone drafts a self-study? Often it's the week program coordinators sit down to pull a year of assessment results and find a section that never reported. Polished documentation can paper over that gap by the time the report is due. The coordinator at that desk holds the earliest read on where the institution is exposed, well before any document reflects it.",
+    2953: "Your principals will carry this lens into walkthroughs and hiring conversations long before it shows up in a strategic plan. Principals who have co-planned language goals into core content know what to look for in classrooms and can ask teachers sharper questions, which stretches the Multilingual Specialists' time across more rooms than they could reach directly. I'm interested in how principals and teachers planning with them keep this work visible to each other across buildings without adding another meeting. How are principals bringing what they practice with Kate's team back to their own staff?",
+    2954: "I'm unsure how much a Copilot summary of Excel data changes a PLC, partly because teachers may not trust a starter they didn't build themselves. Pointing it at the opening of the conversation, with teachers still making the calls, sounds like a sensible place for AI in this work. If the first ten minutes stop going to sorting spreadsheets, the team gets to the kids sooner: who missed the standard, what to reteach, which students need a different group by Monday. Those are the minutes students would feel.",
+    2955: "You've given PLC teams a protocol they can run with one learning target. The pivot step asks the most of teachers between meetings. Each person teaches the new move and then pulls a fresh round of responses on that same target to bring back. Starting from a few anonymized samples seems to keep that load small enough for a normal week. How many student responses do you suggest a team bring back for the check on whether the move helped?",
+    2956: "For kids with assistive tech plans, the help gap you ask about may be easier to catch, since the IEP team checks whether a tool works for that student. Special education has asked whether the same access brings the same help with text-to-speech and calculators for years. Bringing that habit to AI homework would give case managers and teachers who see the work daily a say in what districts decide next. A national survey shows how often teens open AI at home. The homework on a teacher's desk shows which kids came back understanding more.",
+}
+check("P157: the P156 held run's full shape sets are pinned",
+      {q: _rs(t) for q, t in _L157.items()} == {
+          2951: ("that_pivot", _BR157), 2952: ("norm_contrast_open", _BR157),
+          2953: (_CI, _BR157), 2954: ("unsure_hedge",), 2955: (),
+          2956: (_HS, _BR157)},
+      {q: _rs(t) for q, t in _L157.items()})
+check("P157: the P156 held run fires before_the_record on exactly 2951, 2952, 2953, 2956",
+      sorted(q for q, t in _L157.items() if _BR157 in _rs(t)) == [2951, 2952, 2953, 2956],
+      sorted(q for q, t in _L157.items() if _BR157 in _rs(t)))
+_P157_PRIOR = dict(_P156_PRIOR)
+_P157_PRIOR.update(_L156)
+check("P157: across every earlier pinned held-run batch before_the_record fires only on the measured rows",
+      sorted(q for q, t in _P157_PRIOR.items() if _BR157 in _rs(t))
+      == [2813, 2829, 2923, 2944, 2948],
+      sorted(q for q, t in _P157_PRIOR.items() if _BR157 in _rs(t)))
+_P157_FIRE = (
+    # A: lead word + before + record noun
+    "Teachers know long before the report comes out.",
+    "She knew well before any plan was written.",
+    "Staff feel it years before a self-study names it.",
+    "Coaches knew weeks before the dashboards did.",
+    "They know it months before the survey results arrive.",
+    "Where does it show first, long before anyone drafts a self-study?",
+    "COUNSELORS KNOW LONG BEFORE THE DATA.",
+    # B: before + determiner + record noun + verb
+    "Teachers know before the data shows it.",
+    "She knew before any dashboard did.",
+    "They catch it before the accreditor does.",
+    "Does anyone know before the annual survey reflects it?",
+    "Teams fix it before a district audit flags it.",
+    "Aides know before the official report says so.",
+    # C: no + record noun + modal
+    "No program can hand her that judgment.",
+    "No spreadsheet will tell you that.",
+    "And no single policy could replace it.",
+    # D: record noun shows, next sentence shows
+    "The report shows the averages. The classroom shows who is stuck.",
+    "A national survey shows how often teens use it. A teacher's desk shows which kids learned.",
+    # E: before it reaches / shows up in / ... + record noun
+    "Principals will act on it before it shows up in a strategic plan.",
+    "Most of it gets fixed before it reaches a report.",
+    "Teams settle it before anything lands in the audit.",
+    "Is it solved before that makes it into the annual report?",
+    "Coaches know before they appear in the data.")
+check("P157: every listed form fires before_the_record (questions and caps included)",
+      all(_BR157 in _rs(t) for t in _P157_FIRE), [t for t in _P157_FIRE if _BR157 not in _rs(t)])
+_P157_MISS = (
+    # the measured near-misses (2714, 2866, 2920 shapes)
+    "Leaders test it before a program scales it.",
+    "Coaches check in before the next visit.",
+    "Teams met the week before a report was due.",
+    # knowingly missed forms (proxy limits, pinned)
+    "Teachers know long before the binder does.",
+    "Teachers know before the rubric does.",
+    "Staff know ahead of the report.",
+    "Teachers know first, then the report catches up.",
+    "They know it before the very old annual report does.",
+    "No really good program can do that.",
+    "No program should replace it.",
+    "Most of it gets fixed before it reaches the classroom.",
+    "It shows up in the very old annual report before it is fixed.",
+    "They act on it before it shows up in the very old annual plan.",
+    # sentence boundary stops the A span and D needs a second shows
+    "Teachers know long before. The report comes later.",
+    "Did they know long before? The report came later.",
+    "The report shows it. Then nothing changes.",
+    # word boundaries around lead words, before, record nouns, verbs, no
+    "It will belong before the report.",
+    "They knew long beforehand that the report would come.",
+    "Long before the planets aligned, it was clear.",
+    "Long before the metadata was cleaned, it was clear.",
+    "Long before the datapoint moved, it was clear.",
+    "They finished before the data showcase opened.",
+    "They finished before the reporter does it.",
+    "A piano program can fill the hall.",
+    "Know program can do it alone.")
+check("P157: the near-misses, the pinned proxy limits and word boundaries do not fire",
+      not any(_BR157 in _rs(t) for t in _P157_MISS), [t for t in _P157_MISS if _BR157 in _rs(t)])
+check("P157: pinned misfires: plain time order with a lead word, a non-practice no-plan-can "
+      "and a non-record two-shows contrast still fire (proxy, stated)",
+      _BR157 in _rs("Teams met weeks before the report was due.")
+      and _BR157 in _rs("No plan can cover every snow day.")
+      and _BR157 in _rs("The data shows a dip in March. The spring calendar shows why."))
+check("P157: no P120 connection phrase fires before_the_record",
+      not any(_BR157 in _rs(p) for p in _P120PH))
+_P157_REC = ("document", "documents", "documentation", "report", "reports", "plan", "plans",
+             "self-study", "self-studies", "survey", "surveys", "data", "dashboard",
+             "dashboards", "score", "scores", "numbers", "accreditor", "accreditors",
+             "spreadsheet", "spreadsheets", "program", "programs", "policy", "policies",
+             "audit", "audits", "curriculum", "script", "scripts")
+check("P157: every listed record noun fires in form B",
+      all(_BR157 in _rs("Teachers know before the %s does." % n) for n in _P157_REC),
+      [n for n in _P157_REC if _BR157 not in _rs("Teachers know before the %s does." % n)])
+check("P157: every listed record noun fires in form A",
+      all(_BR157 in _rs("Teachers know long before the %s." % n) for n in _P157_REC),
+      [n for n in _P157_REC if _BR157 not in _rs("Teachers know long before the %s." % n)])
+check("P157: every listed record noun fires in form C",
+      all(_BR157 in _rs("No %s can do that." % n) for n in _P157_REC),
+      [n for n in _P157_REC if _BR157 not in _rs("No %s can do that." % n)])
+check("P157: every listed record noun fires in form D",
+      all(_BR157 in _rs("The %s shows a dip. The room shows why." % n) for n in _P157_REC),
+      [n for n in _P157_REC if _BR157 not in _rs("The %s shows a dip. The room shows why." % n)])
+check("P157: every listed record noun fires in form E",
+      all(_BR157 in _rs("They fix it before it reaches the %s." % n) for n in _P157_REC),
+      [n for n in _P157_REC if _BR157 not in _rs("They fix it before it reaches the %s." % n)])
+_P157_LEAD = ("long", "well", "years", "months", "weeks")
+check("P157: every listed lead word fires form A",
+      all(_BR157 in _rs("Teachers know %s before the report." % w) for w in _P157_LEAD),
+      [w for w in _P157_LEAD if _BR157 not in _rs("Teachers know %s before the report." % w)])
+_P157_DETS = ("the", "any", "a", "an")
+check("P157: every listed determiner fires form B",
+      all(_BR157 in _rs("Teachers know before %s audit does." % d) for d in _P157_DETS),
+      [d for d in _P157_DETS if _BR157 not in _rs("Teachers know before %s audit does." % d)])
+_P157_VERBS = ("does", "do", "did", "show", "shows", "showed", "reflect", "reflects", "catch",
+               "catches", "pick", "picks", "flag", "flags", "read", "reads", "say", "says",
+               "know", "knows", "find", "finds", "notice", "notices", "see", "sees")
+check("P157: every listed verb fires form B",
+      all(_BR157 in _rs("Teachers know before the report %s it." % v) for v in _P157_VERBS),
+      [v for v in _P157_VERBS if _BR157 not in _rs("Teachers know before the report %s it." % v)])
+check("P157: every listed modal fires form C",
+      all(_BR157 in _rs("No report %s do that." % m) for m in ("can", "could", "will")))
+_P157_ESUBJ = ("it", "anything", "they", "that")
+_P157_EVERB = ("reaches", "reach", "shows up in", "show up in", "appears in", "appear in",
+               "lands in", "land in", "makes it into", "make it into")
+check("P157: every listed subject and verb fires form E",
+      all(_BR157 in _rs("Fix it before %s %s the report." % (a, v))
+          for a in _P157_ESUBJ for v in _P157_EVERB),
+      [(a, v) for a in _P157_ESUBJ for v in _P157_EVERB
+       if _BR157 not in _rs("Fix it before %s %s the report." % (a, v))])
+_P157_S40 = " " + "w" * 38 + " "
+check("P157: the lead-word span is 40 characters (40 fires, 41 does not)",
+      len(_P157_S40) == 40 and _BR157 in _rs("Teachers know long before" + _P157_S40 + "report.")
+      and _BR157 not in _rs("Teachers know long before" + _P157_S40 + " report."))
+check("P157: form B and E allow two words before the record noun, not three",
+      _BR157 in _rs("They know before the very old report does.")
+      and _BR157 not in _rs("They know before the very old annual report does.")
+      and _BR157 in _rs("Fix it before it reaches the very old report.")
+      and _BR157 not in _rs("Fix it before it reaches the very old annual report."))
+check("P157: form C allows one word between no and the record noun, not two",
+      _BR157 in _rs("No single program can.") and _BR157 not in _rs("No really good program can."))
+_P157_S100 = " " + "w" * 98 + " "
+check("P157: the form D spans are 100 characters each side (100 fires, 101 does not)",
+      len(_P157_S100) == 100
+      and _BR157 in _rs("The report shows" + _P157_S100 + ". The room shows why.")
+      and _BR157 not in _rs("The report shows" + _P157_S100 + " . The room shows why.")
+      and _BR157 in _rs("The report shows a dip. " + "w" * 99 + " shows why.")
+      and _BR157 not in _rs("The report shows a dip. " + "w" * 100 + " shows why."))
+_P157_FIRE2 = (
+    "Teachers know before the year-end report does.",      # B: hyphenated word before the noun
+    "Fix it before it reaches the year-end report.",       # E: hyphenated word before the noun
+    "Fix it before it reaches any report.",                # E: determiner any
+    "Fix it before it reaches an audit.",                  # E: determiner an
+    "The report shows a dip? The room shows why.",         # D: a question ends the first sentence
+    "The report shows a dip! The room shows why.",         # D: an exclamation ends the first sentence
+)
+check("P157: hyphenated words, every form E determiner and every D sentence end fire",
+      all(_BR157 in _rs(t) for t in _P157_FIRE2), [t for t in _P157_FIRE2 if _BR157 not in _rs(t)])
+_P157_MISS2 = (
+    "They know it long before the end! Then the report.",           # A: span stops at !
+    "Teachers know it wellbefore the report.",                      # A: space needed before before
+    "Teachers knew itbefore the report does.",                      # B: word boundary before before
+    "Fix it itbefore it reaches the report.",                       # E: word boundary before before
+    "Fix it before it reaches the planner.",                        # E: word boundary after the noun
+    "No plan canvasses the room.",                                  # C: word boundary after the modal
+    "The metadata shows a dip. The room shows why.",                # D: word boundary before the noun
+    "The report showcases a dip. The room shows why.",              # D: boundary after first shows
+    "The report shows a dip. The rest are sideshows.",              # D: boundary before second shows
+    "The report shows a dip. The room showcases why.",              # D: boundary after second shows
+    "The report says a dip. The room shows why.",                   # D: the first verb is shows only
+    "The report shows a dip. Then it fell. The room shows why.",    # D: the next sentence only
+    "The report shows a dip? Then it fell? The room shows why.",
+    "The report shows a dip! Then it fell! The room shows why.",
+)
+check("P157: span ends, word boundaries and the next-sentence limit do not fire",
+      not any(_BR157 in _rs(t) for t in _P157_MISS2), [t for t in _P157_MISS2 if _BR157 in _rs(t)])
+check("P157: before_the_record label names the move and the alternative, and no thesis words",
+      _BR157 in _RSL and "written record" in _RSL[_BR157]
+      and "before, or better than," in _RSL[_BR157]
+      and "what the post itself says" in _RSL[_BR157] and not _TVR133.search(_RSL[_BR157]),
+      _RSL.get(_BR157))
+check("P157: before_the_record is the last label, carry_into before it",
+      list(_RSL)[-1] == _BR157 and list(_RSL)[-2] == _CI, list(_RSL)[-3:])
+_TS157 = _gen217.AFTER_FOCUS_RECORD_STEER
+check("P157: the record steer is on every after-focus clause, exactly once",
+      all(_cl133[k].count(_TS157) == 1 for k in _AF133),
+      [k for k in _AF133 if _cl133[k].count(_TS157) != 1])
+check("P157: the record steer sits after the transfer (or spread) steer and before the scene steer",
+      all(_cl133[k].index(_TS157) < _cl133[k].index(_gen217.AFTER_FOCUS_SCENE_STEER)
+          for k in _AF133)
+      and all(_cl133[k].index(_TS156) < _cl133[k].index(_TS157)
+              for k in _AF133 if k != "spread")
+      and _cl133["spread"].index(_gen217.AFTER_FOCUS_SPREAD_STEER)
+      < _cl133["spread"].index(_TS157))
+check("P157: the record steer is negative, quotes nothing (P61), no thesis words",
+      _TS157.startswith(" Do not ") and not _p129_quoted(_TS157) and not _TVR133.search(_TS157),
+      _TS157)
+check("P157: the record steer names no record type or setting (P68)",
+      not _re129.search(r"\b(?:documents?|documentation|reports?|plans?|self-stud|surveys?|data|"
+                        r"dashboards?|scores?|numbers|accreditors?|spreadsheets?|programs?|"
+                        r"polic|audits?|curriculum|scripts?|meetings?|lessons?|rooms?|"
+                        r"class(?:room)?s?|desks?|buildings?|schools?)\b", _TS157, _re129.I),
+      _TS157)
+check("P157: the record steer does not restate the VP4 line (no 'closest to the work')",
+      "closest" not in _TS157.lower(), _TS157)
 check("P149: live 2897-2903 fire paren_aside exactly on 2897, 2898, 2900, 2903",
       [q for q in range(2897, 2904) if _PA in _rs(_L149[q])] == [2897, 2898, 2900, 2903],
       [q for q in range(2897, 2904) if _PA in _rs(_L149[q])])
