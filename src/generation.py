@@ -559,14 +559,32 @@ AFTER_FOCUS_PAREN_STEER = (
     "sentence; if the detail matters, give it a sentence of its own.")
 
 
+# [P156, 2026-11-30, measured] 5 of 8 comments in the P155 held run
+# 46376911616 (2943, 2945, 2946, 2947, 2948; foci spread, cost, durability,
+# near, spread) made the same move: what one group learns or builds gets passed
+# on to another group or carried into another setting. The verifier flagged it.
+# That move IS the spread focus, so spread keeps it; the other four foci are
+# steered off it, the way AFTER_FOCUS_STEER steers off durability's point.
+# Negative, no quotes (P61), names no setting (P68), no thesis words.
+# Report half: run shape carry_into (mechanical_checks).
+AFTER_FOCUS_TRANSFER_STEER = (
+    " Do not make the point that what one group learns or builds gets handed on "
+    "to another group or carried into another setting; another comment is "
+    "assigned that.")
+
+
 def after_focus_clause(focus: tuple[str, str] | None) -> str:
     """PURE. [P133] The prompt clause for one focus; empty when none assigned.
-    Every focus except durability carries the negative steer off persistence."""
+    Every focus except durability carries the negative steer off persistence.
+    [P156] Every focus except spread carries the negative steer off handing the
+    work on to another group or setting (that move is spread's own point)."""
     if not focus:
         return ""
     steer = "" if focus[0] == "durability" else AFTER_FOCUS_STEER
     if focus[0] == "spread":
         steer += AFTER_FOCUS_SPREAD_STEER
+    else:
+        steer += AFTER_FOCUS_TRANSFER_STEER
     steer += AFTER_FOCUS_SCENE_STEER + AFTER_FOCUS_PAREN_STEER
     return AFTER_FOCUS_CLAUSE.format(desc=focus[1], steer=steer)
 
