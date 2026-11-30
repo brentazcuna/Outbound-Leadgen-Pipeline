@@ -2065,8 +2065,8 @@ def check_value_prop_budget(vp: int | None, recent: list[int]) -> CheckResult:
 # see: a span existing in the post proves PRESENCE, not RELEVANCE. The model can
 # anchor to a real line and still rationalize a fit. This raises the floor; it
 # does not guarantee genuine purchase. The measurement of whether the argument
-# is FITTED (generic) vs FOUND is the swap/genericness signal (#360 quality
-# judge), deliberately kept elsewhere -- this check only enforces the checkable
+# is FITTED (generic) vs FOUND is a swap/genericness question that no
+# mechanical check answers -- this check only enforces the checkable
 # half, exactly as _mirror_honored does.
 VP_ANCHOR_MIN_WORDS = 4  # a "specific line or claim", not a stray word. PROXY,
                          # stated as one: it approximates "a substantive claim
@@ -2132,8 +2132,9 @@ def check_vp_anchor(value_prop: int | None, vp_anchor: str | None,
     raises no problem -- relevance is not mechanically checkable (a span proves
     presence, not relevance; likewise a "no problem" sentence proves the model
     committed a judgment, not that the judgment is right). The relevance/
-    genericness measurement stays with the #360 advisory judge, deliberately
-    elsewhere; this check enforces only the checkable half of each side.
+    genericness question is not answered by any mechanical check (the #360
+    advisory judge that measured it was removed); this check enforces only the
+    checkable half of each side.
 
     Two escapes still take the anchor on trust, both load-bearing:
       * None -- undeclared value_prop. Same live-outage exemption every declared
@@ -2204,8 +2205,8 @@ def check_vp_why_not(value_prop: int | None, vp_why_not: str | None,
     (non-empty), exactly as the value_prop-0 branch of check_vp_anchor enforces
     that "no problem present" is spoken. Whether the why-not is genuine (vs a
     token "VP2/VP4 don't fit" written to satisfy the field) is the relevance/
-    genericness measurement, which stays with the #360 advisory judge and the
-    #371 probe -- deliberately elsewhere. The teeth are STRUCTURAL: forcing the
+    genericness measurement, which no mechanical check makes (the #371 probe
+    measured it once). The teeth are STRUCTURAL: forcing the
     model to attempt the contrast at decision time is the behavioural nudge, the
     same one that flipped a celebration to value_prop 0 in the vp_anchor run.
 

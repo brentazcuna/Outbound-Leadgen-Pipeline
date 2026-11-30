@@ -119,8 +119,8 @@ docs/                   specs, guides, measurements, ADRs (indexed in docs/READM
 dispatcher/             Cloudflare Worker that schedules the workflows
 d1-view/                Cloudflare Worker page for browsing the D1 tables
 dev_loop/               autonomous dev-loop components (built, deliberately off)
-eval_ideals/            offline eval set for the quality judge
-.github/workflows/      58 workflows: the pipeline, plus maintenance, measurement and probes
+eval_ideals/            labeled ideal comments (Derek/Brent) for offline evaluation
+.github/workflows/      57 workflows: the pipeline, plus maintenance, measurement and probes
 .claude/                project skills (rubric-patcher, breaker-triage) and commands
 scripts/                install-hooks.sh (pre-commit surface-drift gate)
 
