@@ -7191,6 +7191,103 @@ check("P153: the label now names 'in the X I know' and 'in the X I've sat in', a
       and "I've seen" in _RSL["norm_contrast_open"]
       and "what is usual elsewhere" in _RSL["norm_contrast_open"])
 
+# P154: where_payoff locus frame (P153 held run 46310740420, QIDs 2927-2934).
+_L154 = {
+    2927: "Good to see kindergarten teachers get the credit this week. Stories about what works almost always describe a program, yet the part these teachers carry happens at the moment a kid misses something and the teacher has to find a different way in. That second try is hard to fit into a headline, and it's where a lot of a kindergarten day gets spent. How were these teachers choosing which other way to try with a kid who didn't get it the first time?",
+    2928: 'Colleges where one office writes the whole self-study might find that only the compliance staff know where the weak spots are. The fixing mostly falls to someone else, like the program chair with thin assessment results or the registrar who knows which policy gets skipped in practice. Chairs and registrars who hear about a weak spot early can change how their own offices collect evidence, and the fix becomes part of the regular year rather than a scramble before the visit.',
+    2929: "Language support as an add-on would miss most kids in a district where half the students are multilingual or recently exited. Co-planning puts the language goal into the lesson plan, so students practice the language of a science or history lesson inside it. That continuity matters for recently exited kids. I'm interested in how teachers and Kate's Multilingual Specialists keep co-planned work visible to each other between sessions. What have principals told you they look for when they walk into a co-planned lesson? I'd love to find out how you're trying to solve that.",
+    2930: "Using Excel and Copilot to set up PLC starter conversations moves part of the work to before the meeting, into the prep someone does the night before. If Copilot can turn a spreadsheet of results into two or three good opening questions, a team gets those minutes back for talking about students. The person leading the PLC still needs some practice with the tool to shape what it pulls out and pick which question to start with. Supervisors who've tried it together first seem like the right people to give PLC leads that practice.",
+    2931: "Does the plan for checking whether it helped usually come back to the same PLC with fresh student work from that next lesson? That return trip seems like where Pivot pays off, because the team gets to look at responses written after the move instead of before it. Teachers in a lot of PLCs I've seen report back on how a move felt. A second small stack of anonymized responses on the same learning target would show what the move did, and the team could keep running that cycle long after the episode is over.",
+    2932: "Teacher teams meet over a spreadsheet of scores every few weeks, and your pairing of student data with relationships fits right into that hour. A row of numbers reads differently once someone at the table knows the student, what changed at home and which adult they trust. That moment is where every student being known turns into something a school could hold itself to. Whether a teacher can tell the story behind a student's number is accountability too, sitting right next to the test results.",
+    2933: 'A first podcast interview, and you got to walk through the AI Building journey and the Innovative Solutions mindsets with Brian Graham guiding it. Congrats on a great first one. Ernie Molina and Lauren Owens saying yes to those early crazy ideas has paid off for a lot of educators across Arizona.',
+    2934: "Glad you dug into the surveys instead of picking one headline. When teens self-report AI use, a student who asks it to explain a hard problem and one who has it write the answer can check the same box. Maybe that's why the national numbers disagree. In a district, the difference shows up in the homework and in whether a kid can talk through it in class the next morning. That's the evidence I'd want a district using when it asks which students are getting help from AI and which are being left behind.",
+}
+_C154 = {
+    2713: "Sorting evidence is where most faculty I know lose their accreditation hours, so moving that time toward deciding what to improve would matter a lot. A flag saying a mastery expectation doesn't line up with the curriculum seems like a good opening for a department conversation, since faculty still make the call on what changes. Which flagged gaps did faculty pick up first during the limited run at UVU?",
+    2759: "About half your students are multilingual or recently exited, so the lens describes who's already in the seats. It can still be hard to picture in a Tuesday lesson plan, and co-planning seems like where it gets concrete. A single unit Kate's team built with a science teacher probably makes the lens real for a colleague in a way a written priority has a hard time doing, since you can see where the language goals sit inside the content. Which co-planned lesson would you hand a new principal first to show them what this looks like?",
+    2846: 'A plan for checking whether the move helped gives the team its next pile of student work. The check is where the protocol keeps going after the PLC ends. If the few responses a teacher collects after trying the move come back as the student work for the following meeting, the team starts at Calibrate with evidence from its own Pivot. Then the protocol no longer leans on someone walking the team through it each time, because every cycle hands the next one its material.',
+}
+check("P154: live 2927 \"it's where a lot of a kindergarten day gets spent\" fires where_payoff",
+      "where_payoff" in _rs(_L154[2927]), _rs(_L154[2927]))
+check("P154: live 2931 \"That return trip seems like where Pivot pays off\" fires where_payoff",
+      "where_payoff" in _rs(_L154[2931]), _rs(_L154[2931]))
+check("P154: live 2932 \"That moment is where every student being known ...\" fires where_payoff",
+      "where_payoff" in _rs(_L154[2932]), _rs(_L154[2932]))
+check("P154: the P153 held run fires where_payoff on exactly 2927, 2931 and 2932",
+      sorted(q for q, t in _L154.items() if "where_payoff" in _rs(t)) == [2927, 2931, 2932],
+      sorted(q for q, t in _L154.items() if "where_payoff" in _rs(t)))
+check("P154: the P153 held run's full shape sets are pinned (2928 'know where the weak spots are' "
+      "does not fire)",
+      {q: _rs(t) for q, t in _L154.items()} == {
+          2927: ("that_second_callback", "where_payoff"), 2928: (), 2929: (),
+          2930: ("gerund_subject_open",),
+          2931: ("persistence_after_end", "role_vignette", "where_payoff"),
+          2932: ("where_payoff",), 2933: (), 2934: ()},
+      {q: _rs(t) for q, t in _L154.items()})
+check("P154: the earlier corpus hits 2713, 2759 and 2846 fire where_payoff with their other shapes kept",
+      {q: _rs(t) for q, t in _C154.items()} == {
+          2713: ("which_superlative_close", "gerund_subject_open", "where_payoff"),
+          2759: ("which_superlative_close", "role_vignette", "where_payoff"),
+          2846: ("persistence_after_end", "successor_handoff", "where_payoff")},
+      {q: _rs(t) for q, t in _C154.items()})
+check("P154: the P152 held run (QIDs 2919-2926) has no where_payoff",
+      not any("where_payoff" in _rs(t) for t in _L153.values()),
+      [q for q, t in _L153.items() if "where_payoff" in _rs(t)])
+_P154_FIRE = ("That step is where the work happens.",
+              "That's where the work happens.",
+              "That’s where the work happens.",
+              "That step seems like where the work happens.",
+              "That step seemed like where the work happens.",
+              "That step feels like where the work happens.",
+              "That step looks like where the work happens.",
+              "That step becomes where the work happens.",
+              "That step became where the work happens.",
+              "That step was where the work happened.",
+              "That step is exactly where the work happens.",
+              "That step is usually where the work happens.",
+              "That step is still where the work happens.",
+              "Those steps seem like where the work happens.",
+              "Those steps feel like where the work happens.",
+              "Those steps look like where the work happens.",
+              "Those steps become where the work happens.",
+              "That step is often where the work happens.",
+              "That step is probably where the work happens.",
+              "That step is really where the work happens.",
+              "That step is also where the work happens.",
+              "That step is likely where the work happens.",
+              "That step is just where the work happens.")
+check("P154: where_payoff fires on is / was / 's (straight and curly) / seem(s|ed) like / feel(s) like / "
+      "look(s) like / become(s) / became, with or without one of the nine adverbs",
+      all("where_payoff" in _rs("The point holds. " + x) for x in _P154_FIRE),
+      [x for x in _P154_FIRE if "where_payoff" not in _rs("The point holds. " + x)])
+check("P154: where_payoff fires in any sentence position (fifth sentence)",
+      "where_payoff" in _rs("One. Two. Three. Four. That step is where the work happens."))
+check("P154: a question sentence does NOT fire (the frame itself sits inside the question)",
+      "where_payoff" not in _rs("The point holds. Would you say that step is where the work "
+                                "happens? It works."))
+check("P154: 'where to' does NOT fire ('the question is where to start')",
+      "where_payoff" not in _rs("The point holds. The question is where to start. It works."))
+check("P154: word boundaries: somewhere, nowhere, wherever and 'analysis where' do NOT fire",
+      not any("where_payoff" in _rs("The point holds. " + x) for x in (
+          "It is somewhere in the plan.", "That is nowhere near done.",
+          "That is wherever the kids go.", "The analysis where teams stall helps.")))
+check("P154: 'is the place where', 'is right where', two adverbs and 'is when' do NOT fire "
+      "(misses pinned)",
+      not any("where_payoff" in _rs("The point holds. " + x) for x in (
+          "That step is the place where the work happens.",
+          "That step is right where the work happens.",
+          "That step is still usually where the work happens.",
+          "That step is when the work happens.")))
+check("P154: a literal location DOES fire (misfire pinned)",
+      "where_payoff" in _rs("The library is where kids go after lunch. It works."))
+check("P154: the label names the frame and asks for what happens there",
+      '"that X is where ..."' in _RSL["where_payoff"]
+      and "\"it's where ...\"" in _RSL["where_payoff"]
+      and '"seems like where ..."' in _RSL["where_payoff"]
+      and "what actually happens there" in _RSL["where_payoff"])
+check("P154: where_payoff is the last label, after paren_aside",
+      list(_RSL)[-1] == "where_payoff" and list(_RSL)[-2] == "paren_aside", list(_RSL)[-3:])
+
 # P132: unsure_hedge + that_second_callback (held run 45996521496, QIDs 2779-2786).
 _T2779 = ("I don't know where a story about what works crosses from helpful into "
           "oversimplified, especially for someone in their first year of teaching. Your "
@@ -7266,8 +7363,8 @@ check("P132: 'that seconded' / 'thatsecond' are NOT a that_second_callback (word
       "that_second_callback" not in _rs("The board voted on the motion that seconded it. Done.")
       and "that_second_callback" not in _rs("The plan is set. thatsecond is a typo."))
 check("P132/P133: the P132 shapes precede the P133 shapes, then P134's (label order)",
-      list(_RSL)[-18:-14] == ["unsure_hedge", "that_second_callback",
-                             "agree_open", "persistence_after_end"], list(_RSL)[-18:])
+      list(_RSL)[-19:-15] == ["unsure_hedge", "that_second_callback",
+                             "agree_open", "persistence_after_end"], list(_RSL)[-19:])
 check("P132: the labels exist, describe the construction, and the clause can name them",
       "unsure" in _RSL["unsure_hedge"] and "that second" in _RSL["that_second_callback"]
       and _srs({"unsure_hedge": 1, "that_second_callback": 1})
@@ -7424,7 +7521,7 @@ _BR = "belief_relocation"
 check("P134/P135/P137/P138/P139/P140/P141/P143/P144/P145/P149: belief_relocation is "
       "fourteenth-to-last in label order (P135, P137, P138, P139, P140, P141, P143, P144, "
       "P145, P149 after it)",
-      list(_RSL)[-14] == _BR, list(_RSL)[-14:])
+      list(_RSL)[-15] == _BR, list(_RSL)[-15:])
 check("P134: live 2792 'I used to hear' and 2795 'I'd mostly filed' fire belief_relocation",
       _BR in _rs(_T2792) and _BR in _rs(_T2795), (_rs(_T2792), _rs(_T2795)))
 check("P134: live 2793, 2794 ('used to follow'), 2796, 2797 do NOT fire belief_relocation",
@@ -7536,7 +7633,7 @@ check("P135: the spread steer is negative, quotes nothing (P61) and avoids thesi
       and not _TVR133.search(_SP135))
 check("P135/P137/P138/P139/P140/P141/P143/P144/P145/P149: absent_audience is thirteenth-to-last in "
       "label order (P137's, P138's, P139's, P140's, P141's, P143's, P144's, P145's and P149's after it)",
-      list(_RSL)[-13] == _AA, list(_RSL)[-13:])
+      list(_RSL)[-14] == _AA, list(_RSL)[-14:])
 check("P135: live 2798, 2801, 2803 fire absent_audience",
       all(_AA in _rs(t) for t in (_T2798, _T2801, _T2803)),
       [_rs(t) for t in (_T2798, _T2801, _T2803)])
@@ -7770,7 +7867,7 @@ _L137 = {
 }
 check("P137/P138/P139/P140/P141/P143/P144/P145/P149: role_vignette follows absent_audience in "
       "label order (P138's, P139's, P140's, P141's, P143's, P144's, P145's and P149's after it)",
-      list(_RSL)[-12] == _RV and list(_RSL)[-13] == "absent_audience", list(_RSL)[-13:])
+      list(_RSL)[-13] == _RV and list(_RSL)[-14] == "absent_audience", list(_RSL)[-14:])
 check("P137: live 2812, 2813, 2814, 2819 fire role_vignette",
       all(_RV in _rs(_L137[q]) for q in (2812, 2813, 2814, 2819)),
       [_rs(_L137[q]) for q in (2812, 2813, 2814, 2819)])
@@ -7904,7 +8001,7 @@ _EARLY138 = (_T2779, _T2781, _T2783, _T2784, _T2786, _T2787, _T2788, _T2789, _T2
              _T2800, _T2801, _T2802, _T2803, _T2804)
 check("P138/P139/P140/P143/P144/P145/P149: label order has role_vignette, stance_pivot, "
       "hope_close just before the P139 shapes",
-      list(_RSL)[-12:-9] == [_RV, _SP, _HC], list(_RSL)[-12:])
+      list(_RSL)[-13:-10] == [_RV, _SP, _HC], list(_RSL)[-13:])
 check("P138: live 2822, 2825, 2827 fire stance_pivot",
       all(_SP in _rs(_L138[q]) for q in (2822, 2825, 2827)),
       [_rs(_L138[q]) for q in (2822, 2825, 2827)])
@@ -8047,7 +8144,7 @@ _L139 = dict(zip(range(2828, 2836), __import__("json").loads(r'''
 ''')))
 check("P139/P140/P143/P144/P145/P149: label order has hope_close, cost_hours, reach_as, "
       "tends_to just before the P140 shape",
-      list(_RSL)[-10:-6] == [_HC, _CH, _RA, _TT], list(_RSL)[-10:])
+      list(_RSL)[-11:-7] == [_HC, _CH, _RA, _TT], list(_RSL)[-11:])
 check("P139: live 2828-2835 report exactly the measured shapes",
       [_rs(_L139[q]) for q in range(2828, 2836)] == [
           ("unsure_hedge", _RA, _TT),
@@ -8204,7 +8301,7 @@ _L140 = dict(zip(range(2836, 2842), __import__("json").loads(r'''
 ''')))
 check("P140/P141/P143/P144/P145/P149: that_pivot is sixth-to-last in label order (P141's, "
       "P143's, P144's, P145's and P149's after it)",
-      list(_RSL)[-6] == _TP, list(_RSL)[-6:])
+      list(_RSL)[-7] == _TP, list(_RSL)[-7:])
 check("P140: live 2836-2841 report exactly the measured shapes",
       [_rs(_L140[q]) for q in range(2836, 2842)] == [
           ("successor_handoff",),  # P141: "the spring hand-off"
@@ -8378,14 +8475,15 @@ _L141 = dict(zip(range(2842, 2850), __import__("json").loads(r'''
 ''')))
 check("P141/P143/P144/P145/P149: successor_handoff is fifth-to-last in label order (P143's, "
       "P144's, P145's and P149's after it)",
-      list(_RSL)[-5] == _SH, list(_RSL)[-5:])
+      list(_RSL)[-6] == _SH, list(_RSL)[-6:])
 check("P141: live 2842-2849 report exactly the measured shapes",
       [_rs(_L141[q]) for q in range(2842, 2850)] == [
           ("unsure_hedge",),
           (),
           (),
           ("made_me_bridge", "gerund_subject_open"),
-          ("persistence_after_end", _SH),
+          ("persistence_after_end", _SH,
+           "where_payoff"),  # P154: "The check is where the protocol keeps going"
           ("celebration_open",),
           ("gerund_subject_open", _SH),
           ("unsure_hedge", "question_callback")],  # P145: "your question about whether"
@@ -8577,7 +8675,7 @@ _E143 = dict(zip((2708, 2717, 2741), __import__("json").loads(r'''
 ''')))
 check("P143/P144/P145/P149: unnoticed_problem is fourth-to-last in label order, "
       "successor_handoff before it (P144's, P145's and P149's after it)",
-      list(_RSL)[-4] == _UP and list(_RSL)[-5] == _SH, list(_RSL)[-5:])
+      list(_RSL)[-5] == _UP and list(_RSL)[-6] == _SH, list(_RSL)[-6:])
 check("P143: live 2850-2864 report exactly the measured shapes",
       [_rs(_L143[q]) for q in range(2850, 2865)] == [
           ("norm_contrast_open", "tends_to", "own_time_burden"),  # P144: "on her own time"
@@ -8700,7 +8798,7 @@ _E144 = dict(zip((2800, 2805, 2820), __import__("json").loads(r'''
 ''')))
 check("P144/P145/P149: own_time_burden is third-to-last in label order, unnoticed_problem "
       "before it (P145's and P149's after it)",
-      list(_RSL)[-3] == _OT and list(_RSL)[-4] == _UP, list(_RSL)[-4:])
+      list(_RSL)[-4] == _OT and list(_RSL)[-5] == _UP, list(_RSL)[-5:])
 check("P144: live 2865-2870 report exactly the measured shapes",
       [_rs(_L144[q]) for q in range(2865, 2871)] == [
           ("which_superlative_close", "norm_contrast_open", _OT),
@@ -8811,7 +8909,7 @@ _E145 = dict(zip((2714, 2770, 2797, 2819), __import__("json").loads(r'''
 ''')))
 check("P145/P149: question_callback is second-to-last in label order, own_time_burden "
       "before it (P149's after it)",
-      list(_RSL)[-2] == _QC and list(_RSL)[-3] == _OT, list(_RSL)[-3:])
+      list(_RSL)[-3] == _QC and list(_RSL)[-4] == _OT, list(_RSL)[-4:])
 check("P145: live 2871-2875 report exactly the measured shapes",
       [_rs(_L145[q]) for q in range(2871, 2876)] == [("condition_lead_close",), (), ("hope_close",), ("detail_verdict",), ("question_callback",)],
       [_rs(_L145[q]) for q in range(2871, 2876)])
@@ -8901,7 +8999,7 @@ _L149 = dict(zip(range(2897, 2904), __import__("json").loads(r'''
 ["The line about students deserving more than one chance applies to the middle school rooms you taught in too, where a second try is harder to fit into a bell schedule. Your point that teachers make it work changes where I'd look for evidence. Stories about what works give the program the credit. The calls a kindergarten teacher makes during a center rotation (swapping a book or pulling two kids back) rarely get told, and those calls are where the second chance happens. How did these teachers describe those choices to you this week?", "I'm unsure who does the knowing in your version of readiness, the compliance office or the departments themselves. It seems to hold up best when a weak spot (thin assessment evidence for one program, say) goes straight to the chair and faculty who run that program while there's still a semester to work on it. Then the self-study can describe a fix they made in their own courses, and the accreditor reads it as their work.", "Good to see Kate and her Multilingual Specialists get the credit here. With half your students multilingual, planning content and language together means a kid meets the language of a science lab in the lab itself, from the teacher who knows it best. I'm interested in how principals stay connected, and how co-planning teachers keep what they're learning visible to colleagues in other buildings without adding another meeting. What have Kate's specialists seen change for multilingual students where co-planning has taken hold? I'd love to swap ideas on that if you're open to it.", "Copilot as a PLC starter probably plays out differently for a team whose data already sits in one shared sheet than for one where each teacher tracks scores their own way. That piece of your list is where AI could save the most, since the minutes come out of a team's shared hour instead of one teacher's evening. The setup that makes it work (pulling everyone's scores into a sheet Copilot can read) is the kind of prep a supervisor committee like yours could take off teachers' plates before they ever sit down together.", "I'd have wanted that opening question taped above the table in every student-work meeting I've sat in. The plan for checking whether the move helped is the piece I'd expect teams to carry furthest, because it gives the next PLC its starting point. The team comes back with responses on the same learning target from after the pivot. Then Calibrate starts from what changed in those lessons. How do you set teams up to bring that follow-up work into the next round?", "Congrats on your first podcast interview, and on getting Ernie, Lauren and the district to say yes all those years. Every artifact your Innovative Solutions team puts in front of folks around the AZ AI Alliance probably saves another district from starting its own AI Building work from scratch.", "How much of the difference you're describing comes down to what a student types into the tool? If the help a teen gets depends on how they ask, part of the answer to whose job it is sits where students learn what to ask for. Teachers could build that into the homework (ask the tool to check your second step and explain why). For special education students that may look like the scaffolds already in their plans, which makes closing the gap a homework design problem a teacher can start on this week."]
 ''')))
 check("P149: paren_aside is the last run-shape label, question_callback before it",
-      list(_RSL)[-1] == _PA and list(_RSL)[-2] == _QC, list(_RSL)[-3:])
+      list(_RSL)[-2] == _PA and list(_RSL)[-3] == _QC, list(_RSL)[-4:])
 check("P149: live 2897-2903 fire paren_aside exactly on 2897, 2898, 2900, 2903",
       [q for q in range(2897, 2904) if _PA in _rs(_L149[q])] == [2897, 2898, 2900, 2903],
       [q for q in range(2897, 2904) if _PA in _rs(_L149[q])])
