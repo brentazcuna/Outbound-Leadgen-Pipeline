@@ -1507,11 +1507,41 @@ _RUN_SHAPE_PAREN_RE = re.compile(r"\((?:[^()\s]+\s+){2,}[^()\s]+\s*\)")
 # "is right where"), "is when", and the frame inside a question. It misfires
 # on a literal location ("The library is where kids go after lunch"). All
 # pinned.
+# [P155, 2026-11-30, measured] The P154 held run (46372410208, QIDs 2935-2942)
+# still opened 2935 with "Kindergarten might be where a tidy story about what
+# works fits worst": a modal + "be where" the P154 verbs did not list. The same
+# post's earlier regenerations opened the same way (2722, 2755), and the P151
+# run's 2914 had "Those rooms could be where your point ... matters most", so
+# the frame is not one post's quirk. where_payoff now also fires on might / could / may /
+# would / will / must / can + "be", then the same optional adverb and "where".
+# It knowingly misses an adverb between the modal and "be" ("might also be
+# where") and "won't be where". All pinned.
 _RUN_SHAPE_WHERE_PAYOFF_RE = re.compile(
     r"\b(?:is|was|['\u2019]s|seems?\s+like|seemed\s+like|feels?\s+like|looks?\s+like"
-    r"|becomes?|became)\s+"
+    r"|becomes?|became|(?:might|could|may|would|will|must|can)\s+be)\s+"
     r"(?:(?:exactly|usually|often|probably|really|also|likely|just|still)\s+)?"
     r"where\b(?!\s+to\b)")
+# [P155, 2026-11-30, measured] The same run opened 3 of 8 comments with a
+# hedged claim propped up by ", since" (2935 "Kindergarten might be where ...,
+# since ...", 2939 "Middle school departments ... could get a lot from your
+# opening question, since ...", 2942 "A student with an IEP might get less ...,
+# since ..."), against 2 of 206 earlier held-run comments (2755, and the P151
+# run's 2914 "A high school algebra or chemistry team might take to this lens
+# differently, since ..."). The verifier flagged the repeat. No shape counted
+# the opener, so the nudge could not name it. A run-shape nudge only, never a
+# gate.
+# PROXY, stated as a proxy: hedged_since_open approximates "the opening hedges
+# a claim and then justifies it with since". It fires when the first sentence
+# is not a question and holds might / could / may / would, then no comma, then
+# ", since". The span does not exclude "." because _sentences already cut at
+# every sentence end, so a "." left inside the first sentence is a decimal or
+# an abbreviation ("2.5", "U.S."), not a boundary. It knowingly misses an
+# unhedged ", since" opener (the corpus has 11 of 176, a plain construction
+# left alone), the contraction "I'd", "can", a comma between the modal and
+# ", since", and the same frame in a later sentence. It misfires on a temporal "since" after a
+# modal ("could stay put, since 2019"). All pinned.
+_RUN_SHAPE_HEDGED_SINCE_RE = re.compile(
+    r"\b(?:might|could|may|would)\b[^,]*,\s+since\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1604,6 +1634,9 @@ RUN_SHAPE_LABELS = {
     "where_payoff": ('naming a moment or step as the place the real thing happens '
                      '("that X is where ...", "it\'s where ...", "seems like where '
                      '...") instead of saying what actually happens there'),
+    "hedged_since_open": ('an opening sentence that hedges a claim with might, could, '
+                          'may or would and then props it up with ", since ..." '
+                          'instead of opening on something the post says'),
 }
 
 
@@ -1728,6 +1761,10 @@ def run_shapes(text: str) -> tuple[str, ...]:
         if not low.endswith("?") and _RUN_SHAPE_WHERE_PAYOFF_RE.search(low):
             out.append("where_payoff")
             break
+    if sents:
+        first = sents[0].strip().lower()
+        if not first.endswith("?") and _RUN_SHAPE_HEDGED_SINCE_RE.search(first):
+            out.append("hedged_since_open")
     return tuple(out)
 
 
