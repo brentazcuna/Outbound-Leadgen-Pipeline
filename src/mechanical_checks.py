@@ -1542,6 +1542,37 @@ _RUN_SHAPE_WHERE_PAYOFF_RE = re.compile(
 # modal ("could stay put, since 2019"). All pinned.
 _RUN_SHAPE_HEDGED_SINCE_RE = re.compile(
     r"\b(?:might|could|may|would)\b[^,]*,\s+since\b")
+# [P156, 2026-11-30, measured] The P155 held run (46376911616) made one move in
+# 5 of 8 comments: what one group learns or builds gets carried into the next
+# setting (2943 "pass along what they've learned ... to the first-grade team",
+# 2945 "what one building learns reaches the next", 2946 "carry your
+# committee's work into the weekly meetings", 2947 "carried their sorted
+# responses into the lesson itself", 2948 "bring that knowledge into the data
+# meetings"). The verifier flagged the repeat. No shape counted it, so the nudge
+# could not name it. A run-shape nudge only, never a gate.
+# PROXY, stated as a proxy: carry_into approximates "the comment makes the point
+# that the work or learning is handed on to another group or setting". It fires,
+# anywhere in the text and questions included (two of the five live cases are
+# closing questions), on: carry + up to 60 characters + "into"; bring / brought
+# + up to 60 characters + "into", unless a people noun follows the verb (that is
+# inclusion, "bringing principals into co-planning", not transfer); pass
+# (optionally it / that / them / this) along; reach + "the next". "into account /
+# consideration / focus / question / play / being / view" never count. It
+# knowingly misses take / took ("take your session home" counts only through
+# its later "bring"), "hand off" / "hands it to" (successor_handoff covers the
+# successor case), "spread to", "make its way into", and a span over 60
+# characters. It misfires on a carry/bring + "into" that is not a transfer of
+# work ("carry the conversation into overtime") and on a people noun the list
+# does not hold. All pinned.
+_RUN_SHAPE_CARRY_INTO_RE = re.compile(
+    r"(?:\bcarr(?:y|ies|ied|ying)\b"
+    r"|\b(?:bring(?:s|ing)?|brought)\b(?!\s+(?:(?:the|those|these|more|other|our|your|their)\s+)?"
+    r"(?:people|principals|teachers|leaders|staff|students|families|parents|kids"
+    r"|colleagues|everyone|someone|others|him|her|us)\b))"
+    r"[^.?!]{0,60}?\binto\b"
+    r"(?!\s+(?:account|consideration|focus|question|play|being|view)\b)"
+    r"|\bpass(?:es|ed|ing)?\s+(?:(?:it|that|them|this)\s+)?along\b"
+    r"|\breach(?:es|ed|ing)?\s+the\s+next\b")
 # Allowance per run: the first use is free, every later comment is nudged.
 RUN_SHAPE_ALLOWANCE = 1
 # Ordered: the order the clause and the Run_Log segment list them in. The text is
@@ -1637,6 +1668,9 @@ RUN_SHAPE_LABELS = {
     "hedged_since_open": ('an opening sentence that hedges a claim with might, could, '
                           'may or would and then props it up with ", since ..." '
                           'instead of opening on something the post says'),
+    "carry_into": ('making the point that what one group learns or builds gets '
+                   'carried, passed along or brought into another group or '
+                   'setting, instead of staying with what the post itself says'),
 }
 
 
@@ -1765,6 +1799,8 @@ def run_shapes(text: str) -> tuple[str, ...]:
         first = sents[0].strip().lower()
         if not first.endswith("?") and _RUN_SHAPE_HEDGED_SINCE_RE.search(first):
             out.append("hedged_since_open")
+    if _RUN_SHAPE_CARRY_INTO_RE.search(body):
+        out.append("carry_into")
     return tuple(out)
 
 

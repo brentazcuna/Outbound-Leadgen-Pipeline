@@ -7136,7 +7136,8 @@ check("P153: the P152 held run's full shape sets are pinned",
       {q: _rs(t) for q, t in _L153.items()} == {
           2919: ("norm_contrast_open", "unsure_hedge"), 2920: ("norm_contrast_open",),
           2921: ("norm_contrast_open", "insider_guess"), 2922: ("norm_contrast_open", "that_pivot"),
-          2923: (), 2924: ("paren_aside",), 2925: ("celebration_open",),
+          2923: ("carry_into",),  # P156: "brought what students say ... into their plan" (pinned borderline)
+          2924: ("paren_aside",), 2925: ("celebration_open",),
           2926: ("question_callback",)},
       {q: _rs(t) for q, t in _L153.items()})
 check("P153: live 2775 (frame in sentence 4) is NOT newly fired (two-sentence window, miss pinned)",
@@ -7287,7 +7288,7 @@ check("P154: the label names the frame and asks for what happens there",
       and '"seems like where ..."' in _RSL["where_payoff"]
       and "what actually happens there" in _RSL["where_payoff"])
 check("P154/P155: where_payoff follows paren_aside (P155's after it)",
-      list(_RSL)[-2] == "where_payoff" and list(_RSL)[-3] == "paren_aside", list(_RSL)[-4:])
+      list(_RSL)[-3] == "where_payoff" and list(_RSL)[-4] == "paren_aside", list(_RSL)[-5:])
 
 # --- P155 (2026-11-30): hedged_since_open + modal "be where" ------------------
 # The P154 held run (46372410208, QIDs 2935-2942) opened 3 of 8 comments with a
@@ -7312,7 +7313,8 @@ _HS = "hedged_since_open"
 check("P155: the P154 held run's full shape sets are pinned (2935 gains where_payoff too)",
       {q: _rs(t) for q, t in _L155.items()} == {
           2935: ("cost_hours", "successor_handoff", "where_payoff", _HS),
-          2936: ("norm_contrast_open",), 2937: (), 2938: (),
+          2936: ("norm_contrast_open",), 2937: (),
+          2938: ("carry_into",),  # P156: "for supervisors to bring into teams"
           2939: ("question_callback", _HS),
           2940: ("norm_contrast_open", "detail_verdict", "unsure_hedge"),
           2941: ("celebration_open", "detail_verdict"),
@@ -7381,8 +7383,8 @@ for _why, _x in _P155_WP_MISS:
 check("P155: hedged_since_open label names the hedge, the since prop, and the alternative",
       _HS in _RSL and "might, could, may or would" in _RSL[_HS]
       and '", since ..."' in _RSL[_HS] and "something the post says" in _RSL[_HS], _RSL.get(_HS))
-check("P155: hedged_since_open is the last label, after where_payoff",
-      list(_RSL)[-1] == _HS and list(_RSL)[-2] == "where_payoff", list(_RSL)[-3:])
+check("P155/P156: hedged_since_open follows where_payoff (P156's carry_into after it)",
+      list(_RSL)[-2] == _HS and list(_RSL)[-3] == "where_payoff", list(_RSL)[-4:])
 
 # P132: unsure_hedge + that_second_callback (held run 45996521496, QIDs 2779-2786).
 _T2779 = ("I don't know where a story about what works crosses from helpful into "
@@ -7459,8 +7461,8 @@ check("P132: 'that seconded' / 'thatsecond' are NOT a that_second_callback (word
       "that_second_callback" not in _rs("The board voted on the motion that seconded it. Done.")
       and "that_second_callback" not in _rs("The plan is set. thatsecond is a typo."))
 check("P132/P133: the P132 shapes precede the P133 shapes, then P134's (label order)",
-      list(_RSL)[-20:-16] == ["unsure_hedge", "that_second_callback",
-                             "agree_open", "persistence_after_end"], list(_RSL)[-20:])
+      list(_RSL)[-21:-17] == ["unsure_hedge", "that_second_callback",
+                             "agree_open", "persistence_after_end"], list(_RSL)[-21:])
 check("P132: the labels exist, describe the construction, and the clause can name them",
       "unsure" in _RSL["unsure_hedge"] and "that second" in _RSL["that_second_callback"]
       and _srs({"unsure_hedge": 1, "that_second_callback": 1})
@@ -7617,7 +7619,7 @@ _BR = "belief_relocation"
 check("P134/P135/P137/P138/P139/P140/P141/P143/P144/P145/P149: belief_relocation is "
       "fourteenth-to-last in label order (P135, P137, P138, P139, P140, P141, P143, P144, "
       "P145, P149 after it)",
-      list(_RSL)[-16] == _BR, list(_RSL)[-16:])
+      list(_RSL)[-17] == _BR, list(_RSL)[-17:])
 check("P134: live 2792 'I used to hear' and 2795 'I'd mostly filed' fire belief_relocation",
       _BR in _rs(_T2792) and _BR in _rs(_T2795), (_rs(_T2792), _rs(_T2795)))
 check("P134: live 2793, 2794 ('used to follow'), 2796, 2797 do NOT fire belief_relocation",
@@ -7729,7 +7731,7 @@ check("P135: the spread steer is negative, quotes nothing (P61) and avoids thesi
       and not _TVR133.search(_SP135))
 check("P135/P137/P138/P139/P140/P141/P143/P144/P145/P149: absent_audience is thirteenth-to-last in "
       "label order (P137's, P138's, P139's, P140's, P141's, P143's, P144's, P145's and P149's after it)",
-      list(_RSL)[-15] == _AA, list(_RSL)[-15:])
+      list(_RSL)[-16] == _AA, list(_RSL)[-16:])
 check("P135: live 2798, 2801, 2803 fire absent_audience",
       all(_AA in _rs(t) for t in (_T2798, _T2801, _T2803)),
       [_rs(t) for t in (_T2798, _T2801, _T2803)])
@@ -7963,7 +7965,7 @@ _L137 = {
 }
 check("P137/P138/P139/P140/P141/P143/P144/P145/P149: role_vignette follows absent_audience in "
       "label order (P138's, P139's, P140's, P141's, P143's, P144's, P145's and P149's after it)",
-      list(_RSL)[-14] == _RV and list(_RSL)[-15] == "absent_audience", list(_RSL)[-15:])
+      list(_RSL)[-15] == _RV and list(_RSL)[-16] == "absent_audience", list(_RSL)[-16:])
 check("P137: live 2812, 2813, 2814, 2819 fire role_vignette",
       all(_RV in _rs(_L137[q]) for q in (2812, 2813, 2814, 2819)),
       [_rs(_L137[q]) for q in (2812, 2813, 2814, 2819)])
@@ -8097,7 +8099,7 @@ _EARLY138 = (_T2779, _T2781, _T2783, _T2784, _T2786, _T2787, _T2788, _T2789, _T2
              _T2800, _T2801, _T2802, _T2803, _T2804)
 check("P138/P139/P140/P143/P144/P145/P149: label order has role_vignette, stance_pivot, "
       "hope_close just before the P139 shapes",
-      list(_RSL)[-14:-11] == [_RV, _SP, _HC], list(_RSL)[-14:])
+      list(_RSL)[-15:-12] == [_RV, _SP, _HC], list(_RSL)[-15:])
 check("P138: live 2822, 2825, 2827 fire stance_pivot",
       all(_SP in _rs(_L138[q]) for q in (2822, 2825, 2827)),
       [_rs(_L138[q]) for q in (2822, 2825, 2827)])
@@ -8240,13 +8242,14 @@ _L139 = dict(zip(range(2828, 2836), __import__("json").loads(r'''
 ''')))
 check("P139/P140/P143/P144/P145/P149: label order has hope_close, cost_hours, reach_as, "
       "tends_to just before the P140 shape",
-      list(_RSL)[-12:-8] == [_HC, _CH, _RA, _TT], list(_RSL)[-12:])
+      list(_RSL)[-13:-9] == [_HC, _CH, _RA, _TT], list(_RSL)[-13:])
 check("P139: live 2828-2835 report exactly the measured shapes",
       [_rs(_L139[q]) for q in range(2828, 2836)] == [
           ("unsure_hedge", _RA, _TT),
           ("which_superlative_close", _TT),
           (_CH, "that_pivot"),  # P140: "That asks for real hours" is a real that_pivot
-          ("persistence_after_end", "successor_handoff"),  # P141: "colleagues who come after"
+          ("persistence_after_end", "successor_handoff",  # P141: "colleagues who come after"
+           "carry_into"),  # P156: "they'd pass along first to colleagues"
           ("gerund_subject_open",),
           ("norm_contrast_open", _RA, _TT),
           (),
@@ -8397,7 +8400,7 @@ _L140 = dict(zip(range(2836, 2842), __import__("json").loads(r'''
 ''')))
 check("P140/P141/P143/P144/P145/P149: that_pivot is sixth-to-last in label order (P141's, "
       "P143's, P144's, P145's and P149's after it)",
-      list(_RSL)[-8] == _TP, list(_RSL)[-8:])
+      list(_RSL)[-9] == _TP, list(_RSL)[-9:])
 check("P140: live 2836-2841 report exactly the measured shapes",
       [_rs(_L140[q]) for q in range(2836, 2842)] == [
           ("successor_handoff",),  # P141: "the spring hand-off"
@@ -8571,7 +8574,7 @@ _L141 = dict(zip(range(2842, 2850), __import__("json").loads(r'''
 ''')))
 check("P141/P143/P144/P145/P149: successor_handoff is fifth-to-last in label order (P143's, "
       "P144's, P145's and P149's after it)",
-      list(_RSL)[-7] == _SH, list(_RSL)[-7:])
+      list(_RSL)[-8] == _SH, list(_RSL)[-8:])
 check("P141: live 2842-2849 report exactly the measured shapes",
       [_rs(_L141[q]) for q in range(2842, 2850)] == [
           ("unsure_hedge",),
@@ -8771,7 +8774,7 @@ _E143 = dict(zip((2708, 2717, 2741), __import__("json").loads(r'''
 ''')))
 check("P143/P144/P145/P149: unnoticed_problem is fourth-to-last in label order, "
       "successor_handoff before it (P144's, P145's and P149's after it)",
-      list(_RSL)[-6] == _UP and list(_RSL)[-7] == _SH, list(_RSL)[-7:])
+      list(_RSL)[-7] == _UP and list(_RSL)[-8] == _SH, list(_RSL)[-8:])
 check("P143: live 2850-2864 report exactly the measured shapes",
       [_rs(_L143[q]) for q in range(2850, 2865)] == [
           ("norm_contrast_open", "tends_to", "own_time_burden"),  # P144: "on her own time"
@@ -8781,7 +8784,7 @@ check("P143: live 2850-2864 report exactly the measured shapes",
           ("question_callback", "paren_aside"),  # P145: "Your first question about"; P149: a 3+ word parenthetical
           ("which_superlative_close",),
           ("insider_guess", "question_callback"),  # P145: "on your question of"
-          (),
+          ("carry_into",),  # P156: "that kindergarten habit carry up into the grades"
           ("gerund_subject_open", _UP),
           ("hope_close",),
           ("own_time_burden",),  # P144: "comes out of a week already full"
@@ -8894,12 +8897,13 @@ _E144 = dict(zip((2800, 2805, 2820), __import__("json").loads(r'''
 ''')))
 check("P144/P145/P149: own_time_burden is third-to-last in label order, unnoticed_problem "
       "before it (P145's and P149's after it)",
-      list(_RSL)[-5] == _OT and list(_RSL)[-6] == _UP, list(_RSL)[-6:])
+      list(_RSL)[-6] == _OT and list(_RSL)[-7] == _UP, list(_RSL)[-7:])
 check("P144: live 2865-2870 report exactly the measured shapes",
       [_rs(_L144[q]) for q in range(2865, 2871)] == [
           ("which_superlative_close", "norm_contrast_open", _OT),
           ("insider_guess", "persistence_after_end"),
-          ("gerund_subject_open", "that_pivot"),
+          ("gerund_subject_open", "that_pivot",
+           "carry_into"),  # P156: "carry the content-and-language planning into"
           (),
           (),
           ("tends_to", _OT, "question_callback")],  # P145: "Your question about whose job"
@@ -9005,7 +9009,7 @@ _E145 = dict(zip((2714, 2770, 2797, 2819), __import__("json").loads(r'''
 ''')))
 check("P145/P149: question_callback is second-to-last in label order, own_time_burden "
       "before it (P149's after it)",
-      list(_RSL)[-4] == _QC and list(_RSL)[-5] == _OT, list(_RSL)[-5:])
+      list(_RSL)[-5] == _QC and list(_RSL)[-6] == _OT, list(_RSL)[-6:])
 check("P145: live 2871-2875 report exactly the measured shapes",
       [_rs(_L145[q]) for q in range(2871, 2876)] == [("condition_lead_close",), (), ("hope_close",), ("detail_verdict",), ("question_callback",)],
       [_rs(_L145[q]) for q in range(2871, 2876)])
@@ -9095,7 +9099,7 @@ _L149 = dict(zip(range(2897, 2904), __import__("json").loads(r'''
 ["The line about students deserving more than one chance applies to the middle school rooms you taught in too, where a second try is harder to fit into a bell schedule. Your point that teachers make it work changes where I'd look for evidence. Stories about what works give the program the credit. The calls a kindergarten teacher makes during a center rotation (swapping a book or pulling two kids back) rarely get told, and those calls are where the second chance happens. How did these teachers describe those choices to you this week?", "I'm unsure who does the knowing in your version of readiness, the compliance office or the departments themselves. It seems to hold up best when a weak spot (thin assessment evidence for one program, say) goes straight to the chair and faculty who run that program while there's still a semester to work on it. Then the self-study can describe a fix they made in their own courses, and the accreditor reads it as their work.", "Good to see Kate and her Multilingual Specialists get the credit here. With half your students multilingual, planning content and language together means a kid meets the language of a science lab in the lab itself, from the teacher who knows it best. I'm interested in how principals stay connected, and how co-planning teachers keep what they're learning visible to colleagues in other buildings without adding another meeting. What have Kate's specialists seen change for multilingual students where co-planning has taken hold? I'd love to swap ideas on that if you're open to it.", "Copilot as a PLC starter probably plays out differently for a team whose data already sits in one shared sheet than for one where each teacher tracks scores their own way. That piece of your list is where AI could save the most, since the minutes come out of a team's shared hour instead of one teacher's evening. The setup that makes it work (pulling everyone's scores into a sheet Copilot can read) is the kind of prep a supervisor committee like yours could take off teachers' plates before they ever sit down together.", "I'd have wanted that opening question taped above the table in every student-work meeting I've sat in. The plan for checking whether the move helped is the piece I'd expect teams to carry furthest, because it gives the next PLC its starting point. The team comes back with responses on the same learning target from after the pivot. Then Calibrate starts from what changed in those lessons. How do you set teams up to bring that follow-up work into the next round?", "Congrats on your first podcast interview, and on getting Ernie, Lauren and the district to say yes all those years. Every artifact your Innovative Solutions team puts in front of folks around the AZ AI Alliance probably saves another district from starting its own AI Building work from scratch.", "How much of the difference you're describing comes down to what a student types into the tool? If the help a teen gets depends on how they ask, part of the answer to whose job it is sits where students learn what to ask for. Teachers could build that into the homework (ask the tool to check your second step and explain why). For special education students that may look like the scaffolds already in their plans, which makes closing the gap a homework design problem a teacher can start on this week."]
 ''')))
 check("P149: paren_aside is the last run-shape label, question_callback before it",
-      list(_RSL)[-3] == _PA and list(_RSL)[-4] == _QC, list(_RSL)[-5:])
+      list(_RSL)[-4] == _PA and list(_RSL)[-5] == _QC, list(_RSL)[-6:])
 
 # P155 cross-batch check: placed after the last earlier batch dict is defined.
 _P155_PRIOR = {}
@@ -9107,6 +9111,152 @@ check("P155: across every earlier pinned held-run batch only 2914 fires hedged_s
       sorted(q for q, t in _P155_PRIOR.items() if _HS in _rs(t)))
 check("P155: the earlier pinned held-run batches hold 101 comments",
       len(_P155_PRIOR) == 101, len(_P155_PRIOR))
+
+# P156: carry_into (held run 46376911616, QIDs 2943-2950). 5 of 8 comments made
+# one move: what one group learns or builds gets carried, passed along or brought
+# into the next group or setting. Report half: run shape carry_into. Steer half:
+# AFTER_FOCUS_TRANSFER_STEER on every after-focus clause except spread.
+_CI = "carry_into"
+_L156 = {
+    2943: "I'd give kindergarten teachers that title too, and your reason fits what I've seen: they almost never get to bet a whole class on one way of teaching a kid to read. Those same kids head to first grade next year, and each one got to letters and sounds by a slightly different road. A first-grade teacher who hears from this group which road each child took can plan the first weeks around it. How do these kindergarten teachers pass along what they've learned about each kid's way in to the first-grade team?",
+    2944: "Documentation for a site visit usually comes together in a compliance office, while the weak spots you're describing sit in places like advising, gateway courses and transfer credit. Students run into those first, years before any accreditor reads the self-study. Advisors and adjunct faculty hear about it from them every term. That's where your line about investing in the people who hold the institution together connects for me. The list of where a college is vulnerable and the list of where its students are getting stuck are probably close to the same list.",
+    2945: "How does Kate's team divide co-planning time between teachers and principals? Because principals plan alongside teachers, the hours come from schedules they already control. That matters where roughly half the students need language built into every core lesson. I keep wondering how what one building learns reaches the next, and how teachers across schools see each other's co-planned lessons without another meeting. What has co-planning turned up in one school that you'd want the others to borrow? I'd be interested in learning more about how you're thinking about it, if you're open to it.",
+    2946: "The PLC starter conversations carry your committee's work into the weekly meetings teacher teams hold in their own buildings, a room supervisors mostly don't sit in. Teachers from the High School AI Pilot have already given the committee feedback, so they've lived with these tools in their own classes. When one of them builds the Excel and Copilot prompt with their own team, the starter belongs to that PLC and can keep going after the pilot wraps and the committee turns to its next round of tools.",
+    2947: "I'm not sure where Calibrate does its best work, before anyone touches the student responses or with the first one already on the table. Either way, the piles a team makes during Sort seem useful beyond the PLC. They could decide who sits together in the first ten minutes of that next lesson, so students feel the pivot from their own seats. How have teams you've worked with carried their sorted responses into the lesson itself?",
+    2948: "You're leading a breakout on accountability at the MCEL convening in Orlando. Putting meaningful relationships in the same breath as student data shifts how I think about accountability. A teacher who knows a student well can often tell you why a score dropped before the data shows it. Leaders who take your session home can bring that knowledge into the data meetings their teams already hold. We tend to read the scores first and talk about kids after. Starting with what teachers know about each student would change what the team sees in the numbers.",
+    2949: 'Congrats on your first podcast interview, and Brian sounds like a great guide for it. I love that you thanked Ernie Molina and Lauren Owens for saying yes early and counted everyone who jumps on calls or looks over your work as part of your own learning.',
+    2950: "Equal AI access at home sounds level until I think about who knows what to ask it. It's the old homework gap: some kids had a parent to reword the problem, others had nobody. A chatbot gives the first group faster help they already had. Your students on IEPs often need the question broken down first, and AI won't do that unless someone shows them how to ask. That takes class time spent practicing prompts like study skills. Without it, I'd guess open access mostly hands the advantage to students who walked in with it.",
+}
+check("P156: the P155 held run's full shape sets are pinned",
+      {q: _rs(t) for q, t in _L156.items()} == {
+          2943: (_CI,), 2944: ("norm_contrast_open", "where_payoff"),
+          2945: ("hope_close", _CI), 2946: (_CI,), 2947: ("unsure_hedge", _CI),
+          2948: ("role_vignette", "tends_to", _CI), 2949: ("celebration_open",),
+          2950: ("insider_guess", "that_pivot")},
+      {q: _rs(t) for q, t in _L156.items()})
+check("P156: the P155 held run fires carry_into on exactly 2943, 2945, 2946, 2947, 2948",
+      sorted(q for q, t in _L156.items() if _CI in _rs(t)) == [2943, 2945, 2946, 2947, 2948],
+      sorted(q for q, t in _L156.items() if _CI in _rs(t)))
+_P156_PRIOR = dict(_P155_PRIOR)
+_P156_PRIOR.update(_L155)
+# 2923 ("brought what students say ... into their plan") is the one borderline:
+# input carried into a plan, not work handed to another group. Pinned, not fixed.
+check("P156: across every earlier pinned held-run batch carry_into fires only on the measured rows",
+      sorted(q for q, t in _P156_PRIOR.items() if _CI in _rs(t))
+      == [2808, 2831, 2857, 2867, 2901, 2923, 2938],
+      sorted(q for q, t in _P156_PRIOR.items() if _CI in _rs(t)))
+_P156_FIRE = (
+    "Teams carry the plan into the next unit.",
+    "The habit carries into first grade.",
+    "Coaches carried the routine into every building.",
+    "Principals are carrying the lens into their own meetings.",
+    "Leaders can bring that knowledge into the data meetings.",
+    "Supervisors brought the starter prompts into their teams.",
+    "She brings the protocol into each PLC.",
+    "How do you pass it along to the next team?",
+    "They pass along what they learned.",
+    "What one building learns reaches the next.",
+    "How have teams carried their sorted responses into the lesson itself?",
+    "The plan holds. Teachers CARRY it INTO the grade above.",
+    "She passes it along.",
+    "They passed that along to the next cohort.",
+    "Coaches keep passing them along.",
+    "Pass this along.",
+    "Their notes reached the next building.",
+    "The change is reaching the next grade.",
+    "It will reach the next team.")
+check("P156: every listed transfer form fires carry_into (questions and caps included)",
+      all(_CI in _rs(t) for t in _P156_FIRE), [t for t in _P156_FIRE if _CI not in _rs(t)])
+_P156_MISS = (
+    # people noun after bring: inclusion, not transfer
+    "Bringing principals into co-planning changes who decides.",
+    "Bring those people into the room early.",
+    "They brought the teachers into the decision.",
+    "It brings everyone into the conversation.",
+    # idioms
+    "Leaders carry that into account when they plan.",
+    "They bring the scores into focus.",
+    "It brings the whole plan into question.",
+    "That carried the idea into being.",
+    # knowingly missed forms (proxy limits, pinned)
+    "Leaders who take your session home use it in their meetings.",
+    "They took the protocol into the next building.",
+    "The outgoing coach hands it to her successor.",
+    "The routine spread to three more schools.",
+    "The practice made its way into the high school.",
+    "Teams carry the work they started on that long first Saturday in October with the whole district team into spring.",
+    # word boundaries
+    "The miscarried plan went into review.",
+    "The bypass along the river closed.",
+    "The carryover went into the budget.",
+    # sentence boundary stops the span
+    "Teams carry a lot. Into spring it goes.",
+    "Do teams carry it? Into spring it goes.",
+    "Teams carry it! Into spring it goes.",
+    # word boundaries around into / along / reach
+    "Teams carry an intolerable load.",
+    "They carry the pinto beans home.",
+    "Buses pass alongside the field.",
+    "The leak breaches the next wall.",
+    "Notes reach the nextdoor office.")
+check("P156: people nouns, idioms, the pinned proxy limits and word boundaries do not fire",
+      not any(_CI in _rs(t) for t in _P156_MISS), [t for t in _P156_MISS if _CI in _rs(t)])
+check("P156: pinned misfire: a non-transfer carry ... into still fires (proxy, stated)",
+      _CI in _rs("Their talk can carry the conversation into overtime."))
+check("P156: no P120 connection phrase fires carry_into",
+      not any(_CI in _rs(p) for p in __import__("src.mechanical_checks",
+              fromlist=["P120_CONNECTION_PHRASES"]).P120_CONNECTION_PHRASES))
+check("P156: carry_into label names the move and the alternative, and no thesis words",
+      _CI in _RSL and "carried, passed along or brought" in _RSL[_CI]
+      and "what the post itself says" in _RSL[_CI] and not _TVR133.search(_RSL[_CI]),
+      _RSL.get(_CI))
+check("P156: carry_into is the last label, hedged_since_open before it",
+      list(_RSL)[-1] == _CI and list(_RSL)[-2] == _HS, list(_RSL)[-3:])
+_TS156 = _gen217.AFTER_FOCUS_TRANSFER_STEER
+check("P156: the transfer steer is on every after-focus clause except spread",
+      all(_TS156 in _cl133[k] for k in _AF133 if k != "spread")
+      and _TS156 not in _cl133["spread"])
+check("P156: spread keeps its own steers (P133 persistence, P135 absence)",
+      _gen217.AFTER_FOCUS_STEER in _cl133["spread"]
+      and _gen217.AFTER_FOCUS_SPREAD_STEER in _cl133["spread"])
+check("P156: the transfer steer sits after the persistence steer and before the scene steer",
+      all(_cl133[k].index(_TS156) < _cl133[k].index(_gen217.AFTER_FOCUS_SCENE_STEER)
+          for k in _AF133 if k != "spread")
+      and all(_cl133[k].index(_gen217.AFTER_FOCUS_STEER) < _cl133[k].index(_TS156)
+              for k in _AF133 if k not in ("spread", "durability")))
+check("P156: the transfer steer is negative, quotes nothing (P61), no thesis words",
+      _TS156.startswith(" Do not ") and not _p129_quoted(_TS156) and not _TVR133.search(_TS156),
+      _TS156)
+check("P156: the transfer steer names no setting (P68)",
+      not _re129.search(r"\b(?:meetings?|lessons?|rooms?|class(?:room)?s?|PLCs?|grades?|"
+                        r"buildings?|schools?|teams?|sessions?|units?)\b", _TS156, _re129.I),
+      _TS156)
+_P156_NOUNS = ("people", "principals", "teachers", "leaders", "staff", "students",
+               "families", "parents", "kids", "colleagues", "everyone", "someone",
+               "others", "him", "her", "us")
+check("P156: every listed people noun right after bring blocks carry_into",
+      not any(_CI in _rs("They bring %s into the plan." % n) for n in _P156_NOUNS),
+      [n for n in _P156_NOUNS if _CI in _rs("They bring %s into the plan." % n)])
+_P156_DETS = ("the", "those", "these", "more", "other", "our", "your", "their")
+check("P156: every listed determiner before a people noun still blocks carry_into",
+      not any(_CI in _rs("They bring %s teachers into the plan." % d) for d in _P156_DETS),
+      [d for d in _P156_DETS if _CI in _rs("They bring %s teachers into the plan." % d)])
+_P156_IDIOMS = ("account", "consideration", "focus", "question", "play", "being", "view")
+check("P156: every listed idiom after into blocks carry_into",
+      not any(_CI in _rs("Teams carry it into %s." % i) for i in _P156_IDIOMS),
+      [i for i in _P156_IDIOMS if _CI in _rs("Teams carry it into %s." % i)])
+_P156_S60 = " " + "w" * 58 + " "
+check("P156: the carry ... into span is 60 characters (60 fires, 61 does not)",
+      len(_P156_S60) == 60 and _CI in _rs("Teams carry" + _P156_S60 + "into spring.")
+      and _CI not in _rs("Teams carry" + _P156_S60 + " into spring."))
+check("P156: bring needs a word start (\"upbringing ... into\" does not fire)",
+      _CI not in _rs("Her upbringing shaped how she went into teaching."))
+check("P156: a people noun blocks only as a whole word (\"usage\", \"herbal\" still fire)",
+      _CI in _rs("Leaders bring usage data into the next meeting.")
+      and _CI in _rs("They bring herbal tea into the staff room."))
+check("P156: an idiom blocks only as a whole word (\"playground\", \"accountability\" still fire)",
+      _CI in _rs("Coaches carry the routine into playground duty.")
+      and _CI in _rs("Teams carry it into accountability work."))
 check("P149: live 2897-2903 fire paren_aside exactly on 2897, 2898, 2900, 2903",
       [q for q in range(2897, 2904) if _PA in _rs(_L149[q])] == [2897, 2898, 2900, 2903],
       [q for q in range(2897, 2904) if _PA in _rs(_L149[q])])
