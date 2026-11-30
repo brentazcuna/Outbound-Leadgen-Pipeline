@@ -2147,7 +2147,7 @@ def _generate_one(system: str, row: dict, max_cycles: int,
         # or it is regenerated. Same ladder placement, disposition, and post_text
         # requirement as check_vp_anchor; value_prop 0/None are no-ops. The
         # teeth are STRUCTURAL (the contrast must be produced) -- whether it is
-        # honest is the #360 judge's call, not this gate's. tests_logic.py
+        # honest is not checkable here and is not this gate's call. tests_logic.py
         # asserts this call site by source.
         whynot = check_vp_why_not(value_prop, vp_why_not, post_text=row.get("Post_Text") or "")
         # [P74] The house thesis as vocabulary -- one layer beneath the value
